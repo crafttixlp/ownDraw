@@ -28,12 +28,8 @@ pub enum PickPurpose {
     SaveCopy,
     ExportXopp,
     ImportImage,
-    /// Textdokument: Word-Datei an der Einfügestelle einfügen.
-    DocxInsert,
-    /// Textdokument: als ODT/RTF/HTML/Markdown/Text speichern.
-    TextExport(owndraw_core::office::convert::TextFmt),
-    /// Textdokument: ODT/RTF/HTML/Markdown/Text an der Einfügestelle einfügen.
-    TextInsert,
+    /// Textdokument: Datei-Dialoge der Textverarbeitung (Export, Einfügen, Bilder, Vergleichen …).
+    Writer(crate::ui::writer::files::Pick),
     OpenDoc,
     NewDoc,
     /// Standard-Ort der Einstellungen.
@@ -59,6 +55,8 @@ pub enum Req {
     RemoveRecent(FileRef),
     PickOpen { purpose: PickPurpose, kinds: Vec<FileKind> },
     PickSave { purpose: PickPurpose, name: String, kind: FileKind },
+    /// Neues Textdokument mit Inhalt (aus Dokumentvorlage, Umschlag, Etiketten) im Standard-Ort anlegen und öffnen.
+    NewText(Box<Document>),
 }
 
 /// Von allen Bildschirmen gemeinsam genutzter Zustand.
@@ -317,15 +315,18 @@ impl App {
             self.screen = Screen::Writer;
             return;
         }
-        let docx = f.display_name().to_ascii_lowercase().ends_with(".docx");
-        if docx && (crate::locks::locked(owndraw_core::features::OFFICE_WORD) || crate::locks::locked(owndraw_core::features::OFFICE)) {
+        // Fremde Textformate (Word, LibreOffice, RTF, HTML, Markdown, Text) werden zu einem Textdokument
+        let ext = crate::ui::writer::files::ext_of(&f.display_name());
+        let docx = crate::ui::writer::files::TextFmt::from_ext(&ext).filter(|t| crate::ui::writer::files::TextFmt::IMPORT.contains(t));
+        if docx.is_some_and(|t| t.locked() || crate::locks::locked(owndraw_core::features::OFFICE)) {
             self.sh.toast_for(crate::locks::HINT, 4.0);
             return;
         }
+        let docx = docx.is_some();
         let opened = if docx {
             let name = f.display_name();
-            let name = name[..name.len() - 5].to_string();
-            self.sh.platform.read(&f).map_err(|e| format!("Datei konnte nicht gelesen werden: {e}")).and_then(|b| crate::ui::writer::doc_from_docx(&b, &name).map_err(|e| format!("Word-Datei konnte nicht geöffnet werden: {e}")))
+            let name = name[..name.len() - ext.len() - 1].to_string();
+            self.sh.platform.read(&f).map_err(|e| format!("Datei konnte nicht gelesen werden: {e}")).and_then(|b| crate::ui::writer::files::doc_from_bytes(&b, &name, &ext).map_err(|e| format!("Die Datei konnte nicht geöffnet werden: {e}")))
         } else {
             session::open_document(&*self.sh.platform, &f)
         };
@@ -397,7 +398,7 @@ impl App {
         if doc.is_text() {
             self.open_writer(ctx, doc, Some(target), true);
             if self.writer.is_some() {
-                self.sh.toast("Word-Datei als Textdokument geöffnet. Das Original bleibt unverändert.");
+                self.sh.toast("Als Textdokument geöffnet. Das Original bleibt unverändert.");
             }
             return;
         }
@@ -578,6 +579,13 @@ impl App {
                 Req::PickSave { purpose, name, kind } => {
                     let tag = self.tag(purpose, None);
                     self.sh.platform.pick_save(&name, kind, tag);
+                }
+                Req::NewText(doc) => {
+                    let fname = format!("{}.owndraw", safe_file_name(&doc.meta.name));
+                    match self.sh.platform.create_in(&self.default_dir(), &fname, FileKind::Owndraw) {
+                        Ok(f) => self.open_writer(ctx, *doc, Some(f), true),
+                        Err(e) => self.sh.toast_for(&format!("Speicherort nicht verfügbar: {e}"), 4.0),
+                    }
                 }
             }
         }

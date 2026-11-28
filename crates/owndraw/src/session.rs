@@ -60,7 +60,6 @@ impl NewParams {
 /// Neues leeres Dokument.
 pub fn new_document(p: &NewParams) -> Document {
     if p.text {
-        let mut td = owndraw_core::office::TextDoc::new();
         let (mut w, mut h) = match p.format {
             PageFormat::A5 => (419.53, 595.28),
             PageFormat::Letter => (612.0, 792.0),
@@ -69,9 +68,13 @@ pub fn new_document(p: &NewParams) -> Document {
         if p.landscape {
             std::mem::swap(&mut w, &mut h);
         }
-        td.page.w = w;
-        td.page.h = h;
         let mut d = Document::new_text(&p.name);
+        let mut td = d.text.as_ref().map(owndraw_core::writer::Doc::from_json).unwrap_or_default();
+        if let Some(ps) = td.styles.page_style_mut("Standard") {
+            ps.p.w = w;
+            ps.p.h = h;
+        }
+        td.meta.created = rfc3339_now();
         d.text = Some(td.to_json());
         return d;
     }

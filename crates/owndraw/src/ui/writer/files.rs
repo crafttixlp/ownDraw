@@ -1,0 +1,435 @@
+//! Dateien: Öffnen fremder Formate, Einfügen, Speichern unter, Export, Drucken, Teilen, Dokumentvorlagen.
+
+use super::{Cmd, Edit, Writer};
+use crate::app::{PickPurpose, Req, Shared};
+use crate::platform::{FileKind, FileRef};
+use crate::session;
+use owndraw_core::doc::Document;
+use owndraw_core::export::formats::Fmt;
+use owndraw_core::writer::edit::{self, Fragment};
+use owndraw_core::writer::io::{self, Images};
+use owndraw_core::writer::styleops::{self, StyleKind};
+use owndraw_core::writer::{nav, render, track, Doc, FrameKind, Pos, BODY};
+
+/// Dateiformate der Textverarbeitung (neben dem eigenen `.owndraw`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TextFmt {
+    Odt,
+    Docx,
+    Pdf,
+    Rtf,
+    Html,
+    Md,
+    Txt,
+    /// Aktuelle Seite als Bild.
+    Png,
+}
+
+impl TextFmt {
+    /// Formate für „Speichern unter“ und „Exportieren“.
+    pub const ALL: [TextFmt; 8] = [TextFmt::Odt, TextFmt::Docx, TextFmt::Pdf, TextFmt::Rtf, TextFmt::Html, TextFmt::Md, TextFmt::Txt, TextFmt::Png];
+    /// Formate, die geöffnet und eingefügt werden können.
+    pub const IMPORT: [TextFmt; 6] = [TextFmt::Odt, TextFmt::Docx, TextFmt::Rtf, TextFmt::Html, TextFmt::Md, TextFmt::Txt];
+
+    pub fn ext(self) -> &'static str {
+        match self {
+            TextFmt::Odt => "odt",
+            TextFmt::Docx => "docx",
+            TextFmt::Pdf => "pdf",
+            TextFmt::Rtf => "rtf",
+            TextFmt::Html => "html",
+            TextFmt::Md => "md",
+            TextFmt::Txt => "txt",
+            TextFmt::Png => "png",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TextFmt::Odt => "OpenDocument-Text (.odt)",
+            TextFmt::Docx => "Word-Dokument (.docx)",
+            TextFmt::Pdf => "PDF (.pdf)",
+            TextFmt::Rtf => "Rich Text (.rtf)",
+            TextFmt::Html => "Webseite (.html)",
+            TextFmt::Md => "Markdown (.md)",
+            TextFmt::Txt => "Reiner Text (.txt)",
+            TextFmt::Png => "Bild der aktuellen Seite (.png)",
+        }
+    }
+
+    /// Wofür das Format gut ist (eine Zeile für die Auswahl).
+    pub fn hint(self) -> &'static str {
+        match self {
+            TextFmt::Odt => "Für LibreOffice und OpenOffice. Behält fast alles.",
+            TextFmt::Docx => "Für Microsoft Word und Google Docs.",
+            TextFmt::Pdf => "Zum Weitergeben und Drucken. Sieht überall gleich aus.",
+            TextFmt::Rtf => "Für ältere Textprogramme.",
+            TextFmt::Html => "Als Webseite in einer Datei.",
+            TextFmt::Md => "Schlichter Text mit Auszeichnung, z. B. für Wikis.",
+            TextFmt::Txt => "Nur der Text, ohne Formate.",
+            TextFmt::Png => "Die Seite, auf der die Schreibmarke steht, als Bild.",
+        }
+    }
+
+    pub fn mime(self) -> &'static str {
+        match self {
+            TextFmt::Odt => "application/vnd.oasis.opendocument.text",
+            TextFmt::Docx => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            TextFmt::Pdf => "application/pdf",
+            TextFmt::Rtf => "application/rtf",
+            TextFmt::Html => "text/html",
+            TextFmt::Md => "text/markdown",
+            TextFmt::Txt => "text/plain",
+            TextFmt::Png => "image/png",
+        }
+    }
+
+    pub fn from_ext(e: &str) -> Option<TextFmt> {
+        match e.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
+            "odt" | "ott" | "fodt" => Some(TextFmt::Odt),
+            "docx" | "dotx" | "docm" => Some(TextFmt::Docx),
+            "rtf" => Some(TextFmt::Rtf),
+            "html" | "htm" | "xhtml" => Some(TextFmt::Html),
+            "md" | "markdown" => Some(TextFmt::Md),
+            "txt" | "text" | "log" | "csv" => Some(TextFmt::Txt),
+            "pdf" => Some(TextFmt::Pdf),
+            "png" => Some(TextFmt::Png),
+            _ => None,
+        }
+    }
+
+    /// Vom Administrator ausgeschaltet?
+    pub fn locked(self) -> bool {
+        use owndraw_core::features as f;
+        match self {
+            TextFmt::Docx => crate::locks::locked(f::OFFICE_WORD),
+            TextFmt::Pdf | TextFmt::Png => false,
+            _ => crate::locks::locked(f::OFFICE_FORMATS),
+        }
+    }
+
+    fn kind(self) -> FileKind {
+        match self {
+            TextFmt::Pdf => FileKind::Export(Fmt::Pdf),
+            TextFmt::Docx => FileKind::Export(Fmt::Docx),
+            TextFmt::Png => FileKind::Png,
+            TextFmt::Html => FileKind::Export(Fmt::Html),
+            _ => FileKind::Any,
+        }
+    }
+}
+
+/// Wofür der System-Dialog „Datei wählen“ geöffnet wurde.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pick {
+    /// Speichern in einem fremden Format.
+    Export(TextFmt),
+    /// Alle Serienbriefe als ein PDF.
+    MergePdf,
+    /// Text aus Datei an der Schreibmarke einfügen.
+    Insert,
+    /// Bild einfügen.
+    Image,
+    /// Ausgewähltes Bild ersetzen bzw. speichern.
+    ReplaceImage(u32),
+    SaveImage(u32),
+    /// Mit dieser (älteren) Fassung vergleichen.
+    Compare,
+    /// Formatvorlagen aus einem Dokument übernehmen.
+    LoadStyles,
+    /// Datenquelle für Serienbriefe (CSV).
+    MergeData,
+}
+
+/// Datei-Befehle. `true` = erledigt.
+pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, _ctx: &egui::Context) -> bool {
+    let open = |sh: &mut Shared, p: Pick, kinds: Vec<FileKind>| sh.reqs.push(Req::PickOpen { purpose: PickPurpose::Writer(p), kinds });
+    match c {
+        Cmd::NewDoc => sh.reqs.push(Req::NewDialog),
+        Cmd::Open => sh.reqs.push(Req::PickOpen { purpose: PickPurpose::OpenDoc, kinds: super::open_kinds() }),
+        Cmd::Save => {
+            w.flush(sh);
+            if w.autosave.error().is_none() {
+                sh.toast(if w.doc.meta.read_only { "Schreibgeschützt – bitte „Kopie speichern …“ benutzen." } else { "Gespeichert" });
+            }
+        }
+        Cmd::SaveCopy => sh.reqs.push(Req::PickSave { purpose: PickPurpose::SaveCopy, name: format!("{} (Kopie).owndraw", crate::app::safe_file_name(w.name())), kind: FileKind::Owndraw }),
+        Cmd::ExportPdf => pick_export(w, sh, TextFmt::Pdf),
+        Cmd::ExportDocx => pick_export(w, sh, TextFmt::Docx),
+        Cmd::ExportOdt => pick_export(w, sh, TextFmt::Odt),
+        Cmd::PrintPreview => {
+            w.view.preview = !w.view.preview;
+            if w.view.preview {
+                w.view.page_view = w.view.page_view.max(1);
+            }
+        }
+        Cmd::Print => print(w, sh, None),
+        Cmd::Share => {
+            let name = format!("{}.pdf", crate::app::safe_file_name(w.name()));
+            match export_bytes(w, TextFmt::Pdf).and_then(|b| sh.platform.share_file(&name, "application/pdf", &b)) {
+                Ok(()) => {}
+                Err(e) => sh.toast_for(&e, 4.0),
+            }
+        }
+        Cmd::Image => open(sh, Pick::Image, vec![FileKind::Image]),
+        Cmd::InsertFile => open(sh, Pick::Insert, vec![FileKind::Any]),
+        Cmd::ReplaceImage => match w.sel_image() {
+            Some(id) => open(sh, Pick::ReplaceImage(id), vec![FileKind::Image]),
+            None => return true,
+        },
+        Cmd::SaveImage => {
+            let Some(id) = w.sel_image() else { return true };
+            let name = w.d.frames.get(&id).map(|f| if f.name.is_empty() { "Bild".to_string() } else { f.name.clone() }).unwrap_or_default();
+            sh.reqs.push(Req::PickSave { purpose: PickPurpose::Writer(Pick::SaveImage(id)), name: format!("{}.png", crate::app::safe_file_name(&name)), kind: FileKind::Png });
+        }
+        Cmd::LoadStyles | Cmd::LoadStylesFile => open(sh, Pick::LoadStyles, vec![FileKind::Any]),
+        Cmd::Compare => open(sh, Pick::Compare, vec![FileKind::Any]),
+        _ => return false,
+    }
+    true
+}
+
+/// Fragt nach dem Speicherort für ein fremdes Format.
+pub fn pick_export(w: &Writer, sh: &mut Shared, f: TextFmt) {
+    if f.locked() {
+        sh.toast(crate::locks::HINT);
+        return;
+    }
+    sh.reqs.push(Req::PickSave { purpose: PickPurpose::Writer(Pick::Export(f)), name: format!("{}.{}", crate::app::safe_file_name(w.name()), f.ext()), kind: f.kind() });
+}
+
+/// Fragt nach dem Speicherort für das Serienbrief-PDF.
+pub fn pick_merge_pdf(w: &Writer, sh: &mut Shared) {
+    sh.reqs.push(Req::PickSave { purpose: PickPurpose::Writer(Pick::MergePdf), name: format!("{} (Serienbrief).pdf", crate::app::safe_file_name(w.name())), kind: FileKind::Export(Fmt::Pdf) });
+}
+
+/// Fragt nach der Datenquelle (CSV) für Serienbriefe.
+pub fn pick_merge_data(sh: &mut Shared) {
+    sh.reqs.push(Req::PickOpen { purpose: PickPurpose::Writer(Pick::MergeData), kinds: vec![FileKind::Any] });
+}
+
+/// Druckt das Dokument (`pages` = nur diese Seiten, 0-basiert).
+pub fn print(w: &mut Writer, sh: &mut Shared, pages: Option<&[usize]>) {
+    let name = format!("{}.pdf", crate::app::safe_file_name(w.name()));
+    let lay = w.layout().clone();
+    let pdf = match pages {
+        Some(p) => render::pdf_pages(&w.d, &lay, w.name(), &w.doc.images.files, p),
+        None => render::pdf(&w.d, &lay, w.name(), &w.doc.images.files),
+    };
+    match sh.platform.print_pdf(&name, &pdf) {
+        Ok(m) => sh.toast(&m),
+        Err(e) => sh.toast_for(&e, 4.0),
+    }
+}
+
+/// Dokument in einem fremden Format.
+pub fn export_bytes(w: &mut Writer, f: TextFmt) -> Result<Vec<u8>, String> {
+    let name = w.name().to_string();
+    let page = w.cur_page();
+    let lay = w.layout().clone();
+    let imgs = &w.doc.images.files;
+    match f {
+        TextFmt::Odt => io::odt::export(&w.d, imgs),
+        TextFmt::Docx => io::docx::export(&w.d, imgs),
+        TextFmt::Rtf => Ok(io::rtf::export(&w.d, imgs)),
+        TextFmt::Html => Ok(io::html::export(&w.d, imgs, &name).into_bytes()),
+        TextFmt::Md => Ok(io::text::export_markdown(&w.d, imgs).into_bytes()),
+        TextFmt::Txt => Ok(io::text::export_text(&w.d).into_bytes()),
+        TextFmt::Pdf => Ok(render::pdf(&w.d, &lay, &name, imgs)),
+        TextFmt::Png => render::page_png(&w.d, &lay, page, 2.0, imgs).ok_or_else(|| "Die Seite konnte nicht gezeichnet werden".to_string()),
+    }
+}
+
+/// Liest ein fremdes Format (`ext` ohne Punkt).
+pub fn import_bytes(bytes: &[u8], ext: &str) -> Result<(Doc, Images), String> {
+    match TextFmt::from_ext(ext) {
+        Some(TextFmt::Odt) => io::odt::import(bytes),
+        Some(TextFmt::Docx) => io::docx::import(bytes),
+        Some(TextFmt::Rtf) => io::rtf::import(bytes),
+        Some(TextFmt::Html) => Ok(io::html::import(&io::text::decode_text(bytes))),
+        Some(TextFmt::Md) => Ok((io::text::import_markdown(&io::text::decode_text(bytes)), Images::new())),
+        Some(TextFmt::Txt) => Ok((io::text::import_text(&io::text::decode_text(bytes)), Images::new())),
+        _ => Err(format!("Das Format „.{ext}“ kann nicht geöffnet werden (geht: odt, docx, rtf, html, md, txt).")),
+    }
+}
+
+/// Endung eines Dateinamens (klein).
+pub fn ext_of(name: &str) -> String {
+    name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
+}
+
+/// Textdokument aus einer fremden Datei (Öffnen von der Startseite).
+pub fn doc_from_bytes(bytes: &[u8], name: &str, ext: &str) -> Result<Document, String> {
+    let (d, imgs) = import_bytes(bytes, ext)?;
+    Ok(document(d, imgs, name))
+}
+
+/// Hüllt ein Textdokument in eine `.owndraw`-Datei-Hülle.
+pub fn document(mut d: Doc, imgs: Images, name: &str) -> Document {
+    d.repair();
+    let mut doc = Document::new_text(name);
+    for (file, bytes) in imgs {
+        doc.images.files.entry(file).or_insert(bytes);
+    }
+    doc.text = Some(d.to_json());
+    doc
+}
+
+/// Neues Dokument aus einer Vorlage oder einem erzeugten Dokument (Umschlag, Etiketten) in einem neuen Fenster-Schritt:
+/// Die App fragt nach dem Speicherort und öffnet es.
+pub fn new_from_doc(sh: &mut Shared, d: Doc, imgs: Images, name: &str) {
+    sh.reqs.push(Req::NewText(Box::new(document(d, imgs, name))));
+}
+
+/// Bilder eines fremden Dokuments in dieses übernehmen und die Verweise im Ausschnitt anpassen.
+fn adopt_images(w: &mut Writer, frag: &mut Fragment, imgs: Images) {
+    for f in frag.frames.values_mut() {
+        if let FrameKind::Image(im) = &mut f.kind {
+            if let Some(bytes) = imgs.get(&im.file) {
+                let ext = ext_of(&im.file);
+                im.file = w.doc.images.add(bytes.clone(), if ext.is_empty() { "png" } else { &ext });
+            }
+        }
+    }
+}
+
+/// Fügt ein ganzes Dokument an der Schreibmarke ein (fehlende Formatvorlagen kommen mit).
+pub fn insert_doc(w: &mut Writer, other: Doc, imgs: Images, now: f64) {
+    let (a, b) = (Pos::new(BODY, 0, 0), other.end(BODY));
+    let mut frag = edit::copy(&other, a, b);
+    adopt_images(w, &mut frag, imgs);
+    w.begin(Edit::Other, now);
+    styleops::load_styles(&mut w.d, &other, &[StyleKind::Para, StyleKind::Char, StyleKind::List, StyleKind::Frame, StyleKind::Table], false);
+    w.delete_sel();
+    let p = edit::insert_fragment(&mut w.d, w.cur, &frag);
+    w.set_cur(p, false);
+    w.changed(now);
+}
+
+/// Liest ein Textdokument beliebigen Formats (auch `.owndraw`).
+fn read_any(sh: &Shared, f: &FileRef) -> Result<(Doc, Images), String> {
+    let name = f.display_name();
+    let ext = ext_of(&name);
+    let bytes = sh.platform.read(f).map_err(|e| format!("Datei konnte nicht gelesen werden: {e}"))?;
+    if ext == "owndraw" {
+        let mut doc = owndraw_core::doc::read_owndraw(&bytes).map_err(|e| format!("Datei konnte nicht gelesen werden: {e}"))?;
+        let Some(v) = doc.text.take() else { return Err("Das ist kein Textdokument.".into()) };
+        return Ok((Doc::from_json(&v), std::mem::take(&mut doc.images.files)));
+    }
+    import_bytes(&bytes, &ext)
+}
+
+/// Ergebnis eines System-Dialogs.
+pub fn apply_pick(w: &mut Writer, sh: &mut Shared, purpose: PickPurpose, f: FileRef) {
+    let now = sh.now;
+    let write = |sh: &Shared, b: &[u8]| sh.platform.write_atomic(&f, b).map_err(|e| crate::autosave::describe_error(&e, &f.display_name()));
+    let res: Result<String, String> = match purpose {
+        PickPurpose::Export(Fmt::Docx) => export_bytes(w, TextFmt::Docx).and_then(|b| write(sh, &b)).map(|_| "Word-Datei gespeichert".into()),
+        PickPurpose::Export(_) => export_bytes(w, TextFmt::Pdf).and_then(|b| write(sh, &b)).map(|_| "PDF gespeichert".into()),
+        PickPurpose::SaveCopy => session::save_copy_as(&*sh.platform, &w.snapshot_doc(), &f).map(|_| "Kopie gespeichert".into()),
+        PickPurpose::ImportImage | PickPurpose::Writer(Pick::Image) => sh.platform.read(&f).map_err(|e| e.to_string()).and_then(|b| w.insert_image_bytes(&b, now)).map(|_| "Bild eingefügt".into()),
+        PickPurpose::Writer(p) => match p {
+            Pick::Export(tf) => export_bytes(w, tf).and_then(|b| write(sh, &b)).map(|_| format!("Gespeichert als {}", tf.ext().to_uppercase())),
+            Pick::MergePdf => {
+                let all = owndraw_core::writer::merge::merge_all(&w.d);
+                let lay = owndraw_core::writer::layout::layout(&all, &w.cx());
+                let pdf = render::pdf(&all, &lay, w.name(), &w.doc.images.files);
+                write(sh, &pdf).map(|_| "Serienbriefe gespeichert".into())
+            }
+            Pick::Insert => read_any(sh, &f).map(|(d, imgs)| {
+                insert_doc(w, d, imgs, now);
+                "Eingefügt".into()
+            }),
+            Pick::Image => unreachable!(),
+            Pick::ReplaceImage(id) => sh.platform.read(&f).map_err(|e| e.to_string()).and_then(|b| {
+                let img = image::load_from_memory(&b).map_err(|e| format!("Bild konnte nicht geladen werden: {e}"))?;
+                let ext = ext_of(&f.display_name());
+                let name = w.doc.images.add(b, if ext.is_empty() { "png" } else { &ext });
+                w.apply(now, |d| {
+                    if let Some(FrameKind::Image(im)) = d.frames.get_mut(&id).map(|fr| &mut fr.kind) {
+                        im.file = name;
+                        im.crop = [0.0; 4];
+                        im.nat_w = img.width() as f32 * 0.75;
+                        im.nat_h = img.height() as f32 * 0.75;
+                    }
+                });
+                Ok("Bild ersetzt".into())
+            }),
+            Pick::SaveImage(id) => match w.d.frames.get(&id).map(|fr| &fr.kind) {
+                Some(FrameKind::Image(im)) => match w.doc.images.files.get(&im.file) {
+                    Some(b) => write(sh, b).map(|_| "Bild gespeichert".into()),
+                    None => Err("Die Bilddaten fehlen im Dokument.".into()),
+                },
+                _ => Err("Kein Bild ausgewählt.".into()),
+            },
+            Pick::Compare => read_any(sh, &f).map(|(old, _)| {
+                let time = session::rfc3339_now();
+                let author = w.author.clone();
+                w.begin(Edit::Other, now);
+                w.d = track::compare(&old, &w.d, &author, &time);
+                w.view.show_changes = true;
+                let p = nav::story_start(&w.d, BODY);
+                w.set_cur(p, false);
+                w.changed(now);
+                let n = track::changes(&w.d).len();
+                if n == 0 { "Keine Unterschiede gefunden".into() } else { format!("{n} Unterschiede als Änderungen markiert") }
+            }),
+            Pick::LoadStyles => read_any(sh, &f).map(|(other, _)| {
+                let n = w.apply(now, |d| styleops::load_styles(d, &other, &[StyleKind::Para, StyleKind::Char, StyleKind::Page, StyleKind::List, StyleKind::Frame, StyleKind::Table], true));
+                format!("{n} Formatvorlagen übernommen")
+            }),
+            Pick::MergeData => sh.platform.read(&f).map_err(|e| e.to_string()).map(|b| {
+                let data = owndraw_core::writer::MergeData::from_csv(&io::text::decode_text(&b));
+                let (rows, cols) = (data.rows.len(), data.head.len());
+                w.apply(now, |d| d.merge = Some(data));
+                format!("Datenquelle geladen: {rows} Datensätze, {cols} Felder")
+            }),
+        },
+        _ => return,
+    };
+    match res {
+        Ok(m) => sh.toast(&m),
+        Err(e) => sh.toast_for(&format!("Fehlgeschlagen: {e}"), 4.5),
+    }
+}
+
+// ---------------------------------------------------------------- Eigene Dokumentvorlagen
+
+const TEMPLATES_KEY: &str = "writer_templates";
+
+/// Namen der selbst gespeicherten Dokumentvorlagen.
+pub fn user_templates(sh: &Shared) -> Vec<String> {
+    sh.settings.extra.get(TEMPLATES_KEY).and_then(|v| v.as_object()).map(|m| m.keys().cloned().collect()).unwrap_or_default()
+}
+
+/// Lädt eine selbst gespeicherte Dokumentvorlage.
+pub fn user_template(sh: &Shared, name: &str) -> Option<Doc> {
+    sh.settings.extra.get(TEMPLATES_KEY)?.get(name).map(Doc::from_json)
+}
+
+/// Speichert das Dokument als Dokumentvorlage (ohne Bilder) in den Einstellungen.
+pub fn save_template(w: &Writer, sh: &mut Shared, name: &str) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Name fehlt".into());
+    }
+    let mut d = w.d.clone();
+    d.versions.clear();
+    d.revs.clear();
+    let m = sh.settings.extra.entry(TEMPLATES_KEY.to_string()).or_insert_with(|| serde_json::Value::Object(Default::default()));
+    if !m.is_object() {
+        *m = serde_json::Value::Object(Default::default());
+    }
+    if let Some(o) = m.as_object_mut() {
+        o.insert(name.to_string(), d.to_json());
+    }
+    sh.settings.save(&*sh.platform).map_err(|e| e.to_string())
+}
+
+/// Löscht eine selbst gespeicherte Dokumentvorlage.
+pub fn delete_template(sh: &mut Shared, name: &str) {
+    if let Some(o) = sh.settings.extra.get_mut(TEMPLATES_KEY).and_then(|v| v.as_object_mut()) {
+        o.remove(name);
+        let _ = sh.settings.save(&*sh.platform);
+    }
+}

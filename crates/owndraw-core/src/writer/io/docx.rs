@@ -33,8 +33,6 @@ pub fn export(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
 }
 
 /// Zeichnet ein Objekt ohne Bilddatei (Diagramm, Formel, Zeichnung, Schriftgrafik) als PNG für den Export.
-// TODO(objects::frame_png): `crate::writer::objects::frame_png` aufrufen, sobald es existiert.
 fn object_png(doc: &Doc, frame: &Frame, imgs: &Images) -> Option<Vec<u8>> {
-    let _ = (doc, frame, imgs);
-    None
+    crate::writer::objects::frame_png(doc, frame, 2.0, imgs)
 }

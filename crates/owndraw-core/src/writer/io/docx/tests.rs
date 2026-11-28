@@ -454,7 +454,7 @@ fn ungueltige_eingaben_fuehren_zu_fehlern_nicht_zu_abstuerzen() {
 }
 
 #[test]
-fn objekte_ohne_bild_werden_als_platzhalter_geschrieben() {
+fn objekte_ohne_bild_werden_als_bild_geschrieben() {
     let mut doc = Doc::new();
     let id = doc.id();
     doc.frames.insert(id, Frame { kind: FrameKind::Formula { src: "x^2".into() }, w: 60.0, h: 30.0, anchor: Anchor::AsChar, ..Default::default() });
@@ -463,7 +463,8 @@ fn objekte_ohne_bild_werden_als_platzhalter_geschrieben() {
     let bytes = export(&doc, &Images::new()).unwrap();
     let parts = zip_parts(&bytes);
     let xml = String::from_utf8(parts["word/document.xml"].clone()).unwrap();
-    assert!(xml.contains("<wps:wsp>"), "Platzhalterform fehlt");
+    assert!(xml.contains("<pic:pic") || xml.contains("<wps:wsp>"), "Objekt fehlt");
+    assert!(parts.keys().any(|k| k.starts_with("word/media/")), "gezeichnetes Objekt fehlt");
     let (back, _) = import(&bytes).unwrap();
     assert!(all_text(&back).contains("vor") && all_text(&back).contains("nach"));
 }

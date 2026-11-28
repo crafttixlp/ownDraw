@@ -18,9 +18,7 @@ use egui::{Frame, Margin, Sense, Stroke, Vec2};
 #[derive(Default)]
 pub struct State {
     pub props: props::State,
-    pub page: page::State,
     pub styles: styles::State,
-    pub inspector: inspector::State,
     pub navigator: navigator::State,
     pub gallery: gallery::State,
 }

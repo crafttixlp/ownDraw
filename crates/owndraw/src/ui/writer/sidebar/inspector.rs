@@ -13,10 +13,6 @@ use owndraw_core::writer::props::TabKind;
 use owndraw_core::writer::styleops::StyleKind;
 use owndraw_core::writer::{nav, Align, Break, Caps, CharProps, LineKind, LineSpacing, ParaProps, Strike, VPos};
 
-/// Zustand dieses Bereichs.
-#[derive(Default)]
-pub struct State {}
-
 /// Eine Eigenschaft: Name, Anzeige des Werts (nur wenn gesetzt), Markierung des Felds zum Zurücksetzen.
 struct F<P> {
     name: &'static str,

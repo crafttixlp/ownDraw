@@ -9,10 +9,6 @@ use egui::{pos2, vec2, Rect, RichText, Sense, Stroke, Ui};
 use owndraw_core::writer::notes::{self, HfSlot};
 use owndraw_core::writer::{styleops, Border, PageLayout, PageProps};
 
-/// Zustand dieses Bereichs (hier nichts nötig).
-#[derive(Default)]
-pub struct State {}
-
 /// Seitenformate: Name, kurze und lange Seite in pt.
 const SIZES: [(&str, f32, f32); 6] = [("A3", 841.89, 1190.55), ("A4", 595.28, 841.89), ("A5", 419.53, 595.28), ("B5", 498.9, 708.66), ("Letter", 612.0, 792.0), ("Legal", 612.0, 1008.0)];
 

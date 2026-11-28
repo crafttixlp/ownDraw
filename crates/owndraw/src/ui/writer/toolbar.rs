@@ -12,10 +12,6 @@ use egui::{pos2, vec2, Align2, Color32, FontId, Margin, Painter, Rect, Response,
 use owndraw_core::writer::table::{self, BorderSet, TableOpts};
 use owndraw_core::writer::{find, Border, BorderStyle, CharProps, LineKind, ShapeKind};
 
-/// Zustand der Symbolleisten (bisher nichts nötig).
-#[derive(Default)]
-pub struct State {}
-
 /// Höhe einer Leiste.
 const BAR_H: f32 = 38.0;
 /// Höhe und Breite eines Knopfes.

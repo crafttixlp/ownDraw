@@ -611,7 +611,7 @@
           "id": "tx-rahmen",
           "title": "Textfelder und Rahmen",
           "text": "Ein Textfeld oder Rahmen ist ein Kasten mit Text, den du frei auf der Seite platzierst, etwa für Hinweise am Rand oder Seitenleisten.",
-          "how": ["Einfügen ▸ Textfeld (F2) legt ein Textfeld an.", "Einfügen ▸ Rahmen öffnet den Dialog, Einfügen ▸ Rahmen ▸ Rahmen interaktiv lässt dich den Rahmen direkt auf der Seite aufziehen.", "Format ▸ Rahmen und Objekt ▸ Eigenschaften (F4) stellt Position, Größe, Umlauf und Rand ein.", "Format ▸ Rahmen und Objekt ▸ Objekt bearbeiten öffnet Diagramm, Formel oder Zeichnung zur Bearbeitung.", "Sobald ein Rahmen oder Bild gewählt ist, erscheint die Leiste „Bild und Rahmen“."],
+          "how": ["Einfügen ▸ Textfeld (F2) wählen und das Textfeld auf der Seite aufziehen oder an die gewünschte Stelle tippen.", "Einfügen ▸ Rahmen öffnet den Dialog, Einfügen ▸ Rahmen ▸ Rahmen interaktiv lässt dich den Rahmen direkt auf der Seite aufziehen.", "Format ▸ Rahmen und Objekt ▸ Eigenschaften (F4) stellt Position, Größe, Umlauf und Rand ein.", "Format ▸ Rahmen und Objekt ▸ Objekt bearbeiten öffnet Diagramm, Formel oder Zeichnung zur Bearbeitung.", "Sobald ein Rahmen oder Bild gewählt ist, erscheint die Leiste „Bild und Rahmen“."],
           "covers": ["writer:Textfeld", "writer:Rahmen", "writer:Rahmen interaktiv", "writer:Rahmeneigenschaften", "writer:Objekt bearbeiten"]
         },
         {

@@ -650,6 +650,7 @@ fn drag_end(w: &mut Writer, st: &mut State, sh: &mut Shared, d: Drag, p: Option<
             // am Absatz verankern
             let pos = Pos { o: 0, ..h.pos };
             w.begin(Edit::Other, now);
+            let textbox = matches!(tool, DrawTool::TextBox);
             let fid = match tool {
                 DrawTool::Frame => frames::insert_frame(&mut w.d, pos, Frame { w: if big { dw } else { 113.4 }, h: if big { dh } else { 56.7 }, anchor: Anchor::Para, ..Default::default() }),
                 DrawTool::TextBox => frames::insert_textbox(&mut w.d, pos, if big { dw } else { 0.0 }, if big { dh } else { 0.0 }),
@@ -679,7 +680,14 @@ fn drag_end(w: &mut Writer, st: &mut State, sh: &mut Shared, d: Drag, p: Option<
                 }
             }
             w.changed(now);
-            w.select_frame(fid);
+            // ein Textfeld wird gleich beschrieben, alles andere bleibt gewählt
+            match w.d.frames.get(&fid).and_then(|f| f.story()).filter(|s| textbox && *s != 0) {
+                Some(s) => {
+                    let p = owndraw_core::writer::nav::story_start(&w.d, s);
+                    w.set_cur(p, false);
+                }
+                None => w.select_frame(fid),
+            }
         }
         _ => {}
     }

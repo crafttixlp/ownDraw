@@ -44,6 +44,7 @@ mod autotext;
 mod chars;
 mod lists;
 mod misc;
+pub use misc::autocorrect_entries;
 mod para;
 mod styles;
 

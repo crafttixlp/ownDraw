@@ -317,7 +317,8 @@ fn paint_tile(ui: &mut Ui, st: &mut State, w: &Writer, rect: Rect, hovered: bool
         }
     }
     let lab = Rect::from_min_max(pos2(rect.left() + 4.0, rect.bottom() - 20.0), pos2(rect.right() - 4.0, rect.bottom() - 2.0));
-    ui.painter().with_clip_rect(lab).text(lab.center(), egui::Align2::CENTER_CENTER, &t.name, FontId::proportional(fs::CAPTION), c(if enabled { p.text } else { p.disabled }));
+    let name = crate::ui::elide(&t.name, fs::CAPTION, lab.width(), ui);
+    ui.painter().with_clip_rect(lab).text(lab.center(), egui::Align2::CENTER_CENTER, &name, FontId::proportional(fs::CAPTION), c(if enabled { p.text } else { p.disabled }));
 }
 
 // ------------------------------------------------------------------------------------------------ Einfügen

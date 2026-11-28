@@ -190,6 +190,8 @@ pub enum FileKind {
     Zip,
     /// Ein Export-Format des Kerns (Export-Fenster).
     Export(owndraw_core::export::formats::Fmt),
+    /// Textdokumente fremder Programme (ODT, Word, RTF, HTML, Markdown, reiner Text) – nur zum Öffnen.
+    TextDoc,
     Any,
 }
 
@@ -231,6 +233,7 @@ impl FileKind {
             FileKind::Pdf => &["pdf"],
             FileKind::Zip => &["zip"],
             FileKind::Export(f) => fmt_exts(f),
+            FileKind::TextDoc => &["odt", "docx", "rtf", "html", "htm", "md", "txt"],
             FileKind::Any => &[],
         }
     }
@@ -243,6 +246,7 @@ impl FileKind {
             FileKind::Pdf => "application/pdf",
             FileKind::Zip => "application/zip",
             FileKind::Export(f) => f.mime(),
+            FileKind::TextDoc => "application/vnd.oasis.opendocument.text",
             FileKind::Any => "*/*",
         }
     }

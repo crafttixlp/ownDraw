@@ -13,7 +13,7 @@ use owndraw_core::writer::style::{LIST_BULLET, LIST_NUMBER};
 use owndraw_core::writer::table::{self, BorderSet, CellPos};
 use owndraw_core::writer::track::{self, Which};
 use owndraw_core::writer::{index, lists, nav, styleops};
-use owndraw_core::writer::{Align, Anchor, Border, BorderStyle, Break, Caps, CharProps, Control, ControlKind, Field, FrameKind, HAlign, Info, Inline, LineKind, LineSpacing, Owner, ParaProps, Pos, Strike, VAlign, VPos, Wrap, BODY, LINE_BREAK};
+use owndraw_core::writer::{Align, Anchor, Border, BorderStyle, Break, Caps, CharProps, Control, ControlKind, Field, FrameKind, HAlign, Info, Inline, LineKind, LineSpacing, Owner, ParaProps, Pos, Strike, VAlign, VPos, Wrap, LINE_BREAK};
 use std::sync::OnceLock;
 
 /// Einzugsschritt (1,25 cm) und Abstandsschritt (0,1 cm) in pt.
@@ -828,24 +828,14 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
             }
         }
         Shape(k) => {
-            w.begin(Edit::Other, now);
-            let (_, at) = w.sel();
-            let id = frames::insert_shape(&mut w.d, at, k);
-            w.changed(now);
-            w.select_frame(id);
+            w.draw_tool = Some(DrawTool::Shape(k));
+            sh.toast("Form auf der Seite aufziehen oder antippen (Esc bricht ab).");
+            return true;
         }
         TextBox => {
-            w.begin(Edit::Other, now);
-            let (_, at) = w.sel();
-            let id = frames::insert_textbox(&mut w.d, at, 170.0, 70.0);
-            w.changed(now);
-            match w.d.frames.get(&id).and_then(|f| f.story()).filter(|s| *s != 0) {
-                Some(s) => {
-                    let p = nav::story_start(&w.d, s);
-                    w.set_cur(p, false);
-                }
-                None => w.select_frame(id),
-            }
+            w.draw_tool = Some(DrawTool::TextBox);
+            sh.toast("Textfeld auf der Seite aufziehen oder antippen (Esc bricht ab).");
+            return true;
         }
         FrameDraw => {
             w.draw_tool = Some(DrawTool::Frame);
@@ -1075,6 +1065,21 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eigene_autokorrektur_ersetzt_an_der_wortgrenze() {
+        let mut w = Writer::open(super::super::demo::sample(false), None);
+        w.ac_user = Some(vec![("mfg".to_string(), "Mit freundlichen Grüßen".to_string())]);
+        for ch in "mfg ".chars() {
+            w.type_text(&ch.to_string(), 0.0);
+        }
+        assert!(w.text_before(48).ends_with("Mit freundlichen Grüßen "), "{}", w.text_before(48));
+        // mitten im Wort bleibt das Kürzel stehen
+        for ch in "xmfg ".chars() {
+            w.type_text(&ch.to_string(), 0.0);
+        }
+        assert!(w.text_before(48).ends_with("xmfg "));
+    }
 
     #[test]
     fn alle_kuerzel_lesbar_und_eindeutig() {

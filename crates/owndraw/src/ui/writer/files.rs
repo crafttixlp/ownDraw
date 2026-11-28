@@ -71,19 +71,6 @@ impl TextFmt {
         }
     }
 
-    pub fn mime(self) -> &'static str {
-        match self {
-            TextFmt::Odt => "application/vnd.oasis.opendocument.text",
-            TextFmt::Docx => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            TextFmt::Pdf => "application/pdf",
-            TextFmt::Rtf => "application/rtf",
-            TextFmt::Html => "text/html",
-            TextFmt::Md => "text/markdown",
-            TextFmt::Txt => "text/plain",
-            TextFmt::Png => "image/png",
-        }
-    }
-
     pub fn from_ext(e: &str) -> Option<TextFmt> {
         match e.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
             "odt" | "ott" | "fodt" => Some(TextFmt::Odt),

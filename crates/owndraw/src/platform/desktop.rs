@@ -106,6 +106,7 @@ pub fn filter_name(k: FileKind) -> &'static str {
         FileKind::Pdf => "PDF-Dokumente (*.pdf)",
         FileKind::Zip => "ZIP-Archive (*.zip)",
         FileKind::Export(f) => f.label(),
+        FileKind::TextDoc => "Textdokumente (ODT, Word, RTF, HTML, Markdown, Text)",
         FileKind::Any => "Alle Dateien",
     }
 }

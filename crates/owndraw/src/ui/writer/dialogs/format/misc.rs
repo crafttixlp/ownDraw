@@ -155,6 +155,11 @@ impl Ac {
     }
 }
 
+/// Eigene Ersetzungen der AutoKorrektur aus den Einstellungen (Kürzel, Ersatz).
+pub fn autocorrect_entries(sh: &Shared) -> Vec<(String, String)> {
+    Ac::load(sh).entries.into_iter().filter(|(k, _)| !k.is_empty()).collect()
+}
+
 /// Dialog „AutoKorrektur-Optionen“.
 pub struct AutoCorrectDlg {
     ac: Ac,
@@ -191,7 +196,7 @@ fn word_list(ui: &mut egui::Ui, id: &str, items: &mut Vec<String>, sel: &mut usi
 }
 
 impl Dialog for AutoCorrectDlg {
-    fn show(&mut self, ctx: &egui::Context, _w: &mut Writer, sh: &mut Shared) -> bool {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
         let r = widgets::Dlg::new("w-autocorrect", "AutoKorrektur-Optionen").width(dw(ctx, 600.0)).show(ctx, |ui| {
             widgets::tabs(ui, &mut self.tab, &["Ersetzen", "Ausnahmen", "Optionen", "Anführungszeichen"]);
             let ac = &mut self.ac;
@@ -262,6 +267,7 @@ impl Dialog for AutoCorrectDlg {
         match r {
             Done::Ok => {
                 self.ac.save(sh);
+                w.ac_user = None;
                 false
             }
             Done::Cancel => false,

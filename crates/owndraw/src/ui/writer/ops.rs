@@ -429,7 +429,10 @@ impl Writer {
         let mut text = s.to_string();
         if single && !had && self.view.auto_correct && self.preedit.is_none() {
             let ch = s.chars().next().unwrap_or(' ');
-            if let Some(c) = lang::autocorrect(&self.text_before(48), ch) {
+            let before = self.text_before(48);
+            // eigene Ersetzungen gehen vor: das Wort vor der Schreibmarke wird an einer Wortgrenze ersetzt
+            let own = (ch.is_whitespace() || ".,;:!?)".contains(ch)).then(|| before.rsplit(char::is_whitespace).next().unwrap_or("")).filter(|t| !t.is_empty()).and_then(|t| self.ac_user.as_ref()?.iter().find(|(k, _)| k == t)).map(|(k, v)| lang::Correction { remove: k.chars().count(), insert: v.clone(), consume_typed: false });
+            if let Some(c) = own.or_else(|| lang::autocorrect(&before, ch)) {
                 let mut p0 = self.cur;
                 p0.o = p0.o.saturating_sub(c.remove);
                 let p = edit::delete(&mut self.d, p0, self.cur);

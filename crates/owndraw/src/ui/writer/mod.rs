@@ -37,13 +37,12 @@ use crate::platform::{FileKind, FileRef};
 use crate::session;
 use egui::{Pos2, Rect};
 use owndraw_core::doc::Document;
-use owndraw_core::export::formats::Fmt as ExportFmt;
 use owndraw_core::writer::edit::Fragment;
 use owndraw_core::writer::find::FindOpts;
 use owndraw_core::writer::{Attr, Cx, Doc, Engine, Layout, Pos};
 
 pub use cmd::Cmd;
-pub use ops::{CellSel, DrawTool, Edit, Fmt, Nav};
+pub use ops::{CellSel, DrawTool, Edit};
 
 /// Schmaler Bildschirm (Handy): Menü hinter einem Knopf, Seitenleiste als Blatt, Leisten rollen.
 pub fn narrow(ctx: &egui::Context) -> bool {
@@ -175,13 +174,15 @@ impl Default for Geo {
 }
 
 impl Geo {
-    /// Seitenkoordinate (pt) → Bildschirm.
+    /// Seitenkoordinate (pt) → Bildschirm (Gegenprobe in den Tests).
+    #[cfg(test)]
     pub fn to_screen(&self, page: usize, x: f32, y: f32) -> Pos2 {
         let t = self.pages.get(page).map(|r| r.min).unwrap_or(Pos2::ZERO);
         Pos2::new(t.x + x * self.k, t.y + y * self.k)
     }
 
-    /// Rechteck in Seitenkoordinaten → Bildschirm.
+    /// Rechteck in Seitenkoordinaten → Bildschirm (Gegenprobe in den Tests).
+    #[cfg(test)]
     pub fn rect(&self, page: usize, r: &owndraw_core::writer::layout::Rect) -> Rect {
         Rect::from_min_max(self.to_screen(page, r.x, r.y), self.to_screen(page, r.x + r.w, r.y + r.h))
     }
@@ -270,6 +271,8 @@ pub struct Writer {
     pub merge_row: Option<usize>,
     /// Form, die als Nächstes auf der Seite aufgezogen wird („Rahmen aufziehen“, Formen).
     pub draw_tool: Option<ops::DrawTool>,
+    /// Eigene Ersetzungen der AutoKorrektur (Kürzel, Ersatz); `None` = noch nicht aus den Einstellungen gelesen.
+    pub ac_user: Option<Vec<(String, String)>>,
     /// Bild, das gerade zugeschnitten wird (Griffe schneiden statt zu skalieren).
     pub crop: Option<u32>,
     /// Zuletzt benutzte Farben: Schrift, Hervorhebung, Absatzhintergrund, Zellhintergrund (0 = automatisch/keine).
@@ -286,7 +289,6 @@ pub struct Writer {
 
     pub canvas: canvas::State,
     pub side: sidebar::State,
-    pub bars: toolbar::State,
     pub menu: menubar::State,
     pub rulers: ruler::State,
 }
@@ -337,6 +339,7 @@ impl Writer {
             author: "Ich".into(),
             merge_row: None,
             draw_tool: None,
+            ac_user: None,
             crop: None,
             last_colors: [0xFFC9211E, 0xFFFFFF00, 0, 0],
             paste_plain: false,
@@ -347,7 +350,6 @@ impl Writer {
             started: false,
             canvas: Default::default(),
             side: Default::default(),
-            bars: Default::default(),
             menu: Default::default(),
             rulers: Default::default(),
         }
@@ -473,6 +475,9 @@ impl Writer {
         let ctx = ui.ctx().clone();
         self.start(sh, &ctx);
         self.tick(sh);
+        if self.ac_user.is_none() {
+            self.ac_user = Some(dialogs::format::autocorrect_entries(sh));
+        }
         if self.dlg.is_none() && self.palette.is_none() && self.rename.is_none() {
             exec::shortcuts(self, &ctx, sh);
         }
@@ -525,14 +530,9 @@ impl Writer {
 pub fn open_kinds() -> Vec<FileKind> {
     let mut v = vec![FileKind::Owndraw, FileKind::Xopp];
     if !crate::locks::locked(owndraw_core::features::OFFICE) && !crate::locks::locked(owndraw_core::features::OFFICE_WORD) {
-        v.push(FileKind::Export(ExportFmt::Docx));
+        v.push(FileKind::TextDoc);
     }
     v
-}
-
-/// Textdokument aus einer Word-Datei (Öffnen von .docx).
-pub fn doc_from_docx(bytes: &[u8], name: &str) -> Result<Document, String> {
-    files::doc_from_bytes(bytes, name, "docx")
 }
 
 #[cfg(test)]

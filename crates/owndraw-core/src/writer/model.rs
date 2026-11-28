@@ -1,0 +1,1586 @@
+//! Dokumentmodell der Textverarbeitung.
+//!
+//! Ein [`Doc`] besteht aus **Stories** (Textflüssen): Story 0 ist der Haupttext; jede Tabellenzelle, jede Kopf-/Fußzeile,
+//! jede Fußnote und jeder Textrahmen hat eine eigene Story. Eine Story ist eine Folge von [`Block`]s (Absatz oder
+//! Tabelle). Eine Position ([`Pos`]) nennt Story, Block und Zeichenabstand – Bearbeiten innerhalb einer Story ist
+//! dadurch so einfach wie in einer flachen Absatzliste, Tabellen dürfen trotzdem beliebig verschachtelt sein.
+//!
+//! Regeln (Invarianten), die alle Bearbeitungsfunktionen einhalten:
+//! * Jede Story hat mindestens einen Block und endet mit einem Absatz.
+//! * Zwei Tabellen folgen nie direkt aufeinander (dazwischen steht ein Absatz); vor einer Tabelle am Story-Anfang
+//!   darf kein Absatz stehen.
+//! * Ein Absatz hat mindestens einen [`Run`] (bei leerem Absatz mit leerem Text; er trägt das Zeichenformat).
+//! * Ein Run mit [`Inline`] enthält genau das Zeichen [`OBJ`].
+//! * Der Cursor steht nie „auf“ einer Tabelle; `Pos { b: Tabelle, o: 0|1 }` gibt es nur als Auswahlgrenze.
+//! * Blöcke liegen in `Arc`: Kopien eines Dokuments (Rückgängig) teilen unveränderte Absätze; geändert wird über
+//!   [`Story::para_mut`]/[`Story::table_mut`] (`Arc::make_mut`). Der Satz erkennt unveränderte Blöcke per `Arc::ptr_eq`.
+
+use super::props::*;
+use super::style::StyleSheet;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+/// Platzhalterzeichen für ein eingebettetes Element (Feld, Fußnote, Rahmen …).
+pub const OBJ: char = '\u{FFFC}';
+/// Weicher Zeilenumbruch innerhalb eines Absatzes (Umschalt+Enter).
+pub const LINE_BREAK: char = '\u{2028}';
+/// Story-ID des Haupttexts.
+pub const BODY: u32 = 0;
+
+fn is_zero(v: &u32) -> bool {
+    *v == 0
+}
+fn is_zero8(v: &u8) -> bool {
+    *v == 0
+}
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+/// Position im Dokument: Story, Blockindex, Zeichenabstand im Absatz (bei Tabellen 0 = davor, 1 = dahinter).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Pos {
+    pub s: u32,
+    pub b: usize,
+    pub o: usize,
+}
+
+impl Pos {
+    pub fn new(s: u32, b: usize, o: usize) -> Pos {
+        Pos { s, b, o }
+    }
+    /// Position im Haupttext.
+    pub fn body(b: usize, o: usize) -> Pos {
+        Pos { s: BODY, b, o }
+    }
+}
+
+/// Zwei Positionen derselben Story in Lesereihenfolge.
+pub fn ordered(a: Pos, b: Pos) -> (Pos, Pos) {
+    if (b.b, b.o) < (a.b, a.o) {
+        (b, a)
+    } else {
+        (a, b)
+    }
+}
+
+// ---------------------------------------------------------------- Zeichen
+
+/// Was ein Querverweis zeigt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RefShow {
+    /// Seitenzahl des Ziels.
+    Page,
+    /// Kapitelnummer bzw. Nummer („2.1“, „3“).
+    Number,
+    /// Text des Ziels (Überschrift, Textmarke, Beschriftungstext).
+    #[default]
+    Text,
+    /// Kategorie und Nummer („Abbildung 3“).
+    Label,
+    /// Ganze Beschriftung.
+    Caption,
+    /// „oben“/„unten“.
+    AboveBelow,
+}
+
+/// Ziel eines Querverweises.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RefTarget {
+    /// Absatz mit [`Para::id`] (Überschrift, nummerierter Absatz, Beschriftung).
+    Para(u32),
+    Bookmark(String),
+    /// Fuß-/Endnote.
+    Note(u32),
+}
+
+/// Dokumentstatistik-Feld.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Stat {
+    Pages,
+    Paras,
+    Words,
+    Chars,
+    Tables,
+    Images,
+}
+
+/// Dokumentinfo-Feld.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Info {
+    Title,
+    Subject,
+    Keywords,
+    Description,
+    Author,
+    Created,
+    Modified,
+    FileName,
+}
+
+/// Was das Kapitel-Feld zeigt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChapterShow {
+    #[default]
+    Name,
+    Number,
+    Both,
+}
+
+/// Feld (Feldbefehl). Der angezeigte Text wird beim Satz berechnet ([`super::fields`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Field {
+    /// Seitennummer; `offset` verschiebt (z. B. +1 für „nächste Seite“).
+    PageNumber { offset: i32 },
+    /// Gesamtzahl der Seiten.
+    PageCount,
+    /// Datum: `fixed` = festgehaltener Wert (ISO „JJJJ-MM-TT“), sonst heute; `fmt` z. B. „TT.MM.JJJJ“.
+    Date { fixed: Option<String>, fmt: String },
+    /// Uhrzeit: `fixed` „HH:MM:SS“, `fmt` z. B. „HH:MM“.
+    Time { fixed: Option<String>, fmt: String },
+    Info(Info),
+    Stat(Stat),
+    /// Kapitel (nächste Überschrift davor bis Ebene `level`).
+    Chapter { level: u8, show: ChapterShow },
+    /// Querverweis.
+    Ref { target: RefTarget, show: RefShow },
+    /// Nummernkreis (Beschriftungen): Kategorie „Abbildung“, „Tabelle“, „Text“, „Zeichnung“ …
+    Seq { cat: String },
+    /// Benutzerfeld: Variable setzen (unsichtbar, wenn `show` false) bzw. anzeigen.
+    SetVar { name: String, value: String, show: bool },
+    GetVar { name: String },
+    /// Eingabefeld.
+    Input { hint: String, text: String },
+    /// Platzhalter („<Hier klicken>“).
+    Placeholder { hint: String },
+    /// Seriendruckfeld (Spaltenname der Datenquelle).
+    Merge { name: String },
+    /// Literaturverweis auf [`Source::id`].
+    Cite { source: u32 },
+    /// Formel („=sum(<A1:B2>)“, „=3*4“), in Tabellen mit Zellbezügen.
+    Formula { expr: String },
+    /// Bedingter/versteckter Text: zeigt `text`, wenn `hidden` false.
+    Hidden { text: String, hidden: bool },
+}
+
+/// Art eines Formular-Steuerelements.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ControlKind {
+    #[default]
+    Text,
+    Check,
+    Radio,
+    List,
+    Combo,
+    Button,
+    Label,
+    Date,
+    Number,
+}
+
+/// Formular-Steuerelement im Text.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Control {
+    pub kind: ControlKind,
+    pub name: String,
+    pub label: String,
+    /// Wert: Text, „1“/„0“ bei Kästchen, gewählter Eintrag bei Listen.
+    pub value: String,
+    pub items: Vec<String>,
+    /// Gruppe (Optionsfelder).
+    pub group: String,
+    /// Breite in pt (0 = automatisch).
+    pub w: f32,
+}
+
+/// Eingebettetes Element; steht im Text als ein Zeichen [`OBJ`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Inline {
+    Field(Field),
+    /// Fuß-/Endnotenzeichen → [`Doc::notes`].
+    Note(u32),
+    /// Verankerter Rahmen (Bild, Textrahmen, Form …) → [`Doc::frames`].
+    Frame(u32),
+    /// Textmarke (Beginn); unsichtbar. Bereichsmarken enden mit [`Inline::BookmarkEnd`].
+    Bookmark(String),
+    BookmarkEnd(String),
+    /// Verzeichniseintrag (unsichtbar): `index` = „“ (Stichwort), „toc“ oder Name eines Benutzerverzeichnisses.
+    IndexMark { entry: String, key: String, index: String, level: u8 },
+    /// Kommentar ohne markierten Bereich → [`Doc::comments`].
+    Comment(u32),
+    Control(Control),
+}
+
+impl Inline {
+    /// Ohne Breite und nur bei „Formatierungszeichen“ sichtbar.
+    pub fn invisible(&self) -> bool {
+        matches!(self, Inline::Bookmark(_) | Inline::BookmarkEnd(_) | Inline::IndexMark { .. } | Inline::Comment(_)) || matches!(self, Inline::Field(Field::SetVar { show: false, .. }))
+    }
+}
+
+/// Zeichenattribute eines Textstücks: direkte Formatierung, Zeichenvorlage, Link, Kommentar, Änderung, Element.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Attr {
+    /// Direkte Formatierung.
+    #[serde(skip_serializing_if = "CharProps::is_empty")]
+    pub p: CharProps,
+    /// Zeichenvorlage (leer = keine).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub cs: String,
+    /// Hyperlink-Ziel (leer = keiner): URL, „#Textmarke“ oder „#|Überschrift“.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub link: String,
+    /// Kommentar-ID des markierten Bereichs (0 = keiner).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub cmt: u32,
+    /// Änderungen nachverfolgen: eingefügt/gelöscht in [`Rev::id`] (0 = nein).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub ins: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub del: u32,
+    /// Attributänderung in [`Rev::id`] (0 = nein).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub fmt: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inl: Option<Inline>,
+}
+
+impl Attr {
+    /// Attribute für neu getippten Text an dieser Stelle (ohne Element).
+    pub fn for_typing(&self) -> Attr {
+        Attr { inl: None, ..self.clone() }
+    }
+}
+
+/// Textstück mit einheitlichen Attributen.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Run {
+    pub t: String,
+    #[serde(default, skip_serializing_if = "attr_empty")]
+    pub a: Attr,
+}
+
+fn attr_empty(a: &Attr) -> bool {
+    *a == Attr::default()
+}
+
+impl Run {
+    pub fn new(t: &str, a: Attr) -> Run {
+        Run { t: t.to_string(), a }
+    }
+    pub fn plain(t: &str) -> Run {
+        Run { t: t.to_string(), a: Attr::default() }
+    }
+    pub fn inline(i: Inline, mut a: Attr) -> Run {
+        a.inl = Some(i);
+        Run { t: OBJ.to_string(), a }
+    }
+    pub fn len(&self) -> usize {
+        self.t.chars().count()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.t.is_empty()
+    }
+}
+
+// ---------------------------------------------------------------- Absatz
+
+/// Absatz.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Para {
+    /// Absatzvorlage (Name in [`StyleSheet::para`]).
+    pub style: String,
+    /// Direkte Absatzformatierung.
+    #[serde(skip_serializing_if = "ParaProps::is_empty")]
+    pub p: ParaProps,
+    pub runs: Vec<Run>,
+    /// Listenebene 0..=9 (nur wirksam, wenn eine Listenvorlage gilt).
+    #[serde(skip_serializing_if = "is_zero8")]
+    pub level: u8,
+    /// Nummerierung hier neu beginnen mit diesem Wert (0 = fortlaufend).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub restart: u32,
+    /// Listeneintrag ohne Nummer.
+    #[serde(skip_serializing_if = "is_false")]
+    pub no_num: bool,
+    /// Bereich (ID in [`Doc::sections`]; 0 = keiner). Aufeinanderfolgende Blöcke mit gleicher ID bilden den Bereich.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub sec: u32,
+    /// Kennung für Querverweise (0 = keine).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub id: u32,
+}
+
+impl Default for Para {
+    fn default() -> Self {
+        Para { style: "Standard".into(), p: ParaProps::default(), runs: vec![Run::default()], level: 0, restart: 0, no_num: false, sec: 0, id: 0 }
+    }
+}
+
+impl Para {
+    pub fn new(style: &str) -> Para {
+        Para { style: style.to_string(), ..Para::default() }
+    }
+    pub fn with_text(style: &str, text: &str) -> Para {
+        Para { style: style.to_string(), runs: vec![Run::plain(text)], ..Para::default() }
+    }
+    /// Länge in Zeichen.
+    pub fn len(&self) -> usize {
+        self.runs.iter().map(Run::len).sum()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.runs.iter().all(Run::is_empty)
+    }
+    /// Reiner Text (eingebettete Elemente als [`OBJ`]).
+    pub fn text(&self) -> String {
+        self.runs.iter().map(|r| r.t.as_str()).collect()
+    }
+    /// Zeichen mit Index ihres Runs.
+    pub fn chars(&self) -> Vec<(char, usize)> {
+        let mut v = Vec::with_capacity(self.len());
+        for (i, r) in self.runs.iter().enumerate() {
+            v.extend(r.t.chars().map(|c| (c, i)));
+        }
+        v
+    }
+    /// Run und Zeichenabstand darin für Abstand `o` (am Ende eines Runs: dieser Run).
+    pub fn run_at(&self, o: usize) -> (usize, usize) {
+        let mut rest = o;
+        for (i, r) in self.runs.iter().enumerate() {
+            let n = r.len();
+            if rest < n || (rest == n && i + 1 == self.runs.len()) {
+                return (i, rest);
+            }
+            if rest == n && n > 0 {
+                return (i, rest);
+            }
+            rest -= n;
+        }
+        (self.runs.len().saturating_sub(1), self.runs.last().map(Run::len).unwrap_or(0))
+    }
+    /// Attribute des Zeichens **vor** `o` (zum Weitertippen); am Absatzanfang die des ersten Zeichens.
+    pub fn attr_at(&self, o: usize) -> Attr {
+        if o == 0 {
+            return self.runs.first().map(|r| r.a.for_typing()).unwrap_or_default();
+        }
+        let mut rest = o;
+        for r in &self.runs {
+            let n = r.len();
+            if rest <= n && n > 0 {
+                return r.a.for_typing();
+            }
+            rest = rest.saturating_sub(n);
+        }
+        self.runs.last().map(|r| r.a.for_typing()).unwrap_or_default()
+    }
+    /// Attribute des Zeichens **an** `o` (einschließlich Element), falls vorhanden.
+    pub fn attr_of(&self, o: usize) -> Option<&Attr> {
+        let mut rest = o;
+        for r in &self.runs {
+            let n = r.len();
+            if rest < n {
+                return Some(&r.a);
+            }
+            rest -= n;
+        }
+        None
+    }
+    /// Eingebettetes Element an `o`.
+    pub fn inline_at(&self, o: usize) -> Option<&Inline> {
+        self.attr_of(o).and_then(|a| a.inl.as_ref())
+    }
+    /// Teilt Runs so, dass bei `o` eine Run-Grenze liegt; liefert den Index des Runs, der bei `o` beginnt.
+    pub fn split_run(&mut self, o: usize) -> usize {
+        let mut rest = o;
+        for i in 0..self.runs.len() {
+            let n = self.runs[i].len();
+            if rest == 0 {
+                return i;
+            }
+            if rest < n {
+                let byte = self.runs[i].t.char_indices().nth(rest).map(|(b, _)| b).unwrap_or(self.runs[i].t.len());
+                let tail = self.runs[i].t.split_off(byte);
+                let a = self.runs[i].a.clone();
+                self.runs.insert(i + 1, Run { t: tail, a });
+                return i + 1;
+            }
+            rest -= n;
+        }
+        self.runs.len()
+    }
+    /// Fügt Text mit Attributen ein.
+    pub fn insert(&mut self, o: usize, s: &str, a: &Attr) {
+        if s.is_empty() {
+            return;
+        }
+        let i = self.split_run(o.min(self.len()));
+        self.runs.insert(i, Run { t: s.to_string(), a: a.clone() });
+        self.normalize();
+    }
+    /// Fügt ein eingebettetes Element ein.
+    pub fn insert_inline(&mut self, o: usize, inl: Inline, a: &Attr) {
+        let i = self.split_run(o.min(self.len()));
+        self.runs.insert(i, Run::inline(inl, a.for_typing()));
+        self.normalize();
+    }
+    /// Löscht die Zeichen `a..b`.
+    pub fn delete(&mut self, a: usize, b: usize) {
+        if b <= a {
+            return;
+        }
+        let keep = self.attr_at(a.max(1).min(self.len()));
+        let i = self.split_run(a);
+        let j = self.split_run(b.min(self.len()));
+        self.runs.drain(i..j);
+        if self.runs.is_empty() {
+            self.runs.push(Run { t: String::new(), a: keep });
+        }
+        self.normalize();
+    }
+    /// Kopie des Ausschnitts `a..b` (gleiche Absatzformatierung).
+    pub fn slice(&self, a: usize, b: usize) -> Para {
+        let mut p = self.clone();
+        let n = p.len();
+        p.delete(b.min(n), n);
+        p.delete(0, a.min(b));
+        p
+    }
+    /// Trennt bei `o`; der Rest wird zurückgegeben (gleiche Vorlage und Formatierung).
+    pub fn split_off(&mut self, o: usize) -> Para {
+        let a = self.attr_at(o);
+        let i = self.split_run(o.min(self.len()));
+        let mut tail: Vec<Run> = self.runs.drain(i..).collect();
+        if tail.is_empty() {
+            tail.push(Run { t: String::new(), a: a.clone() });
+        }
+        if self.runs.is_empty() {
+            self.runs.push(Run { t: String::new(), a });
+        }
+        let mut rest = Para { runs: tail, id: 0, restart: 0, ..self.clone() };
+        rest.normalize();
+        self.normalize();
+        rest
+    }
+    /// Hängt die Runs von `other` an.
+    pub fn append(&mut self, other: &Para) {
+        self.runs.extend(other.runs.iter().cloned());
+        self.normalize();
+    }
+    /// Ändert die Attribute der Zeichen `a..b`.
+    pub fn restyle(&mut self, a: usize, b: usize, f: &mut dyn FnMut(&mut Attr)) {
+        if b <= a {
+            return;
+        }
+        let i = self.split_run(a);
+        let j = self.split_run(b.min(self.len()));
+        for r in &mut self.runs[i..j] {
+            f(&mut r.a);
+        }
+        self.normalize();
+    }
+    /// Verschmilzt gleich formatierte Nachbarn, entfernt leere Runs (einer bleibt immer).
+    pub fn normalize(&mut self) {
+        if self.runs.len() > 1 {
+            let keep = self.runs.iter().position(|r| !r.is_empty());
+            match keep {
+                None => self.runs.truncate(1),
+                Some(_) => self.runs.retain(|r| !r.is_empty()),
+            }
+        }
+        let mut i = 0;
+        while i + 1 < self.runs.len() {
+            if self.runs[i].a.inl.is_none() && self.runs[i + 1].a.inl.is_none() && self.runs[i].a == self.runs[i + 1].a {
+                let t = std::mem::take(&mut self.runs[i + 1].t);
+                self.runs[i].t.push_str(&t);
+                self.runs.remove(i + 1);
+            } else {
+                i += 1;
+            }
+        }
+        if self.runs.is_empty() {
+            self.runs.push(Run::default());
+        }
+    }
+    /// Alle eingebetteten Elemente mit ihrem Zeichenabstand.
+    pub fn inlines(&self) -> Vec<(usize, &Inline)> {
+        let mut v = Vec::new();
+        let mut o = 0;
+        for r in &self.runs {
+            if let Some(i) = &r.a.inl {
+                v.push((o, i));
+            }
+            o += r.len();
+        }
+        v
+    }
+}
+
+// ---------------------------------------------------------------- Tabelle
+
+/// Tabellenzelle; der Inhalt ist eine eigene Story.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Cell {
+    /// Story mit dem Zellinhalt.
+    pub story: u32,
+    /// Spalten-/Zeilenspanne (verbundene Zellen); 1 = normal.
+    pub cs: u16,
+    pub rs: u16,
+    /// Von einer verbundenen Zelle überdeckt (hat trotzdem eine leere Story).
+    #[serde(skip_serializing_if = "is_false")]
+    pub covered: bool,
+    pub p: CellProps,
+}
+
+impl Default for Cell {
+    fn default() -> Self {
+        Cell { story: 0, cs: 1, rs: 1, covered: false, p: CellProps::default() }
+    }
+}
+
+/// Tabellenzeile.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Row {
+    pub h: RowHeight,
+    pub cells: Vec<Cell>,
+    /// Zeile darf nicht über Seiten umbrechen.
+    #[serde(skip_serializing_if = "is_false")]
+    pub no_split: bool,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub bg: u32,
+}
+
+/// Tabelle: rechteckiges Raster; jede Zeile hat genau `cols.len()` Zellen.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Table {
+    pub p: TableProps,
+    /// Spaltenbreiten in pt.
+    pub cols: Vec<f32>,
+    pub rows: Vec<Row>,
+    /// Bereich (siehe [`Para::sec`]).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub sec: u32,
+    /// Kennung für Querverweise/Beschriftung (0 = keine).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub id: u32,
+}
+
+impl Table {
+    pub fn ncols(&self) -> usize {
+        self.cols.len()
+    }
+    pub fn nrows(&self) -> usize {
+        self.rows.len()
+    }
+    pub fn width(&self) -> f32 {
+        self.cols.iter().sum()
+    }
+    pub fn cell(&self, r: usize, c: usize) -> Option<&Cell> {
+        self.rows.get(r)?.cells.get(c)
+    }
+    pub fn cell_mut(&mut self, r: usize, c: usize) -> Option<&mut Cell> {
+        self.rows.get_mut(r)?.cells.get_mut(c)
+    }
+    /// Zeile und Spalte der Zelle mit dieser Story.
+    pub fn find_story(&self, story: u32) -> Option<(usize, usize)> {
+        for (r, row) in self.rows.iter().enumerate() {
+            if let Some(c) = row.cells.iter().position(|x| x.story == story) {
+                return Some((r, c));
+            }
+        }
+        None
+    }
+    /// Ursprungszelle (links oben) der Zelle `(r, c)`, falls diese überdeckt ist.
+    pub fn origin(&self, r: usize, c: usize) -> (usize, usize) {
+        if !self.cell(r, c).is_some_and(|x| x.covered) {
+            return (r, c);
+        }
+        for rr in (0..=r).rev() {
+            for cc in (0..=c).rev() {
+                if let Some(x) = self.cell(rr, cc) {
+                    if !x.covered && rr + x.rs as usize > r && cc + x.cs as usize > c {
+                        return (rr, cc);
+                    }
+                }
+            }
+        }
+        (r, c)
+    }
+    /// Name einer Zelle wie in LibreOffice („A1“, „C12“).
+    pub fn cell_name(r: usize, c: usize) -> String {
+        let mut s = String::new();
+        let mut n = c;
+        loop {
+            s.insert(0, (b'A' + (n % 26) as u8) as char);
+            if n < 26 {
+                break;
+            }
+            n = n / 26 - 1;
+        }
+        format!("{s}{}", r + 1)
+    }
+}
+
+/// Block einer Story.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Block {
+    Para(Arc<Para>),
+    Table(Arc<Table>),
+}
+
+impl Block {
+    pub fn para(p: Para) -> Block {
+        Block::Para(Arc::new(p))
+    }
+    pub fn table(t: Table) -> Block {
+        Block::Table(Arc::new(t))
+    }
+    pub fn as_para(&self) -> Option<&Para> {
+        match self {
+            Block::Para(p) => Some(p),
+            Block::Table(_) => None,
+        }
+    }
+    pub fn as_table(&self) -> Option<&Table> {
+        match self {
+            Block::Table(t) => Some(t),
+            Block::Para(_) => None,
+        }
+    }
+    pub fn is_table(&self) -> bool {
+        matches!(self, Block::Table(_))
+    }
+    /// Länge als Auswahlgrenze: Zeichenzahl bzw. 1 bei Tabellen.
+    pub fn len(&self) -> usize {
+        match self {
+            Block::Para(p) => p.len(),
+            Block::Table(_) => 1,
+        }
+    }
+    pub fn sec(&self) -> u32 {
+        match self {
+            Block::Para(p) => p.sec,
+            Block::Table(t) => t.sec,
+        }
+    }
+}
+
+/// Textfluss: Folge von Blöcken.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Story {
+    pub blocks: Vec<Block>,
+}
+
+impl Default for Story {
+    fn default() -> Self {
+        Story { blocks: vec![Block::para(Para::default())] }
+    }
+}
+
+impl Story {
+    pub fn with_style(style: &str) -> Story {
+        Story { blocks: vec![Block::para(Para::new(style))] }
+    }
+    pub fn from_paras(paras: Vec<Para>) -> Story {
+        let mut s = Story { blocks: paras.into_iter().map(Block::para).collect() };
+        s.fix();
+        s
+    }
+    pub fn len(&self) -> usize {
+        self.blocks.len()
+    }
+    pub fn para(&self, b: usize) -> Option<&Para> {
+        self.blocks.get(b).and_then(Block::as_para)
+    }
+    pub fn table(&self, b: usize) -> Option<&Table> {
+        self.blocks.get(b).and_then(Block::as_table)
+    }
+    /// Absatz zum Ändern (kopiert ihn, falls er noch mit einem Rückgängig-Stand geteilt wird).
+    pub fn para_mut(&mut self, b: usize) -> Option<&mut Para> {
+        match self.blocks.get_mut(b) {
+            Some(Block::Para(p)) => Some(Arc::make_mut(p)),
+            _ => None,
+        }
+    }
+    pub fn table_mut(&mut self, b: usize) -> Option<&mut Table> {
+        match self.blocks.get_mut(b) {
+            Some(Block::Table(t)) => Some(Arc::make_mut(t)),
+            _ => None,
+        }
+    }
+    /// Letzte Position der Story.
+    pub fn end(&self) -> (usize, usize) {
+        let b = self.blocks.len().saturating_sub(1);
+        (b, self.blocks.get(b).map(Block::len).unwrap_or(0))
+    }
+    /// Stellt die Invarianten her: nicht leer, endet mit Absatz, keine zwei Tabellen hintereinander.
+    pub fn fix(&mut self) {
+        let mut i = 0;
+        while i + 1 < self.blocks.len() {
+            if self.blocks[i].is_table() && self.blocks[i + 1].is_table() {
+                let sec = self.blocks[i].sec();
+                self.blocks.insert(i + 1, Block::para(Para { sec, ..Para::default() }));
+            }
+            i += 1;
+        }
+        if self.blocks.last().is_none_or(Block::is_table) {
+            self.blocks.push(Block::para(Para::default()));
+        }
+    }
+    /// Reiner Text, Absätze durch Zeilenumbruch getrennt (Tabellen ausgelassen).
+    pub fn plain(&self) -> String {
+        let mut s = String::new();
+        for (i, p) in self.blocks.iter().filter_map(Block::as_para).enumerate() {
+            if i > 0 {
+                s.push('\n');
+            }
+            s.push_str(&p.text());
+        }
+        s
+    }
+}
+
+// ---------------------------------------------------------------- Rahmen und Objekte
+
+/// Bild.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Image {
+    /// Dateiname im Bildordner des Dokuments (`img/…`).
+    pub file: String,
+    /// Zuschnitt als Anteile 0..1: links, oben, rechts, unten.
+    pub crop: [f32; 4],
+    /// Originalgröße in pt.
+    pub nat_w: f32,
+    pub nat_h: f32,
+    pub flip_h: bool,
+    pub flip_v: bool,
+}
+
+/// Form.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ShapeKind {
+    #[default]
+    Rect,
+    Round,
+    Ellipse,
+    Triangle,
+    Diamond,
+    Arrow,
+    Star,
+    Line,
+    Callout,
+    Pentagon,
+    Hexagon,
+    Heart,
+    Cloud,
+    ArrowLeft,
+    ArrowUp,
+    ArrowDown,
+    DoubleArrow,
+    Plus,
+    Bracket,
+    Brace,
+}
+
+impl ShapeKind {
+    pub const ALL: [ShapeKind; 20] = [ShapeKind::Rect, ShapeKind::Round, ShapeKind::Ellipse, ShapeKind::Triangle, ShapeKind::Diamond, ShapeKind::Pentagon, ShapeKind::Hexagon, ShapeKind::Star, ShapeKind::Heart, ShapeKind::Cloud, ShapeKind::Plus, ShapeKind::Line, ShapeKind::Arrow, ShapeKind::ArrowLeft, ShapeKind::ArrowUp, ShapeKind::ArrowDown, ShapeKind::DoubleArrow, ShapeKind::Callout, ShapeKind::Bracket, ShapeKind::Brace];
+    pub fn label(self) -> &'static str {
+        match self {
+            ShapeKind::Rect => "Rechteck",
+            ShapeKind::Round => "Abgerundetes Rechteck",
+            ShapeKind::Ellipse => "Ellipse",
+            ShapeKind::Triangle => "Dreieck",
+            ShapeKind::Diamond => "Raute",
+            ShapeKind::Arrow => "Pfeil nach rechts",
+            ShapeKind::Star => "Stern",
+            ShapeKind::Line => "Linie",
+            ShapeKind::Callout => "Sprechblase",
+            ShapeKind::Pentagon => "Fünfeck",
+            ShapeKind::Hexagon => "Sechseck",
+            ShapeKind::Heart => "Herz",
+            ShapeKind::Cloud => "Wolke",
+            ShapeKind::ArrowLeft => "Pfeil nach links",
+            ShapeKind::ArrowUp => "Pfeil nach oben",
+            ShapeKind::ArrowDown => "Pfeil nach unten",
+            ShapeKind::DoubleArrow => "Doppelpfeil",
+            ShapeKind::Plus => "Kreuz",
+            ShapeKind::Bracket => "Eckige Klammer",
+            ShapeKind::Brace => "Geschweifte Klammer",
+        }
+    }
+}
+
+/// Strich einer Freihandzeichnung; Punkte (x, y abwechselnd) relativ zur Rahmengröße 0..1.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Stroke {
+    pub color: u32,
+    /// Breite in pt.
+    pub w: f32,
+    pub pts: Vec<f32>,
+}
+
+/// Diagrammart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChartKind {
+    #[default]
+    Bar,
+    /// Balken (waagerecht).
+    HBar,
+    Line,
+    Area,
+    Pie,
+    Scatter,
+}
+
+impl ChartKind {
+    pub const ALL: [ChartKind; 6] = [ChartKind::Bar, ChartKind::HBar, ChartKind::Line, ChartKind::Area, ChartKind::Pie, ChartKind::Scatter];
+    pub fn label(self) -> &'static str {
+        match self {
+            ChartKind::Bar => "Säulen",
+            ChartKind::HBar => "Balken",
+            ChartKind::Line => "Linien",
+            ChartKind::Area => "Flächen",
+            ChartKind::Pie => "Kreis",
+            ChartKind::Scatter => "Punkte (XY)",
+        }
+    }
+}
+
+/// Inhalt eines Rahmens.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FrameKind {
+    Image(Image),
+    /// Textrahmen mit eigener Story.
+    Text { story: u32, cols: Columns },
+    /// Form mit Füllung, Linie und optionalem Text (Story; 0 = kein Text).
+    Shape { shape: ShapeKind, fill: u32, stroke: u32, sw: f32, story: u32 },
+    Drawing { strokes: Vec<Stroke> },
+    /// Formel (Quelltext wie im Formel-Editor von OwnDraw/LaTeX-artig).
+    Formula { src: String },
+    /// Diagramm: erste Zeile Reihennamen, erste Spalte Beschriftungen.
+    Chart { kind: ChartKind, title: String, data: Vec<Vec<String>>, legend: bool },
+    /// Schriftgrafik (Fontwork): Text in Bogen/Welle.
+    Fontwork { text: String, font: String, fill: u32, stroke: u32, curve: f32 },
+}
+
+/// Rahmen: verankertes Objekt (Bild, Textrahmen, Form, Diagramm, Formel, Zeichnung).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Frame {
+    pub name: String,
+    pub kind: FrameKind,
+    /// Größe in pt.
+    pub w: f32,
+    pub h: f32,
+    /// Höhe wächst mit dem Inhalt (Textrahmen).
+    pub auto_h: bool,
+    /// Seitenverhältnis beim Ziehen beibehalten.
+    pub keep_ratio: bool,
+    pub anchor: Anchor,
+    /// Seite (ab 1) bei [`Anchor::Page`].
+    pub page: u32,
+    pub wrap: Wrap,
+    /// Im Hintergrund (hinter dem Text) – nur bei [`Wrap::Through`].
+    pub behind: bool,
+    pub halign: HAlign,
+    pub hrel: RelTo,
+    pub x: f32,
+    pub valign: VAlignF,
+    pub vrel: RelTo,
+    pub y: f32,
+    /// Abstand zum Text: links, rechts, oben, unten (pt).
+    pub margin: [f32; 4],
+    pub borders: Borders,
+    pub bg: u32,
+    /// Drehung in Grad (im Uhrzeigersinn).
+    pub rot: f32,
+    /// Deckkraft 0..=255.
+    pub opacity: u8,
+    /// Alternativtext / Titel (Barrierefreiheit).
+    pub alt: String,
+    pub title: String,
+    pub link: String,
+    /// Schutz: Inhalt, Position, Größe.
+    pub protect: [bool; 3],
+    /// Stapelreihenfolge (größer = weiter vorn).
+    pub z: i32,
+}
+
+impl Default for Frame {
+    fn default() -> Self {
+        Frame {
+            name: String::new(),
+            kind: FrameKind::Text { story: 0, cols: Columns::default() },
+            w: 113.4,
+            h: 56.7,
+            auto_h: false,
+            keep_ratio: false,
+            anchor: Anchor::AsChar,
+            page: 0,
+            wrap: Wrap::None,
+            behind: false,
+            halign: HAlign::Left,
+            hrel: RelTo::Para,
+            x: 0.0,
+            valign: VAlignF::Top,
+            vrel: RelTo::Para,
+            y: 0.0,
+            margin: [0.0; 4],
+            borders: Borders::default(),
+            bg: 0,
+            rot: 0.0,
+            opacity: 255,
+            alt: String::new(),
+            title: String::new(),
+            link: String::new(),
+            protect: [false; 3],
+            z: 0,
+        }
+    }
+}
+
+impl Frame {
+    /// Story mit Text im Rahmen (Textrahmen, Form mit Text).
+    pub fn story(&self) -> Option<u32> {
+        match &self.kind {
+            FrameKind::Text { story, .. } => Some(*story),
+            FrameKind::Shape { story, .. } if *story != 0 => Some(*story),
+            _ => None,
+        }
+    }
+    /// Kurzname der Art (Navigator, Statusleiste).
+    pub fn label(&self) -> &'static str {
+        match &self.kind {
+            FrameKind::Image(_) => "Bild",
+            FrameKind::Text { .. } => "Rahmen",
+            FrameKind::Shape { shape, .. } => shape.label(),
+            FrameKind::Drawing { .. } => "Zeichnung",
+            FrameKind::Formula { .. } => "Formel",
+            FrameKind::Chart { .. } => "Diagramm",
+            FrameKind::Fontwork { .. } => "Schriftgrafik",
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Dokumentteile
+
+/// Fuß- oder Endnote.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Note {
+    /// Endnote (sonst Fußnote).
+    pub end: bool,
+    pub story: u32,
+    /// Eigenes Zeichen statt automatischer Nummer (leer = automatisch).
+    pub label: String,
+}
+
+/// Art eines Verzeichnisses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IndexKind {
+    #[default]
+    Toc,
+    /// Stichwortverzeichnis.
+    Alphabetical,
+    Figures,
+    Tables,
+    /// Benutzerverzeichnis.
+    User,
+    Bibliography,
+}
+
+/// Einstellungen eines Verzeichnisses (Dialog „Verzeichnis“).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IndexDef {
+    pub kind: IndexKind,
+    pub title: String,
+    /// Bis zu dieser Gliederungsebene auswerten.
+    pub levels: u8,
+    /// Aus der Gliederung (Überschriften) erzeugen.
+    pub from_outline: bool,
+    /// Aus Verzeichniseinträgen (Markierungen) erzeugen.
+    pub from_marks: bool,
+    /// Zusätzliche Absatzvorlagen je Ebene (Name → Ebene).
+    pub from_styles: Vec<(String, u8)>,
+    /// Kategorie bei Abbildungs-/Tabellenverzeichnis.
+    pub cat: String,
+    /// Seitenzahlen anzeigen, Füllzeichen des Tabulators, Einträge als Link.
+    pub page_numbers: bool,
+    pub leader: char,
+    pub links: bool,
+    /// Gegen manuelle Änderungen geschützt.
+    pub protect: bool,
+    /// Name des Benutzerverzeichnisses.
+    pub name: String,
+}
+
+impl Default for IndexDef {
+    fn default() -> Self {
+        IndexDef { kind: IndexKind::Toc, title: "Inhaltsverzeichnis".into(), levels: 10, from_outline: true, from_marks: true, from_styles: Vec::new(), cat: String::new(), page_numbers: true, leader: '.', links: true, protect: true, name: String::new() }
+    }
+}
+
+/// Bereich (Einfügen ▸ Bereich): benannte Blockfolge mit eigenen Spalten; auch Träger von Verzeichnissen.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Section {
+    pub name: String,
+    pub cols: Columns,
+    pub hidden: bool,
+    pub protect: bool,
+    pub bg: u32,
+    /// Einzug vor/hinter dem Bereich (pt).
+    pub indent_l: f32,
+    pub indent_r: f32,
+    /// Verzeichnis, dessen erzeugte Absätze in diesem Bereich stehen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index: Option<IndexDef>,
+}
+
+/// Antwort auf einen Kommentar.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Reply {
+    pub author: String,
+    pub time: String,
+    pub text: String,
+}
+
+/// Kommentar (Bereich über [`Attr::cmt`] oder Punkt über [`Inline::Comment`]).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Comment {
+    pub id: u32,
+    pub author: String,
+    /// ISO-Zeit „JJJJ-MM-TTTHH:MM“.
+    pub time: String,
+    pub text: String,
+    pub replies: Vec<Reply>,
+    pub done: bool,
+}
+
+/// Eine nachverfolgte Änderung (Autor, Zeit); die betroffenen Zeichen tragen die ID in [`Attr`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Rev {
+    pub id: u32,
+    pub author: String,
+    pub time: String,
+    pub comment: String,
+}
+
+/// Literaturquelle.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Source {
+    pub id: u32,
+    /// Kurzbezeichnung („Mül20“).
+    pub key: String,
+    pub kind: String,
+    pub author: String,
+    pub title: String,
+    pub year: String,
+    pub publisher: String,
+    pub place: String,
+    pub pages: String,
+    pub url: String,
+}
+
+/// Gespeicherte Version des Dokuments.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Version {
+    pub name: String,
+    pub time: String,
+    #[serde(default)]
+    pub author: String,
+    /// Vollständiges Dokument (ohne Versionen) als JSON.
+    pub data: Value,
+}
+
+/// Datenquelle für den Seriendruck.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MergeData {
+    pub head: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+}
+
+/// Dokumenteigenschaften (Datei ▸ Eigenschaften).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Meta {
+    pub title: String,
+    pub subject: String,
+    pub keywords: String,
+    pub description: String,
+    pub author: String,
+    pub created: String,
+    pub modified: String,
+    /// Benutzerdefinierte Eigenschaften.
+    pub custom: Vec<(String, String)>,
+}
+
+/// Wasserzeichen (Format ▸ Wasserzeichen).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Watermark {
+    pub text: String,
+    pub font: String,
+    /// Winkel in Grad.
+    pub angle: f32,
+    /// Transparenz 0..=100 %.
+    pub transparency: u8,
+    pub color: u32,
+}
+
+impl Default for Watermark {
+    fn default() -> Self {
+        Watermark { text: String::new(), font: "OwnDraw Sans".into(), angle: 45.0, transparency: 50, color: 0xFFC0C0C0 }
+    }
+}
+
+/// Zählung und Aussehen von Fuß- bzw. Endnoten (Extras ▸ Fuß-/Endnoten).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NoteSettings {
+    pub num: NumKind,
+    pub start: u32,
+    /// Fußnoten: je Seite neu zählen.
+    pub per_page: bool,
+    pub prefix: String,
+    pub suffix: String,
+    /// Absatzvorlage des Notentexts, Zeichenvorlagen für Anker (im Text) und Zeichen (in der Note).
+    pub para_style: String,
+    pub anchor_style: String,
+    pub label_style: String,
+}
+
+/// Dokumentweite Einstellungen.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Standardsprache („de-DE“).
+    pub lang: String,
+    /// Änderungen aufzeichnen.
+    pub track: bool,
+    /// Passwort-Hash für „Dokument schützen“ (leer = offen).
+    pub protect: String,
+    pub watermark: Watermark,
+    pub footnotes: NoteSettings,
+    pub endnotes: NoteSettings,
+    /// Standard-Tabulatorabstand (pt).
+    pub tab: f32,
+    /// Zeilennummerierung: an, Abstand der Zählung (jede n-te Zeile).
+    pub line_numbers: bool,
+    pub line_numbers_every: u8,
+    /// Seitenvorlage der ersten Seite.
+    pub first_page_style: String,
+    /// Kapitelnummerierung: Name der Listenvorlage für Überschriften (leer = keine Nummern).
+    pub outline_list: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            lang: "de-DE".into(),
+            track: false,
+            protect: String::new(),
+            watermark: Watermark::default(),
+            footnotes: NoteSettings { num: NumKind::Arabic, start: 1, per_page: false, prefix: String::new(), suffix: String::new(), para_style: "Fußnote".into(), anchor_style: "Fußnotenanker".into(), label_style: "Fußnotenzeichen".into() },
+            endnotes: NoteSettings { num: NumKind::RomanLower, start: 1, per_page: false, prefix: String::new(), suffix: String::new(), para_style: "Endnote".into(), anchor_style: "Endnotenanker".into(), label_style: "Endnotenzeichen".into() },
+            tab: 35.4,
+            line_numbers: false,
+            line_numbers_every: 5,
+            first_page_style: "Standard".into(),
+            outline_list: String::new(),
+        }
+    }
+}
+
+impl Default for NoteSettings {
+    fn default() -> Self {
+        Settings::default().footnotes
+    }
+}
+
+/// Wem eine Story gehört (für Navigation zwischen Stories).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Owner {
+    Body,
+    /// Zelle: Story und Block der Tabelle, Zeile, Spalte.
+    Cell { story: u32, b: usize, r: usize, c: usize },
+    Frame(u32),
+    Note(u32),
+    /// Kopfzeile der Seitenvorlage (Name).
+    Header(String),
+    Footer(String),
+    /// Nirgends eingehängt.
+    Orphan,
+}
+
+/// Aktuelle Formatversion von `text.json` (Feld „v“). Ältere Dokumente (Feld „paras“) wandelt
+/// [`super::io::legacy`] um.
+pub const DOC_VERSION: u32 = 3;
+
+/// Textdokument.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Doc {
+    pub v: u32,
+    pub styles: StyleSheet,
+    /// Alle Textflüsse; [`BODY`] ist der Haupttext.
+    pub stories: BTreeMap<u32, Story>,
+    pub frames: BTreeMap<u32, Frame>,
+    pub notes: BTreeMap<u32, Note>,
+    pub sections: BTreeMap<u32, Section>,
+    pub comments: Vec<Comment>,
+    pub revs: Vec<Rev>,
+    pub sources: Vec<Source>,
+    pub versions: Vec<Version>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge: Option<MergeData>,
+    pub meta: Meta,
+    pub set: Settings,
+    /// Zuletzt vergebene ID (Stories, Rahmen, Noten, Bereiche, Kommentare, Änderungen, Absätze teilen sich den Zähler).
+    pub next_id: u32,
+}
+
+impl Default for Doc {
+    fn default() -> Self {
+        let mut stories = BTreeMap::new();
+        stories.insert(BODY, Story::default());
+        Doc { v: DOC_VERSION, styles: StyleSheet::default(), stories, frames: BTreeMap::new(), notes: BTreeMap::new(), sections: BTreeMap::new(), comments: Vec::new(), revs: Vec::new(), sources: Vec::new(), versions: Vec::new(), merge: None, meta: Meta::default(), set: Settings::default(), next_id: 0 }
+    }
+}
+
+static EMPTY_STORY: std::sync::OnceLock<Story> = std::sync::OnceLock::new();
+
+impl Doc {
+    pub fn new() -> Doc {
+        Doc::default()
+    }
+    /// Neue eindeutige ID (nie 0).
+    pub fn id(&mut self) -> u32 {
+        self.next_id += 1;
+        self.next_id
+    }
+    /// Legt eine leere Story mit einem Absatz der Vorlage `style` an.
+    pub fn new_story(&mut self, style: &str) -> u32 {
+        let id = self.id();
+        self.stories.insert(id, Story::with_style(style));
+        id
+    }
+    /// Story; unbekannte IDs liefern eine leere Story (nie Panik).
+    pub fn story(&self, s: u32) -> &Story {
+        self.stories.get(&s).unwrap_or_else(|| EMPTY_STORY.get_or_init(Story::default))
+    }
+    /// Story zum Ändern (legt sie an, falls sie fehlt).
+    pub fn story_mut(&mut self, s: u32) -> &mut Story {
+        self.stories.entry(s).or_default()
+    }
+    pub fn body(&self) -> &Story {
+        self.story(BODY)
+    }
+    pub fn para(&self, pos: Pos) -> Option<&Para> {
+        self.story(pos.s).para(pos.b)
+    }
+    pub fn para_mut(&mut self, pos: Pos) -> Option<&mut Para> {
+        self.story_mut(pos.s).para_mut(pos.b)
+    }
+    pub fn table(&self, s: u32, b: usize) -> Option<&Table> {
+        self.story(s).table(b)
+    }
+    pub fn table_mut(&mut self, s: u32, b: usize) -> Option<&mut Table> {
+        self.story_mut(s).table_mut(b)
+    }
+    /// Ende einer Story.
+    pub fn end(&self, s: u32) -> Pos {
+        let (b, o) = self.story(s).end();
+        Pos { s, b, o }
+    }
+    /// Begrenzt eine Position auf gültige Werte.
+    pub fn clamp(&self, pos: Pos) -> Pos {
+        let st = self.story(pos.s);
+        let b = pos.b.min(st.blocks.len().saturating_sub(1));
+        let o = pos.o.min(st.blocks.get(b).map(Block::len).unwrap_or(0));
+        Pos { s: pos.s, b, o }
+    }
+    /// Wem die Story gehört (durchsucht Tabellen, Rahmen, Noten, Seitenvorlagen).
+    pub fn owner(&self, s: u32) -> Owner {
+        if s == BODY {
+            return Owner::Body;
+        }
+        for (sid, st) in &self.stories {
+            for (b, blk) in st.blocks.iter().enumerate() {
+                if let Block::Table(t) = blk {
+                    if let Some((r, c)) = t.find_story(s) {
+                        return Owner::Cell { story: *sid, b, r, c };
+                    }
+                }
+            }
+        }
+        if let Some((id, _)) = self.frames.iter().find(|(_, f)| f.story() == Some(s)) {
+            return Owner::Frame(*id);
+        }
+        if let Some((id, _)) = self.notes.iter().find(|(_, n)| n.story == s) {
+            return Owner::Note(*id);
+        }
+        for ps in &self.styles.page {
+            let h = &ps.p.header;
+            if [h.story, h.story_left, h.story_first].contains(&s) {
+                return Owner::Header(ps.name.clone());
+            }
+            let f = &ps.p.footer;
+            if [f.story, f.story_left, f.story_first].contains(&s) {
+                return Owner::Footer(ps.name.clone());
+            }
+        }
+        Owner::Orphan
+    }
+    /// Die Story, die den Textfluss letztlich trägt: Haupttext, Kopf-/Fußzeile, Note oder Rahmen
+    /// (bei Zellen die Story der äußersten Tabelle – rekursiv).
+    pub fn root_owner(&self, s: u32) -> (u32, Owner) {
+        let mut cur = s;
+        for _ in 0..32 {
+            match self.owner(cur) {
+                Owner::Cell { story, .. } => cur = story,
+                o => return (cur, o),
+            }
+        }
+        (cur, Owner::Orphan)
+    }
+    /// Räumt auf: entfernt Stories, Rahmen und Noten, die nirgends mehr verankert sind (nach dem Löschen von Text).
+    /// An der Seite verankerte Rahmen bleiben immer erhalten. Liefert, ob etwas entfernt wurde.
+    pub fn gc(&mut self) -> bool {
+        use std::collections::BTreeSet;
+        let mut stories: BTreeSet<u32> = BTreeSet::new();
+        let mut frames: BTreeSet<u32> = BTreeSet::new();
+        let mut notes: BTreeSet<u32> = BTreeSet::new();
+        let mut todo: Vec<u32> = vec![BODY];
+        for ps in &self.styles.page {
+            for hf in [&ps.p.header, &ps.p.footer] {
+                todo.extend([hf.story, hf.story_left, hf.story_first].into_iter().filter(|s| *s != 0));
+            }
+        }
+        for (id, f) in &self.frames {
+            if f.anchor == Anchor::Page {
+                frames.insert(*id);
+                todo.extend(f.story());
+            }
+        }
+        while let Some(s) = todo.pop() {
+            if !stories.insert(s) {
+                continue;
+            }
+            let Some(st) = self.stories.get(&s) else { continue };
+            for blk in &st.blocks {
+                match blk {
+                    Block::Para(p) => {
+                        for r in &p.runs {
+                            match &r.a.inl {
+                                Some(Inline::Frame(id)) => {
+                                    if frames.insert(*id) {
+                                        todo.extend(self.frames.get(id).and_then(Frame::story));
+                                    }
+                                }
+                                Some(Inline::Note(id)) => {
+                                    if notes.insert(*id) {
+                                        todo.extend(self.notes.get(id).map(|n| n.story));
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    Block::Table(t) => todo.extend(t.rows.iter().flat_map(|r| r.cells.iter().map(|c| c.story))),
+                }
+            }
+        }
+        let n = self.stories.len() + self.frames.len() + self.notes.len();
+        self.stories.retain(|k, _| stories.contains(k));
+        self.frames.retain(|k, _| frames.contains(k));
+        self.notes.retain(|k, _| notes.contains(k));
+        n != self.stories.len() + self.frames.len() + self.notes.len()
+    }
+    /// Alle Blöcke in Lesereihenfolge: Haupttext, dabei Tabellenzellen zeilenweise nach ihrer Tabelle, Textrahmen und
+    /// Noten nach dem Absatz ihres Ankers; danach Kopf-/Fußzeilen und an der Seite verankerte Rahmen.
+    /// Liefert (Story, Blockindex).
+    pub fn reading_order(&self) -> Vec<(u32, usize)> {
+        fn walk(d: &Doc, s: u32, out: &mut Vec<(u32, usize)>, seen: &mut std::collections::BTreeSet<u32>) {
+            if !seen.insert(s) {
+                return;
+            }
+            let Some(st) = d.stories.get(&s) else { return };
+            for (b, blk) in st.blocks.iter().enumerate() {
+                out.push((s, b));
+                match blk {
+                    Block::Para(p) => {
+                        for r in &p.runs {
+                            match &r.a.inl {
+                                Some(Inline::Frame(id)) => {
+                                    if let Some(fs) = d.frames.get(id).and_then(Frame::story) {
+                                        walk(d, fs, out, seen);
+                                    }
+                                }
+                                Some(Inline::Note(id)) => {
+                                    if let Some(n) = d.notes.get(id) {
+                                        walk(d, n.story, out, seen);
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    Block::Table(t) => {
+                        for row in &t.rows {
+                            for c in &row.cells {
+                                walk(d, c.story, out, seen);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        walk(self, BODY, &mut out, &mut seen);
+        for ps in &self.styles.page {
+            for hf in [&ps.p.header, &ps.p.footer] {
+                for s in [hf.story, hf.story_left, hf.story_first] {
+                    if s != 0 {
+                        walk(self, s, &mut out, &mut seen);
+                    }
+                }
+            }
+        }
+        for f in self.frames.values() {
+            if let Some(s) = f.story() {
+                walk(self, s, &mut out, &mut seen);
+            }
+        }
+        out
+    }
+    /// Reiner Text des Haupttexts.
+    pub fn plain_text(&self) -> String {
+        self.body().plain()
+    }
+    /// Liest `text.json`: neues Format direkt, altes Format („paras“) über die Umwandlung.
+    pub fn from_json(v: &Value) -> Doc {
+        if v.get("paras").is_some() && v.get("stories").is_none() {
+            return super::io::legacy::from_old_json(v);
+        }
+        let mut d: Doc = serde_json::from_value(v.clone()).unwrap_or_default();
+        d.repair();
+        d
+    }
+    pub fn to_json(&self) -> Value {
+        serde_json::to_value(self).unwrap_or(Value::Null)
+    }
+    /// Stellt nach dem Laden die Invarianten her (fehlende Stories, leere Absätze, Standardvorlagen).
+    pub fn repair(&mut self) {
+        self.v = DOC_VERSION;
+        self.stories.entry(BODY).or_default();
+        let mut max = self.next_id;
+        for (id, st) in self.stories.iter_mut() {
+            max = max.max(*id);
+            st.fix();
+            for b in 0..st.blocks.len() {
+                if st.para(b).is_some_and(|p| p.runs.is_empty()) {
+                    if let Some(p) = st.para_mut(b) {
+                        p.runs.push(Run::default());
+                    }
+                }
+            }
+        }
+        // Zellen ohne Story bekommen eine
+        let mut missing = Vec::new();
+        for st in self.stories.values() {
+            for blk in &st.blocks {
+                if let Block::Table(t) = blk {
+                    for row in &t.rows {
+                        for c in &row.cells {
+                            if !self.stories.contains_key(&c.story) {
+                                missing.push(c.story);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for s in missing {
+            if s != 0 {
+                self.stories.insert(s, Story::with_style("Tabelleninhalt"));
+            }
+        }
+        for k in self.frames.keys().chain(self.notes.keys()).chain(self.sections.keys()) {
+            max = max.max(*k);
+        }
+        max = max.max(self.comments.iter().map(|c| c.id).max().unwrap_or(0)).max(self.revs.iter().map(|r| r.id).max().unwrap_or(0));
+        self.next_id = max;
+        self.styles.ensure_defaults();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn absatz_bearbeiten() {
+        let mut p = Para::with_text("Standard", "Hallo Welt");
+        let bold = Attr { p: CharProps { bold: Some(true), ..Default::default() }, ..Default::default() };
+        p.restyle(6, 10, &mut |a| a.p.bold = Some(true));
+        assert_eq!(p.runs.len(), 2);
+        assert_eq!(p.attr_at(8), bold);
+        assert_eq!(p.attr_at(6), Attr::default());
+        p.insert(10, "!", &bold);
+        assert_eq!(p.runs.len(), 2);
+        let rest = p.split_off(5);
+        assert_eq!((p.text().as_str(), rest.text().as_str()), ("Hallo", " Welt!"));
+        p.delete(0, 5);
+        assert_eq!((p.len(), p.runs.len()), (0, 1));
+        p.insert_inline(0, Inline::Field(Field::PageCount), &Attr::default());
+        assert_eq!(p.text(), OBJ.to_string());
+        assert!(p.inline_at(0).is_some());
+    }
+
+    #[test]
+    fn json_rundreise() {
+        let mut d = Doc::new();
+        d.story_mut(BODY).para_mut(0).unwrap().insert(0, "Text", &Attr::default());
+        let s = d.new_story("Tabelleninhalt");
+        let t = Table { cols: vec![100.0], rows: vec![Row { cells: vec![Cell { story: s, ..Default::default() }], ..Default::default() }], ..Default::default() };
+        d.story_mut(BODY).blocks.insert(0, Block::table(t));
+        let j = d.to_json();
+        let r = Doc::from_json(&j);
+        assert_eq!(r, d);
+        assert_eq!(r.owner(s), Owner::Cell { story: BODY, b: 0, r: 0, c: 0 });
+        assert_eq!(Table::cell_name(2, 27), "AB3");
+        assert_eq!(d.reading_order(), vec![(BODY, 0), (s, 0), (BODY, 1)]);
+        let orphan = d.new_story("Standard");
+        assert!(d.gc() && !d.stories.contains_key(&orphan) && d.stories.contains_key(&s));
+    }
+}

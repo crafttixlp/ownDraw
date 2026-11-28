@@ -1,10 +1,16 @@
-OwnDraw Sans / OwnDraw Serif
+OwnDraw Sans / OwnDraw Serif / OwnDraw Mono / OwnDraw Office / OwnDraw Antiqua
 
 Teilmengen (Latein, Griechisch, Satzzeichen, Symbole) der Liberation Fonts 2.x, umbenannt gemäß
 OFL (Reserved Font Name „Liberation“ wird nicht verwendet).
 
 Digitized data copyright (c) 2010 Google Corporation with Reserved Font Arimo, Tinos and Cousine.
 Copyright (c) 2012 Red Hat, Inc. with Reserved Font Name Liberation.
+
+OwnDraw Mono: Teilmenge von Liberation Mono (wie oben).
+OwnDraw Office: Teilmenge von Carlito, umbenannt. Copyright 2013 The Carlito Project Authors
+(https://github.com/googlefonts/carlito).
+OwnDraw Antiqua: Teilmenge von Caladea, umbenannt. Copyright 2012 The Caladea Project Authors
+(https://github.com/huertatipografica/Caladea).
 
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
 

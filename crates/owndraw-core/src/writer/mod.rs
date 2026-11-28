@@ -1,0 +1,34 @@
+//! Textverarbeitung „OwnDraw Writer“ (neu ab 4.54): Dokumentmodell mit Formatvorlagen, Satz mit Seiten, Tabellen,
+//! Rahmen, Kopf-/Fußzeilen und Fußnoten, Bearbeitungsfunktionen, Zeichnen/PDF und Dateiformate.
+//! Ohne Oberflächen-Abhängigkeit; der Editor liegt in `crates/owndraw/src/ui/writer`.
+//!
+//! Aufbau siehe `docs/writer.md`.
+
+pub mod edit;
+pub mod fields;
+pub mod find;
+pub mod fonts;
+pub mod frames;
+pub mod index;
+pub mod io;
+pub mod layout;
+pub mod lists;
+pub mod merge;
+pub mod model;
+pub mod nav;
+pub mod notes;
+pub mod numbering;
+pub mod objects;
+pub mod props;
+pub mod render;
+pub mod stats;
+pub mod style;
+pub mod styleops;
+pub mod table;
+pub mod templates;
+pub mod track;
+
+pub use layout::{Cx, Engine, Layout};
+pub use model::*;
+pub use props::*;
+pub use style::StyleSheet;

@@ -826,7 +826,7 @@ fn draw(g: &G, icon: Icon, bar: Color32) {
         }
         Icon::Numbers => {
             for (y, n) in [(6.0, "1"), (12.0, "2"), (18.0, "3")] {
-                g.text(4.5, y, 8.0, n);
+                g.text(4.5, y, 6.8, n);
                 g.hl(10.0, 21.0, y);
             }
         }
@@ -1317,7 +1317,7 @@ mod tests {
             }
         }
         let ctx = egui::Context::default();
-        let _ = lauf(&ctx, egui::RawInput::default(), |ui| {
+        let mut out = lauf(&ctx, egui::RawInput::default(), |ui| {
             let p = ui.ctx().layer_painter(egui::LayerId::background());
             for &i in ALL.iter().chain([Icon::None].iter()) {
                 for size in [14.0, 18.0, 24.0, 40.0] {
@@ -1328,6 +1328,7 @@ mod tests {
             }
             paint(&p, Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(0.0, 0.0)), Icon::Bold, Color32::BLACK);
         });
+        out.textures_delta.clear();
     }
 
     /// Rendert alle Icons in eine PNG-Datei (Sichtprüfung): `cargo test -p owndraw --lib ui::writer::icons -- --ignored`.

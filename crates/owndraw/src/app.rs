@@ -838,18 +838,13 @@ impl App {
     /// Demo: Textdokument ohne Datei öffnen (`find` = Suchleiste offen).
     pub fn open_writer_demo(&mut self, ctx: &egui::Context, doc: Document, find: bool) {
         self.open_writer(ctx, doc, None, false);
-        if let Some(w) = self.writer.as_mut().filter(|_| find) {
-            w.find = Some(crate::ui::writer::Find { q: "Brücke".into(), ..Default::default() });
+        let demo = std::env::var("OWNDRAW_DEMO").unwrap_or_default();
+        let mut tokens: Vec<&str> = demo.split(',').map(str::trim).collect();
+        if find {
+            tokens.push("wfind");
         }
-        if let Some(w) = self.writer.as_mut().filter(|_| std::env::var("OWNDRAW_DEMO").is_ok_and(|d| d.split(',').any(|t| t.trim() == "wfull"))) {
-            w.demo_comments();
-        }
-        // Baustein `wimg`: Beispielbild nach der Überschrift einfügen (Screenshot).
-        if let Some(w) = self.writer.as_mut().filter(|_| std::env::var("OWNDRAW_DEMO").is_ok_and(|d| d.split(',').any(|t| t.trim() == "wimg"))) {
-            let im = image::RgbaImage::from_fn(480, 240, |x, y| image::Rgba([(60 + x / 4) as u8, (120 + y / 3) as u8, 200, 255]));
-            let mut png = Vec::new();
-            let _ = image::DynamicImage::ImageRgba8(im).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png);
-            w.demo_image_at(1, &png);
+        if let Some(w) = self.writer.as_mut() {
+            w.demo(&tokens);
         }
     }
 
@@ -948,8 +943,9 @@ mod tests {
         frame(&mut app, vec![egui::Event::Text("Welt".into())]);
         frame(&mut app, vec![]);
         let w = app.writer.as_ref().expect("Textdokument offen");
-        assert_eq!(w.td.plain_text().trim(), "Hallo\nWelt");
-        assert!(w.td.paras[1].style_at(2).b);
+        assert_eq!(w.d.plain_text().trim(), "Hallo\nWelt");
+        let p = w.d.body().para(1).expect("zweiter Absatz");
+        assert_eq!(w.d.styles.char_fmt(&p.style, &p.attr_at(2)).bold, true);
     }
 
     /// Regression: Bild per Strg+V (im Browser als Drop) im Textdokument landet im Dokument, nicht in einem neuen Board.
@@ -970,10 +966,11 @@ mod tests {
         assert!(app.editor.is_none(), "kein neues Board");
         assert_eq!(app.screen, Screen::Writer);
         let w = app.writer.as_ref().unwrap();
-        let im = w.td.paras.iter().find_map(|p| p.img.clone()).expect("Bild im Dokument");
+        let (id, fr) = w.d.frames.iter().next().expect("Bild im Dokument");
+        let owndraw_core::writer::FrameKind::Image(im) = &fr.kind else { panic!("kein Bild") };
         assert!(w.doc.images.files.contains_key(&im.file));
-        assert!((im.w - 30.0).abs() < 0.01 && (im.h - 15.0).abs() < 0.01, "96 dpi → pt");
-        assert_eq!(w.sel_image(), w.td.paras.iter().position(|p| p.img.is_some()));
+        assert!((fr.w - 30.0).abs() < 0.01 && (fr.h - 15.0).abs() < 0.01, "96 dpi → pt");
+        assert_eq!(w.sel_frame(), Some(*id));
     }
 
     /// Regression (Browser): Das versteckte Eingabefeld für Bildschirmtastatur/IME darf nicht 1px breit sein,

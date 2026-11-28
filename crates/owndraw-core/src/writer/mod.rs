@@ -11,6 +11,7 @@ pub mod fonts;
 pub mod frames;
 pub mod index;
 pub mod io;
+pub mod lang;
 pub mod layout;
 pub mod lists;
 pub mod merge;

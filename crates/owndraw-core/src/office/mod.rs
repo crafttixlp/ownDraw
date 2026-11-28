@@ -9,7 +9,7 @@ pub mod docx;
 pub mod draw;
 pub mod fields;
 pub mod fonts;
-pub mod lang;
+pub use crate::writer::lang;
 pub mod layout;
 pub mod model;
 pub mod objects;

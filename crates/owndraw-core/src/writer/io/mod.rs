@@ -7,3 +7,6 @@ pub mod html;
 pub mod odt;
 pub mod rtf;
 pub mod text;
+
+/// Bilddateien eines Dokuments: Dateiname (wie in [`crate::writer::Image::file`]) → Rohdaten (PNG, JPEG …).
+pub type Images = std::collections::BTreeMap<String, Vec<u8>>;

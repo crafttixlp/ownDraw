@@ -9,7 +9,7 @@ Dialoge, Formatvorlagen). Dieses Dokument ist die verbindliche Landkarte für al
 |---|---|---|
 | Kern | `crates/owndraw-core/src/writer/` | Modell, Vorlagen, Bearbeiten, Satz, Zeichnen, Dateiformate – ohne Oberfläche |
 | Oberfläche | `crates/owndraw/src/ui/writer/` | egui: Menüleiste, Symbolleisten, Lineale, Dokumentansicht, Seitenleiste, Statusleiste, Dialoge |
-| Alt | `crates/owndraw-core/src/office/` | Editor 4.51–4.53. Wird nur noch zum Übernehmen alter Dateien gebraucht und am Ende entfernt |
+| Alt | `crates/owndraw-core/src/office/` | Lesemodell des Editors 4.51–4.53. Wird nur noch gebraucht, um alte Dateien zu übernehmen (`writer::io::legacy`) |
 
 ## Kern: Module
 
@@ -27,6 +27,27 @@ Dialoge, Formatvorlagen). Dieses Dokument ist die verbindliche Landkarte für al
 | `index.rs`, `merge.rs`, `templates.rs` | Verzeichnisse, Seriendruck, Dokumentvorlagen |
 | `render.rs`, `objects.rs` | Seiten zeichnen (Vektor, PDF, Raster, Vorschaubild), Formen/Diagramme/Formeln |
 | `io/` | `legacy.rs` (alte Dokumente), `odt.rs`, `docx.rs`, `html.rs`, `rtf.rs`, `text.rs` |
+
+## Oberfläche: Module
+
+| Modul | Aufgabe |
+|---|---|
+| `mod.rs` | Zustand `Writer`, Aufbau des Fensters, Bildschirmfoto-Test `shots` |
+| `cmd.rs` | Befehle `Cmd`, Liste `CMDS` (Name, Kürzel, Icon, Admin-Schalter) und Menübaum `MENUS` |
+| `exec.rs` | Befehle ausführen, Zustand der Menüpunkte (an/aus, angehakt), Tastenkürzel |
+| `ops.rs` | Bearbeiten an der Schreibmarke: Tippen, Auswahl, Rückgängig, AutoKorrektur |
+| `files.rs` | Öffnen, Einfügen, Export (`TextFmt`), Drucken |
+| `menubar.rs`, `toolbar.rs`, `ruler.rs`, `statusbar.rs` | Menüleiste, Symbolleisten (Standard, Format, Tabelle, Rahmen, Zeichnung, Änderungen, Formular), Lineale, Statusleiste |
+| `canvas/` | Blatt zeichnen (`paint.rs`) und Eingabe mit Maus, Touch, Stift, Tastatur (`input.rs`) |
+| `sidebar/` | Bereiche Eigenschaften, Seite, Formatvorlagen, Galerie, Navigator, Vorlageninspektor |
+| `dialogs/` | Dialoge in Gruppen `format/`, `insert/`, `object/`, `tools/`, `page.rs`, `table.rs` |
+| `widgets.rs`, `icons.rs`, `demo.rs` | Gemeinsame Bedienelemente, gezeichnete Icons, Beispieldokument und Demo-Bausteine |
+
+Bildschirmfotos ohne Fenster:
+`WSHOT_DIR=/tmp/bilder WSHOT="haupt=wfull;zeichen=wcmd=Zeichen!dunkel;handy=wfull@400x800" cargo test -p owndraw --lib ui::writer::shots -- --ignored`
+(Bausteine: `wfull`, `wsel`, `wtable`, `wframe`, `wfind`, `wmarks`, `wweb`, `wnoside`, `wside=<bereich>`, `wzoom=<n>`,
+`wcmd=<Befehlsname>` öffnet den Dialog eines Befehls). Der Test `exec::tests::alle_befehle_laufen` führt jeden Befehl
+in vier Lagen aus und prüft, dass das Dokument heil bleibt.
 
 ## Modell in Kürze
 

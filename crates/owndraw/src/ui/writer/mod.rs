@@ -273,6 +273,8 @@ pub struct Writer {
     pub draw_tool: Option<ops::DrawTool>,
     /// Eigene Ersetzungen der AutoKorrektur (Kürzel, Ersatz); `None` = noch nicht aus den Einstellungen gelesen.
     pub ac_user: Option<Vec<(String, String)>>,
+    /// Das Blatt soll die Tastatur zurückbekommen (z. B. nach dem Schließen der Suchleiste).
+    pub refocus: bool,
     /// Bild, das gerade zugeschnitten wird (Griffe schneiden statt zu skalieren).
     pub crop: Option<u32>,
     /// Zuletzt benutzte Farben: Schrift, Hervorhebung, Absatzhintergrund, Zellhintergrund (0 = automatisch/keine).
@@ -340,6 +342,7 @@ impl Writer {
             merge_row: None,
             draw_tool: None,
             ac_user: None,
+            refocus: false,
             crop: None,
             last_colors: [0xFFC9211E, 0xFFFFFF00, 0, 0],
             paste_plain: false,

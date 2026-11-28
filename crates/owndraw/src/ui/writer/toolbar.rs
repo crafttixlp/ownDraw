@@ -1108,6 +1108,13 @@ pub fn find_bar(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
     }
     if close {
         w.find.open = false;
+        // Tastatur zurück ans Blatt
+        ui.memory_mut(|m| {
+            if let Some(f) = m.focused() {
+                m.surrender_focus(f);
+            }
+        });
+        w.refocus = true;
     }
 }
 

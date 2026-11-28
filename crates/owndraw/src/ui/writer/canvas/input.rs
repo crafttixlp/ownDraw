@@ -99,7 +99,11 @@ pub(super) fn run(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Sh
     let resp = ui.interact(rect.intersect(ui.clip_rect()), id, sense);
     let blocked = w.dlg.is_some() || w.palette.is_some() || w.rename.is_some();
     let foreign = ui.memory(|m| m.focused()).is_some_and(|f| f != id);
-    if !st.started && !blocked && !foreign {
+    let refocus = w.refocus && !foreign && !blocked;
+    if refocus {
+        w.refocus = false;
+    }
+    if (!st.started || refocus) && !blocked && !foreign {
         ui.memory_mut(|m| m.request_focus(id));
     }
     // Kärtchen der Kommentarspalte fangen Klicks ab (Knöpfe darauf liegen noch höher)

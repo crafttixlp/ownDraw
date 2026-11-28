@@ -157,10 +157,11 @@ mod tests {
                 for i in 0..3 {
                     let size = if narrow_screen { egui::vec2(400.0, 700.0) } else { egui::vec2(1100.0, 800.0) };
                     let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), time: Some(i as f64 * 0.1), ..Default::default() };
-                    let _ = ctx.run_ui(raw, |ui| {
+                    let mut out_ = ctx.run_ui(raw, |ui| {
                         crate::style::apply(ui.ctx(), &app.sh.settings);
                         d.show(ui.ctx(), &mut w, &mut app.sh);
                     });
+                    out_.textures_delta.clear();
                 }
             }
         }

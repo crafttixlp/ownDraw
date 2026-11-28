@@ -1566,9 +1566,10 @@ mod tests {
             let mut dlg = open(cmd, &mut w, &mut app.sh).unwrap_or_else(|| panic!("{cmd:?} öffnet nicht"));
             for _ in 0..3 {
                 t += 0.05;
-                let _ = ctx.run_ui(input(t), |ui| {
+                let mut out_ = ctx.run_ui(input(t), |ui| {
                     dlg.show(ui.ctx(), &mut w, &mut app.sh);
                 });
+                out_.textures_delta.clear();
             }
         }
     }

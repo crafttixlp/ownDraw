@@ -241,9 +241,10 @@ mod tests {
             let mut d = open(c, &mut w, sh).unwrap_or_else(|| panic!("{c:?} öffnet nicht"));
             for _ in 0..2 {
                 let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 800.0))), ..Default::default() };
-                let _ = ctx.run_ui(raw, |ui| {
+                let mut out_ = ctx.run_ui(raw, |ui| {
                     d.show(ui.ctx(), &mut w, sh);
                 });
+                out_.textures_delta.clear();
             }
         }
         assert!(open(Cmd::Bold, &mut w, sh).is_none());

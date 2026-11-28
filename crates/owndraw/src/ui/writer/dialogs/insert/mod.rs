@@ -158,9 +158,10 @@ mod tests {
         for cmd in all {
             let Some(mut d) = open(cmd, &mut w, sh) else { continue };
             for _ in 0..2 {
-                let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))), ..Default::default() }, |ui| {
+                let mut out_ = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))), ..Default::default() }, |ui| {
                     d.show(ui.ctx(), &mut w, sh);
                 });
+                out_.textures_delta.clear();
             }
             shown += 1;
         }

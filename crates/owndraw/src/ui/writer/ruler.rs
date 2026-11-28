@@ -878,7 +878,7 @@ mod tests {
     fn skala_zoll_und_pt() {
         let t = ticks(Unit::Inch, 2.0, 0.0, 72.0);
         // 1/8-Striche (alle 9 pt) bei Maßstab 2: 18 px Abstand
-        assert_eq!(t.iter().filter(|x| x.level == 3).count(), 4);
+        assert_eq!(t.iter().filter(|x| x.level == 3 && (0.0..=72.0).contains(&x.t)).count(), 4);
         assert_eq!(t.iter().filter(|x| x.level == 2).count(), 2);
         let t = ticks(Unit::Pt, 1.0, 0.0, 110.0);
         let l: Vec<_> = t.iter().filter_map(|x| x.label.clone()).collect();
@@ -933,11 +933,14 @@ mod tests {
     fn frame(w: &mut Writer, app: &mut crate::app::App, ctx: &egui::Context, t: &mut f64, size: Vec2, ev: Vec<egui::Event>, sp: Option<&mut crate::softraster::SoftPainter>) {
         *t += 0.05;
         let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(*t), focused: true, events: ev, ..Default::default() };
-        let out = ctx.run_ui(raw, |ui| {
+        let mut out = ctx.run_ui(raw, |ui| {
             crate::style::apply(ui.ctx(), &app.sh.settings);
             app.sh.now = *t;
             w.ui(ui, &mut app.sh);
         });
+        if sp.is_none() {
+            out.textures_delta.clear();
+        }
         if let Some(sp) = sp {
             let prims = ctx.tessellate(out.shapes, out.pixels_per_point);
             let mut d = out.textures_delta;

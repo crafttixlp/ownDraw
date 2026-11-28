@@ -1589,9 +1589,10 @@ mod tests {
             for _ in 0..3 {
                 t += 0.05;
                 let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0))), time: Some(t), ..Default::default() };
-                let _ = ctx.run_ui(raw, |ui| {
+                let mut out_ = ctx.run_ui(raw, |ui| {
                     d.show(ui.ctx(), &mut w, &mut app.sh);
                 });
+                out_.textures_delta.clear();
             }
         }
         // Text in Tabelle: drei Absätze markieren

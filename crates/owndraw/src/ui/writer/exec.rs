@@ -689,6 +689,13 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
             return true;
         }
         ClearFormat => w.clear_format(now),
+        UpdateStyle => {
+            // die Absatzvorlage an der Schreibmarke übernimmt die direkte Formatierung der Stelle
+            let (pos, name) = (w.cur, w.para_style_now().unwrap_or_default());
+            let mut ok = false;
+            w.apply(now, |d| ok = owndraw_core::writer::styleops::update_from_selection(d, owndraw_core::writer::styleops::StyleKind::Para, &name, pos));
+            sh.toast(&if ok { format!("Vorlage „{name}“ aktualisiert.") } else { "Hier gibt es nichts zu übernehmen.".to_string() });
+        }
         ParaStyle(n) => w.set_para_style(n, now),
         CharStyle(n) => w.set_char_style(n, now),
         ListStyle(n) => w.set_para(&ParaProps { list: Some(n.to_string()), ..pp() }, now),
@@ -1081,5 +1088,47 @@ mod tests {
                 panic!("Kürzel „{}“ doppelt: „{}“ und „{}“", i.keys, o, i.name);
             }
         }
+    }
+
+    /// Jeder Befehl läuft in vier Lagen (Text, Auswahl, Tabelle, Objekt) ohne Absturz; ausgegeben wird, welche Befehle
+    /// in keiner Lage etwas tun (weder direkt noch mit Dialog).
+    #[test]
+    fn alle_befehle_laufen() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::app::App::new(Box::new(crate::platform::stub::StubPlatform::with_base(dir.path().to_path_buf())), crate::settings::Settings::default(), None);
+        let ctx = egui::Context::default();
+        let mut tot = Vec::new();
+        for i in CMDS {
+            let mut any = false;
+            for lage in ["", "wsel", "wtable", "wframe"] {
+                let mut w = Writer::open(super::super::demo::sample(true), None);
+                w.demo(&[lage]);
+                let c = i.cmd;
+                w.layout();
+                if matches!(c, Cmd::Close | Cmd::Print | Cmd::Share) {
+                    any = true;
+                    continue;
+                }
+                let sh = &mut app.sh;
+                if view(&mut w, c, sh, &ctx) || files::run(&mut w, c, sh, &ctx) || direct(&mut w, c, sh, &ctx) {
+                    any = true;
+                } else if let Some(mut d) = dialogs::open(c, &mut w, sh) {
+                    any = true;
+                    let mut o = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))), ..Default::default() }, |ui| {
+                        d.show(ui.ctx(), &mut w, sh);
+                    });
+                    o.textures_delta.clear();
+                }
+                let mut d2 = w.d.clone();
+                d2.repair();
+                assert!(d2.to_json() == w.d.to_json(), "Befehl „{}“ ({lage}) hinterlässt ein beschädigtes Dokument", i.name);
+                w.layout();
+            }
+            if !any {
+                tot.push(i.name);
+            }
+        }
+        println!("OHNE WIRKUNG ({}): {}", tot.len(), tot.join(", "));
+        assert!(tot.len() <= 12 + 14, "zu viele Befehle ohne Wirkung: {}", tot.join(", "));
     }
 }

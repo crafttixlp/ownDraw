@@ -534,3 +534,50 @@ pub fn open_kinds() -> Vec<FileKind> {
 pub fn doc_from_docx(bytes: &[u8], name: &str) -> Result<Document, String> {
     files::doc_from_bytes(bytes, name, "docx")
 }
+
+#[cfg(test)]
+mod shots {
+    /// Rendert Bildschirmfotos der Textverarbeitung ohne Fenster (nur von Hand: `--ignored`).
+    /// `WSHOT` = `name=bausteine[@BREITExHÖHE][!dunkel]` mit `;` getrennt, `WSHOT_DIR` = Zielordner.
+    #[test]
+    #[ignore]
+    fn bild() {
+        use crate::app::App;
+        use crate::settings::{Settings, Theme};
+        use crate::softraster::SoftPainter;
+        let dir_out = std::env::var("WSHOT_DIR").unwrap_or_else(|_| "/tmp/wshot".into());
+        std::fs::create_dir_all(&dir_out).unwrap();
+        let spec = std::env::var("WSHOT").unwrap_or_else(|_| "writer=wfull".into());
+        for one in spec.split(';').filter(|s| !s.trim().is_empty()) {
+            let (name, rest) = one.split_once('=').unwrap_or((one, "wfull"));
+            let dark = rest.contains("!dunkel");
+            let rest = rest.replace("!dunkel", "");
+            let (tokens, size) = rest.split_once('@').unwrap_or((&rest, "1280x800"));
+            let (wd, ht) = size.split_once('x').map(|(a, b)| (a.parse::<f32>().unwrap_or(1280.0), b.parse::<f32>().unwrap_or(800.0))).unwrap_or((1280.0, 800.0));
+            std::env::set_var("OWNDRAW_DEMO", tokens);
+            let dir = tempfile::tempdir().unwrap();
+            let mut st = Settings::default();
+            st.theme = if dark { Theme::Dark } else { Theme::Light };
+            let mut app = App::new(Box::new(crate::platform::stub::StubPlatform::with_base(dir.path().to_path_buf())), st, None);
+            let ctx = egui::Context::default();
+            app.open_writer_demo(&ctx, super::demo::sample(true), false);
+            let mut sp = SoftPainter::new();
+            let scale = 2.0;
+            for i in 0..8 {
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(wd, ht))),
+                    viewports: std::iter::once((egui::ViewportId::ROOT, egui::ViewportInfo { native_pixels_per_point: Some(scale), ..Default::default() })).collect(),
+                    time: Some(0.05 * i as f64),
+                    focused: true,
+                    ..Default::default()
+                };
+                let mut o = ctx.run_ui(raw, |ui| app.frame_ui(ui));
+                let prims = ctx.tessellate(std::mem::take(&mut o.shapes), o.pixels_per_point);
+                sp.paint((wd * o.pixels_per_point) as usize, (ht * o.pixels_per_point) as usize, egui::Color32::WHITE, &prims, o.pixels_per_point, &mut o.textures_delta);
+            }
+            let ppp = ctx.pixels_per_point();
+            let flat: Vec<u8> = sp.pixels().iter().flat_map(|p| *p).collect();
+            image::RgbaImage::from_raw((wd * ppp) as u32, (ht * ppp) as u32, flat).unwrap().save(format!("{dir_out}/{name}.png")).unwrap();
+        }
+    }
+}

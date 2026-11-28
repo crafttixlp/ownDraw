@@ -360,9 +360,18 @@ pub struct ControlDlg {
 impl ControlDlg {
     /// Öffnet für das Feld an der Schreibmarke (None, wenn dort keins steht).
     pub fn new(w: &Writer) -> Option<Self> {
+        // das Feld an der Schreibmarke – steht dort etwas anderes, zählt auch das Feld direkt davor
+        let before = || {
+            let c = w.cur;
+            let p = Pos::new(c.s, c.b, c.o.checked_sub(1)?);
+            match w.d.para(p)?.inline_at(p.o)? {
+                Inline::Control(k) => Some((p, k.clone())),
+                _ => None,
+            }
+        };
         let (pos, ctl) = match w.inline_near() {
             Some((p, Inline::Control(c))) => (p, c.clone()),
-            _ => return None,
+            _ => before()?,
         };
         let others = notes::inlines_in_order(&w.d).into_iter().filter(|(p, _)| *p != pos).filter_map(|(_, i)| if let Inline::Control(c) = i { Some(c.name) } else { None }).collect();
         Some(ControlDlg { pos, items_text: ctl.items.join("\n"), orig: ctl.clone(), ctl, others })

@@ -12,11 +12,9 @@ use zip::write::SimpleFileOptions;
 
 const MAX_DEPTH: usize = 24;
 
-// TODO(objects::frame_png)
-/// Rendert Diagramme, Zeichnungen, Formeln und Schriftgrafik als PNG (bis `objects::frame_png` bereitsteht: `None`).
+/// Rendert Diagramme, Zeichnungen, Formeln und Schriftgrafik als PNG (doppelte Auflösung).
 fn object_png(doc: &Doc, frame: &Frame, imgs: &Images) -> Option<Vec<u8>> {
-    let _ = (doc, frame, imgs);
-    None
+    crate::writer::objects::frame_png(doc, frame, 2.0, imgs)
 }
 
 fn iso_out(s: &str) -> String {

@@ -388,152 +388,406 @@
     {
       "id": "textdokument",
       "title": "Textdokumente (Office)",
-      "intro": "Schreiben wie in Word, so einfach wie in Google Docs: echte Seiten, Überschriften, Listen, PDF und Word-Dateien.",
+      "intro": "Schreiben wie in LibreOffice Writer oder Word: echte Seiten, Formatvorlagen, Tabellen, Verzeichnisse, Serienbriefe, PDF und Word-Dateien.",
       "entries": [
         {
           "id": "tx-neu",
-          "title": "Textdokument anlegen und öffnen",
-          "text": "Auf der Startseite unter „Neu“ die Karte „Textdokument“ wählen. Format (A4, A5, Letter) und Hoch/Quer lassen sich gleich festlegen. Textdokumente liegen wie Boards in „Zuletzt geöffnet“ (Marke „Text“) und speichern sich automatisch.",
-          "how": ["Name oben antippen, um das Dokument umzubenennen.", "Mit dem Pfeil oben links geht es zurück zur Startseite.", "Word-Dateien (.docx) über „Öffnen“ wählen: Es entsteht ein Textdokument, das Original bleibt unverändert.", "Hat der Administrator die Textverarbeitung ausgeschaltet, fehlt die Karte."],
-          "covers": ["extra:textdokument", "writer:Umbenennen", "writer:Zurück zur Startseite"]
+          "title": "Anlegen, öffnen und speichern",
+          "text": "Ein Textdokument entsteht auf der Startseite oder im Menü „Datei“. Gespeichert wird automatisch; mit „Speichern unter“ und „Kopie speichern“ legst du bewusst einen Stand oder ein Duplikat ab. Alte Textdokumente aus früheren Versionen werden beim Öffnen automatisch übernommen.",
+          "how": ["Startseite: unter „Neu“ die Karte „Textdokument“ wählen. Hat der Administrator die Textverarbeitung ausgeschaltet, fehlt die Karte.", "Datei ▸ Neu ▸ Textdokument (Strg+N) legt ein leeres Dokument an, Datei ▸ Neu ▸ Aus Vorlage (Strg+Umschalt+N) startet mit einem Muster wie Brief, Bericht oder Lebenslauf.", "Datei ▸ Öffnen (Strg+O) lädt .owndraw-, ODT-, DOCX-, RTF-, HTML-, Markdown- und Textdateien. Das Original bleibt unverändert.", "Datei ▸ Speichern (Strg+S), Datei ▸ Speichern unter (Strg+Umschalt+S) und Datei ▸ Kopie speichern.", "Dokumentname oben antippen oder Datei ▸ Umbenennen wählen, um das Dokument umzubenennen.", "Datei ▸ Schließen oder der Pfeil oben links führt zurück zur Startseite."],
+          "covers": ["extra:textdokument", "writer:Neues Textdokument", "writer:Neu aus Vorlage", "writer:Öffnen", "writer:Schließen", "writer:Zurück zur Startseite", "writer:Speichern", "writer:Speichern unter", "writer:Kopie speichern", "writer:Umbenennen"]
+        },
+        {
+          "id": "tx-oberflaeche",
+          "title": "Die Oberfläche im Überblick",
+          "text": "Die Textverarbeitung ist wie LibreOffice Writer aufgebaut: oben Menüleiste und Symbolleisten, links und oben Lineale, in der Mitte das Dokument als echte Seiten, rechts eine Seitenleiste, unten die Statusleiste.",
+          "how": ["Auf schmalen Bildschirmen steckt die Menüleiste hinter dem Knopf „Menü“ oben links.", "Rechtsklick oder langes Drücken auf eine Stelle öffnet das passende Kontextmenü.", "Die Statusleiste zeigt Seite x von y, Wörter und Zeichen, Seitenvorlage, Sprache, Einfügemodus, Auswahlmodus, „Änderungen aufzeichnen“, Ansichtslayout und den Zoomregler.", "Ansicht ▸ Statusleiste blendet sie ein oder aus.", "Jede Funktion findest du außerdem über die Befehlssuche (Umschalt+Esc)."],
+          "covers": ["writer:Statusleiste"]
+        },
+        {
+          "id": "tx-leisten",
+          "title": "Symbolleisten und Lineale",
+          "text": "Zwei Symbolleisten sind immer da: „Standard“ mit Datei-, Bearbeiten- und Einfügen-Knöpfen und „Formatierungen“ mit Absatzvorlage, Schrift, Ausrichtung und Listen. Je nach Stelle im Dokument kommen weitere Leisten dazu. Die Lineale zeigen Ränder, Einzüge und Tabulatoren.",
+          "how": ["Leisten rollen waagrecht, wenn der Platz nicht reicht.", "Ansicht ▸ Symbolleisten ▸ Standard, Formatierungen, Tabelle, Bild und Rahmen, Zeichnung, Änderungen oder Formular blendet die jeweilige Leiste ein oder aus.", "„Tabelle“, „Bild und Rahmen“, „Zeichnung“, „Änderungen“ und „Formular“ erscheinen automatisch, wenn du in der Tabelle, am Bild, an einer Form, bei der Änderungsverfolgung oder im Formular arbeitest.", "Ansicht ▸ Lineale ▸ Lineale (Strg+Umschalt+R) und Ansicht ▸ Lineale ▸ Vertikales Lineal schalten die Lineale um.", "Auf dem Lineal ziehst du Ränder, Einzüge und Tabulatoren mit der Maus oder dem Finger; ein Klick setzt einen Tabulator."],
+          "covers": ["writer:Symbolleiste Standard", "writer:Symbolleiste Formatierungen", "writer:Symbolleiste Tabelle", "writer:Symbolleiste Bild und Rahmen", "writer:Symbolleiste Zeichnung", "writer:Symbolleiste Änderungen", "writer:Symbolleiste Formular", "writer:Lineale", "writer:Vertikales Lineal"]
         },
         {
           "id": "tx-schreiben",
           "title": "Schreiben und markieren",
-          "text": "Einfach lostippen. Enter beginnt einen neuen Absatz. Doppelklick markiert ein Wort, Dreifachklick den ganzen Absatz, mit gedrückter Umschalttaste erweiterst du die Auswahl.",
-          "how": ["Strg+Z / Strg+Y: Rückgängig und Wiederholen (auch oben links in der Leiste).", "Strg+X, Strg+C, Strg+V: Ausschneiden, Kopieren, Einfügen. Innerhalb von OwnDraw bleibt die Formatierung erhalten.", "Strg+A markiert alles; Rechtsklick öffnet ein Menü mit den wichtigsten Befehlen.", "Am Handy liegt die Leiste unten; Kopieren und Einfügen stecken hinter dem Kopieren-Symbol."],
-          "covers": ["writer:Rückgängig", "writer:Wiederholen", "writer:Ausschneiden", "writer:Kopieren", "writer:Einfügen", "writer:Alles auswählen"]
+          "text": "Einfach lostippen: Enter beginnt einen neuen Absatz. Mit Doppelklick markierst du ein Wort, mit Dreifachklick den ganzen Absatz. Der Auswahlmodus bestimmt, wie sich eine Auswahl verhält.",
+          "how": ["Bearbeiten ▸ Alles auswählen (Strg+A) markiert das ganze Dokument.", "Bearbeiten ▸ Auswahlmodus ▸ Standard, Erweitern (F8) oder Ergänzen (Umschalt+F8). „Erweitern“ vergrößert die Auswahl bei jeder Cursorbewegung, „Ergänzen“ markiert mehrere getrennte Stellen.", "Einfg (Befehl „Einfügemodus umschalten“) wechselt zwischen Einfügen und Überschreiben; die Statusleiste zeigt den Modus.", "Strg+Rücktaste löscht das ganze Wort vor dem Cursor."],
+          "covers": ["writer:Alles auswählen", "writer:Auswahlmodus Standard", "writer:Auswahlmodus Erweitern", "writer:Auswahlmodus Ergänzen", "writer:Einfügemodus umschalten", "writer:Ganzes Wort löschen"]
+        },
+        {
+          "id": "tx-sonderzeichen",
+          "title": "Sonderzeichen, Leerzeichen und Trennlinien",
+          "text": "Sonderzeichen wie Omega oder Pfeile fügst du aus einer Tabelle ein. Geschützte Leerzeichen und Bindestriche verhindern, dass ein Zeilenumbruch an der falschen Stelle entsteht, etwa zwischen „10“ und „km“.",
+          "how": ["Einfügen ▸ Sonderzeichen öffnet die Zeichentabelle; das Suchfeld findet Zeichen nach Namen.", "Einfügen ▸ Formatierungszeichen ▸ Geschütztes Leerzeichen (Strg+Umschalt+Leertaste), Geschützter Bindestrich (Strg+Umschalt+-), Weiches Trennzeichen (Strg+Alt+-), Schmales geschütztes Leerzeichen und Tabulator (Strg+Tab).", "Das weiche Trennzeichen trennt ein Wort nur, wenn es am Zeilenende sonst nicht passt.", "Einfügen ▸ Horizontale Linie zieht eine Trennlinie über die Seitenbreite.", "Mit „Formatierungszeichen“ (Ansicht) siehst du, wo solche Zeichen stehen."],
+          "covers": ["writer:Sonderzeichen", "writer:Geschütztes Leerzeichen", "writer:Geschützter Bindestrich", "writer:Weiches Trennzeichen", "writer:Schmales geschütztes Leerzeichen", "writer:Tabulator", "writer:Horizontale Linie"]
+        },
+        {
+          "id": "tx-zwischenablage",
+          "title": "Ausschneiden, Kopieren und Einfügen",
+          "text": "Text, Bilder und Tabellen lassen sich verschieben oder duplizieren. Beim Einfügen aus anderen Programmen kannst du wählen, ob die Formatierung mitkommt.",
+          "how": ["Bearbeiten ▸ Ausschneiden (Strg+X), Kopieren (Strg+C) und Einfügen (Strg+V); dieselben Knöpfe stehen in der Standard-Leiste.", "Bearbeiten ▸ Inhalte einfügen ▸ Unformatierter Text (Strg+Alt+Umschalt+V) fügt nur den reinen Text ein, ohne fremde Schrift und Farben.", "Bearbeiten ▸ Inhalte einfügen ▸ Inhalte einfügen (Strg+Umschalt+V) lässt dich das Format wählen, zum Beispiel HTML.", "Rechtsklick öffnet im Kontextmenü dieselben Befehle."],
+          "covers": ["writer:Ausschneiden", "writer:Kopieren", "writer:Einfügen", "writer:Unformatierter Text", "writer:Inhalte einfügen"]
+        },
+        {
+          "id": "tx-rueckgaengig",
+          "title": "Rückgängig und Wiederherstellen",
+          "text": "Jeden Schritt kannst du zurücknehmen und wieder vorholen. „Letzten Befehl wiederholen“ wendet die letzte Aktion auf eine andere Stelle an.",
+          "how": ["Bearbeiten ▸ Rückgängig (Strg+Z) nimmt den letzten Schritt zurück.", "Bearbeiten ▸ Wiederherstellen (Strg+Y) holt ihn zurück.", "Bearbeiten ▸ Letzten Befehl wiederholen (Strg+Umschalt+Y): zum Beispiel dieselbe Formatierung auf einen weiteren Absatz anwenden.", "Die Pfeile stehen auch in der Standard-Leiste."],
+          "covers": ["writer:Rückgängig", "writer:Wiederherstellen", "writer:Letzten Befehl wiederholen"]
         },
         {
           "id": "tx-zeichen",
-          "title": "Zeichen formatieren",
-          "text": "Fett, kursiv, unterstrichen, durchgestrichen, Textfarbe und Markierfarbe stehen in der Leiste. Ohne Auswahl gilt das Format für das Wort am Cursor oder für das, was du als Nächstes tippst.",
-          "how": ["Strg+B, Strg+I, Strg+U; Hochgestellt Strg+. und Tiefgestellt Strg+,.", "Schriftgröße mit − und + oder aus der Liste; Schriftart Serif (wie Times New Roman) oder Sans (wie Arial).", "Strg+Leertaste entfernt die Formatierung."],
-          "covers": ["extra:textfarbe", "writer:Fett", "writer:Kursiv", "writer:Unterstrichen", "writer:Durchgestrichen", "writer:Hochgestellt", "writer:Tiefgestellt", "writer:Formatierung entfernen", "writer:Schrift größer", "writer:Schrift kleiner", "writer:Schrift: Serif", "writer:Schrift: Sans"]
+          "title": "Zeichenformat: Schrift, Fett, Kursiv und mehr",
+          "text": "Mit dem Zeichenformat änderst du das Aussehen markierter Wörter: fett, kursiv, unterstrichen, hoch- oder tiefgestellt, größer oder kleiner. Der Dialog „Zeichen“ bündelt alle Schriftoptionen.",
+          "how": ["Text markieren, dann in der Leiste „Formatierungen“ Schriftart und Schriftgröße wählen oder die Knöpfe nutzen.", "Format ▸ Text ▸ Fett (Strg+B), Kursiv (Strg+I), Unterstrichen (Strg+U), Doppelt unterstrichen (Strg+D), Durchgestrichen (Strg+Alt+5), Überstrichen.", "Format ▸ Text ▸ Hochgestellt (Strg+Umschalt+P) für Exponenten, Tiefgestellt (Strg+Umschalt+B) für Indizes wie H2O.", "Format ▸ Text ▸ Schatten und Kontur geben Schriftzügen Effekte.", "Format ▸ Text ▸ Größer (Strg+]) und Kleiner (Strg+[) ändern die Schriftgröße schrittweise.", "Format ▸ Zeichen öffnet den Dialog mit Schrift, Effekten und Position."],
+          "covers": ["writer:Fett", "writer:Kursiv", "writer:Unterstrichen", "writer:Doppelt unterstrichen", "writer:Durchgestrichen", "writer:Überstrichen", "writer:Hochgestellt", "writer:Tiefgestellt", "writer:Schatten", "writer:Kontur", "writer:Schrift größer", "writer:Schrift kleiner", "writer:Zeichen"]
+        },
+        {
+          "id": "tx-farbe",
+          "title": "Schriftfarbe und Hintergrund",
+          "text": "Farbe bringt Wichtiges zum Leuchten: für Buchstaben, hinter einzelnen Zeichen (wie ein Textmarker) oder hinter ganzen Absätzen.",
+          "how": ["Text markieren und in der Leiste „Formatierungen“ „Schriftfarbe“ wählen.", "„Zeichenhintergrund“ (Hervorheben) färbt den Hintergrund der markierten Wörter.", "„Absatzhintergrund“ färbt die ganze Absatzbreite.", "Alle drei Knöpfe zeigen eine Farbauswahl; die zuletzt benutzte Farbe lässt sich mit einem Klick erneut anwenden."],
+          "covers": ["extra:textfarbe", "writer:Schriftfarbe", "writer:Zeichenhintergrund", "writer:Absatzhintergrund"]
+        },
+        {
+          "id": "tx-grossklein",
+          "title": "Groß- und Kleinschreibung",
+          "text": "Statt Text neu zu tippen, wandelst du markierte Wörter um: in Großbuchstaben, Kleinbuchstaben oder Kapitälchen.",
+          "how": ["Format ▸ Text ▸ GROSSBUCHSTABEN oder Kleinbuchstaben.", "Format ▸ Text ▸ Groß-/Kleinschreibung wechseln (Umschalt+F3) schaltet durch die Varianten.", "Format ▸ Text ▸ Satzanfang groß oder Jedes Wort groß für Überschriften im englischen Stil.", "Format ▸ Text ▸ Kapitälchen (Strg+Umschalt+K) zeigt Kleinbuchstaben als kleine Großbuchstaben."],
+          "covers": ["writer:GROSSBUCHSTABEN", "writer:Kleinbuchstaben", "writer:Groß-/Kleinschreibung wechseln", "writer:Satzanfang groß", "writer:Jedes Wort groß", "writer:Kapitälchen"]
+        },
+        {
+          "id": "tx-uebertragen",
+          "title": "Formatierung übertragen und löschen",
+          "text": "Gefällt dir eine Formatierung, übernimmst du sie mit dem Format-Pinsel an anderer Stelle. Willst du von Hand gesetzte Formatierung loswerden, löschst du sie.",
+          "how": ["Text mit dem gewünschten Format markieren, Format ▸ Formatierung übertragen wählen (oder den Pinsel in der Standard-Leiste) und danach den Zieltext markieren.", "Format ▸ Direkte Formatierung löschen (Strg+M) setzt markierten Text auf das Aussehen seiner Formatvorlage zurück.", "So bleibt das Dokument einheitlich."],
+          "covers": ["writer:Formatierung übertragen", "writer:Direkte Formatierung löschen"]
+        },
+        {
+          "id": "tx-ausrichtung",
+          "title": "Absatz ausrichten",
+          "text": "Ein Absatz kann links, zentriert, rechts oder als Blocksatz ausgerichtet sein. Es gilt für den Absatz, in dem der Cursor steht, oder für alle markierten Absätze.",
+          "how": ["Format ▸ Ausrichtung ▸ Links (Strg+L), Zentriert (Strg+E), Rechts (Strg+R) oder Blocksatz (Strg+J).", "Dieselben Knöpfe stehen in der Leiste „Formatierungen“.", "Blocksatz sieht mit eingeschalteter Silbentrennung besser aus (Extras ▸ Sprache ▸ Silbentrennung)."],
+          "covers": ["writer:Linksbündig", "writer:Zentriert", "writer:Rechtsbündig", "writer:Blocksatz"]
         },
         {
           "id": "tx-absatz",
-          "title": "Überschriften, Ausrichtung, Zeilenabstand",
-          "text": "Das Feld ganz links in der Leiste legt fest, was ein Absatz ist: Normaler Text, Titel, Überschrift 1–3 oder Zitat. Überschriften erscheinen in der Gliederung und im Inhaltsverzeichnis.",
-          "how": ["Strg+Alt+1, 2, 3 für Überschriften, Strg+Alt+0 für normalen Text.", "Ausrichtung: links, zentriert, rechts oder Blocksatz (Strg+Umschalt+L/E/R/J).", "Zeilenabstand einfach, 1,15, 1,5 oder doppelt im Menü „Format“ oder in der Leiste."],
-          "covers": ["writer:Normaler Text", "writer:Titel", "writer:Überschrift 1", "writer:Überschrift 2", "writer:Überschrift 3", "writer:Zitat", "writer:Linksbündig", "writer:Zentriert", "writer:Rechtsbündig", "writer:Blocksatz", "writer:Zeilenabstand einfach", "writer:Zeilenabstand 1,15", "writer:Zeilenabstand 1,5", "writer:Zeilenabstand doppelt"]
+          "title": "Zeilenabstand, Absatzabstand und Einzug",
+          "text": "Der Absatz bestimmt, wie Text auf der Seite atmet: Abstand zwischen Zeilen, Abstand vor und nach dem Absatz und Einrückung vom Rand. Im Dialog „Absatz“ stellst du außerdem Tabulatoren, Textfluss, Initialen und Umrandung ein.",
+          "how": ["Format ▸ Abstand ▸ Zeilenabstand: 1, 1,15, 1,5 oder 2.", "Format ▸ Abstand ▸ Absatzabstand vergrößern und Absatzabstand verkleinern.", "Format ▸ Abstand ▸ Einzug vergrößern und Einzug verkleinern rücken den Absatz ein oder aus.", "Format ▸ Abstand ▸ Hängender Einzug rückt alle Zeilen außer der ersten ein, so wie bei Quellenangaben.", "Format ▸ Absatz öffnet den Dialog mit allen Werten.", "Einzüge lassen sich auch am Lineal ziehen."],
+          "covers": ["writer:Absatz", "writer:Zeilenabstand: 1", "writer:Zeilenabstand: 1,15", "writer:Zeilenabstand: 1,5", "writer:Zeilenabstand: 2", "writer:Absatzabstand vergrößern", "writer:Absatzabstand verkleinern", "writer:Einzug vergrößern", "writer:Einzug verkleinern", "writer:Hängender Einzug"]
         },
         {
           "id": "tx-listen",
-          "title": "Listen und Einzüge",
-          "text": "Aufzählung und Nummerierung schaltest du in der Leiste ein und aus. Tab rückt einen Listenpunkt eine Ebene tiefer, Umschalt+Tab wieder heraus.",
-          "how": ["Enter in einem leeren Listenpunkt beendet die Liste.", "Rücktaste am Anfang eines Listenpunkts hebt erst den Einzug, dann die Liste auf.", "Strg+Umschalt+8 Aufzählung, Strg+Umschalt+7 Nummerierung."],
-          "covers": ["writer:Aufzählung", "writer:Nummerierung", "writer:Einzug vergrößern", "writer:Einzug verkleinern"]
+          "title": "Listen und Nummerierung",
+          "text": "Aufzählungen und nummerierte Listen entstehen mit einem Klick und lassen sich beliebig verschachteln. Einträge verschiebst du samt Unterpunkten.",
+          "how": ["Format ▸ Listen ▸ Ungeordnete Liste (Umschalt+F12) für Punkte, Geordnete Liste (F12) für Nummern, Keine Liste zum Beenden.", "Format ▸ Listen ▸ Eine Ebene niedriger (Tab) und Eine Ebene höher (Umschalt+Tab) ändern die Gliederungsebene.", "Format ▸ Listen ▸ Nach unten verschieben (Strg+Alt+Unten) und Nach oben verschieben (Strg+Alt+Oben) tauschen Einträge.", "Format ▸ Listen ▸ Nummerierung neu beginnen startet bei 1; Eintrag ohne Nummer lässt einen Absatz ohne Nummer in der Liste stehen.", "Format ▸ Aufzählungszeichen und Nummerierung passt Zeichen, Zahlenformat und Ebenen an."],
+          "covers": ["writer:Ungeordnete Liste", "writer:Geordnete Liste", "writer:Keine Liste", "writer:Eine Ebene niedriger", "writer:Eine Ebene höher", "writer:Nach unten verschieben", "writer:Nach oben verschieben", "writer:Nummerierung neu beginnen", "writer:Eintrag ohne Nummer", "writer:Aufzählungszeichen und Nummerierung"]
         },
         {
-          "id": "tx-einfuegen",
-          "title": "Links, Datum, Zeichen, Seitenumbruch",
-          "text": "Über das Plus in der Leiste oder das Menü „Einfügen“ kommen Links, das heutige Datum, Sonderzeichen (€, ©, Pfeile, griechische Buchstaben …) und Seitenumbrüche ins Dokument.",
-          "how": ["Strg+K: Link für die Auswahl setzen; Strg+Klick öffnet einen Link.", "Strg+Enter: Seitenumbruch – der Text danach beginnt auf einer neuen Seite."],
-          "covers": ["writer:Link einfügen", "writer:Datum einfügen", "writer:Sonderzeichen", "writer:Seitenumbruch"]
+          "id": "tx-ueberschriften",
+          "title": "Überschriften und Gliederung",
+          "text": "Überschriften gliedern das Dokument, füttern das Inhaltsverzeichnis und den Navigator. Dazu wählst du die passende Absatzvorlage statt die Schrift von Hand zu vergrößern.",
+          "how": ["Absatz anklicken und im Menü „Vorlagen“ oder in der Leiste „Formatierungen“ (Absatzvorlage) wählen: Textkörper (Strg+0), Titel, Untertitel, Überschrift 1 (Strg+1) bis Überschrift 4 (Strg+4).", "Extras ▸ Kapitelnummerierung legt fest, wie die Überschriften nummeriert werden, zum Beispiel 1, 1.1, 1.1.1.", "Extras ▸ Zeilennummerierung zählt zusätzlich die Zeilen am Rand, etwa für Gutachten."],
+          "covers": ["writer:Textkörper", "writer:Vorlage Titel", "writer:Untertitel", "writer:Überschrift 1", "writer:Überschrift 2", "writer:Überschrift 3", "writer:Überschrift 4", "writer:Kapitelnummerierung", "writer:Zeilennummerierung"]
         },
         {
-          "id": "tx-bilder",
-          "title": "Bilder",
-          "text": "Bilder kommen mit dem Bild-Knopf in der Leiste, über „Einfügen → Bild einfügen“, mit Strg+V aus der Zwischenablage oder durch Ziehen auf die Seite ins Dokument. Jedes Bild steht in einer eigenen Zeile.",
-          "how": ["Bild antippen: Es bekommt einen Rahmen. Am Griff unten rechts ziehen ändert die Größe, das Seitenverhältnis bleibt.", "Ausrichtung links, mittig oder rechts wie bei Text über die Leiste oder per Rechtsklick.", "Entf oder Rücktaste löscht das ausgewählte Bild. Bilder kommen mit ins PDF, in den Ausdruck und in die Word-Datei."],
-          "covers": ["writer:Bild einfügen"]
+          "id": "tx-vorlagen",
+          "title": "Formatvorlagen: das Prinzip",
+          "text": "Eine Formatvorlage fasst Schrift, Abstände und Farben unter einem Namen zusammen. Ändert man die Vorlage, ändern sich alle Absätze, die sie benutzen. Es gibt Absatz-, Zeichen-, Seiten-, Listen-, Rahmen- und Tabellenvorlagen.",
+          "how": ["Ansicht ▸ Formatvorlagen (F11) öffnet die Liste in der Seitenleiste; ein Doppelklick wendet eine Vorlage an.", "Ansicht ▸ Vorlageninspektor (Alt+6) zeigt, welche Vorlagen und direkten Formate an der Cursorstelle gelten.", "Vorlagen ▸ Vorlagen verwalten öffnet die vollständige Liste zum Umbenennen, Löschen und Ordnen.", "Absatzvorlagen gelten für ganze Absätze, Zeichenvorlagen für markierte Wörter, Seitenvorlagen für ganze Seiten, Listenvorlagen für Aufzählungen, Rahmenvorlagen für Textfelder und Bilder, Tabellenvorlagen für Tabellen."],
+          "covers": ["writer:Formatvorlagen", "writer:Vorlageninspektor", "writer:Vorlagen verwalten"]
+        },
+        {
+          "id": "tx-vorl-absatz",
+          "title": "Absatzvorlagen",
+          "text": "Absatzvorlagen bestimmen das Aussehen ganzer Absätze: normaler Text, Zitat, Quelltext und mehr.",
+          "how": ["Vorlagen ▸ Zitat (Absatz) für Blockzitate, Vorformatierter Text für Code mit fester Schrift, Standard als neutrale Ausgangsvorlage.", "Die Absatzvorlage steht auch in der Leiste „Formatierungen“ ganz links.", "Um das Aussehen einer Vorlage zu ändern, siehe „Vorlagen bearbeiten und neu anlegen“."],
+          "covers": ["writer:Zitat (Absatz)", "writer:Vorformatierter Text", "writer:Absatzvorlage Standard"]
+        },
+        {
+          "id": "tx-vorl-zeichen",
+          "title": "Zeichen- und Listenvorlagen",
+          "text": "Zeichenvorlagen formatieren einzelne Wörter innerhalb eines Absatzes, Listenvorlagen legen Aufzählungszeichen und Nummerierung fest.",
+          "how": ["Vorlagen ▸ Betont, Stark betont, Zitat (Zeichen) und Quelltext für Wörter; Kein Zeichenformat entfernt die Zeichenvorlage wieder.", "Vorlagen ▸ Liste •, Liste –, Liste 1. 2. 3., Liste A. B. C., Liste a) b) c), Liste I. II. III. und Liste i. ii. iii.", "Zeichenvorlagen überleben einen Wechsel der Absatzvorlage."],
+          "covers": ["writer:Kein Zeichenformat", "writer:Betont", "writer:Stark betont", "writer:Zitat (Zeichen)", "writer:Quelltext", "writer:Liste •", "writer:Liste –", "writer:Liste 1. 2. 3.", "writer:Liste A. B. C.", "writer:Liste a) b) c)", "writer:Liste I. II. III.", "writer:Liste i. ii. iii."]
+        },
+        {
+          "id": "tx-vorl-aendern",
+          "title": "Vorlagen bearbeiten, neu anlegen und weitergeben",
+          "text": "Ändere eine Vorlage einmal, und das ganze Dokument folgt. Vorlagen lassen sich außerdem aus einem anderen Dokument übernehmen und als Dokumentvorlage speichern.",
+          "how": ["Vorlagen ▸ Vorlage bearbeiten (Alt+P) ändert die Vorlage des Cursors.", "Vorlagen ▸ Ausgewählte Vorlage aktualisieren (Strg+Umschalt+F11) übernimmt das Aussehen der Auswahl in die Vorlage.", "Vorlagen ▸ Neue Vorlage aus Auswahl (Umschalt+F11) legt eine neue Vorlage nach dem markierten Text an.", "Vorlagen ▸ Vorlagen aus Dokument laden oder Datei ▸ Vorlagen ▸ Vorlagen aus Dokument laden übernimmt alle Vorlagen eines anderen Dokuments.", "Datei ▸ Vorlagen ▸ Als Vorlage speichern macht das Dokument zu einer Vorlage, die unter „Neu aus Vorlage“ erscheint."],
+          "covers": ["writer:Vorlage bearbeiten", "writer:Ausgewählte Vorlage aktualisieren", "writer:Neue Vorlage aus Auswahl", "writer:Vorlagen aus Dokument laden", "writer:Vorlagen aus Datei laden", "writer:Als Vorlage speichern"]
         },
         {
           "id": "tx-seite",
-          "title": "Seite, Kopf- und Fußzeile, Inhaltsverzeichnis",
-          "text": "„Seite einrichten“ ändert Format, Hoch-/Querformat und Ränder. Kopf- und Fußzeile stehen auf jeder Seite; {seite} und {seiten} werden zu Seitenzahl und Seitenanzahl.",
-          "how": ["„Seitenzahlen“ schreibt „Seite x von y“ in die Fußzeile (nochmal wählen entfernt sie).", "„Inhaltsverzeichnis“ fügt alle Überschriften mit Seitenzahl ein. Nach größeren Änderungen einfach neu einfügen."],
-          "covers": ["writer:Seite einrichten", "writer:Kopf- und Fußzeile", "writer:Seitenzahlen", "writer:Inhaltsverzeichnis"]
+          "title": "Seite einrichten",
+          "text": "Papierformat, Ausrichtung, Ränder und Spalten gehören zur Seitenvorlage. Eine Änderung gilt für alle Seiten mit dieser Vorlage.",
+          "how": ["Format ▸ Seitenvorlage öffnet den Dialog mit Format, Hoch- oder Querformat, Rändern, Kopf- und Fußzeile.", "Ansicht ▸ Seite (Alt+5) zeigt die wichtigsten Werte direkt in der Seitenleiste.", "Ränder lassen sich auch an den Linealen ziehen.", "Format ▸ Titelseite macht aus den ersten Seiten ein Deckblatt ohne Seitenzahl.", "In der Statusleiste steht, welche Seitenvorlage gerade gilt."],
+          "covers": ["writer:Seitenvorlage", "writer:Seitenleiste Seite", "writer:Titelseite"]
+        },
+        {
+          "id": "tx-kopffuss",
+          "title": "Kopfzeile, Fußzeile und Seitenzahlen",
+          "text": "Kopf- und Fußzeilen wiederholen sich auf jeder Seite, ideal für Titel, Datum und Seitenzahl.",
+          "how": ["Einfügen ▸ Kopf-/Fußzeile ▸ Kopfzeile oder Fußzeile schaltet sie ein.", "Einfügen ▸ Seitennummern fügt eine Seitenzahl ein, wahlweise im Kopf oder im Fuß.", "Strg+Bild↑ springt zur Kopfzeile, Strg+Bild↓ zur Fußzeile; zurück in den Text geht es mit einem Klick.", "Mit den Feldern (siehe „Felder einfügen“) zeigen sie Seite x von y, Datum oder Titel."],
+          "covers": ["writer:Kopfzeile", "writer:Fußzeile", "writer:Seitennummern", "writer:Zur Kopfzeile", "writer:Zur Fußzeile"]
+        },
+        {
+          "id": "tx-umbrueche",
+          "title": "Seiten-, Zeilen- und Spaltenumbruch",
+          "text": "Mit Umbrüchen bestimmst du, wo es auf der nächsten Zeile, Spalte oder Seite weitergeht.",
+          "how": ["Einfügen ▸ Seitenumbruch (Strg+Enter) beginnt eine neue Seite.", "Einfügen ▸ Weitere Umbrüche ▸ Zeilenumbruch (Umschalt+Enter) bricht die Zeile um, ohne einen neuen Absatz zu beginnen.", "Einfügen ▸ Weitere Umbrüche ▸ Spaltenumbruch (Strg+Umschalt+Enter) springt in die nächste Spalte.", "Einfügen ▸ Weitere Umbrüche ▸ Manueller Umbruch öffnet den Dialog, in dem du Seitenvorlage und Seitennummer für die neue Seite festlegst.", "Mit „Formatierungszeichen“ siehst du die Umbrüche."],
+          "covers": ["writer:Seitenumbruch", "writer:Zeilenumbruch", "writer:Spaltenumbruch", "writer:Manueller Umbruch"]
+        },
+        {
+          "id": "tx-spalten",
+          "title": "Spalten und Bereiche",
+          "text": "Spalten teilen Text wie in einer Zeitung. Ein Bereich ist ein Textabschnitt, der eigene Spalten haben, geschützt oder aus einer Datei geladen werden kann.",
+          "how": ["Format ▸ Spalten stellt Anzahl und Abstand ein.", "Einfügen ▸ Bereich legt einen Bereich um die Auswahl an.", "Format ▸ Bereiche verwaltet, bearbeitet oder löscht vorhandene Bereiche.", "Einfügen ▸ Text aus Datei fügt den Inhalt eines anderen Dokuments (ODT, DOCX …) an der Cursorstelle ein."],
+          "covers": ["writer:Spalten", "writer:Bereich", "writer:Bereiche", "writer:Text aus Datei"]
+        },
+        {
+          "id": "tx-tabelle-neu",
+          "title": "Tabelle anlegen",
+          "text": "Eine Tabelle ordnet Text, Zahlen und Bilder in Zeilen und Spalten. Auch fertigen Text kannst du in eine Tabelle verwandeln – und zurück.",
+          "how": ["Tabelle ▸ Tabelle einfügen (Strg+F12) fragt nach Zeilen und Spalten; der Knopf in der Standard-Leiste macht dasselbe.", "Tabelle ▸ Umwandeln ▸ Text in Tabelle wandelt markierte Zeilen um, getrennt zum Beispiel an Tabulatoren.", "Tabelle ▸ Umwandeln ▸ Tabelle in Text macht aus der Tabelle wieder Text.", "Tabelle ▸ Löschen ▸ Tabelle löschen entfernt die ganze Tabelle.", "Sobald der Cursor in der Tabelle steht, erscheint die Leiste „Tabelle“."],
+          "covers": ["writer:Tabelle einfügen", "writer:Text in Tabelle", "writer:Tabelle in Text", "writer:Tabelle löschen"]
+        },
+        {
+          "id": "tx-tabelle-zeilen",
+          "title": "Zeilen und Spalten einfügen und löschen",
+          "text": "Eine Tabelle wächst und schrumpft bei Bedarf: Zeilen und Spalten fügst du vor, hinter oder am Ende ein.",
+          "how": ["Tabelle ▸ Einfügen ▸ Zeilen oberhalb, Zeilen unterhalb, Spalten davor oder Spalten danach.", "Tabelle ▸ Einfügen ▸ Zeilen und Spalten fragen nach der Anzahl.", "„Zeile hinzufügen (unten anfügen)“ in der Leiste „Tabelle“ hängt eine Zeile ans Ende.", "Tabelle ▸ Löschen ▸ Zeilen löschen und Spalten löschen entfernen die markierten Zeilen oder Spalten."],
+          "covers": ["writer:Zeilen oberhalb", "writer:Zeilen unterhalb", "writer:Zeilen einfügen", "writer:Spalten davor", "writer:Spalten danach", "writer:Spalten einfügen", "writer:Zeile hinzufügen (unten anfügen)", "writer:Zeilen löschen", "writer:Spalten löschen"]
+        },
+        {
+          "id": "tx-tabelle-auswahl",
+          "title": "In der Tabelle auswählen",
+          "text": "Bevor du eine Zeile oder Spalte formatierst, markierst du sie. Das geht mit Menü oder Maus.",
+          "how": ["Tabelle ▸ Auswählen ▸ Zelle auswählen, Zeile auswählen, Spalte auswählen oder Tabelle auswählen.", "Ein Klick in die Zelle und Ziehen markiert mehrere Zellen.", "Auch das Kontextmenü (Rechtsklick) in der Tabelle bietet diese Befehle."],
+          "covers": ["writer:Zelle auswählen", "writer:Zeile auswählen", "writer:Spalte auswählen", "writer:Tabelle auswählen"]
+        },
+        {
+          "id": "tx-tabelle-groesse",
+          "title": "Zeilenhöhe und Spaltenbreite",
+          "text": "Höhe und Breite legst du als Zahl fest, lässt sie automatisch passend machen oder gleichmäßig verteilen.",
+          "how": ["Tabelle ▸ Größe ▸ Zeilenhöhe und Spaltenbreite öffnen die Eingabe.", "Tabelle ▸ Größe ▸ Optimale Zeilenhöhe und Optimale Spaltenbreite passen sich dem Inhalt an.", "Tabelle ▸ Größe ▸ Zeilen gleichmäßig verteilen und Spalten gleichmäßig verteilen machen alle markierten gleich groß.", "Spaltenränder kannst du auch mit der Maus ziehen."],
+          "covers": ["writer:Zeilenhöhe", "writer:Optimale Zeilenhöhe", "writer:Zeilen gleichmäßig verteilen", "writer:Spaltenbreite", "writer:Optimale Spaltenbreite", "writer:Spalten gleichmäßig verteilen"]
+        },
+        {
+          "id": "tx-tabelle-verbinden",
+          "title": "Zellen verbinden, teilen und schützen",
+          "text": "Zellen lassen sich zu einer großen verbinden (etwa für Überschriften) oder teilen. Tabellen kannst du zusammenfügen oder trennen. Mit dem Zellschutz verhinderst du versehentliche Änderungen.",
+          "how": ["Tabelle ▸ Zellen verbinden fasst die markierten Zellen zusammen.", "Tabelle ▸ Zellen teilen fragt, in wie viele Zellen.", "Tabelle ▸ Tabellen verbinden fügt zwei benachbarte Tabellen zusammen, Tabelle ▸ Tabelle auftrennen teilt an der Cursorzeile.", "Tabelle ▸ Zellen schützen sperrt die Zellen, Tabelle ▸ Zellschutz aufheben gibt sie wieder frei."],
+          "covers": ["writer:Zellen verbinden", "writer:Zellen teilen", "writer:Tabellen verbinden", "writer:Tabelle auftrennen", "writer:Zellen schützen", "writer:Zellschutz aufheben"]
+        },
+        {
+          "id": "tx-tabelle-rechnen",
+          "title": "Rechnen und Sortieren in Tabellen",
+          "text": "Tabellen rechnen: eine Formel summiert zum Beispiel eine Spalte. Zeilen lassen sich nach beliebigen Spalten sortieren.",
+          "how": ["Zelle anklicken und Tabelle ▸ Formel wählen; die Formel erscheint in der Zelle und rechnet mit den Zellen darüber oder daneben.", "Tabelle ▸ Sortieren sortiert die markierten Zeilen alphabetisch oder nach Zahl, auf- oder absteigend.", "Felder in Tabellen werden mit „Extras ▸ Aktualisieren ▸ Felder“ (F9) neu berechnet."],
+          "covers": ["writer:Tabellenformel", "writer:Sortieren"]
+        },
+        {
+          "id": "tx-tabelle-aussehen",
+          "title": "Tabelle gestalten und über Seiten laufen lassen",
+          "text": "Linien, Farben und Ausrichtung machen eine Tabelle lesbar. Bei langen Tabellen soll die Kopfzeile auf jeder Seite wiederkehren.",
+          "how": ["Tabelle ▸ AutoFormat-Vorlagen wendet ein fertiges Design an.", "Tabelle ▸ Eigenschaften öffnet den Dialog für Breite, Ausrichtung, Umrandung und Hintergrund.", "In der Leiste „Tabelle“: „Zellhintergrund“, „Umrandung (Tabelle)“ sowie „Oben ausrichten (Zelle)“, „Mittig ausrichten (Zelle)“ und „Unten ausrichten (Zelle)“.", "Tabelle ▸ Beschriftung der Tabelle fügt eine nummerierte Beschriftung hinzu.", "Tabelle ▸ Überschrift wiederholen zeigt die erste Zeile auf jeder Seite. Tabelle ▸ Zeilenumbruch an Seitenenden erlaubt, dass sich eine Zeile über zwei Seiten teilt."],
+          "covers": ["writer:AutoFormat-Vorlagen", "writer:Tabelleneigenschaften", "writer:Zellhintergrund", "writer:Umrandung (Tabelle)", "writer:Oben ausrichten (Zelle)", "writer:Mittig ausrichten (Zelle)", "writer:Unten ausrichten (Zelle)", "writer:Beschriftung der Tabelle", "writer:Überschrift wiederholen", "writer:Zeilenumbruch an Seitenenden"]
+        },
+        {
+          "id": "tx-bild",
+          "title": "Bilder einfügen und bearbeiten",
+          "text": "Fotos und Grafiken (PNG, JPG …) lassen sich in den Text einfügen, zuschneiden und mit Beschriftung und Alternativtext versehen.",
+          "how": ["Einfügen ▸ Bild wählt eine Datei; auf dem Handy öffnet sich Kamera oder Galerie.", "Format ▸ Bild ▸ Eigenschaften öffnet Größe, Zuschnitt und weitere Werte. Zuschneiden zieht den Ausschnitt am Bild zurecht, Originalgröße setzt die ursprüngliche Größe zurück.", "Format ▸ Bild ▸ Bild ersetzen tauscht das Bild, ohne Größe und Position zu verlieren. Bild speichern legt das Bild als Datei ab.", "Einfügen ▸ Beschriftung fügt eine Unterschrift wie „Abbildung 1“ hinzu.", "Format ▸ Rahmen und Objekt ▸ Name und Beschreibung setzt den Alternativtext für Screenreader."],
+          "covers": ["writer:Bild", "writer:Bildeigenschaften", "writer:Zuschneiden", "writer:Originalgröße", "writer:Bild ersetzen", "writer:Bild speichern", "writer:Beschriftung", "writer:Name und Beschreibung"]
+        },
+        {
+          "id": "tx-rahmen",
+          "title": "Textfelder und Rahmen",
+          "text": "Ein Textfeld oder Rahmen ist ein Kasten mit Text, den du frei auf der Seite platzierst, etwa für Hinweise am Rand oder Seitenleisten.",
+          "how": ["Einfügen ▸ Textfeld (F2) legt ein Textfeld an.", "Einfügen ▸ Rahmen öffnet den Dialog, Einfügen ▸ Rahmen ▸ Rahmen interaktiv lässt dich den Rahmen direkt auf der Seite aufziehen.", "Format ▸ Rahmen und Objekt ▸ Eigenschaften (F4) stellt Position, Größe, Umlauf und Rand ein.", "Format ▸ Rahmen und Objekt ▸ Objekt bearbeiten öffnet Diagramm, Formel oder Zeichnung zur Bearbeitung.", "Sobald ein Rahmen oder Bild gewählt ist, erscheint die Leiste „Bild und Rahmen“."],
+          "covers": ["writer:Textfeld", "writer:Rahmen", "writer:Rahmen interaktiv", "writer:Rahmeneigenschaften", "writer:Objekt bearbeiten"]
+        },
+        {
+          "id": "tx-linien",
+          "title": "Linien, Pfeile und Klammern",
+          "text": "Linien, Pfeile und Klammern zeichnest du direkt auf der Seite, zum Beispiel für Skizzen, Beschriftungen oder Hinweise.",
+          "how": ["Einfügen ▸ Form ▸ Linie, Pfeil oder Doppelpfeil, dann auf der Seite ziehen.", "Einfügen ▸ Form ▸ Pfeil nach links, Pfeil nach oben und Pfeil nach unten sind dicke Blockpfeile.", "Einfügen ▸ Form ▸ Eckige Klammer und Geschweifte Klammer fassen Zeilen oder Objekte zusammen.", "Die Leiste „Zeichnung“ erscheint, sobald eine Form gewählt ist; dort änderst du Linie und Füllung."],
+          "covers": ["writer:Form Linie", "writer:Form Pfeil", "writer:Doppelpfeil", "writer:Pfeil nach links", "writer:Pfeil nach oben", "writer:Pfeil nach unten", "writer:Eckige Klammer", "writer:Geschweifte Klammer"]
+        },
+        {
+          "id": "tx-flaechen",
+          "title": "Formen: Rechtecke, Kreise, Sterne und mehr",
+          "text": "Fertige Grundformen mit Füllung und Rand. In vielen kannst du Text schreiben.",
+          "how": ["Einfügen ▸ Form ▸ Rechteck, Abgerundetes Rechteck, Ellipse, Dreieck, Raute, Fünfeck, Sechseck, Stern, Herz, Wolke, Kreuz oder Sprechblase.", "Auf der Seite ziehen, um die Größe festzulegen.", "Mit Umlauf, Verankerung und Anordnung bestimmst du, wie die Form zum Text steht (siehe die folgenden Einträge)."],
+          "covers": ["writer:Rechteck", "writer:Abgerundetes Rechteck", "writer:Ellipse", "writer:Dreieck", "writer:Raute", "writer:Fünfeck", "writer:Sechseck", "writer:Stern", "writer:Herz", "writer:Wolke", "writer:Kreuz", "writer:Sprechblase"]
+        },
+        {
+          "id": "tx-zeichnen",
+          "title": "Zeichnung, Fontwork und Galerie",
+          "text": "Freihandzeichnungen und Schriftzüge mit Effekt ergänzen den Text. Die Galerie liefert fertige Formen und Cliparts.",
+          "how": ["Einfügen ▸ Zeichnung öffnet die Zeichenfläche für Skizzen mit Stift oder Maus.", "Einfügen ▸ Schriftgrafik erzeugt einen dekorativen Schriftzug (wie Fontwork oder WordArt).", "Ansicht ▸ Galerie (Alt+3) zeigt die Galerie in der Seitenleiste; Einfügen ▸ Galerie fügt ein Element ein.", "Einen Schriftzug oder eine Zeichnung bearbeitest du später über Format ▸ Rahmen und Objekt ▸ Objekt bearbeiten."],
+          "covers": ["writer:Zeichnung", "writer:Schriftgrafik", "writer:Galerie", "writer:Aus Galerie einfügen"]
+        },
+        {
+          "id": "tx-diagramm",
+          "title": "Diagramme und Formeln",
+          "text": "Diagramme zeigen Zahlen als Säulen, Balken oder Kreis. Formeln setzen Mathematik sauber.",
+          "how": ["Einfügen ▸ Diagramm legt ein Diagramm an; Daten und Typ stellst du im Dialog ein.", "Einfügen ▸ Formel öffnet den Formeleditor für Brüche, Wurzeln und Summen.", "Zum späteren Ändern: Objekt anklicken und Format ▸ Rahmen und Objekt ▸ Objekt bearbeiten wählen."],
+          "covers": ["writer:Diagramm", "writer:Formel"]
+        },
+        {
+          "id": "tx-umlauf",
+          "title": "Umlauf und Verankerung",
+          "text": "Der Umlauf bestimmt, wie Text um ein Bild oder einen Rahmen fließt. Die Verankerung legt fest, woran das Objekt hängt, wenn sich der Text verschiebt.",
+          "how": ["Format ▸ Umlauf ▸ Kein Umlauf, Seitenumlauf, Dynamischer Umlauf, Umlauf links, Umlauf rechts, Durchlauf oder Im Hintergrund.", "Kein Umlauf: Text steht nur über und unter dem Objekt. Seitenumlauf: Text läuft an beiden Seiten vorbei. Durchlauf legt das Objekt vor den Text, Im Hintergrund dahinter.", "Format ▸ Verankerung ▸ An der Seite, Am Absatz, Am Zeichen oder Als Zeichen.", "„Als Zeichen“ behandelt ein Bild wie einen Buchstaben in der Zeile."],
+          "covers": ["writer:Kein Umlauf", "writer:Seitenumlauf", "writer:Dynamischer Umlauf", "writer:Umlauf links", "writer:Umlauf rechts", "writer:Durchlauf", "writer:Im Hintergrund", "writer:An der Seite", "writer:Am Absatz", "writer:Am Zeichen", "writer:Als Zeichen"]
+        },
+        {
+          "id": "tx-anordnen",
+          "title": "Objekte anordnen, drehen und ausrichten",
+          "text": "Liegen mehrere Objekte übereinander, bestimmst du die Reihenfolge. Außerdem lassen sie sich drehen, spiegeln und an der Seite ausrichten.",
+          "how": ["Format ▸ Anordnen ▸ Ganz nach vorn (Strg+Umschalt++), Weiter nach vorn, Weiter nach hinten oder Ganz nach hinten.", "Format ▸ Drehen und Spiegeln ▸ 90° nach links drehen, 90° nach rechts drehen, Horizontal spiegeln oder Vertikal spiegeln.", "Format ▸ Objekt ausrichten ▸ Objekt links, Objekt zentriert oder Objekt rechts."],
+          "covers": ["writer:Ganz nach vorn", "writer:Weiter nach vorn", "writer:Weiter nach hinten", "writer:Ganz nach hinten", "writer:90° nach links drehen", "writer:90° nach rechts drehen", "writer:Horizontal spiegeln", "writer:Vertikal spiegeln", "writer:Objekt links", "writer:Objekt zentriert", "writer:Objekt rechts"]
+        },
+        {
+          "id": "tx-felder",
+          "title": "Felder einfügen",
+          "text": "Felder zeigen Werte, die sich selbst aktualisieren: Seitenzahl, Datum, Titel oder Autor.",
+          "how": ["Einfügen ▸ Feldbefehl ▸ Seitennummer, Seitenanzahl, Datum, Uhrzeit, Titel, Erstautor oder Betreff.", "Einfügen ▸ Feldbefehl ▸ Weitere Feldbefehle (Strg+F2) bietet Variablen, Dokumentinfos und Platzhalter.", "Bearbeiten ▸ Feldbefehl bearbeiten ändert ein vorhandenes Feld.", "Ansicht ▸ Feldhinterlegungen (Strg+F8) legt einen grauen Hintergrund hinter Felder, Ansicht ▸ Feldnamen (Strg+F9) zeigt statt des Werts den Namen."],
+          "covers": ["writer:Feld Seitennummer", "writer:Feld Seitenanzahl", "writer:Feld Datum", "writer:Feld Uhrzeit", "writer:Feld Titel", "writer:Feld Erstautor", "writer:Feld Betreff", "writer:Weitere Feldbefehle", "writer:Feldbefehl bearbeiten", "writer:Feldhinterlegungen", "writer:Feldnamen"]
+        },
+        {
+          "id": "tx-links",
+          "title": "Hyperlinks, Textmarken und Querverweise",
+          "text": "Ein Hyperlink springt zu einer Internetadresse oder Stelle im Dokument. Textmarken merken sich Stellen, Querverweise zeigen auf Überschriften, Abbildungen oder Seiten.",
+          "how": ["Einfügen ▸ Hyperlink (Strg+K) macht den markierten Text zum Link.", "Bearbeiten ▸ Hyperlink bearbeiten ändert Adresse oder Text, Bearbeiten ▸ Hyperlink entfernen macht aus dem Link wieder normalen Text.", "Einfügen ▸ Textmarke setzt eine Marke, zu der du springen oder verlinken kannst.", "Einfügen ▸ Querverweis fügt zum Beispiel „siehe Seite 5“ ein, das mitwandert, wenn sich der Text ändert."],
+          "covers": ["writer:Hyperlink", "writer:Hyperlink bearbeiten", "writer:Hyperlink entfernen", "writer:Textmarke", "writer:Querverweis"]
+        },
+        {
+          "id": "tx-notizen",
+          "title": "Fußnoten und Endnoten",
+          "text": "Fußnoten stehen am Seitenende, Endnoten am Ende des Dokuments. Sie nummerieren sich selbst.",
+          "how": ["Einfügen ▸ Fuß-/Endnote ▸ Fußnote (Strg+Alt+F) oder Endnote (Strg+Alt+D) fügt die Note an der Cursorstelle ein.", "Einfügen ▸ Fuß-/Endnote ▸ Fuß- oder Endnote erlaubt ein eigenes Zeichen statt der Nummer.", "Bearbeiten ▸ Fuß-/Endnote bearbeiten springt in den Notentext, „Zum Fußnotenanker“ wieder zurück in den Text.", "Extras ▸ Fuß-/Endnoten legt Nummernart, Platzierung und Texte fest."],
+          "covers": ["writer:Fußnote", "writer:Endnote", "writer:Fuß- oder Endnote", "writer:Fuß-/Endnote bearbeiten", "writer:Zum Fußnotenanker", "writer:Fuß-/Endnoten-Einstellungen"]
+        },
+        {
+          "id": "tx-verzeichnisse",
+          "title": "Verzeichnisse und Literatur",
+          "text": "Inhaltsverzeichnis, Stichwortverzeichnis, Abbildungsverzeichnis und Literaturverzeichnis entstehen aus dem Dokument selbst und lassen sich per Knopfdruck aktualisieren.",
+          "how": ["Einfügen ▸ Verzeichnis ▸ Inhaltsverzeichnis, Stichwortverzeichnis oder Literaturverzeichnis wählen; das Inhaltsverzeichnis nutzt die Überschriften.", "Einfügen ▸ Verzeichnis ▸ Verzeichniseintrag markiert ein Wort fürs Stichwortverzeichnis, Bearbeiten ▸ Verzeichniseintrag bearbeiten ändert ihn.", "Einfügen ▸ Verzeichnis ▸ Literaturverzeichniseintrag fügt eine Quelle im Text ein; Extras ▸ Literaturdatenbank verwaltet die Quellen.", "Extras ▸ Aktualisieren ▸ Aktuelles Verzeichnis, Alle Verzeichnisse, Felder (F9) oder Alles aktualisieren bringt Verzeichnisse und Felder auf den neuesten Stand."],
+          "covers": ["writer:Verzeichnis einfügen", "writer:Verzeichniseintrag", "writer:Verzeichniseintrag bearbeiten", "writer:Literaturverzeichniseintrag", "writer:Literaturdatenbank", "writer:Alles aktualisieren", "writer:Felder aktualisieren", "writer:Alle Verzeichnisse aktualisieren", "writer:Aktuelles Verzeichnis aktualisieren"]
         },
         {
           "id": "tx-suchen",
-          "title": "Suchen und ersetzen",
-          "text": "Strg+F öffnet die Suchleiste, alle Treffer werden gelb markiert. Enter springt zum nächsten, Umschalt+Enter zum vorherigen Treffer. Strg+H zeigt zusätzlich „Ersetzen“ und „Alle ersetzen“.",
-          "covers": ["writer:Suchen", "writer:Suchen und ersetzen"]
+          "title": "Suchen und Ersetzen",
+          "text": "Die Suche findet Wörter im ganzen Dokument; „Suchen und ersetzen“ tauscht sie aus, auch mit regulären Ausdrücken.",
+          "how": ["Bearbeiten ▸ Suchen (Strg+F) öffnet die Suchleiste.", "F3 springt zum nächsten Treffer, Strg+Umschalt+F3 zum vorherigen.", "Bearbeiten ▸ Suchen und ersetzen (Strg+H) öffnet den Dialog mit Ersetzen und Optionen.", "Die Lupe steht auch in der Standard-Leiste."],
+          "covers": ["writer:Suchen", "writer:Suchen und ersetzen", "writer:Nächster Suchtreffer", "writer:Vorheriger Suchtreffer"]
+        },
+        {
+          "id": "tx-navigator",
+          "title": "Navigator und Seitensprung",
+          "text": "Der Navigator listet Überschriften, Tabellen, Bilder und mehr; ein Klick springt dorthin. So behältst du in langen Dokumenten den Überblick.",
+          "how": ["Ansicht ▸ Navigator (F5) öffnet ihn in der Seitenleiste.", "Bearbeiten ▸ Gehe zu Seite (Strg+G) springt zu einer Seitenzahl.", "Die Befehle „Nächste Seite“ und „Vorherige Seite“ blättern Seite für Seite."],
+          "covers": ["writer:Navigator", "writer:Gehe zu Seite", "writer:Nächste Seite", "writer:Vorherige Seite"]
         },
         {
           "id": "tx-ansicht",
-          "title": "Gliederung, Zoom, Wörter zählen",
-          "text": "Die Gliederung links zeigt alle Überschriften – ein Klick springt hin. Unten stehen Seite, Wortzahl und Zoom.",
-          "how": ["Strg++ / Strg+- / Strg+0 zoomen.", "Ein Klick auf die Wortzahl (oder Strg+Umschalt+C) zeigt Wörter, Zeichen, Absätze und Seiten – auch nur für die Auswahl."],
-          "covers": ["writer:Gliederung ein/aus", "writer:Vergrößern", "writer:Verkleinern", "writer:Zoom 100 %", "writer:Wörter zählen"]
+          "title": "Ansicht, Layout und Vollbild",
+          "text": "Das Dokument kannst du als Druckseiten, als fließende Webseite oder im Vollbild lesen. Das Ansichtslayout bestimmt, wie viele Seiten nebeneinander stehen.",
+          "how": ["Ansicht ▸ Normal zeigt echte Seiten, Ansicht ▸ Web fließenden Text ohne Seitenränder.", "Ansicht ▸ Ansichtslayout ▸ Einzelseite, Mehrere Seiten oder Buchansicht (Doppelseite).", "Ansicht ▸ Vollbild (Strg+Umschalt+J) blendet fast alles aus; zum Beenden nochmals wählen.", "Bearbeiten ▸ Bearbeitungsmodus (Strg+Umschalt+M) sperrt das Dokument zum bloßen Lesen."],
+          "covers": ["writer:Ansicht Normal", "writer:Ansicht Web", "writer:Einzelseite", "writer:Mehrere Seiten", "writer:Buchansicht", "writer:Vollbild", "writer:Bearbeitungsmodus"]
         },
         {
-          "id": "tx-datei",
-          "title": "PDF, Word-Datei, Drucken",
-          "text": "Über das Download-Symbol oben rechts oder das Menü „Datei“ speicherst du das Dokument als PDF oder Word-Datei (.docx), druckst es oder legst eine Kopie an. PDF und Ausdruck sehen genau so aus wie die Seiten im Editor.",
-          "how": ["„Word-Datei einfügen“ holt den Inhalt einer .docx an die Cursor-Stelle.", "Strg+P druckt."],
-          "covers": ["writer:Als PDF speichern", "writer:Als Word-Datei speichern", "writer:Word-Datei einfügen", "writer:Drucken", "writer:Kopie speichern"]
+          "id": "tx-anzeigen",
+          "title": "Was angezeigt wird",
+          "text": "Hilfslinien und Zeichen machen den Aufbau sichtbar, ohne zu drucken.",
+          "how": ["Ansicht ▸ Formatierungszeichen (Strg+F10) zeigt Absatzmarken, Leerzeichen und Tabulatoren.", "Ansicht ▸ Textbegrenzungen und Tabellenbegrenzungen zeichnen die Ränder von Text und Tabellen.", "Ansicht ▸ Bilder und Diagramme blendet Bilder aus, das beschleunigt lange Dokumente.", "Ansicht ▸ Ausgeblendete Absätze zeigt versteckten Text."],
+          "covers": ["writer:Formatierungszeichen", "writer:Textbegrenzungen", "writer:Tabellenbegrenzungen", "writer:Bilder und Diagramme", "writer:Ausgeblendete Absätze"]
         },
         {
-          "id": "tx-tabelle",
-          "title": "Tabellen",
-          "text": "Einfügen → Tabelle: Zeilen und Spalten wählen. Zelle antippen und tippen. Mit Tab geht es zur nächsten Zelle, Umschalt+Tab zurück, Esc beendet.",
-          "how": ["Rechtsklick oder die Leiste über der Tabelle: Zeilen/Spalten einfügen oder löschen, sortieren, Kopfzeile, Streifen, Rahmen.", "Markierten Text mit Tabulatoren oder Semikolon über „Text in Tabelle umwandeln“ zur Tabelle machen.", "Die Kopfzeile wiederholt sich auf jeder neuen Seite."],
-          "covers": ["writer:Tabelle einfügen", "writer:Text in Tabelle umwandeln", "writer:Zeile oberhalb einfügen", "writer:Zeile unterhalb einfügen", "writer:Spalte links einfügen", "writer:Spalte rechts einfügen", "writer:Zeile löschen", "writer:Spalte löschen", "writer:Tabelle löschen", "writer:Kopfzeile der Tabelle", "writer:Gebänderte Zeilen", "writer:Tabellenrahmen ein/aus", "writer:Tabelle aufsteigend sortieren", "writer:Tabelle absteigend sortieren", "writer:Tabelle in Text umwandeln"]
+          "id": "tx-zoom",
+          "title": "Zoom und Maßstab",
+          "text": "Vergrößern erleichtert das Lesen, Verkleinern zeigt mehr Seiten. Der Zoomregler sitzt unten rechts.",
+          "how": ["Ansicht ▸ Maßstab ▸ Ganze Seite, Seitenbreite oder Optimale Ansicht.", "Ansicht ▸ Maßstab ▸ 50 %, 75 %, 100 %, 150 % oder 200 %.", "Ansicht ▸ Maßstab ▸ Vergrößern (Strg++) und Verkleinern (Strg+-).", "Ansicht ▸ Maßstab ▸ Maßstab öffnet den Dialog für einen eigenen Wert.", "Auf dem Handy zoomst du mit zwei Fingern."],
+          "covers": ["writer:Ganze Seite", "writer:Seitenbreite", "writer:Optimale Ansicht", "writer:50 %", "writer:75 %", "writer:100 %", "writer:150 %", "writer:200 %", "writer:Ansicht vergrößern", "writer:Ansicht verkleinern", "writer:Maßstab"]
         },
         {
-          "id": "tx-objekte",
-          "title": "Formen, Textfelder, Zeichnungen, Formeln, Diagramme",
-          "text": "Einfügen → Formen, Zeichnung, Formel oder Diagramm. Ein Fenster zeigt sofort die Vorschau; Farben, Text und Daten lassen sich dort ändern.",
-          "how": ["Doppelklick auf ein Objekt öffnet es wieder zum Bearbeiten.", "Die Ecke unten rechts zieht die Größe.", "Diagramm: Werte direkt in die kleine Tabelle tippen (Balken, Linie, Kreis).", "Formel: Knöpfe für Bruch, Wurzel, Summe oder LaTeX tippen (Alt+=)."],
-          "covers": ["writer:Textfeld", "writer:Form: Rechteck", "writer:Form: Abgerundetes Rechteck", "writer:Form: Ellipse", "writer:Form: Dreieck", "writer:Form: Raute", "writer:Form: Pfeil", "writer:Form: Stern", "writer:Form: Linie", "writer:Form: Sprechblase", "writer:Zeichnung", "writer:Formel", "writer:Diagramm", "writer:Objekt bearbeiten"]
+          "id": "tx-seitenleiste",
+          "title": "Seitenleiste",
+          "text": "Rechts liegt die Seitenleiste mit den Bereichen Eigenschaften, Formatvorlagen, Galerie, Navigator und Seite. Auf dem Handy erscheint sie als Blatt von unten.",
+          "how": ["Ansicht ▸ Seitenleiste (Strg+F5) schaltet sie ein oder aus.", "Ansicht ▸ Eigenschaften (Alt+1) zeigt Zeichen- und Absatzoptionen für die aktuelle Stelle.", "Die Symbole am rechten Rand wechseln zwischen den Bereichen."],
+          "covers": ["writer:Seitenleiste", "writer:Seitenleiste Eigenschaften"]
         },
         {
-          "id": "tx-layout",
-          "title": "Textumfluss, Beschriftung, Spalten",
-          "text": "Bilder und Objekte stehen in einer eigenen Zeile oder links/rechts mit Text daneben. Beschriftungen zählen sich selbst („Abbildung 1“). Format → Spalten setzt das Dokument zwei- oder dreispaltig.",
-          "how": ["Objekt anklicken, dann in der Leiste den Umfluss wählen.", "Unter der Beschriftung links „Abbildung“ in „Tabelle“ ändern, dann zählt sie getrennt."],
-          "covers": ["writer:Umfluss: Mit Text in Zeile", "writer:Umfluss: Links, Text rechts daneben", "writer:Umfluss: Rechts, Text links daneben", "writer:Beschriftung einfügen", "writer:Spalten: eine", "writer:Spalten: zwei", "writer:Spalten: drei"]
+          "id": "tx-kommentare",
+          "title": "Kommentare",
+          "text": "Kommentare sind Notizen am Rand, die nicht gedruckt werden. Du kannst antworten, sie als erledigt markieren oder löschen.",
+          "how": ["Text markieren und Einfügen ▸ Kommentar (Strg+Alt+C) wählen.", "Bearbeiten ▸ Kommentar ▸ Antworten, Erledigt, Kommentar löschen oder Alle Kommentare löschen.", "Ansicht ▸ Kommentare blendet die Randspalte ein oder aus."],
+          "covers": ["writer:Kommentar", "writer:Auf Kommentar antworten", "writer:Kommentar erledigt", "writer:Kommentar löschen", "writer:Alle Kommentare löschen", "writer:Kommentare anzeigen"]
         },
         {
-          "id": "tx-verweise",
-          "title": "Fußnoten, Zitate und Verzeichnisse",
-          "text": "Unter „Verweise“: Fußnoten (Strg+Alt+F) landen unten auf der Seite und nummerieren sich selbst. Zitate holen Quellen aus deiner Quellenliste, das Literaturverzeichnis entsteht per Klick.",
-          "how": ["Fußnotenzahl anklicken, um den Text zu ändern.", "Querverweise zeigen Nummer, Text oder Seite einer Überschrift oder Beschriftung und bleiben aktuell.", "Stichwörter markieren (Alt+Umschalt+X), dann Stichwortverzeichnis einfügen.", "F9 aktualisiert alle Felder und Verzeichnisse."],
-          "covers": ["writer:Fußnote einfügen", "writer:Querverweis", "writer:Zitat einfügen", "writer:Literaturverzeichnis", "writer:Stichwort markieren", "writer:Stichwortverzeichnis", "writer:Abbildungsverzeichnis", "writer:Feld: Seitenzahl", "writer:Feld: Anzahl Seiten", "writer:Felder aktualisieren"]
+          "id": "tx-aenderungen",
+          "title": "Änderungen verfolgen und vergleichen",
+          "text": "Beim Aufzeichnen merkt sich das Dokument jede Änderung samt Verfasser. Du nimmst sie anschließend an oder lehnst sie ab. Zwei Fassungen lassen sich auch vergleichen.",
+          "how": ["Bearbeiten ▸ Änderungen ▸ Aufzeichnen (Strg+Umschalt+C) schaltet die Aufzeichnung ein; die Statusleiste zeigt den Zustand. Anzeigen blendet die Änderungen ein oder aus.", "Bearbeiten ▸ Änderungen ▸ Nächste und Vorherige springen von Änderung zu Änderung.", "Bearbeiten ▸ Änderungen ▸ Akzeptieren, Ablehnen, Alle akzeptieren oder Alle ablehnen entscheiden darüber.", "Bearbeiten ▸ Änderungen ▸ Verwalten listet alle Änderungen auf.", "Bearbeiten ▸ Änderungen ▸ Dokument vergleichen markiert Unterschiede zu einer anderen Datei.", "Datei ▸ Versionen listet frühere Stände, Extras ▸ Version speichern legt einen Stand an."],
+          "covers": ["writer:Änderungen aufzeichnen", "writer:Änderungen anzeigen", "writer:Nächste Änderung", "writer:Vorherige Änderung", "writer:Änderung akzeptieren", "writer:Änderung ablehnen", "writer:Alle Änderungen akzeptieren", "writer:Alle Änderungen ablehnen", "writer:Änderungen verwalten", "writer:Dokument vergleichen", "writer:Versionen", "writer:Version speichern"]
         },
         {
-          "id": "tx-ueberpruefen",
-          "title": "Kommentare und Änderungen",
-          "text": "Text markieren und „Kommentar einfügen“ (Strg+Alt+M): rechts erscheint die Notiz, auf die andere antworten können. „Änderungen nachverfolgen“ zeigt Eingefügtes unterstrichen und Gelöschtes durchgestrichen, mit Name und Farbe.",
-          "how": ["Rechtsklick auf eine Änderung: annehmen oder ablehnen.", "Der Name für Kommentare kommt aus deinem Konto oder aus Sprache und Prüfung.", "Versionsverlauf: Stände speichern, vergleichen (als Änderungen) und wiederherstellen."],
-          "covers": ["writer:Kommentar einfügen", "writer:Kommentare anzeigen", "writer:Änderungen nachverfolgen", "writer:Änderungen anzeigen", "writer:Änderung annehmen", "writer:Änderung ablehnen", "writer:Alle Änderungen annehmen", "writer:Alle Änderungen ablehnen", "writer:Versionsverlauf", "writer:Version speichern"]
+          "id": "tx-rechtschreibung",
+          "title": "Rechtschreibung, Sprache und Wörter zählen",
+          "text": "Die Rechtschreibprüfung unterstreicht Fehler mit einer Wellenlinie. Die Sprache bestimmt Wörterbuch und Silbentrennung.",
+          "how": ["Extras ▸ Rechtschreibung (F7) prüft das Dokument Wort für Wort.", "Extras ▸ Automatische Rechtschreibprüfung (Umschalt+F7) schaltet die Wellenlinie ein oder aus.", "Extras ▸ Sprache ▸ Für Auswahl, Für Absatz oder Für gesamten Text legt die Sprache fest; auch die Statusleiste zeigt sie.", "Extras ▸ Sprache ▸ Silbentrennung trennt Wörter am Zeilenende.", "Extras ▸ Wörter zählen zeigt Wörter und Zeichen der Auswahl und des Dokuments."],
+          "covers": ["writer:Rechtschreibung", "writer:Automatische Rechtschreibprüfung", "writer:Sprache für Auswahl", "writer:Sprache für Absatz", "writer:Sprache für gesamten Text", "writer:Silbentrennung", "writer:Wörter zählen"]
         },
         {
-          "id": "tx-sprache",
-          "title": "Rechtschreibung, Trennung, Autokorrektur",
-          "text": "Falsche Wörter bekommen eine rote Wellenlinie, Rechtsklick zeigt Vorschläge oder nimmt das Wort ins Wörterbuch. Deutsch und Englisch sind eingebaut und gehen offline.",
-          "how": ["F7 springt zum nächsten Fehler.", "Autokorrektur macht „Anführungszeichen“, Gedankenstriche und Großschreibung am Satzanfang.", "Silbentrennung trennt lange Wörter am Zeilenende."],
-          "covers": ["writer:Rechtschreibung prüfen", "writer:Silbentrennung", "writer:Autokorrektur", "writer:Sprache und Prüfung"]
+          "id": "tx-autokorrektur",
+          "title": "AutoKorrektur und AutoText",
+          "text": "Die AutoKorrektur verbessert beim Tippen Tippfehler und setzt typografische Anführungszeichen. AutoText speichert Bausteine, die du mit Kürzel abrufst.",
+          "how": ["Extras ▸ AutoKorrektur ▸ Während der Eingabe schaltet die Korrektur ein oder aus.", "Extras ▸ AutoKorrektur ▸ AutoKorrektur-Optionen öffnet die Ersetzungsliste.", "Extras ▸ AutoText (Strg+F3) legt Textbausteine an und fügt sie ein."],
+          "covers": ["writer:AutoKorrektur während der Eingabe", "writer:AutoKorrektur-Optionen", "writer:AutoText"]
         },
         {
-          "id": "tx-sendungen",
-          "title": "Serienbriefe, Formulare, Umschläge",
-          "text": "Sendungen → Seriendruck: Adressen als CSV einfügen, Felder wie «Name» in den Text setzen und alle Briefe als ein PDF speichern. Kontrollkästchen und Auswahlfelder reagieren auf Antippen.",
-          "how": ["Umschlag und Etiketten erzeugen fertige Seiten aus einer Adresse."],
-          "covers": ["writer:Seriendruck: Daten", "writer:Seriendruck: Feld einfügen", "writer:Seriendruck: Alle als PDF", "writer:Kontrollkästchen", "writer:Auswahlfeld", "writer:Umschlag", "writer:Etiketten"]
+          "id": "tx-serienbrief",
+          "title": "Serienbrief, Umschlag und Etiketten",
+          "text": "Ein Serienbrief erzeugt aus einer Vorlage und einer Adressliste viele persönliche Briefe. Umschläge und Etiketten gibt es ebenfalls fertig.",
+          "how": ["Extras ▸ Serienbrief ▸ Datenquelle wählt die Adressliste (zum Beispiel CSV).", "Extras ▸ Serienbrief ▸ Seriendruckfeld einfügen setzt Platzhalter wie Name oder Ort in den Text.", "Extras ▸ Serienbrief ▸ Vorschau zeigt jeden Datensatz.", "Extras ▸ Serienbrief ▸ Serienbriefe erzeugen erstellt alle Briefe, auf Wunsch als PDF.", "Einfügen ▸ Briefumschlag und Einfügen ▸ Etiketten bereiten Umschlag und Aufkleberbogen vor."],
+          "covers": ["writer:Serienbrief-Datenquelle", "writer:Seriendruckfeld einfügen", "writer:Serienbrief-Vorschau", "writer:Serienbriefe erzeugen", "writer:Briefumschlag", "writer:Etiketten"]
         },
         {
-          "id": "tx-profi",
-          "title": "Vorlagen, Design, Wasserzeichen, Schutz",
-          "text": "Datei → Vorlagen: Brief, Bericht, Hausarbeit, Lebenslauf, Protokoll oder Rechnung als Start. Design ändert Farben und Schriften der Überschriften auf einen Schlag.",
-          "how": ["Wasserzeichen wie „ENTWURF“ liegt schräg auf jeder Seite.", "Dokument schützen sperrt das Bearbeiten mit Kennwort; Lesen, Kopieren und Export gehen weiter."],
-          "covers": ["writer:Vorlagen", "writer:Design", "writer:Wasserzeichen", "writer:Dokument schützen"]
+          "id": "tx-formulare",
+          "title": "Formulare",
+          "text": "Mit Formularfeldern entsteht ein Dokument zum Ausfüllen: Textfelder, Ankreuzfelder, Auswahllisten, Datum und mehr.",
+          "how": ["Formular ▸ Textfeld (Formular), Markierfeld, Optionsfeld, Listenfeld, Kombinationsfeld, Datumsfeld oder Numerisches Feld.", "Formular ▸ Schaltfläche und Beschriftungsfeld ergänzen Knöpfe und feste Texte.", "Formular ▸ Eingabefeld und Platzhalter markieren Stellen, die später ausgefüllt werden.", "Formular ▸ Steuerelement-Eigenschaften stellt Name und Aussehen des gewählten Feldes ein.", "Beim Arbeiten im Formular erscheint die Leiste „Formular“."],
+          "covers": ["writer:Textfeld (Formular)", "writer:Markierfeld", "writer:Optionsfeld", "writer:Listenfeld", "writer:Kombinationsfeld", "writer:Schaltfläche", "writer:Beschriftungsfeld", "writer:Datumsfeld", "writer:Numerisches Feld", "writer:Steuerelement-Eigenschaften", "writer:Eingabefeld", "writer:Platzhalter"]
         },
         {
-          "id": "tx-formate",
-          "title": "LibreOffice, HTML, Markdown",
-          "text": "Datei → „Speichern als ODT, RTF, HTML, Markdown“ für LibreOffice, Webseiten oder Notizen. „Datei einfügen“ holt solche Dateien und Text ins Dokument.",
-          "covers": ["writer:Speichern als ODT, RTF, HTML, Markdown", "writer:Datei einfügen (ODT, RTF, HTML, Markdown, Text)"]
+          "id": "tx-eigenschaften",
+          "title": "Eigenschaften, Schutz und Wasserzeichen",
+          "text": "In den Dokumenteigenschaften stehen Titel, Autor und Statistik. Ein Wasserzeichen wie „Entwurf“ erscheint hinter dem Text jeder Seite. Ein Passwort schützt vor Änderungen.",
+          "how": ["Datei ▸ Eigenschaften zeigt und ändert Titel, Autor und Statistik; die Felder Titel, Erstautor und Betreff greifen darauf zu.", "Format ▸ Wasserzeichen fügt einen Text hinter den Seiten ein.", "Extras ▸ Dokument schützen setzt Schreibschutz oder Passwort."],
+          "covers": ["writer:Eigenschaften", "writer:Wasserzeichen", "writer:Dokument schützen"]
         },
         {
-          "id": "tx-befehle",
-          "title": "Funktion suchen",
-          "text": "Du weißt nicht, wo etwas steckt? Oben „Funktion suchen …“ antippen (Strg+Umschalt+P) und lostippen, z. B. „Seitenzahlen“ oder „doppelt“. Enter führt den Befehl aus.",
-          "how": ["Extras → Tastenkürzel zeigt alle Kürzel.", "F1 öffnet diese Anleitung."],
-          "covers": ["extra:befehlssuche", "writer:Tastenkürzel", "writer:Anleitung & Tipps"]
+          "id": "tx-export",
+          "title": "Exportieren, Teilen und Drucken",
+          "text": "Für den Austausch mit anderen gibt es PDF, Word (DOCX) und ODT (LibreOffice) sowie RTF, HTML, Markdown und Text. Drucken geht mit Vorschau.",
+          "how": ["Datei ▸ Als PDF exportieren erzeugt ein PDF.", "Datei ▸ Als Word-Datei speichern erzeugt DOCX, Datei ▸ Als ODT speichern erzeugt eine ODT-Datei für LibreOffice.", "Datei ▸ Exportieren bietet weitere Formate wie HTML, RTF, Markdown, Text oder Bild.", "Datei ▸ Teilen schickt das Dokument weiter.", "Datei ▸ Druckvorschau (Strg+Umschalt+O) zeigt die Seiten so, wie sie gedruckt werden; Datei ▸ Drucken (Strg+P) druckt."],
+          "covers": ["writer:Exportieren", "writer:Als PDF exportieren", "writer:Als Word-Datei speichern", "writer:Als ODT speichern", "writer:Teilen", "writer:Druckvorschau", "writer:Drucken"]
+        },
+        {
+          "id": "tx-kuerzel",
+          "title": "Tastenkürzel, Befehlssuche und Hilfe",
+          "text": "Wer die Tastatur mag, kommt schneller voran. Wenn du den Menüpfad nicht kennst, findest du jede Funktion über die Befehlssuche.",
+          "how": ["Extras ▸ Befehle suchen (Umschalt+Esc) öffnet die Suche: Wort eintippen, Befehl wählen.", "Extras ▸ Tastenkürzel zeigt alle Kürzel und lässt sie ändern.", "Hilfe ▸ Anleitung & Tipps (F1) öffnet diese Seite.", "Hilfe ▸ Direkthilfe (Umschalt+F1) erklärt, was du anklickst.", "Hilfe ▸ Über OwnDraw Writer zeigt die Programmversion."],
+          "covers": ["extra:befehlssuche", "writer:Befehle suchen", "writer:Tastenkürzel", "writer:Anleitung & Tipps", "writer:Direkthilfe", "writer:Über OwnDraw Writer"]
         }
       ]
     },

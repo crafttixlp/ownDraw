@@ -17,7 +17,10 @@
 //!   `Fill`/`Stroke`, ihr Text als `Line`).
 
 pub mod engine;
+mod flow;
+mod para;
 pub mod query;
+mod table;
 
 use super::fonts::FontKey;
 use super::model::Pos;

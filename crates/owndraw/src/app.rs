@@ -28,12 +28,8 @@ pub enum PickPurpose {
     SaveCopy,
     ExportXopp,
     ImportImage,
-    /// Textdokument: Word-Datei an der Einfügestelle einfügen.
-    DocxInsert,
-    /// Textdokument: als ODT/RTF/HTML/Markdown/Text speichern.
-    TextExport(owndraw_core::office::convert::TextFmt),
-    /// Textdokument: ODT/RTF/HTML/Markdown/Text an der Einfügestelle einfügen.
-    TextInsert,
+    /// Textdokument: Datei-Dialoge der Textverarbeitung (Export, Einfügen, Bilder, Vergleichen …).
+    Writer(crate::ui::writer::files::Pick),
     OpenDoc,
     NewDoc,
     /// Standard-Ort der Einstellungen.
@@ -59,6 +55,8 @@ pub enum Req {
     RemoveRecent(FileRef),
     PickOpen { purpose: PickPurpose, kinds: Vec<FileKind> },
     PickSave { purpose: PickPurpose, name: String, kind: FileKind },
+    /// Neues Textdokument mit Inhalt (aus Dokumentvorlage, Umschlag, Etiketten) im Standard-Ort anlegen und öffnen.
+    NewText(Box<Document>),
 }
 
 /// Von allen Bildschirmen gemeinsam genutzter Zustand.
@@ -317,15 +315,18 @@ impl App {
             self.screen = Screen::Writer;
             return;
         }
-        let docx = f.display_name().to_ascii_lowercase().ends_with(".docx");
-        if docx && (crate::locks::locked(owndraw_core::features::OFFICE_WORD) || crate::locks::locked(owndraw_core::features::OFFICE)) {
+        // Fremde Textformate (Word, LibreOffice, RTF, HTML, Markdown, Text) werden zu einem Textdokument
+        let ext = crate::ui::writer::files::ext_of(&f.display_name());
+        let docx = crate::ui::writer::files::TextFmt::from_ext(&ext).filter(|t| crate::ui::writer::files::TextFmt::IMPORT.contains(t));
+        if docx.is_some_and(|t| t.locked() || crate::locks::locked(owndraw_core::features::OFFICE)) {
             self.sh.toast_for(crate::locks::HINT, 4.0);
             return;
         }
+        let docx = docx.is_some();
         let opened = if docx {
             let name = f.display_name();
-            let name = name[..name.len() - 5].to_string();
-            self.sh.platform.read(&f).map_err(|e| format!("Datei konnte nicht gelesen werden: {e}")).and_then(|b| crate::ui::writer::doc_from_docx(&b, &name).map_err(|e| format!("Word-Datei konnte nicht geöffnet werden: {e}")))
+            let name = name[..name.len() - ext.len() - 1].to_string();
+            self.sh.platform.read(&f).map_err(|e| format!("Datei konnte nicht gelesen werden: {e}")).and_then(|b| crate::ui::writer::files::doc_from_bytes(&b, &name, &ext).map_err(|e| format!("Die Datei konnte nicht geöffnet werden: {e}")))
         } else {
             session::open_document(&*self.sh.platform, &f)
         };
@@ -397,7 +398,7 @@ impl App {
         if doc.is_text() {
             self.open_writer(ctx, doc, Some(target), true);
             if self.writer.is_some() {
-                self.sh.toast("Word-Datei als Textdokument geöffnet. Das Original bleibt unverändert.");
+                self.sh.toast("Als Textdokument geöffnet. Das Original bleibt unverändert.");
             }
             return;
         }
@@ -578,6 +579,13 @@ impl App {
                 Req::PickSave { purpose, name, kind } => {
                     let tag = self.tag(purpose, None);
                     self.sh.platform.pick_save(&name, kind, tag);
+                }
+                Req::NewText(doc) => {
+                    let fname = format!("{}.owndraw", safe_file_name(&doc.meta.name));
+                    match self.sh.platform.create_in(&self.default_dir(), &fname, FileKind::Owndraw) {
+                        Ok(f) => self.open_writer(ctx, *doc, Some(f), true),
+                        Err(e) => self.sh.toast_for(&format!("Speicherort nicht verfügbar: {e}"), 4.0),
+                    }
                 }
             }
         }
@@ -838,18 +846,13 @@ impl App {
     /// Demo: Textdokument ohne Datei öffnen (`find` = Suchleiste offen).
     pub fn open_writer_demo(&mut self, ctx: &egui::Context, doc: Document, find: bool) {
         self.open_writer(ctx, doc, None, false);
-        if let Some(w) = self.writer.as_mut().filter(|_| find) {
-            w.find = Some(crate::ui::writer::Find { q: "Brücke".into(), ..Default::default() });
+        let demo = std::env::var("OWNDRAW_DEMO").unwrap_or_default();
+        let mut tokens: Vec<&str> = demo.split(',').map(str::trim).collect();
+        if find {
+            tokens.push("wfind");
         }
-        if let Some(w) = self.writer.as_mut().filter(|_| std::env::var("OWNDRAW_DEMO").is_ok_and(|d| d.split(',').any(|t| t.trim() == "wfull"))) {
-            w.demo_comments();
-        }
-        // Baustein `wimg`: Beispielbild nach der Überschrift einfügen (Screenshot).
-        if let Some(w) = self.writer.as_mut().filter(|_| std::env::var("OWNDRAW_DEMO").is_ok_and(|d| d.split(',').any(|t| t.trim() == "wimg"))) {
-            let im = image::RgbaImage::from_fn(480, 240, |x, y| image::Rgba([(60 + x / 4) as u8, (120 + y / 3) as u8, 200, 255]));
-            let mut png = Vec::new();
-            let _ = image::DynamicImage::ImageRgba8(im).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png);
-            w.demo_image_at(1, &png);
+        if let Some(w) = self.writer.as_mut() {
+            w.demo(&tokens);
         }
     }
 
@@ -948,8 +951,9 @@ mod tests {
         frame(&mut app, vec![egui::Event::Text("Welt".into())]);
         frame(&mut app, vec![]);
         let w = app.writer.as_ref().expect("Textdokument offen");
-        assert_eq!(w.td.plain_text().trim(), "Hallo\nWelt");
-        assert!(w.td.paras[1].style_at(2).b);
+        assert_eq!(w.d.plain_text().trim(), "Hallo\nWelt");
+        let p = w.d.body().para(1).expect("zweiter Absatz");
+        assert_eq!(w.d.styles.char_fmt(&p.style, &p.attr_at(2)).bold, true);
     }
 
     /// Regression: Bild per Strg+V (im Browser als Drop) im Textdokument landet im Dokument, nicht in einem neuen Board.
@@ -970,10 +974,11 @@ mod tests {
         assert!(app.editor.is_none(), "kein neues Board");
         assert_eq!(app.screen, Screen::Writer);
         let w = app.writer.as_ref().unwrap();
-        let im = w.td.paras.iter().find_map(|p| p.img.clone()).expect("Bild im Dokument");
+        let (id, fr) = w.d.frames.iter().next().expect("Bild im Dokument");
+        let owndraw_core::writer::FrameKind::Image(im) = &fr.kind else { panic!("kein Bild") };
         assert!(w.doc.images.files.contains_key(&im.file));
-        assert!((im.w - 30.0).abs() < 0.01 && (im.h - 15.0).abs() < 0.01, "96 dpi → pt");
-        assert_eq!(w.sel_image(), w.td.paras.iter().position(|p| p.img.is_some()));
+        assert!((fr.w - 30.0).abs() < 0.01 && (fr.h - 15.0).abs() < 0.01, "96 dpi → pt");
+        assert_eq!(w.sel_frame(), Some(*id));
     }
 
     /// Regression (Browser): Das versteckte Eingabefeld für Bildschirmtastatur/IME darf nicht 1px breit sein,

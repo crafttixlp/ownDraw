@@ -1,0 +1,316 @@
+//! Satz: aus einem [`Doc`](super::Doc) werden Seiten mit fertig platzierten Zeilen, Flächen, Linien und Rahmen.
+//!
+//! Dieses Modul legt die **Ausgabe** fest ([`Layout`], [`Page`], [`Item`], [`Line`], [`Seg`] …) und die Abfragen
+//! darauf (Cursor, Treffer, Auswahl, Hoch/Runter – [`query`]). Der eigentliche Satz steht in [`engine`].
+//! Alle Koordinaten sind in pt relativ zur linken oberen Ecke der jeweiligen Seite.
+//!
+//! Vertrag für [`engine`] (worauf sich Zeichnen, PDF und Oberfläche verlassen):
+//! * `Page::items` stehen in Zeichenreihenfolge (Hintergründe vor Text, Rahmen im Hintergrund vor, andere nach
+//!   dem Text) und Zeilen desselben Textflusses in Lesereihenfolge.
+//! * Jeder Absatz erzeugt mindestens eine [`Line`] (auch leere Absätze: `start == end`, keine `segs`), sofern er
+//!   nicht ausgeblendet ist. Die Zeilen eines Absatzes decken `0..=len` lückenlos ab.
+//! * `Line::xs` hat `end - start + 1` Einträge: die x-Position des Cursors vor jedem Zeichen und nach dem letzten.
+//! * Für jede Fläche, in die man klicken kann, gibt es eine [`Region`] (Textbereich je Spalte, Kopf-/Fußzeile,
+//!   Zelle, Textrahmen, Fußnote); verschachtelte Flächen haben größere `depth`.
+//! * Jede Tabelle erzeugt je Seite ein [`TableGrid`] und je sichtbarer Zelle eine Region.
+//! * Jeder Rahmen erzeugt eine [`FrameBox`] (auch Textrahmen – deren Hintergrund/Rand kommen zusätzlich als
+//!   `Fill`/`Stroke`, ihr Text als `Line`).
+
+pub mod engine;
+mod flow;
+mod para;
+pub mod query;
+mod table;
+
+use super::fonts::FontKey;
+use super::model::Pos;
+use super::props::{BorderStyle, LineKind, Strike};
+use std::collections::HashMap;
+
+pub use engine::{layout, Engine};
+pub use query::{Caret, GridEdge, Hit};
+
+/// Rechteck in pt.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Rect {
+    pub fn new(x: f32, y: f32, w: f32, h: f32) -> Rect {
+        Rect { x, y, w, h }
+    }
+    pub fn right(&self) -> f32 {
+        self.x + self.w
+    }
+    pub fn bottom(&self) -> f32 {
+        self.y + self.h
+    }
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        x >= self.x && x <= self.right() && y >= self.y && y <= self.bottom()
+    }
+    pub fn intersects(&self, o: &Rect) -> bool {
+        self.x < o.right() && o.x < self.right() && self.y < o.bottom() && o.y < self.bottom()
+    }
+    /// Abstand eines Punkts zum Rechteck (0, wenn innen).
+    pub fn dist(&self, x: f32, y: f32) -> f32 {
+        let dx = (self.x - x).max(x - self.right()).max(0.0);
+        let dy = (self.y - y).max(y - self.bottom()).max(0.0);
+        dx.hypot(dy)
+    }
+    pub fn expand(&self, d: f32) -> Rect {
+        Rect { x: self.x - d, y: self.y - d, w: self.w + 2.0 * d, h: self.h + 2.0 * d }
+    }
+}
+
+/// Umgebung des Satzes: Werte für Felder und Ansichtsschalter.
+#[derive(Clone, Debug)]
+pub struct Cx {
+    /// Heute als „JJJJ-MM-TT“ und Uhrzeit „HH:MM:SS“ (für Datums-/Zeitfelder).
+    pub today: String,
+    pub now: String,
+    /// Dateiname ohne Endung.
+    pub file_name: String,
+    /// Änderungen anzeigen: eingefügter Text farbig, gelöschter durchgestrichen. Aus = Endfassung (gelöschter Text
+    /// wird nicht gesetzt).
+    pub show_changes: bool,
+    /// Ausgeblendeten Text und ausgeblendete Bereiche trotzdem setzen.
+    pub show_hidden: bool,
+    /// Feldnamen statt Feldinhalten zeigen.
+    pub field_names: bool,
+    /// Seriendruck: diesen Datensatz in die Felder einsetzen.
+    pub merge_row: Option<usize>,
+}
+
+impl Default for Cx {
+    fn default() -> Self {
+        Cx { today: "2026-01-01".into(), now: "12:00:00".into(), file_name: String::new(), show_changes: true, show_hidden: false, field_names: false, merge_row: None }
+    }
+}
+
+/// Textstück einer Zeile mit einheitlichem Aussehen (höchstens ein Wort samt folgender Leerzeichen, damit die
+/// Darstellung auf dem Bildschirm nicht von den Laufweiten des Satzes abweicht).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seg {
+    /// Linke Kante (Seitenkoordinate) und Breite.
+    pub x: f32,
+    pub w: f32,
+    /// Angezeigter Text (nach Großschreibung, Feldinhalt, Füllzeichen …).
+    pub text: String,
+    /// Erstes Zeichen im Absatz und Anzahl abgedeckter Absatzzeichen (Feld/Fußnotenzeichen: 1; erzeugter Text wie
+    /// Trennstrich oder Listennummer: 0).
+    pub start: usize,
+    pub len: usize,
+    pub font: FontKey,
+    pub size: f32,
+    /// Aufgelöste Textfarbe (nie „automatisch“).
+    pub color: u32,
+    /// Zeichenhintergrund; 0 = keiner.
+    pub bg: u32,
+    /// Grundlinienversatz (positiv = nach unten), z. B. bei Hoch-/Tiefstellung.
+    pub dy: f32,
+    pub under: LineKind,
+    /// Farbe der Unter-/Überstreichung (aufgelöst).
+    pub line_color: u32,
+    pub over: LineKind,
+    pub strike: Strike,
+    /// Breitenskalierung (1.0 = normal) und Zeichenabstand in pt.
+    pub scale_x: f32,
+    pub spacing: f32,
+    pub shadow: bool,
+    pub outline: bool,
+    pub link: bool,
+    /// Änderungs-IDs (0 = keine) und Kommentar-ID.
+    pub ins: u32,
+    pub del: u32,
+    pub cmt: u32,
+    /// Stammt aus einem Feld (grau hinterlegen).
+    pub field: bool,
+}
+
+/// Eine gesetzte Zeile.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    /// Story und Absatz.
+    pub story: u32,
+    pub b: usize,
+    /// Wurzel des Textflusses: 0 = Haupttext, sonst die Story der Kopf-/Fußzeile, Fußnote oder des Rahmens
+    /// (Zellen erben die Wurzel ihrer Tabelle).
+    pub root: u32,
+    /// Zeichenbereich `start..end` des Absatzes.
+    pub start: usize,
+    pub end: usize,
+    /// Zeilenkasten: linke Kante des verfügbaren Bereichs, Oberkante, verfügbare Breite, Höhe.
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    /// y der Grundlinie.
+    pub base: f32,
+    /// Cursor-x vor jedem Zeichen `start..=end`.
+    pub xs: Vec<f32>,
+    pub segs: Vec<Seg>,
+    /// Listennummer/Aufzählungszeichen (nur erste Zeile).
+    pub label: Option<Seg>,
+    /// Erste / letzte Zeile des Absatzes.
+    pub first: bool,
+    pub last: bool,
+}
+
+/// Platzierter Rahmen (Bild, Textrahmen, Form …).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FrameBox {
+    pub id: u32,
+    pub r: Rect,
+    /// Drehung in Grad um die Mitte.
+    pub rot: f32,
+    /// Position des Ankerzeichens.
+    pub anchor: Pos,
+    /// Als Zeichen verankert.
+    pub inline: bool,
+}
+
+/// Eingebettetes Steuerelement (Formularfeld), das der Zeichner selbst malt.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InlineBox {
+    pub r: Rect,
+    pub pos: Pos,
+}
+
+/// Zeichenelement einer Seite.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Item {
+    Fill { r: Rect, color: u32 },
+    Stroke { x0: f32, y0: f32, x1: f32, y1: f32, w: f32, color: u32, style: BorderStyle },
+    Line(Line),
+    Frame(FrameBox),
+    Inline(InlineBox),
+    /// Alles bis zum passenden `ClipEnd` auf das Rechteck beschneiden.
+    ClipStart(Rect),
+    ClipEnd,
+}
+
+/// Art einer anklickbaren Fläche.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RegionKind {
+    /// Textbereich; `col` = Spalte.
+    Body { col: usize },
+    Header,
+    Footer,
+    /// Fußnote/Endnote (ID).
+    Note(u32),
+    /// Zelle der Tabelle in Story `story`, Block `b`.
+    Cell { story: u32, b: usize, r: usize, c: usize },
+    /// Textrahmen (ID).
+    Frame(u32),
+}
+
+/// Anklickbare Fläche mit der Story, deren Text darin steht.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Region {
+    pub r: Rect,
+    pub story: u32,
+    pub kind: RegionKind,
+    /// Verschachtelungstiefe (tiefer gewinnt beim Treffer).
+    pub depth: u16,
+}
+
+/// Raster einer Tabelle auf einer Seite (zum Ziehen von Spalten-/Zeilengrenzen und für Zellauswahl).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TableGrid {
+    pub story: u32,
+    pub b: usize,
+    /// x der Spaltengrenzen (Anzahl Spalten + 1).
+    pub xs: Vec<f32>,
+    /// Sichtbare Zeilen: (Zeilenindex, Oberkante, Unterkante).
+    pub rows: Vec<(usize, f32, f32)>,
+    pub depth: u16,
+}
+
+impl TableGrid {
+    pub fn rect(&self) -> Rect {
+        let x0 = self.xs.first().copied().unwrap_or(0.0);
+        let x1 = self.xs.last().copied().unwrap_or(x0);
+        let y0 = self.rows.first().map(|r| r.1).unwrap_or(0.0);
+        let y1 = self.rows.last().map(|r| r.2).unwrap_or(y0);
+        Rect::new(x0, y0, x1 - x0, y1 - y0)
+    }
+}
+
+/// Eine gesetzte Seite.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Page {
+    pub w: f32,
+    pub h: f32,
+    /// Name der Seitenvorlage.
+    pub style: String,
+    /// Seitennummer (Zahl) und formatiert („iv“, „12“).
+    pub number: u32,
+    pub label: String,
+    /// Linke Seite (gerade Nummer).
+    pub left: bool,
+    /// Textbereich (ohne Kopf-/Fußzeile), Spalten darin.
+    pub body: Rect,
+    pub cols: Vec<Rect>,
+    pub header: Option<Rect>,
+    pub footer: Option<Rect>,
+    /// Seitenhintergrund; 0 = weiß.
+    pub bg: u32,
+    pub items: Vec<Item>,
+    pub regions: Vec<Region>,
+    pub grids: Vec<TableGrid>,
+}
+
+impl Page {
+    /// Alle Zeilen der Seite in Zeichenreihenfolge.
+    pub fn lines(&self) -> impl Iterator<Item = &Line> {
+        self.items.iter().filter_map(|i| match i {
+            Item::Line(l) => Some(l),
+            _ => None,
+        })
+    }
+    pub fn frames(&self) -> impl Iterator<Item = &FrameBox> {
+        self.items.iter().filter_map(|i| match i {
+            Item::Frame(f) => Some(f),
+            _ => None,
+        })
+    }
+}
+
+/// Ergebnis des Satzes.
+#[derive(Clone, Debug, Default)]
+pub struct Layout {
+    pub pages: Vec<Page>,
+    /// (Story, Block) → Fundstellen der Zeilen als (Seite, Index in `items`); von [`Layout::finish`] gefüllt.
+    pub index: HashMap<(u32, usize), Vec<(u32, u32)>>,
+}
+
+impl Layout {
+    /// Baut den Suchindex; der Satz ruft das als Letztes auf.
+    pub fn finish(mut self) -> Layout {
+        self.index.clear();
+        for (pi, p) in self.pages.iter().enumerate() {
+            for (ii, it) in p.items.iter().enumerate() {
+                if let Item::Line(l) = it {
+                    self.index.entry((l.story, l.b)).or_default().push((pi as u32, ii as u32));
+                }
+            }
+        }
+        self
+    }
+    /// Zeilen eines Absatzes: (Seite, Zeile).
+    pub fn lines_of(&self, s: u32, b: usize) -> Vec<(usize, &Line)> {
+        let mut v = Vec::new();
+        if let Some(refs) = self.index.get(&(s, b)) {
+            for (pi, ii) in refs {
+                if let Some(Item::Line(l)) = self.pages.get(*pi as usize).and_then(|p| p.items.get(*ii as usize)) {
+                    v.push((*pi as usize, l));
+                }
+            }
+        }
+        v
+    }
+}

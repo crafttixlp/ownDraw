@@ -1,0 +1,842 @@
+//! Absatzumbruch: die Zeichen eines Absatzes werden einmal gemessen ([`Prep`]) und daraus Zeilen gebaut ([`PLine`]).
+//! Alle Maße sind relativ: x ab dem linken Rand des Absatzbereichs (vor den Einzügen), y ab der Zeilenoberkante.
+//! Die Lage auf der Seite bestimmt erst der Textfluss ([`super::flow`]).
+
+use super::engine::rev_color;
+use super::{Cx, Seg};
+use crate::writer::fields;
+use crate::writer::fonts::{self, FontKey};
+use crate::writer::model::*;
+use crate::writer::numbering::{ListLabel, Numbers};
+use crate::writer::props::*;
+
+pub(super) const BLACK: u32 = 0xFF000000;
+pub(super) const WHITE: u32 = 0xFFFFFFFF;
+
+/// Endlicher Wert oder Ersatz.
+pub(super) fn fin(v: f32, d: f32) -> f32 {
+    if v.is_finite() {
+        v
+    } else {
+        d
+    }
+}
+
+/// Ist die Farbe so dunkel, dass automatische Schrift weiß sein soll?
+pub(super) fn is_dark(c: u32) -> bool {
+    if c >> 24 < 0x80 {
+        return false;
+    }
+    let (r, g, b) = (((c >> 16) & 255) as f32, ((c >> 8) & 255) as f32, (c & 255) as f32);
+    0.299 * r + 0.587 * g + 0.114 * b < 110.0
+}
+
+/// Aussehen eines Zeichens (Vorlage für [`Seg`]) samt Ober-/Unterlänge.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Sty {
+    pub font: FontKey,
+    pub size: f32,
+    pub color: u32,
+    pub bg: u32,
+    pub dy: f32,
+    pub under: LineKind,
+    pub line_color: u32,
+    pub over: LineKind,
+    pub strike: Strike,
+    pub scale_x: f32,
+    pub spacing: f32,
+    pub shadow: bool,
+    pub outline: bool,
+    pub link: bool,
+    pub ins: u32,
+    pub del: u32,
+    pub cmt: u32,
+    pub field: bool,
+    pub asc: f32,
+    pub desc: f32,
+}
+
+impl Sty {
+    /// Vorschub eines Zeichens samt Breitenskalierung und Zeichenabstand (nie negativ).
+    pub(super) fn adv(&self, c: char) -> f32 {
+        (fonts::advance(self.font, c, self.size) * self.scale_x + self.spacing).max(0.0)
+    }
+    /// Breite eines Textes.
+    pub(super) fn width(&self, s: &str) -> f32 {
+        s.chars().map(|c| self.adv(c)).sum()
+    }
+    /// Textstück in diesem Aussehen.
+    pub(super) fn seg(&self, x: f32, w: f32, text: String, start: usize, len: usize) -> Seg {
+        Seg { x, w, text, start, len, font: self.font, size: self.size, color: self.color, bg: self.bg, dy: self.dy, under: self.under, line_color: self.line_color, over: self.over, strike: self.strike, scale_x: self.scale_x, spacing: self.spacing, shadow: self.shadow, outline: self.outline, link: self.link, ins: self.ins, del: self.del, cmt: self.cmt, field: self.field }
+    }
+}
+
+/// Zeichenformat → Aussehen. `small` = Kapitälchen-Variante (80 %), `space` = Leerzeichen bei „nur Wörter“.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn sty_of(doc: &Doc, cx: &Cx, f: &CharFmt, a: &Attr, dark: bool, field: bool, small: bool, space: bool) -> Sty {
+    let size0 = fin(f.size, 12.0).clamp(1.0, 2000.0);
+    let raise = fin(f.pos_raise, 33.0).clamp(-500.0, 500.0);
+    let scale = fin(f.pos_scale, 58.0).clamp(1.0, 500.0);
+    let (mut size, dy) = match f.pos {
+        VPos::Base => (size0, 0.0),
+        VPos::Sup => (size0 * scale / 100.0, -size0 * raise / 100.0),
+        VPos::Sub => (size0 * scale / 100.0, size0 * raise / 100.0),
+    };
+    if small {
+        size *= 0.8;
+    }
+    let font = FontKey::new(&f.font, f.bold, f.italic);
+    let ins = a.ins != 0 && cx.show_changes;
+    let del = a.del != 0 && cx.show_changes;
+    let auto = if dark { WHITE } else { BLACK };
+    let color = if del {
+        rev_color(doc, a.del)
+    } else if ins {
+        rev_color(doc, a.ins)
+    } else if f.color == 0 || f.color >> 24 == 0 {
+        auto
+    } else {
+        f.color
+    };
+    let mut under = f.underline;
+    if ins && under == LineKind::None {
+        under = LineKind::Single;
+    }
+    let mut strike = f.strike;
+    if del && strike == Strike::None {
+        strike = Strike::Single;
+    }
+    let mut over = f.overline;
+    if space && f.words_only {
+        under = LineKind::None;
+        strike = Strike::None;
+        over = LineKind::None;
+    }
+    let line_color = if f.underline_color != 0 && !ins { f.underline_color } else { color };
+    let (asc, desc) = fonts::metrics(font, size);
+    Sty {
+        font,
+        size,
+        color,
+        bg: f.highlight,
+        dy,
+        under,
+        line_color,
+        over,
+        strike,
+        scale_x: (fin(f.scale_w, 100.0) / 100.0).clamp(0.01, 10.0),
+        spacing: fin(f.spacing, 0.0).clamp(-size, 1000.0),
+        shadow: f.shadow,
+        outline: f.outline,
+        link: !a.link.is_empty(),
+        ins: a.ins,
+        del: a.del,
+        cmt: a.cmt,
+        field,
+        asc,
+        desc,
+    }
+}
+
+/// Art eines gemessenen Zeichens.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum K {
+    Text,
+    Space,
+    Nbsp,
+    Tab,
+    Break,
+    /// Weiches Trennzeichen.
+    Soft,
+    /// Unsichtbar (ausgeblendet, gelöscht, Textmarke …): Breite 0, kein Textstück.
+    Zero,
+    Field,
+    Note(u32),
+    /// Rahmenanker: ID, als Zeichen verankert.
+    Frame(u32, bool),
+    Control,
+}
+
+/// Ein gemessenes Zeichen des Absatzes.
+#[derive(Clone, Debug)]
+pub(super) struct Atom {
+    pub k: K,
+    /// Angezeigtes Zeichen bzw. Text, falls es mehrere sind (Großschreibung, Feldinhalt …).
+    pub ch: char,
+    pub alt: Option<Box<str>>,
+    pub w: f32,
+    pub st: u16,
+    /// Umbruch danach erlaubt; mit Trennstrich.
+    pub brk: bool,
+    pub hyph: bool,
+    /// Höhe über der Grundlinie (als Zeichen verankerte Rahmen).
+    pub up: f32,
+}
+
+impl Atom {
+    fn new(k: K, ch: char, w: f32, st: u16) -> Atom {
+        Atom { k, ch, alt: None, w, st, brk: false, hyph: false, up: 0.0 }
+    }
+}
+
+/// Gemessener Absatz.
+#[derive(Clone, Debug)]
+pub(super) struct Prep {
+    pub atoms: Vec<Atom>,
+    pub stys: Vec<Sty>,
+    /// Aussehen für leere Zeilen.
+    pub base: u16,
+    /// Initialen: Anzahl Zeichen, Zeilen, Breite samt Abstand, Zeilenhöhe.
+    pub drop_n: usize,
+    pub drop_lines: u8,
+    pub drop_w: f32,
+    pub drop_lh: f32,
+    /// Enthält Felder mit Seitenbezug (bei Seitenwechsel neu messen).
+    pub page_fields: bool,
+}
+
+impl Prep {
+    fn hyph_w(&self, a: &Atom) -> f32 {
+        self.stys.get(a.st as usize).map(|s| s.adv('-')).unwrap_or(0.0)
+    }
+    fn sty(&self, i: u16) -> &Sty {
+        &self.stys[(i as usize).min(self.stys.len().saturating_sub(1))]
+    }
+    /// Höhe einer leeren Zeile im Grundaussehen.
+    pub(super) fn base_h(&self, g: &Geo) -> f32 {
+        let s = self.sty(self.base);
+        spaced(&g.ls, s.asc, s.desc).0.max(1.0)
+    }
+}
+
+fn intern(v: &mut Vec<Sty>, s: Sty) -> u16 {
+    let lo = v.len().saturating_sub(24);
+    if let Some(i) = v[lo..].iter().rposition(|x| *x == s) {
+        return (lo + i) as u16;
+    }
+    if v.len() >= u16::MAX as usize {
+        return (v.len() - 1) as u16;
+    }
+    v.push(s);
+    (v.len() - 1) as u16
+}
+
+fn upper(c: char) -> (char, Option<Box<str>>) {
+    let mut it = c.to_uppercase();
+    let a = it.next().unwrap_or(c);
+    match it.next() {
+        None => (a, None),
+        Some(_) => (a, Some(c.to_uppercase().collect::<String>().into_boxed_str())),
+    }
+}
+
+fn lower(c: char) -> (char, Option<Box<str>>) {
+    let mut it = c.to_lowercase();
+    let a = it.next().unwrap_or(c);
+    match it.next() {
+        None => (a, None),
+        Some(_) => (a, Some(c.to_lowercase().collect::<String>().into_boxed_str())),
+    }
+}
+
+/// Misst alle Zeichen eines Absatzes. `field` liefert den Inhalt eines Felds an einer Position.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: usize, fmt: &ParaFmt, dark: bool, field: &mut dyn FnMut(&Field, Pos) -> String) -> Prep {
+    let base_c = doc.styles.para_style_char(&p.style);
+    let mut stys: Vec<Sty> = Vec::new();
+    let mut atoms: Vec<Atom> = Vec::with_capacity(p.len());
+    let mut orig: Vec<char> = Vec::with_capacity(p.len());
+    let mut base: Option<u16> = None;
+    let mut page_fields = false;
+    let mut prev_alnum = false;
+    for run in &p.runs {
+        let mut f = base_c.clone();
+        doc.styles.char_over(&mut f, &run.a);
+        let st = intern(&mut stys, sty_of(doc, cx, &f, &run.a, dark, false, false, false));
+        if base.is_none() {
+            base = Some(st);
+        }
+        let gone = (run.a.del != 0 && !cx.show_changes) || (f.hidden && !cx.show_hidden);
+        if gone {
+            for c in run.t.chars() {
+                orig.push(c);
+                atoms.push(Atom::new(K::Zero, c, 0.0, st));
+            }
+            continue;
+        }
+        if let Some(inl) = &run.a.inl {
+            let mut first = true;
+            for c in run.t.chars() {
+                orig.push(c);
+                if !first {
+                    atoms.push(Atom::new(K::Zero, c, 0.0, st));
+                    continue;
+                }
+                first = false;
+                let pos = Pos::new(s, b, atoms.len());
+                let a = match inl {
+                    _ if inl.invisible() => Atom::new(K::Zero, c, 0.0, st),
+                    Inline::Field(fl) => {
+                        if matches!(fl, Field::PageNumber { .. } | Field::PageCount | Field::Ref { .. } | Field::Stat(Stat::Pages) | Field::Chapter { .. }) {
+                            page_fields = true;
+                        }
+                        let text = if cx.field_names { fields::field_name(fl).to_string() } else { field(fl, pos) };
+                        let fs = intern(&mut stys, sty_of(doc, cx, &f, &run.a, dark, true, false, false));
+                        let w = stys[fs as usize].width(&text);
+                        Atom { alt: Some(text.into_boxed_str()), ..Atom::new(K::Field, c, w, fs) }
+                    }
+                    Inline::Note(id) => {
+                        let ns = doc.notes.get(id);
+                        let set = if ns.is_some_and(|n| n.end) { &doc.set.endnotes } else { &doc.set.footnotes };
+                        let mut f2 = base_c.clone();
+                        f2.apply(&doc.styles.char_style_props(&set.anchor_style));
+                        doc.styles.char_over(&mut f2, &run.a);
+                        let text = if ns.is_some() { nums.note(*id) } else { String::new() };
+                        let fs = intern(&mut stys, sty_of(doc, cx, &f2, &run.a, dark, false, false, false));
+                        let w = stys[fs as usize].width(&text);
+                        Atom { alt: Some(text.into_boxed_str()), ..Atom::new(K::Note(*id), c, w, fs) }
+                    }
+                    Inline::Frame(id) => match doc.frames.get(id) {
+                        Some(fr) if fr.anchor == Anchor::AsChar => {
+                            let m = fr.margin.map(|v| fin(v, 0.0).clamp(0.0, 1000.0));
+                            let w = fin(fr.w, 20.0).clamp(1.0, 20000.0) + m[0] + m[1];
+                            let up = fin(fr.h, 20.0).clamp(1.0, 20000.0) + m[2] + m[3];
+                            Atom { up, ..Atom::new(K::Frame(*id, true), c, w, st) }
+                        }
+                        Some(_) => Atom::new(K::Frame(*id, false), c, 0.0, st),
+                        None => Atom::new(K::Zero, c, 0.0, st),
+                    },
+                    Inline::Control(ctl) => {
+                        let sty = &stys[st as usize];
+                        let lh = sty.asc + sty.desc;
+                        let w = if ctl.w.is_finite() && ctl.w > 0.0 {
+                            ctl.w.min(5000.0)
+                        } else {
+                            match ctl.kind {
+                                ControlKind::Check | ControlKind::Radio => lh,
+                                ControlKind::Button => (sty.width(&ctl.label) + 12.0).max(24.0),
+                                ControlKind::Label => sty.width(&ctl.label) + 4.0,
+                                _ => 100.0,
+                            }
+                        };
+                        Atom::new(K::Control, c, w, st)
+                    }
+                    _ => Atom::new(K::Zero, c, 0.0, st),
+                };
+                atoms.push(a);
+            }
+            prev_alnum = false;
+            continue;
+        }
+        let sp = if f.words_only { intern(&mut stys, sty_of(doc, cx, &f, &run.a, dark, false, false, true)) } else { st };
+        let small = if f.caps == Caps::Small { intern(&mut stys, sty_of(doc, cx, &f, &run.a, dark, false, true, false)) } else { st };
+        for c in run.t.chars() {
+            orig.push(c);
+            let a = match c {
+                ' ' => Atom { brk: true, ..Atom::new(K::Space, ' ', stys[sp as usize].adv(' '), sp) },
+                '\u{A0}' | '\u{202F}' => Atom::new(K::Nbsp, ' ', stys[st as usize].adv(' ') * if c == '\u{202F}' { 0.6 } else { 1.0 }, st),
+                '\t' => Atom::new(K::Tab, '\t', 0.0, st),
+                LINE_BREAK | '\n' | '\r' => Atom::new(K::Break, c, 0.0, st),
+                '\u{AD}' => Atom { brk: true, hyph: true, ..Atom::new(K::Soft, c, 0.0, st) },
+                '\u{200B}' => Atom { brk: true, ..Atom::new(K::Zero, c, 0.0, st) },
+                OBJ => Atom::new(K::Zero, c, 0.0, st),
+                _ if c.is_control() => Atom::new(K::Zero, c, 0.0, st),
+                _ => {
+                    let (mut s2, (ch, alt)) = (st, (c, None));
+                    let (ch, alt) = match f.caps {
+                        Caps::None => (ch, alt),
+                        Caps::Upper => upper(c),
+                        Caps::Lower => lower(c),
+                        Caps::Title => {
+                            if prev_alnum {
+                                (c, None)
+                            } else {
+                                upper(c)
+                            }
+                        }
+                        Caps::Small => {
+                            if c.is_lowercase() {
+                                s2 = small;
+                                upper(c)
+                            } else {
+                                (c, None)
+                            }
+                        }
+                    };
+                    let sty = &stys[s2 as usize];
+                    let w = match &alt {
+                        Some(t) => sty.width(t),
+                        None => sty.adv(ch),
+                    };
+                    Atom { alt, ..Atom::new(K::Text, ch, w, s2) }
+                }
+            };
+            prev_alnum = c.is_alphanumeric();
+            atoms.push(a);
+        }
+    }
+    let n = atoms.len();
+    // Umbruch nach Bindestrich (nur vor einem Buchstaben)
+    for i in 0..n.saturating_sub(1) {
+        if atoms[i].k == K::Text && matches!(orig.get(i), Some('-' | '–')) && atoms[i + 1].k == K::Text && orig.get(i + 1).is_some_and(|c| c.is_alphanumeric()) {
+            atoms[i].brk = true;
+        }
+    }
+    // Initialen
+    let mut drop_n = 0;
+    let mut drop_w = 0.0;
+    let mut drop_lh = 0.0;
+    let dc = fmt.drop_cap;
+    let base = base.unwrap_or_else(|| intern(&mut stys, sty_of(doc, cx, &base_c, &Attr::default(), dark, false, false, false)));
+    if dc.lines >= 2 && n > 0 {
+        let want = if dc.word { atoms.iter().take_while(|a| a.k == K::Text).count() } else { (dc.chars.max(1) as usize).min(n) };
+        drop_n = atoms.iter().take(want).take_while(|a| a.k == K::Text).count();
+        if drop_n > 0 {
+            let b0 = stys[atoms[0].st as usize].clone();
+            let (lh, _) = spaced(&fmt.line_spacing, b0.asc, b0.desc);
+            let lines = dc.lines.min(20) as f32;
+            let target = (lines - 1.0) * lh + b0.asc * 0.7;
+            let size = (target / 0.7).clamp(1.0, 2000.0);
+            let (asc, desc) = fonts::metrics(b0.font, size);
+            let big = Sty { size, asc, desc, dy: b0.dy + (lines - 1.0) * lh, ..b0 };
+            let bs = intern(&mut stys, big);
+            for a in atoms.iter_mut().take(drop_n) {
+                a.st = bs;
+                let sty = &stys[bs as usize];
+                a.w = match &a.alt {
+                    Some(t) => sty.width(t),
+                    None => sty.adv(a.ch),
+                };
+            }
+            let gap = fin(dc.gap, 0.0).clamp(0.0, 500.0) + stys[bs as usize].size * 0.05;
+            if let Some(a) = atoms.get_mut(drop_n - 1) {
+                a.w += gap;
+            }
+            drop_w = atoms[..drop_n].iter().map(|a| a.w).sum();
+            drop_lh = lh;
+        }
+    }
+    // Silbentrennung
+    if fmt.hyphenate {
+        let mut i = drop_n;
+        while i < n {
+            if atoms[i].k == K::Text && orig[i].is_alphabetic() {
+                let s0 = i;
+                while i < n && atoms[i].k == K::Text && orig[i].is_alphabetic() {
+                    i += 1;
+                }
+                if i - s0 >= 5 {
+                    let w: String = orig[s0..i].iter().collect();
+                    for j in crate::office::lang::hyphenate(&w) {
+                        if j >= 2 && j + 2 <= i - s0 {
+                            atoms[s0 + j - 1].brk = true;
+                            atoms[s0 + j - 1].hyph = true;
+                        }
+                    }
+                }
+            } else {
+                i += 1;
+            }
+        }
+    }
+    Prep { atoms, stys, base, drop_n, drop_lines: if drop_n > 0 { dc.lines.min(20) } else { 0 }, drop_w, drop_lh, page_fields }
+}
+
+/// Zeilenhöhe und Grundlinie (ab Oberkante) aus Ober-/Unterlänge nach dem Zeilenabstand.
+pub(super) fn spaced(ls: &LineSpacing, top: f32, bot: f32) -> (f32, f32) {
+    let nat = (top + bot).max(0.1);
+    let h = match *ls {
+        LineSpacing::Prop(f) => nat * fin(f, 1.0).clamp(0.05, 20.0),
+        LineSpacing::AtLeast(v) => nat.max(fin(v, 0.0).min(5000.0)),
+        LineSpacing::Leading(v) => nat + fin(v, 0.0).clamp(0.0, 5000.0),
+        LineSpacing::Fixed(v) => fin(v, nat).clamp(0.5, 5000.0),
+    };
+    let base = match *ls {
+        LineSpacing::Prop(_) => top * h / nat,
+        _ => (h - bot).max(0.0),
+    };
+    (h, base)
+}
+
+/// Lage der Zeilen eines Absatzes im Absatzbereich (Breite `w`, Ursprung 0).
+#[derive(Clone, Debug)]
+pub(super) struct Geo {
+    pub w: f32,
+    /// Textbeginn der Folgezeilen / der ersten Zeile, Einzug rechts.
+    pub left: f32,
+    pub first: f32,
+    pub right: f32,
+    /// Ursprung der Tabulatoren (linker Einzug).
+    pub tab0: f32,
+    pub tabs: Vec<Tab>,
+    pub deftab: f32,
+    pub align: Align,
+    pub ls: LineSpacing,
+    /// Listennummer bzw. Notenzeichen der ersten Zeile.
+    pub label: Option<Seg>,
+}
+
+/// Geometrie eines Absatzes; `list` = Listennummer, `note` = (Notenzeichen, Zeichenvorlage) vor dem ersten Absatz
+/// einer Note.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn geo(doc: &Doc, cx: &Cx, p: &Para, fmt: &ParaFmt, w: f32, list: Option<&ListLabel>, note: Option<(&str, &str)>, dark: bool) -> Geo {
+    let w = fin(w, 20.0).max(20.0);
+    let lim = |v: f32| fin(v, 0.0).clamp(-w, w - 10.0);
+    let il = lim(fmt.indent_left);
+    let ir = fin(fmt.indent_right, 0.0).clamp(-w, (w - 10.0 - il.max(0.0)).max(0.0));
+    let deftab = if doc.set.tab.is_finite() && doc.set.tab >= 1.0 { doc.set.tab } else { 35.4 };
+    let mut g = Geo { w, left: il, first: lim(il + fin(fmt.indent_first, 0.0)), right: ir, tab0: il, tabs: fmt.tabs.iter().filter(|t| t.pos.is_finite()).cloned().collect(), deftab, align: fmt.align, ls: fmt.line_spacing, label: None };
+    let label_sty = |cs: &str| {
+        let mut f = doc.styles.para_style_char(&p.style);
+        if !cs.is_empty() {
+            f.apply(&doc.styles.char_style_props(cs));
+        }
+        sty_of(doc, cx, &f, &Attr::default(), dark, false, false, false)
+    };
+    if let Some(l) = list {
+        let lv = &l.level;
+        let text_at = lim(il + fin(lv.text_at, 0.0));
+        let lab = lim(il + fin(lv.label_at, 0.0));
+        g.left = text_at;
+        g.first = text_at;
+        if !l.text.is_empty() {
+            let st = label_sty(&lv.char_style);
+            let lw = st.width(&l.text);
+            let lx = match lv.align {
+                Align::Right => lab - lw,
+                Align::Center => lab - lw / 2.0,
+                _ => lab,
+            };
+            let end = lx + lw;
+            g.first = lim(match lv.follow {
+                Follow::Tab => {
+                    if end <= text_at + 0.01 {
+                        text_at
+                    } else {
+                        il + ((end - il) / deftab).floor() * deftab + deftab
+                    }
+                }
+                Follow::Space => end + st.adv(' '),
+                Follow::Nothing => end,
+            });
+            g.label = Some(st.seg(lx, lw, l.text.clone(), 0, 0));
+        }
+    } else if let Some((text, cs)) = note {
+        if !text.is_empty() {
+            let st = label_sty(cs);
+            let lw = st.width(text);
+            let lx = g.first;
+            let end = lx + lw;
+            g.first = lim(if end + 1.0 <= il { il } else { end + st.adv(' ') });
+            g.label = Some(st.seg(lx, lw, text.to_string(), 0, 0));
+        }
+    }
+    g
+}
+
+/// Eingebettetes Element in einer Zeile.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct PObj {
+    pub i: usize,
+    pub x: f32,
+    pub w: f32,
+    pub k: K,
+}
+
+/// Umbrochene Zeile, relativ zum Absatzbereich.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct PLine {
+    pub start: usize,
+    pub end: usize,
+    /// Textbereich der Zeile (nach Einzügen).
+    pub lx: f32,
+    pub lw: f32,
+    pub h: f32,
+    pub base: f32,
+    pub xs: Vec<f32>,
+    pub segs: Vec<Seg>,
+    pub label: Option<Seg>,
+    pub first: bool,
+    pub last: bool,
+    /// Endet mit erzwungenem Umbruch.
+    pub forced: bool,
+    pub objs: Vec<PObj>,
+    pub notes: Vec<u32>,
+}
+
+/// Breite eines Tabulators an x und sein Füllzeichen.
+fn tab_w(pr: &Prep, g: &Geo, i: usize, x: f32) -> (f32, Option<char>) {
+    let rel = x - g.tab0;
+    let mut best: Option<(f32, TabKind, Option<char>)> = None;
+    for t in &g.tabs {
+        if t.pos > rel + 0.01 && best.is_none_or(|b| t.pos < b.0) {
+            best = Some((t.pos, t.kind, t.fill));
+        }
+    }
+    // Hängender Einzug: der linke Einzug wirkt als Tabulator
+    if rel < -0.01 && best.is_none_or(|b| b.0 > 0.0) {
+        best = Some((0.0, TabKind::Left, None));
+    }
+    let (pos, kind, fill) = best.unwrap_or((((rel / g.deftab).floor() + 1.0) * g.deftab, TabKind::Left, None));
+    let target = g.tab0 + pos;
+    let follow = |dec: bool| {
+        let mut s = 0.0;
+        for a in &pr.atoms[(i + 1).min(pr.atoms.len())..] {
+            match a.k {
+                K::Tab | K::Break => break,
+                K::Text if dec && matches!(a.ch, ',' | '.') => break,
+                _ => s += a.w,
+            }
+        }
+        s
+    };
+    let w = match kind {
+        TabKind::Left => target - x,
+        TabKind::Right => target - x - follow(false),
+        TabKind::Center => target - x - follow(false) / 2.0,
+        TabKind::Decimal => target - x - follow(true),
+    };
+    (fin(w, 0.0).max(0.0), fill)
+}
+
+/// Baut eine Zeile ab Zeichen `start` (Zeile Nummer `li` des Absatzes); `bounds` begrenzt den Textbereich
+/// zusätzlich (Umlauf um Rahmen).
+pub(super) fn line(pr: &Prep, g: &Geo, start: usize, li: usize, bounds: (f32, f32)) -> PLine {
+    let n = pr.atoms.len();
+    let start = start.min(n);
+    let first = start == 0;
+    let mut left = if first { g.first } else { g.left };
+    if pr.drop_n > 0 && li > 0 && li < pr.drop_lines as usize {
+        left = left.max(g.first + pr.drop_w);
+    }
+    let lo = left.max(bounds.0);
+    let hi = (g.w - g.right).min(bounds.1).max(lo + 1.0);
+    let mut ws: Vec<f32> = Vec::with_capacity(64);
+    let mut fills: Vec<(usize, Option<char>)> = Vec::new();
+    let mut x = lo;
+    let mut end = n;
+    let mut forced = false;
+    let mut hy = false;
+    let mut cand: Option<(usize, bool)> = None;
+    let mut any = false;
+    let mut i = start;
+    while i < n {
+        let a = &pr.atoms[i];
+        match a.k {
+            K::Break => {
+                ws.push(0.0);
+                end = i + 1;
+                forced = true;
+                break;
+            }
+            K::Space => {
+                ws.push(a.w);
+                x += a.w;
+                cand = Some((i + 1, false));
+                i += 1;
+                continue;
+            }
+            K::Zero | K::Soft | K::Frame(_, false) => {
+                ws.push(0.0);
+                if a.brk {
+                    if !a.hyph {
+                        cand = Some((i + 1, false));
+                    } else if x + pr.hyph_w(a) <= hi + 0.01 {
+                        cand = Some((i + 1, true));
+                    }
+                }
+                i += 1;
+                continue;
+            }
+            _ => {}
+        }
+        let w = if a.k == K::Tab {
+            let (w, f) = tab_w(pr, g, i, x);
+            fills.push((i, f));
+            w
+        } else {
+            a.w
+        };
+        if any && x + w > hi + 0.01 && i >= pr.drop_n {
+            match cand {
+                Some((e, h)) => {
+                    end = e;
+                    hy = h;
+                }
+                None => end = i,
+            }
+            break;
+        }
+        ws.push(w);
+        x += w;
+        any = true;
+        if a.brk {
+            if !a.hyph {
+                cand = Some((i + 1, false));
+            } else if x + pr.hyph_w(a) <= hi + 0.01 {
+                cand = Some((i + 1, true));
+            }
+        }
+        i += 1;
+    }
+    let end = end.clamp(start, n);
+    ws.truncate(end - start);
+    while ws.len() < end - start {
+        ws.push(0.0);
+    }
+    let mut ce = end;
+    while ce > start && matches!(pr.atoms[ce - 1].k, K::Space | K::Break | K::Zero | K::Soft | K::Frame(_, false)) {
+        ce -= 1;
+    }
+    let hw = if hy && end > start { pr.hyph_w(&pr.atoms[end - 1]) } else { 0.0 };
+    let cw: f32 = ws[..ce - start].iter().sum::<f32>() + hw;
+    let last = end >= n && !forced;
+    let free = (hi - lo - cw).max(0.0);
+    let last_tab = fills.iter().filter(|t| t.0 < end).map(|t| t.0).max();
+    let from = last_tab.map(|t| t + 1).unwrap_or(start);
+    let (off, stretch) = match g.align {
+        Align::Right => (free, 0.0),
+        Align::Center => (free / 2.0, 0.0),
+        Align::Justify if !last && !forced => {
+            let cnt = (from..ce).filter(|&j| pr.atoms[j].k == K::Space).count();
+            if cnt > 0 {
+                (0.0, free / cnt as f32)
+            } else {
+                (0.0, 0.0)
+            }
+        }
+        _ => (0.0, 0.0),
+    };
+    let mut xs = Vec::with_capacity(end - start + 1);
+    let mut segs: Vec<Seg> = Vec::new();
+    let mut objs = Vec::new();
+    let mut notes = Vec::new();
+    // (Aussehen, x, Breite, Text, Beginn, Länge, endet mit Leerzeichen)
+    let mut cur: Option<(u16, f32, f32, String, usize, usize, bool)> = None;
+    let flush = |cur: &mut Option<(u16, f32, f32, String, usize, usize, bool)>, segs: &mut Vec<Seg>| {
+        if let Some((st, x, w, t, s0, len, _)) = cur.take() {
+            segs.push(pr.sty(st).seg(x, w, t, s0, len));
+        }
+    };
+    let mut x = lo + off;
+    for i in start..end {
+        let a = &pr.atoms[i];
+        let mut w = ws[i - start];
+        if stretch > 0.0 && a.k == K::Space && i >= from && i < ce {
+            w += stretch;
+        }
+        xs.push(x);
+        match a.k {
+            K::Text | K::Space | K::Nbsp => {
+                let sp = a.k != K::Text;
+                let ext = matches!(&cur, Some(c) if c.0 == a.st && !(c.6 && !sp));
+                if !ext {
+                    flush(&mut cur, &mut segs);
+                    cur = Some((a.st, x, 0.0, String::new(), i, 0, false));
+                }
+                if let Some(c) = cur.as_mut() {
+                    c.2 += w;
+                    c.5 += 1;
+                    c.6 = sp;
+                    match &a.alt {
+                        Some(t) => c.3.push_str(t),
+                        None => c.3.push(a.ch),
+                    }
+                }
+            }
+            K::Tab => {
+                flush(&mut cur, &mut segs);
+                if let Some(fill) = fills.iter().find(|f| f.0 == i).and_then(|f| f.1) {
+                    let st = pr.sty(a.st);
+                    let fw = st.adv(fill);
+                    if fw > 0.1 && w > fw {
+                        let k = ((w / fw).floor() as usize).min(2000);
+                        let fx = x + w - k as f32 * fw;
+                        segs.push(st.seg(fx, k as f32 * fw, fill.to_string().repeat(k), i, 1));
+                    }
+                }
+            }
+            K::Field | K::Note(_) => {
+                flush(&mut cur, &mut segs);
+                if let Some(t) = &a.alt {
+                    if !t.is_empty() {
+                        segs.push(pr.sty(a.st).seg(x, w, t.to_string(), i, 1));
+                    }
+                }
+                if let K::Note(id) = a.k {
+                    notes.push(id);
+                }
+            }
+            K::Frame(..) | K::Control => {
+                flush(&mut cur, &mut segs);
+                objs.push(PObj { i, x, w, k: a.k });
+            }
+            _ => flush(&mut cur, &mut segs),
+        }
+        x += w;
+    }
+    xs.push(x);
+    flush(&mut cur, &mut segs);
+    if hy && end > start {
+        let a = &pr.atoms[end - 1];
+        segs.push(pr.sty(a.st).seg(x, hw, "-".into(), end, 0));
+    }
+    // Höhe
+    let (mut top, mut bot, mut has) = (0.0f32, 0.0f32, false);
+    for (i, a) in pr.atoms.iter().enumerate().take(end).skip(start) {
+        if i < pr.drop_n {
+            continue;
+        }
+        match a.k {
+            K::Zero | K::Break | K::Soft | K::Frame(_, false) => continue,
+            K::Frame(_, true) => {
+                top = top.max(a.up);
+                has = true;
+                continue;
+            }
+            _ => {}
+        }
+        let st = pr.sty(a.st);
+        top = top.max(st.asc - st.dy);
+        bot = bot.max(st.desc + st.dy);
+        has = true;
+    }
+    if !has {
+        let st = if start < n && start >= pr.drop_n { pr.sty(pr.atoms[start].st) } else { pr.sty(pr.base) };
+        top = st.asc;
+        bot = st.desc;
+    }
+    let (h, base) = spaced(&g.ls, top, bot);
+    PLine { start, end, lx: lo, lw: hi - lo, h, base, xs, segs, label: if first { g.label.clone() } else { None }, first, last, forced, objs, notes }
+}
+
+/// Bricht den Absatz ab Zeichen `o` (Zeilennummer `li`) bis zum Ende in Zeilen um.
+pub(super) fn break_from(pr: &Prep, g: &Geo, o: usize, li: usize) -> Vec<PLine> {
+    let n = pr.atoms.len();
+    let mut out = Vec::new();
+    let mut o = o.min(n);
+    loop {
+        let l = line(pr, g, o, li + out.len(), (f32::MIN, f32::MAX));
+        let (e, last) = (l.end, l.last);
+        out.push(l);
+        if last || out.len() > 200_000 || (e <= o && o < n) {
+            break;
+        }
+        o = e;
+    }
+    if pr.drop_n > 0 && li == 0 {
+        let need = pr.drop_lines as usize;
+        if out.len() < need {
+            let extra = (need - out.len()) as f32 * pr.drop_lh;
+            if let Some(l) = out.last_mut() {
+                l.h += extra;
+            }
+        }
+    }
+    out
+}
+
+/// Bricht den ganzen Absatz in Zeilen um.
+pub(super) fn break_all(pr: &Prep, g: &Geo) -> Vec<PLine> {
+    break_from(pr, g, 0, 0)
+}

@@ -39,19 +39,23 @@ owndraw (Desktop, egui/eframe)  ──►  owndraw-core (keine UI-Abhängigkeit)
   Anwenden, `Sync` (Schatten des Server-Stands + ausstehende eigene Änderungen); fremde Änderungen werden auch in
   die Undo-Schnappschüsse eingearbeitet (`Board::patch_history`). Genutzt von Web-App und Server.
 
-## Office: Textverarbeitung (ab 4.51)
+## Office: Textverarbeitung (ab 4.54 neu, Vorbild LibreOffice Writer)
 
-- **Kern** `owndraw_core::office`: Modell (`model.rs`: Absätze mit Art, Ausrichtung, Einzug, Zeilenabstand und
-  formatierten Läufen; Positionen `Pos { p, o }` in Zeichen), Seitenumbruch (`layout.rs`, Einheit pt, A4 mit 2,5-cm-
-  Rändern), Zeichnen als Umrisse (`render.rs`: PDF und Vorschaubild), Word-Datei lesen/schreiben (`docx.rs`).
-  Schriften: „OwnDraw Sans/Serif“ (Liberation 2, umbenannt und verkleinert nach OFL, `fonts/`).
-- **Datei:** dieselbe `.owndraw` (ZIP) mit `manifest.json` `"kind": "text"`, `"version": 3` und `text.json`;
-  ältere Programmversionen öffnen sie schreibgeschützt. Speicherorte, Zuletzt-Liste, Server und Autosave wie Boards.
-- **Oberfläche** `ui/writer/`: `mod.rs` Zustand, Bearbeiten, Befehle (`Cmd`, Liste `CMDS` = Menüs, Befehlssuche,
-  Tastenkürzel; jeder Eintrag braucht einen Eintrag in `tutorial.json` mit `covers: "writer:<Name>"`), `view.rs`
-  Seiten zeichnen mit egui (gleiche Schriften wie PDF, Grundlinie aus dem Galley) und Eingabe (Maus, Touch, IME),
-  `bars.rs` Leisten, Menüs, Suche, Gliederung, Fenster.
-- **Admin:** Funktionen `office` (Textverarbeitung) und `office_word` (Word-Dateien) in `owndraw_core::features`.
+Ausführliche Landkarte: [`writer.md`](writer.md).
+
+- **Kern** `owndraw_core::writer`: Modell aus Stories und Blöcken (`Pos { s, b, o }`), echte Formatvorlagen (Absatz,
+  Zeichen, Seite, Liste, Rahmen, Tabelle), Satzmaschine `layout/`, Bearbeiten, Tabellen, Rahmen, Felder, Verzeichnisse,
+  Änderungen, Seriendruck, Zeichnen (`render.rs`: PDF, Raster, Vorschaubild) und Dateiformate `io/` (ODT, DOCX, HTML,
+  RTF, Markdown, Text). Schriften: „OwnDraw Sans/Serif/Mono …“ (eingebettet, `fonts/`).
+- **Datei:** dieselbe `.owndraw` (ZIP) mit `manifest.json` `"kind": "text"`, `"version": 6` und `text.json`.
+  Dokumente der Versionen 3–5 (Editor 4.51–4.53) wandelt `writer::io::legacy` beim Öffnen um; dafür bleibt der alte
+  Kern `owndraw_core::office` als reines Lesemodell erhalten. Speicherorte, Zuletzt-Liste, Server, Autosave wie Boards.
+- **Oberfläche** `ui/writer/`: `cmd.rs` (alle Befehle `CMDS` und der Menübaum `MENUS`; jeder Befehl braucht einen
+  Eintrag in `tutorial.json` mit `covers: "writer:<Name>"`), `exec.rs` (Ausführen), `ops.rs` (Bearbeiten), `files.rs`
+  (Öffnen, Export), `menubar`, `toolbar`, `ruler`, `canvas/` (Blatt, Eingabe), `sidebar/` (Eigenschaften, Seite,
+  Vorlagen, Galerie, Navigator, Vorlageninspektor), `statusbar`, `dialogs/`.
+- **Admin:** Funktionen `office`, `office_word`, `office_objects`, `office_refs`, `office_review`, `office_mail`,
+  `office_formats` in `owndraw_core::features`.
 
 ## Desktop
 

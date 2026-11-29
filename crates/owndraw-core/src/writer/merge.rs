@@ -1,0 +1,516 @@
+//! Seriendruck: Datenquelle (CSV), Felder einsetzen, Serienbriefe, Umschläge und Etiketten.
+
+use super::fields::{field_to_text, fields_in_order};
+use super::model::*;
+use super::props::*;
+use super::style::SANS;
+use std::collections::BTreeMap;
+
+const CM: f32 = 28.3465;
+
+impl MergeData {
+    /// Liest CSV (Trenner `;`, `,` oder Tab – der häufigste in der ersten Zeile; Anführungszeichen erlaubt);
+    /// die erste Zeile enthält die Spaltennamen.
+    pub fn from_csv(s: &str) -> MergeData {
+        let s = s.strip_prefix('\u{FEFF}').unwrap_or(s);
+        let first = s.lines().next().unwrap_or("");
+        let sep = [';', '\t', ','].into_iter().max_by_key(|c| first.matches(*c).count()).unwrap_or(';');
+        let mut rows: Vec<Vec<String>> = Vec::new();
+        let (mut row, mut cell, mut q) = (Vec::new(), String::new(), false);
+        let mut it = s.chars().peekable();
+        while let Some(c) = it.next() {
+            match c {
+                '"' if q && it.peek() == Some(&'"') => {
+                    cell.push('"');
+                    it.next();
+                }
+                '"' => q = !q,
+                c if c == sep && !q => row.push(std::mem::take(&mut cell)),
+                '\r' if !q => {}
+                '\n' if !q => {
+                    row.push(std::mem::take(&mut cell));
+                    rows.push(std::mem::take(&mut row));
+                }
+                c => cell.push(c),
+            }
+        }
+        if !cell.is_empty() || !row.is_empty() {
+            row.push(cell);
+            rows.push(row);
+        }
+        rows.retain(|r| r.iter().any(|c| !c.trim().is_empty()));
+        if rows.is_empty() {
+            return MergeData::default();
+        }
+        let head = rows.remove(0).into_iter().map(|h| h.trim().to_string()).collect();
+        MergeData { head, rows }
+    }
+    /// Wert in Datensatz `row` und Spalte `name` (Groß-/Kleinschreibung egal, Leerraum außen entfernt).
+    pub fn value(&self, row: usize, name: &str) -> Option<&str> {
+        let c = self.head.iter().position(|h| h.eq_ignore_ascii_case(name.trim()))?;
+        self.rows.get(row)?.get(c).map(|s| s.trim())
+    }
+}
+
+/// Namen der verwendeten Seriendruckfelder (in der Reihenfolge des ersten Auftretens, ohne Doppelte; Groß-/Kleinschreibung egal).
+pub fn merge_fields(doc: &Doc) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for (_, f) in fields_in_order(doc) {
+        if let Field::Merge { name } = f {
+            if !v.iter().any(|x| x.eq_ignore_ascii_case(&name)) {
+                v.push(name);
+            }
+        }
+    }
+    v
+}
+
+/// Dokument für Datensatz `row`: Seriendruckfelder sind durch die Werte ersetzt (fehlende Werte leer).
+pub fn merge_row(doc: &Doc, row: usize) -> Doc {
+    let mut out = doc.clone();
+    let data = doc.merge.clone().unwrap_or_default();
+    let todo: Vec<(Pos, String)> = fields_in_order(doc)
+        .into_iter()
+        .filter_map(|(pos, f)| match f {
+            Field::Merge { name } => Some((pos, data.value(row, &name).unwrap_or("").replace(['\n', '\r'], &LINE_BREAK.to_string()))),
+            _ => None,
+        })
+        .collect();
+    // von hinten, damit Zeichenabstände im selben Absatz gültig bleiben
+    for (pos, v) in todo.into_iter().rev() {
+        field_to_text(&mut out, pos, &v);
+    }
+    out.merge = None;
+    out.versions.clear();
+    out
+}
+
+/// Kopiert die Blöcke des Haupttexts von `copy` samt Zellen, Rahmen, Noten und Bereichen mit neuen Kennungen an das Ende von `base`.
+fn append_copy(base: &mut Doc, copy: &Doc, first_style: &str) {
+    // erreichbare Stories, Rahmen und Noten der Kopie
+    let (mut stories, mut frames, mut notes) = (Vec::<u32>::new(), Vec::<u32>::new(), Vec::<u32>::new());
+    let mut todo = vec![BODY];
+    while let Some(s) = todo.pop() {
+        if stories.contains(&s) {
+            continue;
+        }
+        stories.push(s);
+        for blk in &copy.story(s).blocks {
+            match blk {
+                Block::Para(p) => {
+                    for (_, i) in p.inlines() {
+                        match i {
+                            Inline::Frame(id) if !frames.contains(id) => {
+                                frames.push(*id);
+                                todo.extend(copy.frames.get(id).and_then(Frame::story));
+                            }
+                            Inline::Note(id) if !notes.contains(id) => {
+                                notes.push(*id);
+                                todo.extend(copy.notes.get(id).map(|n| n.story));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Block::Table(t) => todo.extend(t.rows.iter().flat_map(|r| r.cells.iter().map(|c| c.story))),
+            }
+        }
+    }
+    let mut smap: BTreeMap<u32, u32> = BTreeMap::new();
+    for s in &stories {
+        smap.insert(*s, if *s == BODY { BODY } else { base.id() });
+    }
+    let fmap: BTreeMap<u32, u32> = frames.iter().map(|f| (*f, base.id())).collect();
+    let nmap: BTreeMap<u32, u32> = notes.iter().map(|n| (*n, base.id())).collect();
+    let mut secmap: BTreeMap<u32, u32> = BTreeMap::new();
+    let story_of = |s: u32| smap.get(&s).copied().unwrap_or(s);
+    // Rahmen und Noten
+    for (old, new) in &fmap {
+        if let Some(f) = copy.frames.get(old) {
+            let mut f = f.clone();
+            match &mut f.kind {
+                FrameKind::Text { story, .. } => *story = story_of(*story),
+                FrameKind::Shape { story, .. } if *story != 0 => *story = story_of(*story),
+                _ => {}
+            }
+            base.frames.insert(*new, f);
+        }
+    }
+    for (old, new) in &nmap {
+        if let Some(n) = copy.notes.get(old) {
+            base.notes.insert(*new, Note { story: story_of(n.story), ..n.clone() });
+        }
+    }
+    // Stories mit umgeschriebenen Verweisen
+    for s in &stories {
+        let mut blocks = copy.story(*s).blocks.clone();
+        for blk in &mut blocks {
+            match blk {
+                Block::Para(p) => {
+                    let p = std::sync::Arc::make_mut(p);
+                    if p.sec != 0 {
+                        let sec = *secmap.entry(p.sec).or_insert_with(|| base.id());
+                        if let Some(def) = copy.sections.get(&p.sec) {
+                            base.sections.entry(sec).or_insert_with(|| def.clone());
+                        }
+                        p.sec = sec;
+                    }
+                    for r in &mut p.runs {
+                        match &mut r.a.inl {
+                            Some(Inline::Frame(id)) => {
+                                let v = fmap.get(&*id).copied().unwrap_or(*id);
+                                *id = v;
+                            }
+                            Some(Inline::Note(id)) => {
+                                let v = nmap.get(&*id).copied().unwrap_or(*id);
+                                *id = v;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Block::Table(t) => {
+                    let t = std::sync::Arc::make_mut(t);
+                    if t.sec != 0 {
+                        t.sec = *secmap.entry(t.sec).or_insert_with(|| base.id());
+                    }
+                    for c in t.rows.iter_mut().flat_map(|r| r.cells.iter_mut()) {
+                        c.story = story_of(c.story);
+                    }
+                }
+            }
+        }
+        let target = story_of(*s);
+        if *s == BODY {
+            // Seitenumbruch mit Neubeginn der Seitennummer vor die Kopie
+            match blocks.first_mut() {
+                Some(Block::Para(p)) => {
+                    let p = std::sync::Arc::make_mut(p);
+                    p.p.break_before = Some(Break::Page);
+                    p.p.page_number = Some(1);
+                    if !first_style.is_empty() {
+                        p.p.page_style = Some(first_style.to_string());
+                    }
+                }
+                _ => {
+                    let mut p = Para::default();
+                    p.p.break_before = Some(Break::Page);
+                    p.p.page_number = Some(1);
+                    if !first_style.is_empty() {
+                        p.p.page_style = Some(first_style.to_string());
+                    }
+                    blocks.insert(0, Block::para(p));
+                }
+            }
+            let body = base.story_mut(BODY);
+            body.blocks.extend(blocks);
+            body.fix();
+        } else {
+            base.stories.insert(target, Story { blocks });
+        }
+    }
+}
+
+/// Alle Datensätze hintereinander, je mit Seitenumbruch und neu beginnender Seitennummer (Kennungen von Stories,
+/// Rahmen und Noten je Kopie neu vergeben). Ohne Datensätze: ein Dokument mit leeren Feldern.
+pub fn merge_all(doc: &Doc) -> Doc {
+    let n = doc.merge.as_ref().map(|m| m.rows.len()).unwrap_or(0);
+    if n == 0 {
+        return merge_row(doc, usize::MAX);
+    }
+    let mut out = merge_row(doc, 0);
+    let first = if doc.set.first_page_style.is_empty() { "Standard".to_string() } else { doc.set.first_page_style.clone() };
+    for i in 1..n {
+        append_copy(&mut out, &merge_row(doc, i), &first);
+    }
+    out
+}
+
+// ---------------------------------------------------------------- Umschlag und Etiketten
+
+fn set_para_style(d: &mut Doc, name: &str, f: &dyn Fn(&mut super::style::ParaStyle)) {
+    if let Some(s) = d.styles.para.iter_mut().find(|s| s.name == name) {
+        f(s);
+    }
+}
+
+/// Briefumschlag DIN lang (Seitenvorlage „Umschlag“): Absender klein oben links, Empfänger mittig rechts
+/// (Absatzvorlagen „Absender“ und „Empfänger“).
+pub fn envelope(sender: &str, recipient: &str) -> Doc {
+    let mut d = Doc::new();
+    d.set.first_page_style = "Umschlag".into();
+    if let Some(ps) = d.styles.page_style_mut("Umschlag") {
+        ps.p.ml = 1.0 * CM;
+        ps.p.mr = 1.0 * CM;
+        ps.p.mt = 1.0 * CM;
+        ps.p.mb = 1.0 * CM;
+    }
+    set_para_style(&mut d, "Absender", &|s| {
+        s.c.font = Some(SANS.into());
+        s.c.size = Some(9.0);
+        s.p.space_after = Some(0.0);
+    });
+    set_para_style(&mut d, "Empfänger", &|s| {
+        s.c.font = Some(SANS.into());
+        s.c.size = Some(13.0);
+        s.p.indent_left = Some(10.5 * CM);
+        s.p.space_after = Some(0.0);
+    });
+    let mut paras: Vec<Para> = Vec::new();
+    for l in sender.lines().filter(|l| !l.trim().is_empty()) {
+        paras.push(Para::with_text("Absender", l));
+    }
+    for (i, l) in recipient.lines().filter(|l| !l.trim().is_empty()).enumerate() {
+        let mut p = Para::with_text("Empfänger", l);
+        if i == 0 {
+            p.p.space_before = Some(if paras.is_empty() { 3.0 * CM } else { 2.2 * CM });
+        }
+        paras.push(p);
+    }
+    if paras.is_empty() {
+        paras.push(Para::new("Absender"));
+    }
+    d.stories.insert(BODY, Story::from_paras(paras));
+    d
+}
+
+/// Etikettenbogen A4: Tabelle ohne Linien mit `cols` × `rows` Zellen, in jeder derselbe Text; feste Zeilenhöhe.
+pub fn labels(text: &str, cols: usize, rows: usize) -> Doc {
+    let (cols, rows) = (cols.clamp(1, 10), rows.clamp(1, 30));
+    let mut d = Doc::new();
+    let (ml, mr, mt, mb) = (14.2, 14.2, 28.3, 28.3);
+    if let Some(ps) = d.styles.page_style_mut("Standard") {
+        ps.p.ml = ml;
+        ps.p.mr = mr;
+        ps.p.mt = mt;
+        ps.p.mb = mb;
+    }
+    let page = d.styles.page_or_default("Standard").p;
+    let w = page.content_w() / cols as f32;
+    // eine Zeile Reserve für den Absatz hinter der Tabelle
+    let h = ((page.h - mt - mb - 20.0) / rows as f32).floor();
+    let none = Border::NONE;
+    let lines: Vec<&str> = if text.trim().is_empty() { vec![""] } else { text.lines().collect() };
+    let mut trows = Vec::new();
+    for _ in 0..rows {
+        let mut cells = Vec::new();
+        for _ in 0..cols {
+            let paras: Vec<Para> = lines
+                .iter()
+                .map(|l| {
+                    let mut p = Para::with_text("Tabelleninhalt", l);
+                    p.p.align = Some(Align::Center);
+                    p
+                })
+                .collect();
+            let story = d.id();
+            d.stories.insert(story, Story::from_paras(paras));
+            cells.push(Cell { story, p: CellProps { l: none, r: none, t: none, b: none, valign: VAlign::Center, ..CellProps::default() }, ..Cell::default() });
+        }
+        trows.push(Row { h: RowHeight::Fixed(h), cells, no_split: true, bg: 0 });
+    }
+    let table = Table { p: TableProps { name: "Etiketten".into(), row_split: false, ..TableProps::default() }, cols: vec![w; cols], rows: trows, ..Table::default() };
+    let mut body = Story { blocks: vec![Block::table(table)] };
+    body.fix();
+    d.stories.insert(BODY, body);
+    d
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with_field(style: &str, before: &str, name: &str, after: &str) -> Para {
+        let mut p = Para::with_text(style, before);
+        let o = p.len();
+        p.insert_inline(o, Inline::Field(Field::Merge { name: name.into() }), &Attr::default());
+        let o = p.len();
+        p.insert(o, after, &Attr::default());
+        p
+    }
+
+    fn letter() -> Doc {
+        let mut d = Doc::new();
+        let cell = d.new_story("Tabelleninhalt");
+        d.story_mut(cell).para_mut(0).unwrap().insert_inline(0, Inline::Field(Field::Merge { name: "Ort".into() }), &Attr::default());
+        let t = Table { cols: vec![100.0], rows: vec![Row { cells: vec![Cell { story: cell, ..Default::default() }], ..Default::default() }], ..Default::default() };
+        let note_story = d.new_story("Fußnote");
+        d.story_mut(note_story).para_mut(0).unwrap().insert(0, "Fuß", &Attr::default());
+        let nid = d.id();
+        d.notes.insert(nid, Note { story: note_story, ..Default::default() });
+        let mut p0 = with_field("Standard", "Liebe ", "Name", "!");
+        p0.insert_inline(0, Inline::Note(nid), &Attr::default());
+        d.stories.insert(BODY, Story::from_paras(vec![p0, with_field("Standard", "Wohnort ", "ort", " und ").clone(), Para::with_text("Standard", "Ende")]));
+        d.story_mut(BODY).blocks.insert(2, Block::table(t));
+        d.story_mut(BODY).fix();
+        d.merge = Some(MergeData::from_csv("Name;Ort\nAnna;Köln\nBob;Bonn\nCleo;Kiel\n"));
+        d
+    }
+
+    /// Alle Stories und Verweise sind in sich stimmig.
+    fn check(d: &Doc) {
+        for (id, st) in &d.stories {
+            assert!(!st.blocks.is_empty() && st.blocks.last().unwrap().as_para().is_some(), "Story {id}");
+            for blk in &st.blocks {
+                match blk {
+                    Block::Para(p) => {
+                        for r in &p.runs {
+                            match &r.a.inl {
+                                Some(Inline::Note(n)) => assert!(d.notes.contains_key(n)),
+                                Some(Inline::Frame(f)) => assert!(d.frames.contains_key(f)),
+                                _ => {}
+                            }
+                        }
+                    }
+                    Block::Table(t) => {
+                        for c in t.rows.iter().flat_map(|r| &r.cells) {
+                            assert!(d.stories.contains_key(&c.story));
+                        }
+                    }
+                }
+            }
+        }
+        for n in d.notes.values() {
+            assert!(d.stories.contains_key(&n.story));
+        }
+    }
+
+    #[test]
+    fn csv_einlesen() {
+        let m = MergeData::from_csv("Name;Ort\n\"Müller; Anna\";Berlin\nBob;Köln\n");
+        assert_eq!(m.head, ["Name", "Ort"]);
+        assert_eq!(m.rows.len(), 2);
+        assert_eq!(m.value(0, "name"), Some("Müller; Anna"));
+        assert_eq!(m.value(1, " ORT "), Some("Köln"));
+        assert_eq!(m.value(2, "Ort"), None);
+        assert_eq!(m.value(0, "x"), None);
+        let m = MergeData::from_csv("a,b,c\r\n1,\"zwei \"\"x\"\"\",3\r\n\r\n4,5,6");
+        assert_eq!(m.head, ["a", "b", "c"]);
+        assert_eq!(m.rows, vec![vec!["1", "zwei \"x\"", "3"], vec!["4", "5", "6"]]);
+        let m = MergeData::from_csv("Vorname\tNachname\nAnna\tKern\n");
+        assert_eq!(m.value(0, "Nachname"), Some("Kern"));
+        let m = MergeData::from_csv("\u{FEFF}Name;Ort\nA;B");
+        assert_eq!(m.head[0], "Name");
+        let m = MergeData::from_csv("K\n\"zwei\nZeilen\"\n");
+        assert_eq!(m.rows[0][0], "zwei\nZeilen");
+        assert_eq!(MergeData::from_csv(""), MergeData::default());
+        assert_eq!(MergeData::from_csv("\n\n").rows.len(), 0);
+    }
+
+    #[test]
+    fn feldnamen_und_serienbrief() {
+        let d = letter();
+        assert_eq!(merge_fields(&d), ["Name", "ort"]);
+        let r = merge_row(&d, 1);
+        assert_eq!(r.body().blocks[0].as_para().unwrap().text().replace(OBJ, ""), "Liebe Bob!");
+        assert_eq!(r.body().blocks[1].as_para().unwrap().text(), "Wohnort Bonn und ");
+        let cell = r.body().table(2).unwrap().rows[0].cells[0].story;
+        assert_eq!(r.story(cell).plain(), "Bonn");
+        assert!(r.merge.is_none() && merge_fields(&r).is_empty());
+        // unbekannte Datensätze: leere Felder
+        let r = merge_row(&d, 99);
+        assert_eq!(r.body().blocks[1].as_para().unwrap().text(), "Wohnort  und ");
+        // Original unverändert
+        assert_eq!(merge_fields(&d).len(), 2);
+        check(&r);
+    }
+
+    #[test]
+    fn serienbrief_alle_datensaetze() {
+        let d = letter();
+        let all = merge_all(&d);
+        check(&all);
+        // drei Briefe: je Absatz, Absatz, Tabelle, Absatz → 3 × 4 Blöcke
+        assert_eq!(all.body().len(), 12);
+        let paras: Vec<&Para> = all.body().blocks.iter().filter_map(|b| b.as_para()).collect();
+        assert!(paras[0].text().replace(OBJ, "").starts_with("Liebe Anna"));
+        assert!(paras[3].text().replace(OBJ, "").starts_with("Liebe Bob"));
+        assert!(paras[6].text().replace(OBJ, "").starts_with("Liebe Cleo"));
+        // Seitenumbruch und Neubeginn ab dem zweiten Brief
+        assert_eq!(paras[0].p.break_before, None);
+        assert_eq!((paras[3].p.break_before, paras[3].p.page_number), (Some(Break::Page), Some(1)));
+        assert_eq!(paras[6].p.page_number, Some(1));
+        // jede Kopie hat eigene Zellen- und Notenstories
+        let tables: Vec<&Table> = all.body().blocks.iter().filter_map(|b| b.as_table()).collect();
+        assert_eq!(tables.len(), 3);
+        let cells: Vec<u32> = tables.iter().map(|t| t.rows[0].cells[0].story).collect();
+        assert!(cells[0] != cells[1] && cells[1] != cells[2] && cells[0] != cells[2]);
+        assert_eq!(all.story(cells[2]).plain(), "Kiel");
+        let mut note_ids: Vec<u32> = Vec::new();
+        for p in &paras {
+            for (_, i) in p.inlines() {
+                if let Inline::Note(id) = i {
+                    note_ids.push(*id);
+                }
+            }
+        }
+        note_ids.sort();
+        note_ids.dedup();
+        assert_eq!(note_ids.len(), 3);
+        assert_eq!(all.notes.len(), 3);
+        // Dokument ohne Datensätze
+        let mut e = letter();
+        e.merge = None;
+        let all = merge_all(&e);
+        assert_eq!(all.body().len(), 4);
+        check(&all);
+    }
+
+    #[test]
+    fn serienbrief_mit_tabelle_am_anfang_und_erster_seitenvorlage() {
+        let mut d = letter();
+        d.set.first_page_style = "Erste Seite".into();
+        d.story_mut(BODY).blocks.remove(0);
+        d.story_mut(BODY).blocks.remove(0);
+        let all = merge_all(&d);
+        check(&all);
+        let first_paras: Vec<&Para> = all.body().blocks.iter().filter_map(|b| b.as_para()).filter(|p| p.p.break_before.is_some()).collect();
+        assert_eq!(first_paras.len(), 2);
+        assert_eq!(first_paras[0].p.page_style.as_deref(), Some("Erste Seite"));
+    }
+
+    #[test]
+    fn umschlag() {
+        let d = envelope("Eva Kern\nWeg 1\n12345 Ort", "Herrn\nMax Muster\nStraße 5\n54321 Stadt");
+        assert_eq!(d.set.first_page_style, "Umschlag");
+        let st = d.body();
+        let styles: Vec<&str> = st.blocks.iter().filter_map(|b| b.as_para()).map(|p| p.style.as_str()).collect();
+        assert_eq!(styles, ["Absender", "Absender", "Absender", "Empfänger", "Empfänger", "Empfänger", "Empfänger"]);
+        let ps = d.styles.page_style("Umschlag").unwrap();
+        assert!(ps.p.w > ps.p.h && ps.p.mt > 0.0);
+        let pf = d.styles.para_style_fmt("Empfänger");
+        assert!(pf.indent_left > 200.0);
+        assert!(st.blocks[3].as_para().unwrap().p.space_before.unwrap() > 30.0);
+        let e = envelope("", "");
+        assert_eq!(e.body().len(), 1);
+        let e = envelope("", "Nur Empfänger");
+        assert_eq!(e.body().len(), 1);
+    }
+
+    #[test]
+    fn etiketten() {
+        let d = labels("Eva Kern\nWeg 1", 3, 8);
+        let t = d.body().table(0).unwrap();
+        assert_eq!((t.ncols(), t.nrows()), (3, 8));
+        assert!(d.body().blocks.last().unwrap().as_para().is_some());
+        let total: f32 = t.rows.iter().map(|r| match r.h { RowHeight::Fixed(h) => h, _ => 0.0 }).sum();
+        let page = d.styles.page_or_default("Standard").p;
+        assert!(total > 0.0 && total < page.h - page.mt - page.mb);
+        assert!((t.width() - page.content_w()).abs() < 0.5);
+        for c in t.rows.iter().flat_map(|r| &r.cells) {
+            assert_eq!(d.story(c.story).plain(), "Eva Kern\nWeg 1");
+            assert!(!c.p.l.visible() && !c.p.t.visible());
+        }
+        // Zellen haben verschiedene Stories
+        let mut ids: Vec<u32> = t.rows.iter().flat_map(|r| r.cells.iter().map(|c| c.story)).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 24);
+        // Grenzen
+        let d = labels("", 0, 0);
+        assert_eq!(d.body().table(0).unwrap().nrows(), 1);
+        let d = labels("x", 99, 99);
+        assert_eq!((d.body().table(0).unwrap().ncols(), d.body().table(0).unwrap().nrows()), (10, 30));
+        assert_eq!(Doc::from_json(&d.to_json()).body().len(), 2);
+    }
+}

@@ -527,8 +527,8 @@ mod tests {
             f.insert(format!("menu:{l}"));
         }
         // Befehle der Textverarbeitung (Leiste, Menüs, Befehlssuche)
-        for e in crate::ui::writer::cmds() {
-            f.insert(format!("writer:{}", e.1));
+        for i in crate::ui::writer::cmd::CMDS {
+            f.insert(format!("writer:{}", i.name));
         }
         // Einträge des Export-Fensters
         for e in crate::ui::editor::export::all_entries() {

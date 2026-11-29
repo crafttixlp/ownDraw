@@ -337,6 +337,11 @@ fn open_mimes(kinds: &[FileKind]) -> Vec<&'static str> {
                 add("application/x-gzip");
                 add("application/octet-stream");
             }
+            FileKind::TextDoc => {
+                for m in ["application/vnd.oasis.opendocument.text", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/rtf", "text/rtf", "text/html", "text/markdown", "text/plain", "application/octet-stream"] {
+                    add(m);
+                }
+            }
             _ => add(k.mime()),
         }
     }

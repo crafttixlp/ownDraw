@@ -1,0 +1,38 @@
+//! Word-Dateien (.docx; beim Lesen auch .dotx) lesen und schreiben.
+//!
+//! * [`import`] liest ein OOXML-Paket in ein [`Doc`] samt Bildern: Formatvorlagen (mit Zuordnung der Word-Namen auf
+//!   unsere deutschen Vorlagen), direkte Formatierung, Listen, Tabellen, Rahmen/Bilder, Felder, Fuß-/Endnoten,
+//!   Kommentare, Änderungen, Abschnitte (Seitenvorlagen/Spalten), Kopf-/Fußzeilen, Wasserzeichen, Eigenschaften.
+//! * [`export`] schreibt ein gültiges Paket (`[Content_Types].xml`, Beziehungen, `document.xml`, `styles.xml`,
+//!   `numbering.xml`, `settings.xml`, Noten, Kommentare, Kopf-/Fußzeilen, Medien, `docProps`).
+//!
+//! Aufbau: `util` (Einheiten, Namen, Formeln), `write` + `wpara` (Schreiben), `read` + `rfields` + `rdraw` (Lesen).
+//! Unbekanntes wird beim Lesen übersprungen (Text bleibt erhalten); nichts davon darf abstürzen.
+
+use super::Images;
+use crate::writer::model::{Doc, Frame};
+
+mod rdraw;
+mod read;
+mod rfields;
+mod util;
+mod wpara;
+mod write;
+
+#[cfg(test)]
+mod tests;
+
+/// Liest eine Word-Datei (.docx/.dotx) in ein Textdokument und seine Bilder.
+pub fn import(bytes: &[u8]) -> Result<(Doc, Images), String> {
+    read::import(bytes)
+}
+
+/// Schreibt ein Textdokument als Word-Datei (.docx).
+pub fn export(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
+    write::export(doc, imgs)
+}
+
+/// Zeichnet ein Objekt ohne Bilddatei (Diagramm, Formel, Zeichnung, Schriftgrafik) als PNG für den Export.
+fn object_png(doc: &Doc, frame: &Frame, imgs: &Images) -> Option<Vec<u8>> {
+    crate::writer::objects::frame_png(doc, frame, 2.0, imgs)
+}

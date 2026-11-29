@@ -1,0 +1,277 @@
+//! Kleine Dialoge: Zeilennummerierung, Sprache, AutoKorrektur-Optionen.
+
+use super::{dw, LANGS};
+use crate::app::Shared;
+use crate::style::{self, c, fs, pal};
+use crate::ui::writer::widgets::{self, Done};
+use crate::ui::writer::{Cmd, Dialog, Writer};
+use owndraw_core::writer::{edit, nav, CharProps};
+use serde_json::{json, Value};
+
+/// Dialog „Zeilennummerierung“.
+pub struct LineNumDlg {
+    on: bool,
+    every: i32,
+}
+
+impl LineNumDlg {
+    /// Öffnet den Dialog mit den Einstellungen des Dokuments.
+    pub fn new(w: &Writer) -> Self {
+        LineNumDlg { on: w.d.set.line_numbers, every: w.d.set.line_numbers_every.max(1) as i32 }
+    }
+}
+
+impl Dialog for LineNumDlg {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        let r = widgets::Dlg::new("w-linenum", "Zeilennummerierung").width(dw(ctx, 480.0)).show(ctx, |ui| {
+            widgets::group(ui, "Zeilen nummerieren", |ui| {
+                widgets::check(ui, &mut self.on, "Zeilennummern anzeigen");
+                ui.add_enabled_ui(self.on, |ui| {
+                    widgets::row(ui, "Jede … Zeile", |ui| widgets::int(ui, &mut self.every, 1..=99).changed());
+                });
+            });
+            widgets::group(ui, "Weitere Optionen", |ui| {
+                for t in ["Zeichenvorlage und Zahlenformat", "Position (links, rechts, innen, außen) und Abstand", "Trenner (Text nach jeder n-ten Zeile)", "Leerzeilen und Zeilen in Textrahmen mitzählen", "Auf jeder Seite neu beginnen"] {
+                    super::unavailable(ui, t);
+                }
+            });
+        });
+        match r {
+            Done::Ok => {
+                let (on, every) = (self.on, self.every.clamp(1, 99) as u8);
+                w.apply(sh.now, |d| {
+                    d.set.line_numbers = on;
+                    d.set.line_numbers_every = every;
+                });
+                false
+            }
+            Done::Cancel => false,
+            _ => true,
+        }
+    }
+}
+
+/// Dialog „Sprache“ für Auswahl, Absatz oder gesamten Text.
+pub struct LangDlg {
+    cmd: Cmd,
+    sel: usize,
+}
+
+impl LangDlg {
+    /// Öffnet den Dialog; die Liste ist mit der Sprache der Auswahl vorbelegt.
+    pub fn new(w: &Writer, cmd: Cmd) -> Self {
+        let cur = w.fmt().ch.lang.clone().filter(|l| !l.is_empty()).unwrap_or_else(|| w.d.set.lang.clone());
+        LangDlg { cmd, sel: LANGS.iter().position(|(c, _)| *c == cur).unwrap_or(0) }
+    }
+}
+
+impl Dialog for LangDlg {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        let (title, target) = match self.cmd {
+            Cmd::LangSelection => ("Sprache für Auswahl", "Auswahl"),
+            Cmd::LangPara => ("Sprache für Absatz", "Absatz"),
+            _ => ("Sprache für gesamten Text", "gesamten Text"),
+        };
+        let items: Vec<String> = LANGS.iter().map(|(_, l)| l.to_string()).collect();
+        let r = widgets::Dlg::new("w-lang", title).width(dw(ctx, 440.0)).show(ctx, |ui| {
+            widgets::hint(ui, &format!("Die Sprache gilt für den {target}. Sie bestimmt Rechtschreibung und Silbentrennung."));
+            widgets::list_box(ui, "lang-list", &items, &mut self.sel, 260.0);
+            if LANGS[self.sel].0 == "zxx" {
+                widgets::hint(ui, "Die Rechtschreibung wird hier nicht geprüft.");
+            }
+        });
+        match r {
+            Done::Ok => {
+                let code = LANGS[self.sel].0.to_string();
+                let set = CharProps { lang: Some(code.clone()), ..Default::default() };
+                match self.cmd {
+                    Cmd::LangSelection => w.set_char(&set, sh.now),
+                    Cmd::LangPara => {
+                        let pos = w.cur;
+                        w.apply(sh.now, |d| {
+                            let (a, b) = nav::para_bounds(d, pos);
+                            edit::set_char(d, a, b, &set);
+                        });
+                    }
+                    _ => {
+                        let pos = w.cur;
+                        w.apply(sh.now, |d| {
+                            let (a, b) = (nav::story_start(d, pos.s), nav::story_end(d, pos.s));
+                            edit::set_char(d, a, b, &set);
+                            if code != "zxx" {
+                                d.set.lang = code.clone();
+                            }
+                        });
+                    }
+                }
+                false
+            }
+            Done::Cancel => false,
+            _ => true,
+        }
+    }
+}
+
+/// Schalter der Karte „Optionen“: (Schlüssel, Beschriftung, Vorgabe).
+const OPTS: &[(&str, &str, bool)] = &[
+    ("url", "Internetadressen erkennen und als Link einfügen", true),
+    ("bold", "*Fett* und _unterstrichen_ automatisch formatieren", true),
+    ("ordinal", "Ordnungszahlen hochstellen (1st, 2nd …)", false),
+    ("dash", "Gedankenstriche ersetzen (-- zu –)", true),
+    ("sentence", "Jeden Satz mit Großbuchstaben beginnen", true),
+    ("two_caps", "ZWei GRoßbuchstaben am Wortanfang korrigieren", true),
+    ("list", "Aufzählung automatisch bei „- “ und „1. “ am Zeilenanfang", false),
+    ("rule", "Rahmenlinie bei „---“ und „___“ am Zeilenanfang", false),
+];
+
+/// Einstellungen der AutoKorrektur (liegen in `settings.extra["writer_autocorrect"]`).
+struct Ac {
+    entries: Vec<(String, String)>,
+    abbr: Vec<String>,
+    caps: Vec<String>,
+    opts: Vec<bool>,
+    dbl: bool,
+    sgl: bool,
+    q: [String; 4],
+}
+
+impl Ac {
+    fn load(sh: &Shared) -> Ac {
+        let v = sh.settings.extra.get("writer_autocorrect").cloned().unwrap_or(Value::Null);
+        let strs = |k: &str| v.get(k).and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect::<Vec<_>>()).unwrap_or_default();
+        let entries = v.get("entries").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|e| Some((e.get(0)?.as_str()?.to_string(), e.get(1)?.as_str()?.to_string()))).collect()).unwrap_or_default();
+        let opts = OPTS.iter().map(|(k, _, d)| v.get("opts").and_then(|o| o.get(*k)).and_then(|b| b.as_bool()).unwrap_or(*d)).collect();
+        let q = |k: &str, d: &str| v.get("quotes").and_then(|o| o.get(k)).and_then(|s| s.as_str()).unwrap_or(d).to_string();
+        let b = |k: &str| v.get("quotes").and_then(|o| o.get(k)).and_then(|s| s.as_bool()).unwrap_or(true);
+        Ac { entries, abbr: strs("abbr"), caps: strs("caps"), opts, dbl: b("dbl"), sgl: b("sgl"), q: [q("do", "„"), q("dc", "“"), q("so", "‚"), q("sc", "‘")] }
+    }
+
+    fn save(&self, sh: &mut Shared) {
+        let opts: serde_json::Map<String, Value> = OPTS.iter().zip(&self.opts).map(|((k, _, _), b)| (k.to_string(), json!(b))).collect();
+        let entries: Vec<Value> = self.entries.iter().filter(|(k, _)| !k.is_empty()).map(|(k, v)| json!([k, v])).collect();
+        let v = json!({ "entries": entries, "abbr": self.abbr, "caps": self.caps, "opts": opts, "quotes": { "dbl": self.dbl, "sgl": self.sgl, "do": self.q[0], "dc": self.q[1], "so": self.q[2], "sc": self.q[3] } });
+        sh.settings.extra.insert("writer_autocorrect".into(), v);
+        let _ = sh.settings.save(&*sh.platform);
+    }
+}
+
+/// Eigene Ersetzungen der AutoKorrektur aus den Einstellungen (Kürzel, Ersatz).
+pub fn autocorrect_entries(sh: &Shared) -> Vec<(String, String)> {
+    Ac::load(sh).entries.into_iter().filter(|(k, _)| !k.is_empty()).collect()
+}
+
+/// Dialog „AutoKorrektur-Optionen“.
+pub struct AutoCorrectDlg {
+    ac: Ac,
+    tab: usize,
+    sel: usize,
+    sel_abbr: usize,
+    sel_caps: usize,
+    in_abbr: String,
+    in_caps: String,
+}
+
+impl AutoCorrectDlg {
+    /// Öffnet den Dialog mit den gespeicherten Einstellungen.
+    pub fn new(sh: &Shared) -> Self {
+        AutoCorrectDlg { ac: Ac::load(sh), tab: 0, sel: 0, sel_abbr: 0, sel_caps: 0, in_abbr: String::new(), in_caps: String::new() }
+    }
+}
+
+/// Liste von Wörtern mit Eingabefeld, „Hinzufügen“ und „Löschen“.
+fn word_list(ui: &mut egui::Ui, id: &str, items: &mut Vec<String>, sel: &mut usize, input: &mut String) {
+    widgets::list_box(ui, id, items, sel, 120.0);
+    widgets::text(ui, input, "Neuer Eintrag");
+    ui.horizontal(|ui| {
+        if style::outline_btn(ui, "Hinzufügen", 30.0).clicked() && !input.trim().is_empty() {
+            items.push(input.trim().to_string());
+            *sel = items.len() - 1;
+            input.clear();
+        }
+        if style::outline_btn(ui, "Löschen", 30.0).clicked() && *sel < items.len() {
+            items.remove(*sel);
+            *sel = sel.saturating_sub(1);
+        }
+    });
+}
+
+impl Dialog for AutoCorrectDlg {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        let r = widgets::Dlg::new("w-autocorrect", "AutoKorrektur-Optionen").width(dw(ctx, 600.0)).show(ctx, |ui| {
+            widgets::tabs(ui, &mut self.tab, &["Ersetzen", "Ausnahmen", "Optionen", "Anführungszeichen"]);
+            let ac = &mut self.ac;
+            match self.tab {
+                0 => widgets::group(ui, "Eigene Ersetzungen", |ui| {
+                    let items: Vec<String> = ac.entries.iter().map(|(k, v)| format!("{k}  →  {v}")).collect();
+                    widgets::list_box(ui, "ac-list", &items, &mut self.sel, 150.0);
+                    if let Some(e) = ac.entries.get_mut(self.sel) {
+                        widgets::row(ui, "Kürzel", |ui| widgets::text(ui, &mut e.0, "z. B. mfg").changed());
+                        widgets::row(ui, "Ersetzung", |ui| widgets::text(ui, &mut e.1, "z. B. Mit freundlichen Grüßen").changed());
+                    }
+                    ui.horizontal(|ui| {
+                        if style::outline_btn(ui, "Neu", 30.0).clicked() {
+                            ac.entries.push((String::new(), String::new()));
+                            self.sel = ac.entries.len() - 1;
+                        }
+                        if style::outline_btn(ui, "Löschen", 30.0).clicked() && self.sel < ac.entries.len() {
+                            ac.entries.remove(self.sel);
+                            self.sel = self.sel.saturating_sub(1);
+                        }
+                    });
+                    widgets::hint(ui, "Die eingebauten Ersetzungen (--, (c), ->, häufige Tippfehler …) gelten immer. Eigene Einträge werden gespeichert.");
+                }),
+                1 => {
+                    widgets::group(ui, "Abkürzungen (danach beginnt kein neuer Satz)", |ui| word_list(ui, "ac-abbr", &mut ac.abbr, &mut self.sel_abbr, &mut self.in_abbr));
+                    widgets::group(ui, "Wörter mit zwei Großbuchstaben (nicht korrigieren)", |ui| word_list(ui, "ac-caps", &mut ac.caps, &mut self.sel_caps, &mut self.in_caps));
+                }
+                2 => {
+                    widgets::group(ui, "Beim Tippen", |ui| {
+                        for ((_, label, _), v) in OPTS.iter().zip(ac.opts.iter_mut()) {
+                            widgets::check(ui, v, label);
+                        }
+                        widgets::hint(ui, "Die Schalter werden gespeichert. Beim Tippen gilt bisher alles zusammen („AutoKorrektur während der Eingabe“ im Menü Extras).");
+                    });
+                }
+                _ => {
+                    let pairs: [(&str, [&str; 2]); 5] = [("„ “", ["„", "“"]), ("“ ”", ["“", "”"]), ("» «", ["»", "«"]), ("« »", ["«", "»"]), ("‹ ›", ["‹", "›"])];
+                    widgets::group(ui, "Doppelte Anführungszeichen", |ui| {
+                        widgets::check(ui, &mut ac.dbl, "Ersetzen");
+                        ui.horizontal_wrapped(|ui| {
+                            for (l, p) in pairs {
+                                if style::chip(ui, l, ac.q[0] == p[0] && ac.q[1] == p[1], 30.0).clicked() {
+                                    ac.q[0] = p[0].into();
+                                    ac.q[1] = p[1].into();
+                                }
+                            }
+                        });
+                        widgets::row(ui, "Anfang", |ui| widgets::text(ui, &mut ac.q[0], "„").changed());
+                        widgets::row(ui, "Ende", |ui| widgets::text(ui, &mut ac.q[1], "“").changed());
+                    });
+                    widgets::group(ui, "Einfache Anführungszeichen", |ui| {
+                        widgets::check(ui, &mut ac.sgl, "Ersetzen");
+                        ui.horizontal_wrapped(|ui| {
+                            for (l, p) in [("‚ ‘", ["‚", "‘"]), ("‘ ’", ["‘", "’"]), ("› ‹", ["›", "‹"])] {
+                                if style::chip(ui, l, ac.q[2] == p[0] && ac.q[3] == p[1], 30.0).clicked() {
+                                    ac.q[2] = p[0].into();
+                                    ac.q[3] = p[1].into();
+                                }
+                            }
+                        });
+                        widgets::row(ui, "Anfang", |ui| widgets::text(ui, &mut ac.q[2], "‚").changed());
+                        widgets::row(ui, "Ende", |ui| widgets::text(ui, &mut ac.q[3], "‘").changed());
+                    });
+                    ui.label(egui::RichText::new("Beim Tippen werden bisher deutsche Anführungszeichen gesetzt.").size(fs::SMALL).color(c(pal().dim)));
+                }
+            }
+        });
+        match r {
+            Done::Ok => {
+                self.ac.save(sh);
+                w.ac_user = None;
+                false
+            }
+            Done::Cancel => false,
+            _ => true,
+        }
+    }
+}

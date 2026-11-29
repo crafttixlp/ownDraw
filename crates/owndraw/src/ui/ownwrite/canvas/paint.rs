@@ -335,36 +335,68 @@ fn on(v: &str) -> bool {
     v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("ja")
 }
 
-/// Formular-Steuerelement in `r` (Bildschirm), wie `render::control_ops`.
-fn control(p: &Painter, fs: f32, k: f32, ctl: &owndraw_core::ownwrite::Control, r: Rect) {
+/// Formular-Steuerelement in `r` (Bildschirm), wie `render::control_ops`. `design`: Entwurfsmodus (gestrichelter
+/// Rahmen), `tex`: Textur des Bildes (Bild-Steuerelement, grafische Schaltfläche).
+fn control(p: &Painter, fs: f32, k: f32, ctl: &owndraw_core::ownwrite::Control, r: Rect, design: bool, tex: Option<&egui::TextureHandle>) {
+    use owndraw_core::ownwrite::forms;
     if !r.is_positive() {
         return;
     }
     let border = Color32::from_rgb(0x6B, 0x72, 0x80);
-    let ink = c(INK);
-    let size = (r.height() / k * 0.7).clamp(6.0, 12.0);
+    let hint = Color32::from_rgb(0x9C, 0xA3, 0xAF);
+    let ink = if ctl.color != 0 { c(ctl.color | 0xFF00_0000) } else { c(INK) };
+    let hpt = r.height() / k;
+    let size = if ctl.size.is_finite() && ctl.size >= 4.0 { ctl.size.min(hpt.max(6.0)) } else { (hpt * 0.7).clamp(6.0, 12.0) };
     let font = FontKey { fam: Family::Sans, bold: false, italic: false };
     let (asc, desc) = fonts::metrics(font, size);
     let base = r.center().y + (asc - desc) / 2.0 * k;
     let fid = super::font_id(font, size * k * fs);
-    let caption = if !ctl.label.is_empty() { ctl.label.clone() } else if !ctl.value.is_empty() { ctl.value.clone() } else { ctl.name.clone() };
+    let shown = forms::shown(ctl);
+    let caption = if !ctl.label.is_empty() { ctl.label.clone() } else if !ctl.value.is_empty() { shown.clone() } else { ctl.name.clone() };
+    let miss = ctl.required && forms::has_value(ctl.kind) && forms::is_empty(ctl);
+    let bg = if ctl.readonly { Color32::from_gray(243) } else { Color32::WHITE };
+    let edge = if miss { Color32::from_rgb(0xDC, 0x26, 0x26) } else { border };
+    let ew = if miss { 1.4 } else { 0.8 } * k.max(1.0);
     let boxed = || {
-        p.rect_filled(r, CornerRadius::same(2), Color32::WHITE);
-        p.rect_stroke(r, CornerRadius::same(2), Stroke::new(0.8 * k.max(1.0), border), egui::StrokeKind::Inside);
+        p.rect_filled(r, CornerRadius::same(2), bg);
+        p.rect_stroke(r, CornerRadius::same(2), Stroke::new(ew, edge), egui::StrokeKind::Inside);
+    };
+    let multi = ctl.kind == ControlKind::Rich || hpt > size * 2.6;
+    // Text eines Eingabefelds in der Breite `rw` (Bildschirm)
+    let field = |rw: f32, right: bool| {
+        let cp = p.with_clip_rect(Rect::from_min_size(r.min, Vec2::new(rw, r.height())).shrink(1.0).intersect(p.clip_rect()));
+        if shown.is_empty() {
+            text_at(&cp, r.min.x + 3.0 * k, if multi { r.min.y + (2.0 + asc) * k } else { base }, &ctl.label, fid.clone(), hint);
+        } else if multi {
+            for (n, ln) in shown.lines().enumerate() {
+                let y = r.min.y + (2.0 + asc.min(size) + n as f32 * size * 1.25) * k;
+                if y > r.max.y {
+                    break;
+                }
+                text_at(&cp, r.min.x + 3.0 * k, y, ln, fid.clone(), ink);
+            }
+        } else {
+            let x = if right { r.min.x + rw - 3.0 * k - fonts::width(font, &shown, size) * k } else { r.min.x + 3.0 * k };
+            text_at(&cp, x.max(r.min.x + 1.0), base, &shown, fid.clone(), ink);
+        }
+    };
+    let tri = |cx: f32, cy: f32, a: f32, up: bool| {
+        let pts = if up { vec![Pos2::new(cx - a, cy + a * 0.5), Pos2::new(cx + a, cy + a * 0.5), Pos2::new(cx, cy - a * 0.7)] } else { vec![Pos2::new(cx - a, cy - a * 0.5), Pos2::new(cx + a, cy - a * 0.5), Pos2::new(cx, cy + a * 0.7)] };
+        p.add(Shape::convex_polygon(pts, ink, Stroke::NONE));
     };
     match ctl.kind {
         ControlKind::Check | ControlKind::Radio => {
             let s = r.width().min(r.height()).min(16.0 * k);
             let b = Rect::from_min_size(Pos2::new(r.min.x, r.center().y - s / 2.0), Vec2::splat(s));
             if ctl.kind == ControlKind::Check {
-                p.rect_filled(b, CornerRadius::same(2), Color32::WHITE);
-                p.rect_stroke(b, CornerRadius::same(2), Stroke::new(1.0, border), egui::StrokeKind::Inside);
+                p.rect_filled(b, CornerRadius::same(2), bg);
+                p.rect_stroke(b, CornerRadius::same(2), Stroke::new(1.0, edge), egui::StrokeKind::Inside);
                 if on(&ctl.value) {
                     let pt = |x: f32, y: f32| Pos2::new(b.min.x + s * x, b.min.y + s * y);
                     p.add(Shape::line(vec![pt(0.2, 0.55), pt(0.42, 0.77), pt(0.8, 0.25)], Stroke::new((s * 0.14).max(1.0), ink)));
                 }
             } else {
-                p.circle(b.center(), s / 2.0, Color32::WHITE, Stroke::new(1.0, border));
+                p.circle(b.center(), s / 2.0, bg, Stroke::new(1.0, edge));
                 if on(&ctl.value) {
                     p.circle_filled(b.center(), s * 0.22, ink);
                 }
@@ -373,44 +405,86 @@ fn control(p: &Painter, fs: f32, k: f32, ctl: &owndraw_core::ownwrite::Control, 
                 text_at(&p.with_clip_rect(r.intersect(p.clip_rect())), b.max.x + 3.0 * k, base, &ctl.label, fid, ink);
             }
         }
-        ControlKind::Text | ControlKind::Number => {
+        ControlKind::Text | ControlKind::Number | ControlKind::Time | ControlKind::Currency | ControlKind::Formatted | ControlKind::Pattern | ControlKind::File | ControlKind::Rich => {
             boxed();
-            let cp = p.with_clip_rect(r.shrink(1.0).intersect(p.clip_rect()));
-            if ctl.value.is_empty() {
-                text_at(&cp, r.min.x + 3.0 * k, base, &ctl.label, fid, Color32::from_rgb(0x9C, 0xA3, 0xAF));
-            } else {
-                let x = if ctl.kind == ControlKind::Number { r.max.x - 3.0 * k - fonts::width(font, &ctl.value, size) * k } else { r.min.x + 3.0 * k };
-                text_at(&cp, x.max(r.min.x + 1.0), base, &ctl.value, fid, ink);
-            }
+            field(r.width(), matches!(ctl.kind, ControlKind::Number | ControlKind::Currency | ControlKind::Formatted));
         }
         ControlKind::List | ControlKind::Combo | ControlKind::Date => {
             boxed();
             let bw = (r.height()).min(14.0 * k).min(r.width() / 2.0);
-            let cp = p.with_clip_rect(Rect::from_min_max(r.min, Pos2::new(r.max.x - bw, r.max.y)).intersect(p.clip_rect()));
-            let (t, cl) = if ctl.value.is_empty() { (&ctl.label, Color32::from_rgb(0x9C, 0xA3, 0xAF)) } else { (&ctl.value, ink) };
-            text_at(&cp, r.min.x + 3.0 * k, base, t, fid, cl);
+            field(r.width() - bw, false);
             let br = Rect::from_min_max(Pos2::new(r.max.x - bw, r.min.y + 0.5), r.max - Vec2::splat(0.5));
             p.rect_filled(br, CornerRadius::ZERO, Color32::from_rgb(0xE5, 0xE7, 0xEB));
-            let (cx, cy) = (br.center().x, br.center().y);
             if ctl.kind == ControlKind::Date {
                 let s = (bw * 0.6).min(r.height() * 0.6);
                 let cal = Rect::from_center_size(br.center(), Vec2::splat(s));
                 p.rect_stroke(cal, CornerRadius::ZERO, Stroke::new(1.0, ink), egui::StrokeKind::Inside);
                 p.rect_filled(Rect::from_min_size(cal.min, Vec2::new(s, s * 0.3)), CornerRadius::ZERO, ink);
             } else {
-                let a = bw * 0.22;
-                p.add(Shape::convex_polygon(vec![Pos2::new(cx - a, cy - a * 0.5), Pos2::new(cx + a, cy - a * 0.5), Pos2::new(cx, cy + a * 0.7)], ink, Stroke::NONE));
+                tri(br.center().x, br.center().y, bw * 0.22, false);
             }
         }
-        ControlKind::Button => {
+        ControlKind::Spin => {
+            boxed();
+            let bw = (r.height()).min(14.0 * k).min(r.width() / 2.0);
+            field(r.width() - bw, true);
+            let br = Rect::from_min_max(Pos2::new(r.max.x - bw, r.min.y + 0.5), r.max - Vec2::splat(0.5));
+            p.rect_filled(br, CornerRadius::ZERO, Color32::from_rgb(0xE5, 0xE7, 0xEB));
+            let a = (bw * 0.22).min(r.height() * 0.12);
+            tri(br.center().x, r.min.y + r.height() * 0.3, a, true);
+            tri(br.center().x, r.min.y + r.height() * 0.7, a, false);
+        }
+        ControlKind::Scroll => {
+            let (y, th) = (r.center().y, (r.height() * 0.18).clamp(2.0, 5.0 * k));
+            let tr = Rect::from_min_max(Pos2::new(r.min.x + 2.0 * k, y - th / 2.0), Pos2::new(r.max.x - 2.0 * k, y + th / 2.0));
+            p.rect_filled(tr, CornerRadius::same(2), Color32::from_rgb(0xD1, 0xD5, 0xDB));
+            let kx = tr.min.x + tr.width() * forms::fraction(ctl);
+            p.rect_filled(Rect::from_min_max(tr.min, Pos2::new(kx, tr.max.y)), CornerRadius::same(2), Color32::from_rgb(0x93, 0xC5, 0xFD));
+            p.circle(Pos2::new(kx, y), (r.height() * 0.3).clamp(3.0, 7.0 * k), Color32::WHITE, Stroke::new(1.0, edge));
+        }
+        ControlKind::Group => {
+            let top = r.min.y + size * 0.6 * k;
+            p.rect_stroke(Rect::from_min_max(Pos2::new(r.min.x, top), r.max), CornerRadius::same(3), Stroke::new(0.8 * k.max(1.0), border), egui::StrokeKind::Inside);
+            if !ctl.label.is_empty() {
+                let tw = fonts::width(font, &ctl.label, size) * k;
+                p.rect_filled(Rect::from_min_max(Pos2::new(r.min.x + 6.0 * k, top - 1.5), Pos2::new((r.min.x + 12.0 * k + tw).min(r.max.x), top + 1.5)), CornerRadius::ZERO, Color32::WHITE);
+                text_at(&p.with_clip_rect(r.intersect(p.clip_rect())), r.min.x + 9.0 * k, r.min.y + size * 0.9 * k, &ctl.label, fid, ink);
+            }
+        }
+        ControlKind::Button | ControlKind::ImageButton => {
             p.rect_filled(r, CornerRadius::same(3), Color32::from_rgb(0xE5, 0xE7, 0xEB));
             p.rect_stroke(r, CornerRadius::same(3), Stroke::new(1.0, border), egui::StrokeKind::Inside);
-            let x = r.min.x + ((r.width() - fonts::width(font, &caption, size) * k) / 2.0).max(1.0);
-            text_at(&p.with_clip_rect(r.intersect(p.clip_rect())), x, base, &caption, fid, ink);
+            match (ctl.kind, tex) {
+                (ControlKind::ImageButton, Some(t)) => image_mesh(p, t.id(), r.shrink(2.0 * k), 0.0, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE),
+                _ => {
+                    let x = r.min.x + ((r.width() - fonts::width(font, &caption, size) * k) / 2.0).max(1.0);
+                    text_at(&p.with_clip_rect(r.intersect(p.clip_rect())), x, base, &caption, fid, ink);
+                }
+            }
         }
+        ControlKind::Image => match tex {
+            Some(t) => image_mesh(p, t.id(), r, 0.0, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE),
+            None => {
+                boxed();
+                p.line_segment([r.left_top(), r.right_bottom()], Stroke::new(0.6, hint));
+                p.line_segment([r.right_top(), r.left_bottom()], Stroke::new(0.6, hint));
+                text_at(&p.with_clip_rect(r.intersect(p.clip_rect())), r.min.x + 4.0 * k, base, if ctl.label.is_empty() { "Bild" } else { &ctl.label }, fid, hint);
+            }
+        },
         ControlKind::Label => {
             text_at(&p.with_clip_rect(r.intersect(p.clip_rect())), r.min.x, base, &caption, fid, ink);
         }
+    }
+    if ctl.noprint {
+        // Hinweis auf dem Bildschirm: wird nicht gedruckt
+        p.circle_filled(r.right_top(), 2.5 * k.max(1.0), Color32::from_rgb(0xF5, 0x9E, 0x0B));
+    }
+    if design {
+        let col = Color32::from_rgb(0x25, 0x63, 0xEB);
+        let rr = r.expand(1.5);
+        let mut pts = vec![rr.left_top(), rr.right_top(), rr.right_bottom(), rr.left_bottom(), rr.left_top()];
+        pts.dedup();
+        p.extend(Shape::dashed_line(&pts, Stroke::new(1.0, col), 3.0, 2.0));
     }
 }
 
@@ -633,7 +707,13 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
                 Item::Inline(ib) => {
                     if let Some(Inline::Control(ctl)) = w.d.para(w.d.clamp(ib.pos)).and_then(|q| q.inline_at(ib.pos.o)) {
                         if ready {
-                            control(&p, fs, k, ctl, m.r(&ib.r));
+                            let tex = if ctl.img.is_empty() || !matches!(ctl.kind, ControlKind::Image | ControlKind::ImageButton) {
+                                None
+                            } else {
+                                let ctx = p.ctx().clone();
+                                st.imgs.entry(ctl.img.clone()).or_insert_with(|| w.doc.images.files.get(&ctl.img).and_then(|b| objects::decode(b)).map(|pm| pixmap_tex(&ctx, format!("wimg-{}", ctl.img), &pm))).clone()
+                            };
+                            control(&p, fs, k, ctl, m.r(&ib.r), w.view.design, tex.as_ref());
                         }
                     }
                 }

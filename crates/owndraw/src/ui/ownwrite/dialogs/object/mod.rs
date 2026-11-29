@@ -7,6 +7,7 @@
 
 mod chart;
 mod draw;
+mod form;
 mod formula;
 mod misc;
 mod props;
@@ -111,6 +112,9 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
                 None => None,
             }
         }
+        Cmd::FormNavigator => Some(Box::new(form::NavigatorDlg::new(w))),
+        Cmd::FormTabOrder => Some(Box::new(form::TabOrderDlg::new(w))),
+        Cmd::FormProps => Some(Box::new(form::FormPropsDlg::new(w))),
         Cmd::ControlProps => match misc::ControlDlg::new(w) {
             Some(d) => Some(Box::new(d)),
             None => {

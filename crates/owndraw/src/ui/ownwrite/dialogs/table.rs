@@ -10,7 +10,8 @@ use crate::app::Shared;
 use crate::style::{self, c, pal, sp};
 use egui::{pos2, vec2, Rect, Ui, Vec2};
 use owndraw_core::ownwrite::style::{CellFmt, TableStyle};
-use owndraw_core::ownwrite::table::{self, BorderSet, CellPos, TableOpts};
+use owndraw_core::ownwrite::numfmt::{self, NumCat, NumFmt};
+use owndraw_core::ownwrite::table::{self, BorderSet, CellPos, MergeErr, Shift, SortKind, SplitHead, TableOpts};
 use owndraw_core::ownwrite::{edit, frames, nav, Align, Attr, Block, Border, Borders, Break, Field, Inline, Pos, RowHeight, TableAlign, TableProps, VAlign};
 use std::cmp::Ordering;
 
@@ -72,6 +73,28 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
         Cmd::TableProps => {
             let ctx = need_table(w, sh)?;
             Some(Box::new(PropsDlg::new(w, ctx, 0)))
+        }
+        Cmd::DelCells => {
+            let ctx = need_table(w, sh)?;
+            Some(Box::new(DelCellsDlg { ctx, shift: Shift::Left }))
+        }
+        Cmd::SplitTable => {
+            let ctx = need_table(w, sh)?;
+            let t = w.d.table(ctx.0, ctx.1)?;
+            if ctx.2 == 0 || ctx.2 >= t.nrows() {
+                sh.toast("Setze die Schreibmarke in eine spätere Zeile: Die Tabelle wird über dieser Zeile aufgetrennt.");
+                return None;
+            }
+            let head = if t.p.header_rows > 0 { SplitHead::Copy } else { SplitHead::None };
+            Some(Box::new(SplitTableDlg { cp: CellPos { story: ctx.0, b: ctx.1, r: ctx.2, c: ctx.3 }, head, has_head: t.p.header_rows > 0 }))
+        }
+        Cmd::MergeTables => {
+            let ctx = need_table(w, sh)?;
+            Some(Box::new(MergeTablesDlg { story: ctx.0, b: ctx.1, next: true }))
+        }
+        Cmd::NumFormat => {
+            let ctx = need_table(w, sh)?;
+            Some(Box::new(NumFormatDlg::new(w, ctx)))
         }
         _ => None,
     }
@@ -432,15 +455,19 @@ struct RowHeightDlg {
     auto: bool,
     dynamic: bool,
     h: f32,
+    /// Zeile darf nicht über einen Seitenumbruch geteilt werden.
+    keep: bool,
 }
 
 impl RowHeightDlg {
     fn new(w: &Writer, ctx: (u32, usize, usize, usize, usize, usize)) -> Self {
-        let h = w.d.table(ctx.0, ctx.1).and_then(|t| t.rows.get(ctx.2)).map(|r| r.h).unwrap_or_default();
+        let row = w.d.table(ctx.0, ctx.1).and_then(|t| t.rows.get(ctx.2));
+        let h = row.map(|r| r.h).unwrap_or_default();
+        let keep = row.is_some_and(|r| r.no_split);
         match h {
-            RowHeight::Auto => RowHeightDlg { ctx, auto: true, dynamic: true, h: 20.0 },
-            RowHeight::AtLeast(h) => RowHeightDlg { ctx, auto: false, dynamic: true, h },
-            RowHeight::Fixed(h) => RowHeightDlg { ctx, auto: false, dynamic: false, h },
+            RowHeight::Auto => RowHeightDlg { ctx, auto: true, dynamic: true, h: 20.0, keep },
+            RowHeight::AtLeast(h) => RowHeightDlg { ctx, auto: false, dynamic: true, h, keep },
+            RowHeight::Fixed(h) => RowHeightDlg { ctx, auto: false, dynamic: false, h, keep },
         }
     }
 }
@@ -459,15 +486,21 @@ impl Dialog for RowHeightDlg {
                 });
                 wd::hint(ui, "Dynamisch: Die Zeile ist mindestens so hoch und wächst mit dem Text. Sonst bleibt sie genau so hoch.");
             });
+            wd::group(ui, "Seitenumbruch", |ui| {
+                wd::check(ui, &mut self.keep, "Zeile darf nicht über Seiten umbrechen");
+                wd::hint(ui, "Die Zeile rückt komplett auf die nächste Seite, wenn sie nicht mehr auf die aktuelle passt.");
+            });
         });
         match r {
             Done::Ok => {
                 let (s, b, ..) = self.ctx;
                 let h = if self.auto { RowHeight::Auto } else if self.dynamic { RowHeight::AtLeast(self.h) } else { RowHeight::Fixed(self.h) };
+                let keep = self.keep;
                 w.apply(sh.now, |d| {
                     for r in r0..=r1 {
                         table::set_row_height(d, s, b, r, h);
                     }
+                    table::set_rows_no_split(d, s, b, r0, r1, keep);
                 });
                 false
             }
@@ -527,12 +560,15 @@ struct SplitDlg {
     merged: bool,
     n: i32,
     horiz: bool,
+    /// Teile gleich breit; sonst Anteile in `weights`.
+    even: bool,
+    weights: Vec<f32>,
 }
 
 impl SplitDlg {
     fn new(w: &Writer, ctx: (u32, usize, usize, usize, usize, usize)) -> Self {
         let merged = w.d.table(ctx.0, ctx.1).is_some_and(|t| t.cell(ctx.2, ctx.3).is_some_and(|x| x.cs > 1 || x.rs > 1));
-        SplitDlg { cp: CellPos { story: ctx.0, b: ctx.1, r: ctx.2, c: ctx.3 }, merged, n: 2, horiz: true }
+        SplitDlg { cp: CellPos { story: ctx.0, b: ctx.1, r: ctx.2, c: ctx.3 }, merged, n: 2, horiz: true, even: true, weights: vec![1.0; 2] }
     }
 }
 
@@ -548,14 +584,24 @@ impl Dialog for SplitDlg {
                 wd::row(ui, "Richtung", |ui| {
                     wd::seg(ui, &mut self.horiz, &[(true, "Waagerecht (nebeneinander)"), (false, "Senkrecht (untereinander)")]);
                 });
-                let mut always = true;
-                ui.add_enabled_ui(false, |ui| wd::check(ui, &mut always, "Gleichmäßig teilen"));
+                ui.add_enabled_ui(self.horiz, |ui| wd::check(ui, &mut self.even, "Gleichmäßig teilen"));
+                if self.horiz && !self.even {
+                    self.weights.resize(self.n.clamp(2, 100) as usize, 1.0);
+                    for (i, x) in self.weights.iter_mut().enumerate() {
+                        wd::row(ui, &format!("Anteil {}", i + 1), |ui| wd::num(ui, x, 0.1..=100.0, 0.1, 1, ""));
+                    }
+                    wd::hint(ui, "Die Breiten der neuen Zellen verhalten sich wie diese Anteile.");
+                }
             });
         });
         match r {
             Done::Ok => {
                 let (cp, n, h) = (self.cp, self.n.max(2) as usize, self.horiz);
-                let ok = w.apply(sh.now, |d| table::split_cell(d, &cp, n, h));
+                let weights = if h && !self.even && !self.merged { Some(self.weights.clone()) } else { None };
+                let ok = w.apply(sh.now, |d| match &weights {
+                    Some(ws) => table::split_cell_weighted(d, &cp, ws),
+                    None => table::split_cell(d, &cp, n, h),
+                });
                 if !ok {
                     sh.toast("Die Zelle konnte nicht geteilt werden.");
                 }
@@ -572,7 +618,7 @@ impl Dialog for SplitDlg {
 /// Wendet eine AutoFormat-Vorlage an; abgeschaltete Teile (`[Zahlen, Umrandung, Schrift, Muster, Ausrichtung]`) bleiben unberührt.
 fn apply_auto(d: &mut owndraw_core::ownwrite::Doc, s: u32, b: usize, ts: &TableStyle, flags: [bool; 5]) {
     let name = ts.name.clone();
-    if flags[1..].iter().all(|x| *x) {
+    if flags.iter().all(|x| *x) {
         table::apply_style(d, s, b, &name);
         return;
     }
@@ -591,6 +637,9 @@ fn apply_auto(d: &mut owndraw_core::ownwrite::Doc, s: u32, b: usize, ts: &TableS
         fm.push(x);
     }
     for f in fm {
+        if !flags[0] {
+            f.num = None;
+        }
         if !flags[1] {
             f.t = None;
             f.b = None;
@@ -648,7 +697,8 @@ impl Dialog for AutoFormatDlg {
                 style_picker(ui, "w-tbl-auto-list", &self.labels, &self.sty, &mut self.sel, false, self.header);
             });
             wd::group(ui, "Was soll übernommen werden?", |ui| {
-                ui.add_enabled_ui(false, |ui| wd::check(ui, &mut self.flags[0], "Zahlenformat")).response.on_hover_text("Tabellenzellen kennen noch kein eigenes Zahlenformat.");
+                wd::check(ui, &mut self.flags[0], "Zahlenformat");
+                wd::hint(ui, "Zellen mit Zahlen bekommen das Zahlenformat der Vorlage (zum Beispiel Währung bei „Finanzen“).");
                 wd::check(ui, &mut self.flags[1], "Umrandung");
                 wd::check(ui, &mut self.flags[2], "Schrift (fett, kursiv, Farbe)");
                 wd::check(ui, &mut self.flags[3], "Muster (Hintergrundfarben)");
@@ -967,24 +1017,33 @@ impl Dialog for FormulaDlg {
 struct Key {
     on: bool,
     col: usize,
-    numeric: bool,
+    kind: SortKind,
     desc: bool,
 }
 
 /// Vergleicht zwei Werte (Zahl: Werte ohne Zahl ans Ende; Text: ohne Beachtung der Groß-/Kleinschreibung, wenn `case` aus ist).
-fn cmp_vals(a: &str, b: &str, numeric: bool, case: bool) -> Ordering {
-    if numeric {
-        return match (table::number_of(a), table::number_of(b)) {
+fn cmp_vals(a: &str, b: &str, kind: SortKind, case: bool) -> Ordering {
+    if kind != SortKind::Text {
+        let val = |t: &str| {
+            if kind == SortKind::Date {
+                numfmt::recognize(t).map(|r| r.v).or_else(|| table::number_of(t))
+            } else {
+                table::number_of(t).or_else(|| numfmt::recognize(t).map(|r| r.v))
+            }
+        };
+        return match (val(a), val(b)) {
             (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
             (None, None) => Ordering::Equal,
             (None, Some(_)) => Ordering::Greater,
             (Some(_), None) => Ordering::Less,
         };
     }
-    if case {
+    // deutsche Sortierregel (ä = a, ö = o, ü = u, ß = ss) und natürliche Zahlen; mit „Groß/Klein beachten“ entscheidet bei Gleichstand die Schreibung
+    let o = table::natural_cmp(a, b);
+    if case && o == Ordering::Equal {
         a.cmp(b)
     } else {
-        a.to_lowercase().cmp(&b.to_lowercase())
+        o
     }
 }
 
@@ -993,7 +1052,7 @@ fn order_by(n: usize, keys: &[Key], txt: &[Vec<String>], case: bool) -> Vec<usiz
     let mut idx: Vec<usize> = (0..n).collect();
     idx.sort_by(|&x, &y| {
         for (k, key) in keys.iter().enumerate() {
-            let o = cmp_vals(&txt[x][k], &txt[y][k], key.numeric, case);
+            let o = cmp_vals(&txt[x][k], &txt[y][k], key.kind, case);
             let o = if key.desc { o.reverse() } else { o };
             if o != Ordering::Equal {
                 return o;
@@ -1008,7 +1067,13 @@ fn order_by(n: usize, keys: &[Key], txt: &[Vec<String>], case: bool) -> Vec<usiz
 fn sort_table(d: &mut owndraw_core::ownwrite::Doc, s: u32, b: usize, keys: &[Key], case: bool, by_rows: bool, header: bool) -> bool {
     let Some(t) = d.table(s, b) else { return false };
     if t.rows.iter().any(|r| r.cells.iter().any(|x| x.covered || x.cs > 1 || x.rs > 1)) {
-        return false;
+        // verbundene Zellen: Zeilen mit überlappenden Zellen bleiben zusammen (nur Zeilen, nur der erste Schlüssel)
+        let Some(k) = keys.iter().find(|k| k.on) else { return true };
+        if !by_rows {
+            return false;
+        }
+        table::sort_rows_ex(d, s, b, k.col, k.desc, k.kind, header);
+        return true;
     }
     let (nr, nc) = (t.nrows(), t.ncols());
     let n = if by_rows { nr } else { nc };
@@ -1078,7 +1143,7 @@ struct SortDlg {
 
 impl SortDlg {
     fn new(w: &mut Writer) -> Option<Self> {
-        let key = |on| Key { on, col: 0, numeric: false, desc: false };
+        let key = |on| Key { on, col: 0, kind: SortKind::Text, desc: false };
         let keys = [key(true), key(false), key(false)];
         if let Some((s, b, r0, c0, ..)) = w.table_ctx() {
             let t = w.d.table(s, b)?;
@@ -1133,7 +1198,7 @@ impl Dialog for SortDlg {
                             }
                         });
                         wd::row(ui, "Art", |ui| {
-                            wd::seg(ui, &mut self.keys[i].numeric, &[(false, "Text"), (true, "Zahl")]);
+                            wd::seg(ui, &mut self.keys[i].kind, &[(SortKind::Text, "Text"), (SortKind::Number, "Zahl"), (SortKind::Date, "Datum")]);
                         });
                         wd::row(ui, "Reihenfolge", |ui| {
                             wd::seg(ui, &mut self.keys[i].desc, &[(false, "Aufsteigend"), (true, "Absteigend")]);
@@ -1164,7 +1229,7 @@ impl Dialog for SortDlg {
                 if let Some((s, b)) = self.tbl {
                     let ok = w.apply(sh.now, |d| sort_table(d, s, b, &keys, case, rows, header));
                     if !ok {
-                        sh.toast("Tabellen mit verbundenen Zellen lassen sich nicht sortieren.");
+                        sh.toast("Spalten lassen sich in Tabellen mit verbundenen Zellen nicht sortieren.");
                     }
                 } else {
                     let sep = self.sep.ch(&self.other).unwrap_or('\t');
@@ -1554,6 +1619,212 @@ impl PropsDlg {
 
 // ------------------------------------------------------------------------------------------------ Tests
 
+// ------------------------------------------------------------------------------------------------ Zellen löschen, Tabelle auftrennen/verbinden, Zahlenformat
+
+/// „Zellen löschen“: Nachrücken von rechts oder von unten.
+struct DelCellsDlg {
+    ctx: (u32, usize, usize, usize, usize, usize),
+    shift: Shift,
+}
+
+impl Dialog for DelCellsDlg {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        let r = wd::Dlg::new("w-tbl-delcells", "Zellen löschen").width(dw(ctx, 420.0)).ok("Löschen").show(ctx, |ui| {
+            wd::group(ui, "Nachrücken", |ui| {
+                wd::radio(ui, &mut self.shift, Shift::Left, "Zellen nach links verschieben");
+                wd::radio(ui, &mut self.shift, Shift::Up, "Zellen nach oben verschieben");
+                wd::hint(ui, "Am Ende der Zeile bzw. Spalte entstehen leere Zellen. Das Raster der Tabelle bleibt rechteckig.");
+            });
+        });
+        match r {
+            Done::Ok => {
+                let (s, b, r0, c0, r1, c1) = self.ctx;
+                let shift = self.shift;
+                if !w.apply(sh.now, |d| table::delete_cells(d, s, b, r0, c0, r1, c1, shift)) {
+                    sh.toast("Zellen lassen sich nicht löschen, wenn verbundene Zellen im Weg sind. Löse sie zuerst auf.");
+                }
+                false
+            }
+            Done::Cancel => false,
+            _ => true,
+        }
+    }
+}
+
+/// „Tabelle auftrennen“: Überschrift der unteren Tabelle.
+struct SplitTableDlg {
+    cp: CellPos,
+    head: SplitHead,
+    has_head: bool,
+}
+
+impl Dialog for SplitTableDlg {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        let r = wd::Dlg::new("w-tbl-splittable", "Tabelle auftrennen").width(dw(ctx, 480.0)).ok("Auftrennen").show(ctx, |ui| {
+            wd::hint(ui, &format!("Die Tabelle wird über Zeile {} getrennt; dazwischen entsteht ein leerer Absatz.", self.cp.r + 1));
+            wd::group(ui, "Überschrift der unteren Tabelle", |ui| {
+                ui.add_enabled_ui(self.has_head, |ui| {
+                    wd::radio(ui, &mut self.head, SplitHead::Copy, "Kopie der Überschrift (wird wiederholt)");
+                    wd::radio(ui, &mut self.head, SplitHead::Plain, "Überschrift als gewöhnliche Zeilen kopieren");
+                });
+                wd::radio(ui, &mut self.head, SplitHead::Own, "Eigene Überschrift (leere Zeile zum Ausfüllen)");
+                wd::radio(ui, &mut self.head, SplitHead::None, "Ohne Überschrift");
+            });
+        });
+        match r {
+            Done::Ok => {
+                let (cp, head) = (self.cp, self.head);
+                if !w.apply(sh.now, |d| table::split_table_with(d, &cp, head)) {
+                    sh.toast("Die Tabelle lässt sich hier nicht auftrennen (erste Zeile oder verbundene Zellen über der Trennlinie).");
+                }
+                false
+            }
+            Done::Cancel => false,
+            _ => true,
+        }
+    }
+}
+
+/// „Tabellen verbinden“: mit der vorherigen oder nächsten Tabelle.
+struct MergeTablesDlg {
+    story: u32,
+    b: usize,
+    next: bool,
+}
+
+impl Dialog for MergeTablesDlg {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        let r = wd::Dlg::new("w-tbl-mergetables", "Tabellen verbinden").width(dw(ctx, 460.0)).ok("Verbinden").show(ctx, |ui| {
+            wd::group(ui, "Verbinden mit", |ui| {
+                wd::radio(ui, &mut self.next, true, "Nächster Tabelle (diese steht oben)");
+                wd::radio(ui, &mut self.next, false, "Vorheriger Tabelle (diese steht unten)");
+                wd::hint(ui, "Zwischen den Tabellen dürfen nur leere Absätze stehen. Haben die Tabellen verschieden viele Spalten, bekommt die schmalere leere Zellen rechts.");
+            });
+        });
+        match r {
+            Done::Ok => {
+                let (s, b, next) = (self.story, self.b, self.next);
+                let res = w.apply(sh.now, |d| table::merge_tables_dir(d, s, b, next));
+                match res {
+                    Ok(n) if n > 0 => sh.toast(&format!("{n} Absätze dazwischen entfernt")),
+                    Ok(_) => {}
+                    Err(e) => sh.toast(MergeErr::text(e)),
+                }
+                false
+            }
+            Done::Cancel => false,
+            _ => true,
+        }
+    }
+}
+
+/// „Zahlenformat“ der Zellen: Kategorie, Optionen, Formatcode mit Vorschau.
+struct NumFormatDlg {
+    ctx: (u32, usize, usize, usize, usize, usize),
+    f: NumFmt,
+    dec: i32,
+    sample: f64,
+}
+
+impl NumFormatDlg {
+    fn new(w: &Writer, ctx: (u32, usize, usize, usize, usize, usize)) -> Self {
+        let cell = w.d.table(ctx.0, ctx.1).and_then(|t| t.cell(ctx.2, ctx.3));
+        let f = cell.map(|c| c.p.numfmt.clone()).unwrap_or_default();
+        let sample = cell.and_then(|c| c.p.val).unwrap_or(1234.5);
+        NumFormatDlg { ctx, dec: f.dec as i32, f, sample }
+    }
+
+    fn rebuild(&mut self) {
+        let f = &self.f;
+        self.f = NumFmt::build(f.cat, self.dec.clamp(0, 15) as u8, f.thousands, f.neg_red, &f.currency);
+    }
+}
+
+impl Dialog for NumFormatDlg {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        let r = wd::Dlg::new("w-tbl-numfmt", "Zahlenformat").width(dw(ctx, 560.0)).show(ctx, |ui| {
+            wd::group(ui, "Kategorie", |ui| {
+                let items: Vec<(NumCat, &str)> = NumCat::ALLE.iter().map(|c| (*c, c.name())).chain(std::iter::once((NumCat::Benutzer, "Benutzerdefiniert"))).collect();
+                let mut cat = self.f.cat;
+                if wd::combo(ui, "w-numfmt-cat", &mut cat, &items) && cat != self.f.cat {
+                    let keep = self.f.code.clone();
+                    self.f.cat = cat;
+                    if cat == NumCat::Benutzer {
+                        self.f.code = keep;
+                    } else {
+                        self.rebuild();
+                    }
+                }
+            });
+            let cat = self.f.cat;
+            let numeric = matches!(cat, NumCat::Zahl | NumCat::Prozent | NumCat::Waehrung | NumCat::Wissenschaftlich | NumCat::Bruch);
+            if numeric {
+                wd::group(ui, "Optionen", |ui| {
+                    if cat != NumCat::Bruch && int_row(ui, "Dezimalstellen", &mut self.dec, 0..=15) {
+                        self.rebuild();
+                    }
+                    if matches!(cat, NumCat::Zahl | NumCat::Waehrung) && wd::check(ui, &mut self.f.thousands, "Tausendertrennzeichen") {
+                        self.rebuild();
+                    }
+                    if cat != NumCat::Bruch && wd::check(ui, &mut self.f.neg_red, "Negative Zahlen rot") {
+                        self.rebuild();
+                    }
+                    if cat == NumCat::Waehrung {
+                        let mut cur = self.f.currency.clone();
+                        if wd::row(ui, "Währung", |ui| wd::text(ui, &mut cur, "€").changed()) {
+                            self.f.currency = cur;
+                            self.rebuild();
+                        }
+                    }
+                });
+            }
+            if matches!(cat, NumCat::Datum | NumCat::Uhrzeit) {
+                wd::group(ui, "Darstellung", |ui| {
+                    let list: &[&str] = if cat == NumCat::Datum { &numfmt::DATE_CODES } else { &numfmt::TIME_CODES };
+                    for code in list {
+                        let sample = numfmt::show(self.sample.max(1.0), &NumFmt { code: (*code).into(), cat, ..NumFmt::default() }).text;
+                        if ui.radio(self.f.code == *code, format!("{sample}   ({code})")).clicked() {
+                            self.f.code = (*code).to_string();
+                        }
+                    }
+                });
+            }
+            wd::group(ui, "Formatcode", |ui| {
+                let mut code = self.f.code.clone();
+                if wd::text(ui, &mut code, "Standard").changed() {
+                    self.f = NumFmt { code, ..NumFmt::from_code(&self.f.code) };
+                    let parsed = NumFmt::from_code(&self.f.code);
+                    if !matches!(self.f.cat, NumCat::Datum | NumCat::Uhrzeit) || parsed.cat != self.f.cat {
+                        self.f.cat = if parsed.cat == NumCat::Standard && !self.f.code.is_empty() { NumCat::Benutzer } else { parsed.cat };
+                    }
+                }
+                wd::hint(ui, "Zeichen: 0 und # für Ziffern, . Tausender, , Komma, % Prozent, E+00 wissenschaftlich, TT.MM.JJJJ hh:mm für Datum und Uhrzeit, [Rot] für rote Zahlen. Mit Semikolon trennt man positive und negative Zahlen.");
+                let shown = numfmt::show(self.sample, &self.f);
+                wd::row(ui, "Vorschau", |ui| {
+                    let col = if shown.red { egui::Color32::from_rgb(200, 30, 30) } else { c(pal().text) };
+                    ui.label(egui::RichText::new(shown.text).color(col));
+                });
+                wd::row(ui, "Beispielwert", |ui| {
+                    let mut v = self.sample as f32;
+                    if wd::num(ui, &mut v, -1.0e9..=1.0e9, 1.0, 3, "").changed() {
+                        self.sample = v as f64;
+                    }
+                });
+            });
+        });
+        match r {
+            Done::Ok => {
+                let (s, b, r0, c0, r1, c1) = self.ctx;
+                let f = self.f.clone();
+                w.apply(sh.now, |d| table::apply_numfmt(d, s, b, r0, c0, r1, c1, &f));
+                false
+            }
+            Done::Cancel => false,
+            _ => true,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1608,7 +1879,7 @@ mod tests {
         let mut w = Writer::open(super::super::super::demo::sample(true), None);
         in_cell(&mut w, 1, 0);
         let (s, b, ..) = w.table_ctx().unwrap();
-        let k = |col, numeric, desc| Key { on: true, col, numeric, desc };
+        let k = |col, numeric: bool, desc| Key { on: true, col, kind: if numeric { SortKind::Number } else { SortKind::Text }, desc };
         let before = cell_txt(&w.d, s, b, 1, 0);
         assert!(sort_table(&mut w.d, s, b, &[k(0, false, true)], false, true, true));
         // Überschrift bleibt oben, absteigend: „Summe“ vor „Belag“

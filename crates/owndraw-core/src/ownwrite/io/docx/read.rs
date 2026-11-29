@@ -1087,6 +1087,15 @@ impl<'a> R<'a> {
         if let Some(n) = ch(r, "documentProtection") {
             if truthy(wa(n, "enforcement")) && wa(n, "enforcement").is_some() {
                 s.protect = "docx".into();
+                s.protect_mode = match wa(n, "edit") {
+                    Some("comments") => 1,
+                    Some("trackedChanges") => 2,
+                    Some("forms") => 3,
+                    _ => 0,
+                };
+                if s.protect_mode == 2 {
+                    s.track = true;
+                }
             }
         }
         if let Some(n) = ch(r, "themeFontLang") {
@@ -1729,7 +1738,7 @@ impl<'a> R<'a> {
         let pr = ch(c, "sdtPr");
         let kind = pr.and_then(|p| {
             p.children().filter(|x| x.is_element()).find_map(|x| match x.tag_name().name() {
-                "text" => Some(ControlKind::Text),
+                "text" => Some(if wa(x, "multiLine").is_some_and(|v| truthy(Some(v))) { ControlKind::Rich } else { ControlKind::Text }),
                 "comboBox" => Some(ControlKind::Combo),
                 "dropDownList" => Some(ControlKind::List),
                 "date" => Some(ControlKind::Date),
@@ -1753,6 +1762,9 @@ impl<'a> R<'a> {
             if let Some(t) = wa(li, "displayText").or_else(|| wa(li, "value")) {
                 ctl.items.push(t.to_string());
             }
+        }
+        if ch(pr, "lock").and_then(|l| wa(l, "val")).is_some_and(|v| v.contains("ContentLocked") || v == "sdtContentLocked") {
+            ctl.readonly = true;
         }
         if kind == ControlKind::Check {
             let on = pr.descendants().find(|d| d.is_element() && d.tag_name().name() == "checked").and_then(|d| wa(d, "val")).is_some_and(|v| truthy(Some(v)) && v != "0");
@@ -1912,6 +1924,11 @@ impl<'a> R<'a> {
                         Some("center") => VAlign::Center,
                         Some("bottom") => VAlign::Bottom,
                         _ => VAlign::Top,
+                    };
+                    cp.rot = match cv(p, "textDirection") {
+                        Some("btLr") => 90,
+                        Some("tbRl" | "tbRlV") => 270,
+                        _ => 0,
                     };
                 }
                 if hm {

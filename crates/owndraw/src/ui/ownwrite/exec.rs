@@ -32,8 +32,26 @@ fn passive(c: Cmd) -> bool {
     use Cmd::*;
     matches!(
         c,
-        NewDoc | NewFromTemplate | Open | Close | Save | SaveAs | SaveCopy | SaveAsTemplate | Export | ExportPdf | ExportDocx | ExportOdt | Share | PrintPreview | Print | DocProps | Copy | SelectAll | SelMode(_) | Find | GotoPage | TrackShow | TrackNext | TrackPrev | TrackManage | EditMode | ViewNormal | ViewWeb | ViewHideWhitespace | BarStandard | BarFormat | BarTable | BarFrame | BarDraw | BarTrack | BarForm | StatusBar | Rulers | RulerV | TextBounds | TableBounds | ShowImages | ShowComments | Marks | FieldShading | FieldNames | HiddenParas | Sidebar | DeckProps | DeckStyles | DeckGallery | DeckNavigator | DeckPage | DeckInspector | FullScreen | ZoomPage | ZoomWidth | ZoomOptimal | Zoom(_) | ZoomIn | ZoomOut | ZoomDialog | PageView(_) | SaveImage | SelCell | SelRow | SelCol | SelTable | AutoSpell | WordCount | AutoCorrect | MergePreview | Protect | Shortcuts | Palette | Help | WhatsThis | About | Back | NextPage | PrevPage | GotoHeader | GotoFooter | GotoNoteAnchor | FindNext | FindPrev | ManageStyles | Versions | Rename | Spelling
+        NewDoc | NewFromTemplate | Open | Close | Save | SaveAs | SaveCopy | SaveAsTemplate | Export | ExportPdf | ExportDocx | ExportOdt | Share | PrintPreview | Print | DocProps | Copy | SelectAll | SelMode(_) | Find | GotoPage | TrackShow | TrackNext | TrackPrev | TrackManage | EditMode | ViewNormal | ViewWeb | ViewHideWhitespace | CalcSel | BarStandard | BarFormat | BarTable | BarFrame | BarDraw | BarTrack | BarForm | StatusBar | Rulers | RulerV | TextBounds | TableBounds | ShowImages | ShowComments | Marks | FieldShading | FieldNames | HiddenParas | Sidebar | DeckProps | DeckStyles | DeckGallery | DeckNavigator | DeckPage | DeckInspector | FullScreen | ZoomPage | ZoomWidth | ZoomOptimal | Zoom(_) | ZoomIn | ZoomOut | ZoomDialog | PageView(_) | SaveImage | SelCell | SelRow | SelCol | SelTable | AutoSpell | WordCount | AutoCorrect | MergePreview | Protect | Shortcuts | Palette | Help | WhatsThis | About | Back | NextPage | PrevPage | GotoHeader | GotoFooter | GotoNoteAnchor | FindNext | FindPrev | ManageStyles | Versions | Rename | Spelling
     )
+}
+
+/// Befehle, die trotz Dokumentschutz gehen: Kommentare bei „nur Kommentare“, Zurücksetzen bei „nur Formulare“.
+fn protect_ok(w: &Writer, c: Cmd) -> bool {
+    use Cmd::*;
+    if w.doc.meta.read_only || w.view.read_only || w.view.preview {
+        return false;
+    }
+    match w.protect_mode() {
+        Some(1) => matches!(c, Comment | CommentReply | CommentDone | CommentDelete),
+        Some(3) => matches!(c, FormReset),
+        _ => false,
+    }
+}
+
+/// Die Tabelle in der Zwischenablage (aus „Kopieren“ in diesem Dokument).
+fn clip_table(w: &Writer) -> Option<&owndraw_core::ownwrite::Table> {
+    w.clip.as_ref().and_then(|(_, f)| table::clip_table(f))
 }
 
 impl Writer {
@@ -199,7 +217,7 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
     if locked(c) {
         return false;
     }
-    if w.read_only() && !passive(c) {
+    if w.read_only() && !passive(c) && !protect_ok(w, c) {
         // Schutz aufheben und Bearbeitungsmodus bleiben erreichbar
         return false;
     }
@@ -211,7 +229,12 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
         Redo => w.can_redo(),
         Repeat => w.last_cmd.is_some(),
         Cut | Copy => w.has_sel(),
-        RowAbove | RowBelow | RowsDialog | ColBefore | ColAfter | ColsDialog | DelRows | DelCols | DelTable | SelCell | SelRow | SelCol | SelTable | RowHeight | RowOptimal | RowsDistribute | ColWidth | ColOptimal | ColsDistribute | SplitCells | MergeTables | SplitTable | ProtectCells | UnprotectCells | AutoFormat | RepeatHeader | RowSplit | TableToText | TableFormula | Sort | TableCaption | TableProps | RowAppend | CellBg | CellBorders | CellVAlign(_) => tbl(),
+        RowAbove | RowBelow | RowsDialog | ColBefore | ColAfter | ColsDialog | DelRows | DelCols | DelTable | SelCell | SelRow | SelCol | SelTable | RowHeight | RowOptimal | RowsDistribute | ColWidth | ColOptimal | ColsDistribute | SplitCells | MergeTables | SplitTable | ProtectCells | UnprotectCells | AutoFormat | RepeatHeader | RowSplit | TableToText | TableFormula | Sort | TableCaption | TableProps | RowAppend | CellBg | CellBorders | CellVAlign(_) | DelCells | ColMinimal | NumFormat | FormulaBar | CellDir(_) => tbl(),
+        PasteNested => clip_table(w).is_some() && w.cell().is_some(),
+        PasteRowsAbove | PasteColsBefore => clip_table(w).is_some() && tbl(),
+        PasteNewTable => clip_table(w).is_some(),
+        TrackRecord => w.protect_mode() != Some(2),
+        TrackAccept | TrackReject | TrackAcceptAll | TrackRejectAll => !w.d.revs.is_empty() && w.protect_mode() != Some(2),
         MergeCells => w.cells.is_some_and(|cs| {
             let (r0, c0, r1, c1) = cs.rect();
             (r0, c0) != (r1, c1)
@@ -227,7 +250,7 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
         ControlProps => matches!(w.inline_near(), Some((_, Inline::Control(_)))),
         CommentReply | CommentDone | CommentDelete => w.cur_comment().is_some(),
         CommentDeleteAll => !w.d.comments.is_empty(),
-        TrackNext | TrackPrev | TrackAccept | TrackReject | TrackAcceptAll | TrackRejectAll => !w.d.revs.is_empty(),
+        TrackNext | TrackPrev => !w.d.revs.is_empty(),
         NoList | ListRestart | ListNoNumber => w.fmt().list.is_some(),
         UpdateIndex => index::index_at(&w.d, w.cur).is_some(),
         MergeField | MergePreview | MergeRun => w.d.merge.as_ref().is_some_and(|m| !m.head.is_empty()),
@@ -286,6 +309,10 @@ pub fn checked(w: &Writer, c: Cmd) -> bool {
         AutoCorrect => v.auto_correct,
         MergePreview => w.merge_row.is_some(),
         Protect => !w.d.set.protect.is_empty(),
+        NumRecognize => w.d.set.num_recognize,
+        FormDesign => v.design,
+        FormulaBar => w.formula_bar.is_some(),
+        CellDir(n) => w.table_ctx().and_then(|t| w.d.table(t.0, t.1).and_then(|tb| tb.cell(t.2, t.3))).is_some_and(|cl| cl.p.rot == n),
         Bold | Italic | Underline | UnderlineDouble | Strike | Overline | Sup | Sub | Shadow | Outline | SmallCaps | AlignLeft | AlignCenter | AlignRight | AlignJustify | LineSpacing(_) | Bullets | Numbers | Hyphenation | ParaStyle(_) | CharStyle(_) | ListStyle(_) => {
             let f = w.fmt();
             match c {
@@ -385,7 +412,7 @@ fn table_of_keys() -> &'static [(KeyboardShortcut, Cmd)] {
         let mut v: Vec<(KeyboardShortcut, Cmd)> = CMDS
             .iter()
             // Tab, Einfg, Rücktaste und Zwischenablage verarbeitet die Dokumentansicht selbst
-            .filter(|i| !matches!(i.cmd, Cmd::ListDemote | Cmd::ListPromote | Cmd::Overwrite | Cmd::DelWord | Cmd::Cut | Cmd::Copy | Cmd::Paste))
+            .filter(|i| !matches!(i.cmd, Cmd::ListDemote | Cmd::ListPromote | Cmd::Overwrite | Cmd::DelWord | Cmd::Cut | Cmd::Copy | Cmd::Paste | Cmd::FormulaBar))
             .filter_map(|i| parse_keys(i.keys).map(|k| (k, i.cmd)))
             .collect();
         // mehr Zusatztasten zuerst, sonst schluckt „Strg+S“ auch „Strg+Umschalt+S“
@@ -419,6 +446,13 @@ pub fn shortcuts(w: &mut Writer, ctx: &egui::Context, sh: &mut Shared) {
             }
         }
     });
+    // F2: in einer Tabelle die Formelleiste, sonst Textfeld
+    let hit = match hit {
+        Some(Cmd::TextBox) if w.table_ctx().is_some() => Some(Cmd::FormulaBar),
+        // Strg+Plus: bei markiertem Text rechnen, sonst vergrößern
+        Some(Cmd::ZoomIn) if w.has_text_sel() && enabled(w, Cmd::CalcSel) => Some(Cmd::CalcSel),
+        h => h,
+    };
     if let Some(c) = hit {
         if enabled(w, c) {
             w.run(c, sh, ctx);
@@ -436,7 +470,11 @@ pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) {
         sh.toast(crate::locks::HINT);
         return;
     }
-    if w.read_only() && !passive(c) {
+    if w.protect_mode() == Some(2) && matches!(c, Cmd::TrackRecord | Cmd::TrackAccept | Cmd::TrackReject | Cmd::TrackAcceptAll | Cmd::TrackRejectAll) {
+        sh.toast("Das Dokument ist geschützt: Änderungen werden immer aufgezeichnet und können nur ohne Schutz angenommen werden.");
+        return;
+    }
+    if w.read_only() && !passive(c) && !protect_ok(w, c) {
         sh.toast(if !w.d.set.protect.is_empty() { "Das Dokument ist geschützt (Extras ▸ Dokument schützen …)." } else { "Das Dokument ist schreibgeschützt." });
         return;
     }
@@ -853,17 +891,79 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
         }
         Control(k) => {
             let n = w.d.reading_order().len();
-            let (label, value, items, width) = match k {
-                ControlKind::Check => ("Markierfeld", "0", vec![], 0.0),
-                ControlKind::Radio => ("Option", "0", vec![], 0.0),
-                ControlKind::Button => ("Schaltfläche", "", vec![], 80.0),
-                ControlKind::Label => ("Beschriftung", "", vec![], 0.0),
-                ControlKind::List | ControlKind::Combo => ("", "Eintrag 1", vec!["Eintrag 1".to_string(), "Eintrag 2".into(), "Eintrag 3".into()], 110.0),
-                ControlKind::Date => ("", "", vec![], 80.0),
-                ControlKind::Number => ("", "0", vec![], 60.0),
-                ControlKind::Text => ("", "", vec![], 120.0),
-            };
-            w.insert_inline(Inline::Control(self::Control { kind: k, name: format!("Feld{}", n + 1), label: label.into(), value: value.into(), items, group: if k == ControlKind::Radio { "Gruppe1".into() } else { String::new() }, w: width }), now);
+            let mut ctl = self::Control { kind: k, name: format!("Feld{}", n + 1), ..self::Control::default() };
+            match k {
+                ControlKind::Check => ctl.label = "Markierfeld".into(),
+                ControlKind::Radio => {
+                    ctl.label = "Option".into();
+                    ctl.group = "Gruppe1".into();
+                }
+                ControlKind::Button => {
+                    ctl.label = "Schaltfläche".into();
+                    ctl.w = 80.0;
+                }
+                ControlKind::ImageButton => {
+                    ctl.label = "Schaltfläche".into();
+                    ctl.w = 60.0;
+                }
+                ControlKind::Label => ctl.label = "Beschriftung".into(),
+                ControlKind::List | ControlKind::Combo => {
+                    ctl.value = "Eintrag 1".into();
+                    ctl.items = vec!["Eintrag 1".to_string(), "Eintrag 2".into(), "Eintrag 3".into()];
+                    ctl.w = 110.0;
+                }
+                ControlKind::Date => ctl.w = 80.0,
+                ControlKind::Number => {
+                    ctl.value = "0".into();
+                    ctl.w = 60.0;
+                }
+                ControlKind::Time => ctl.w = 60.0,
+                ControlKind::Currency => ctl.w = 90.0,
+                ControlKind::Formatted => {
+                    ctl.fmt = "#.##0,00".into();
+                    ctl.w = 90.0;
+                }
+                ControlKind::Pattern => {
+                    ctl.fmt = "99.99.9999".into();
+                    ctl.label = "TT.MM.JJJJ".into();
+                    ctl.w = 90.0;
+                }
+                ControlKind::Group => {
+                    ctl.label = "Gruppe".into();
+                    ctl.w = 220.0;
+                    ctl.h = 56.0;
+                }
+                ControlKind::Spin => {
+                    ctl.value = "0".into();
+                    ctl.min = 0.0;
+                    ctl.max = 100.0;
+                    ctl.step = 1.0;
+                    ctl.w = 60.0;
+                }
+                ControlKind::Scroll => {
+                    ctl.value = "0".into();
+                    ctl.min = 0.0;
+                    ctl.max = 100.0;
+                    ctl.step = 1.0;
+                    ctl.w = 130.0;
+                }
+                ControlKind::Image => {
+                    ctl.label = "Bild".into();
+                    ctl.w = 90.0;
+                    ctl.h = 60.0;
+                }
+                ControlKind::File => {
+                    ctl.label = "Datei wählen …".into();
+                    ctl.w = 140.0;
+                }
+                ControlKind::Rich => {
+                    ctl.w = 220.0;
+                    ctl.h = 56.0;
+                }
+                ControlKind::Text => ctl.w = 120.0,
+            }
+            ctl.init = ctl.value.clone();
+            w.insert_inline(Inline::Control(ctl), now);
         }
 
         // ---- Objekte ----
@@ -939,8 +1039,85 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
             }
         }
 
+        // ---- Tabelle: Rechnen, Zahlenformat, Zwischenablage, Formular ----
+        CalcSel => {
+            let text = if w.has_text_sel() { w.sel_text() } else { w.d.para(w.cur).map(|p| p.text()).unwrap_or_default() };
+            match table::calc_text(&text) {
+                Ok(r) => {
+                    ctx.copy_text(r.clone());
+                    sh.toast(&format!("Ergebnis: {r} (in der Zwischenablage)"));
+                }
+                Err(e) => sh.toast(&format!("Das lässt sich nicht berechnen: {e}")),
+            }
+            return true;
+        }
+        NumRecognize => {
+            w.d.set.num_recognize = !w.d.set.num_recognize;
+            w.touch(now);
+            sh.toast(if w.d.set.num_recognize { "Zahlenerkennung ist an: getippte Zahlen und Daten werden erkannt." } else { "Zahlenerkennung ist aus." });
+        }
+        FormulaBar => {
+            if w.formula_bar.is_some() {
+                w.formula_bar = None;
+                w.refocus = true;
+            } else if let Some((s, b, r, cc, ..)) = w.table_ctx() {
+                w.formula_bar = Some(super::FormulaBar { cell: (s, b, r, cc), text: String::new(), focus: true, shown: 0 });
+            }
+        }
+        CellDir(n) => {
+            let Some((s, b, r0, c0, r1, c1)) = w.table_ctx() else { return true };
+            w.begin(Edit::Other, now);
+            table::set_cell_props(&mut w.d, s, b, r0, c0, r1, c1, &|p| p.rot = n);
+            w.changed(now);
+        }
+        PasteNested | PasteRowsAbove | PasteColsBefore | PasteNewTable => {
+            let Some((_, f)) = w.clip.clone() else { return true };
+            if table::clip_table(&f).is_none() {
+                sh.toast("In der Zwischenablage liegt keine Tabelle.");
+                return true;
+            }
+            let ctx_t = w.table_ctx();
+            w.begin(Edit::Other, now);
+            let mut ok = true;
+            match c {
+                PasteNested => match w.cell() {
+                    Some(_) => {
+                        let at = w.cur;
+                        ok = table::paste_table_at(&mut w.d, at, &f).is_some();
+                    }
+                    None => ok = false,
+                },
+                PasteRowsAbove | PasteColsBefore => match ctx_t {
+                    Some((s, b, r0, c0, ..)) => {
+                        let cp = CellPos { story: s, b, r: r0, c: c0 };
+                        ok = if c == PasteRowsAbove { table::paste_rows(&mut w.d, &cp, &f, true) } else { table::paste_cols(&mut w.d, &cp, &f, true) };
+                    }
+                    None => ok = false,
+                },
+                _ => {
+                    ok = match ctx_t {
+                        Some((s, b, r0, c0, ..)) => table::paste_table_after(&mut w.d, &CellPos { story: s, b, r: r0, c: c0 }, &f).is_some(),
+                        None => table::paste_table_at(&mut w.d, w.cur, &f).is_some(),
+                    };
+                }
+            }
+            w.changed(now);
+            if !ok {
+                sh.toast("Die Tabelle ließ sich hier nicht einfügen.");
+            }
+        }
+        FormDesign => {
+            w.view.design = !w.view.design;
+            sh.toast(if w.view.design { "Entwurfsmodus: Steuerelemente auswählen und bearbeiten (Doppelklick öffnet die Eigenschaften)." } else { "Ausfüllmodus: Steuerelemente lassen sich bedienen." });
+            return true;
+        }
+        FormReset => {
+            let n = w.apply(now, owndraw_core::ownwrite::forms::reset_all);
+            sh.toast(&if n == 0 { "Das Formular ist schon im Ausgangszustand.".to_string() } else { format!("Formular zurückgesetzt ({n} Felder)") });
+        }
+
         // ---- Tabelle ----
-        RowAbove | RowBelow | ColBefore | ColAfter | RowAppend | DelRows | DelCols | DelTable | RowOptimal | RowsDistribute | ColOptimal | ColsDistribute | MergeCells | MergeTables | SplitTable | ProtectCells | UnprotectCells | RepeatHeader | RowSplit | CellVAlign(_) => {
+        RowAbove | RowBelow | ColBefore | ColAfter | RowAppend | DelRows | DelCols | DelTable | RowOptimal | RowsDistribute | ColOptimal | ColsDistribute | ColMinimal | MergeCells | ProtectCells | UnprotectCells | RepeatHeader | RowSplit | CellVAlign(_) => {
             let Some((s, b, r0, c0, r1, c1)) = w.table_ctx() else { return true };
             let (nr, nc) = w.d.table(s, b).map(|t| (t.nrows(), t.ncols())).unwrap_or((1, 1));
             let avail = w.text_width();
@@ -971,12 +1148,7 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
                         place = nav::cell_start(d, &nav::CellRef { story: s, b, r: r0, c: c0 });
                     }
                 }
-                MergeTables => {
-                    table::merge_tables(d, s, b);
-                }
-                SplitTable => {
-                    table::split_table(d, &CellPos { story: s, b, r: r0, c: c0 });
-                }
+                ColMinimal => table::minimal_cols(d, s, b, c0, c1),
                 ProtectCells => table::set_cell_props(d, s, b, r0, c0, r1, c1, &|p| p.protect = true),
                 UnprotectCells => table::set_cell_props(d, s, b, r0, c0, r1, c1, &|p| p.protect = false),
                 RepeatHeader => {

@@ -185,6 +185,95 @@ pub enum ControlKind {
     Label,
     Date,
     Number,
+    /// Zeitfeld (Uhrzeit).
+    Time,
+    /// Währungsfeld.
+    Currency,
+    /// Formatiertes Feld (Zahlenformat nach Formatcode).
+    Formatted,
+    /// Musterfeld (Eingabemaske).
+    Pattern,
+    /// Gruppierungsrahmen mit Titel.
+    Group,
+    /// Drehfeld (Zahl mit Auf-/Ab-Pfeilen).
+    Spin,
+    /// Bildlaufleiste (Schieberegler).
+    Scroll,
+    /// Grafische Schaltfläche (Schaltfläche mit Bild).
+    ImageButton,
+    /// Bild-Steuerelement.
+    Image,
+    /// Dateiauswahl.
+    File,
+    /// Rich-Text-Inhaltssteuerelement (mehrzeilig).
+    Rich,
+}
+
+impl ControlKind {
+    /// Alle Arten mit deutscher Bezeichnung.
+    pub const ALLE: [(ControlKind, &'static str); 20] = [
+        (ControlKind::Text, "Textfeld"),
+        (ControlKind::Check, "Markierfeld"),
+        (ControlKind::Radio, "Optionsfeld"),
+        (ControlKind::List, "Listenfeld"),
+        (ControlKind::Combo, "Kombinationsfeld"),
+        (ControlKind::Button, "Schaltfläche"),
+        (ControlKind::Label, "Beschriftungsfeld"),
+        (ControlKind::Date, "Datumsfeld"),
+        (ControlKind::Number, "Numerisches Feld"),
+        (ControlKind::Time, "Zeitfeld"),
+        (ControlKind::Currency, "Währungsfeld"),
+        (ControlKind::Formatted, "Formatiertes Feld"),
+        (ControlKind::Pattern, "Musterfeld"),
+        (ControlKind::Group, "Gruppierungsrahmen"),
+        (ControlKind::Spin, "Drehfeld"),
+        (ControlKind::Scroll, "Bildlaufleiste"),
+        (ControlKind::ImageButton, "Grafische Schaltfläche"),
+        (ControlKind::Image, "Bild-Steuerelement"),
+        (ControlKind::File, "Dateiauswahl"),
+        (ControlKind::Rich, "Rich-Text-Inhaltssteuerelement"),
+    ];
+
+    /// Bezeichnung der Art.
+    pub fn name(self) -> &'static str {
+        ControlKind::ALLE.iter().find(|(k, _)| *k == self).map(|(_, n)| *n).unwrap_or("Steuerelement")
+    }
+
+    /// Nimmt der Benutzer Text/Zahlen in einem Eingabefeld auf (Klick öffnet die Eingabe)?
+    pub fn is_input(self) -> bool {
+        matches!(self, ControlKind::Text | ControlKind::Number | ControlKind::Time | ControlKind::Currency | ControlKind::Formatted | ControlKind::Pattern | ControlKind::Rich | ControlKind::Date | ControlKind::Combo)
+    }
+}
+
+/// Aktion einer Schaltfläche.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BtnAction {
+    #[default]
+    None,
+    /// Hyperlink (`Control::target`) öffnen.
+    Link,
+    /// Dokument drucken.
+    Print,
+    /// Als PDF exportieren.
+    Pdf,
+    /// Formular zurücksetzen.
+    Reset,
+    /// Formular absenden (siehe [`FormSettings`]).
+    Submit,
+}
+
+/// Formular-Eigenschaften des Dokuments.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FormSettings {
+    pub name: String,
+    /// Ziel-URL zum Absenden (leer = keine).
+    pub url: String,
+    /// E-Mail-Adresse zum Absenden (leer = keine).
+    pub mail: String,
+    /// Datenformat beim Exportieren/Absenden: 0 CSV, 1 JSON.
+    pub fmt: u8,
 }
 
 /// Formular-Steuerelement im Text.
@@ -201,6 +290,37 @@ pub struct Control {
     pub group: String,
     /// Breite in pt (0 = automatisch).
     pub w: f32,
+    /// Höhe in pt (0 = Zeilenhöhe; sinnvoll bei Gruppierungsrahmen, Bild, Rich-Text).
+    pub h: f32,
+    /// Pflichtfeld: muss ausgefüllt werden.
+    pub required: bool,
+    /// Hilfetext (Tooltip).
+    pub help: String,
+    /// Schreibgeschützt: nicht ausfüllbar.
+    pub readonly: bool,
+    /// Nicht drucken (und nicht in PDF/Papier zeigen).
+    pub noprint: bool,
+    /// Schrift (leer = Textschrift der Umgebung), Größe in pt (0 = wie Text), Farbe (0 = automatisch).
+    pub font: String,
+    pub size: f32,
+    pub color: u32,
+    /// Position in der Aktivierungsreihenfolge (0 = nach Textreihenfolge).
+    pub tab: u32,
+    /// Aktion der Schaltfläche.
+    pub action: BtnAction,
+    /// Ziel der Aktion (URL).
+    pub target: String,
+    /// Formatcode (Zahlenformat bei Zeit-/Währungs-/Formatiertem Feld, Maske beim Musterfeld: `9` Ziffer, `A` Buchstabe,
+    /// `*` beliebig, alles andere fester Text).
+    pub fmt: String,
+    /// Grenzen und Schrittweite (Drehfeld, Bildlaufleiste, Zahlenfeld; `min == max` = unbegrenzt).
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+    /// Bild (Schlüssel in den Bildern der Datei) für Bild-Steuerelement und grafische Schaltfläche.
+    pub img: String,
+    /// Vorgabewert (für „Formular zurücksetzen“).
+    pub init: String,
 }
 
 /// Eingebettetes Element; steht im Text als ein Zeichen [`OBJ`].
@@ -1191,6 +1311,12 @@ pub struct Settings {
     pub track: bool,
     /// Passwort-Hash für „Dokument schützen“ (leer = offen).
     pub protect: String,
+    /// Schutzstufe: 0 nur lesen, 1 nur Kommentare, 2 nur Änderungen aufzeichnen, 3 nur Formulare ausfüllen.
+    pub protect_mode: u8,
+    /// Getippte Zahlen, Prozent-, Währungs- und Datumsangaben in Tabellenzellen erkennen.
+    pub num_recognize: bool,
+    /// Formular-Eigenschaften.
+    pub form: FormSettings,
     pub watermark: Watermark,
     pub footnotes: NoteSettings,
     pub endnotes: NoteSettings,
@@ -1253,6 +1379,9 @@ impl Default for Settings {
             lang: "de-DE".into(),
             track: false,
             protect: String::new(),
+            protect_mode: 0,
+            num_recognize: false,
+            form: FormSettings::default(),
             watermark: Watermark::default(),
             footnotes: NoteSettings { num: NumKind::Arabic, start: 1, per_page: false, prefix: String::new(), suffix: String::new(), para_style: "Fußnote".into(), anchor_style: "Fußnotenanker".into(), label_style: "Fußnotenzeichen".into() },
             endnotes: NoteSettings { num: NumKind::RomanLower, start: 1, per_page: false, prefix: String::new(), suffix: String::new(), para_style: "Endnote".into(), anchor_style: "Endnotenanker".into(), label_style: "Endnotenzeichen".into() },

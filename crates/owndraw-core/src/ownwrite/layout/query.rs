@@ -271,6 +271,29 @@ impl Layout {
         next.map(|l| Layout::pos_in_line(l, goal_x))
     }
 
+    /// Fläche (Seite, Rechteck in pt) des Steuerelements an `pos`.
+    pub fn control_box(&self, pos: Pos) -> Option<(usize, Rect)> {
+        for (pi, p) in self.pages.iter().enumerate() {
+            for it in &p.items {
+                if let Item::Inline(ib) = it {
+                    if ib.pos == pos {
+                        return Some((pi, ib.r));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Steuerelement unter dem Punkt (Seite `page`, x/y in pt): Position und Fläche.
+    pub fn control_at(&self, page: usize, x: f32, y: f32) -> Option<(Pos, Rect)> {
+        let p = self.pages.get(page)?;
+        p.items.iter().rev().find_map(|it| match it {
+            Item::Inline(ib) if x >= ib.r.x && x <= ib.r.x + ib.r.w && y >= ib.r.y && y <= ib.r.y + ib.r.h => Some((ib.pos, ib.r)),
+            _ => None,
+        })
+    }
+
     /// Platzierter Rahmen mit Seite.
     pub fn frame_box(&self, id: u32) -> Option<(usize, &FrameBox)> {
         for (pi, p) in self.pages.iter().enumerate() {

@@ -945,5 +945,14 @@ impl<'a> Rd<'a> {
         if let Some(v) = x.get("protect").and_then(|v| v.as_str()) {
             self.doc.set.protect = v.to_string();
         }
+        if let Some(v) = x.get("protect_mode").and_then(|v| v.as_u64()) {
+            self.doc.set.protect_mode = v.min(3) as u8;
+        }
+        if x.get("num_recognize").and_then(|v| v.as_bool()) == Some(true) {
+            self.doc.set.num_recognize = true;
+        }
+        if let Some(v) = x.get("form").and_then(|v| serde_json::from_value::<FormSettings>(v.clone()).ok()) {
+            self.doc.set.form = v;
+        }
     }
 }

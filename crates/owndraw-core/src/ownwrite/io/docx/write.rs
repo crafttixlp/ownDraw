@@ -781,7 +781,13 @@ impl<'a> W<'a> {
             o.push_str("<w:trackRevisions/>");
         }
         if !s.protect.is_empty() {
-            o.push_str(r#"<w:documentProtection w:edit="readOnly" w:enforcement="1"/>"#);
+            let edit = match s.protect_mode {
+                1 => "comments",
+                2 => "trackedChanges",
+                3 => "forms",
+                _ => "readOnly",
+            };
+            o.push_str(&format!(r#"<w:documentProtection w:edit="{edit}" w:enforcement="1"/>"#));
         }
         o.push_str(&format!(r#"<w:defaultTabStop w:val="{}"/>"#, tw(s.tab.max(1.0))));
         if doc.styles.para_style_fmt("Standard").hyphenate {

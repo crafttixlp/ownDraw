@@ -731,6 +731,9 @@ impl W<'_> {
             pr.push_str(&format!(r#"<w:tag w:val="{}"/>"#, esc(&c.name)));
         }
         pr.push_str(&format!(r#"<w:id w:val="{id}"/>"#));
+        if c.readonly {
+            pr.push_str(r#"<w:lock w:val="sdtContentLocked"/>"#);
+        }
         let content;
         match c.kind {
             ControlKind::Label => return text_xml(if c.value.is_empty() { &c.label } else { &c.value }, rpr, false),
@@ -752,6 +755,11 @@ impl W<'_> {
                 pr.push_str(r#"<w:date><w:dateFormat w:val="dd.MM.yyyy"/><w:lid w:val="de-DE"/><w:storeMappedDataAs w:val="dateTime"/><w:calendar w:val="gregorian"/></w:date>"#);
                 content = text_xml(&c.value, rpr, false);
             }
+            ControlKind::Rich => {
+                pr.push_str(r#"<w:text w:multiLine="1"/>"#);
+                content = text_xml(&c.value, rpr, false);
+            }
+            ControlKind::Group => return text_xml(&c.label, rpr, false),
             _ => {
                 pr.push_str("<w:text/>");
                 content = text_xml(&c.value, rpr, false);
@@ -1054,6 +1062,11 @@ impl W<'_> {
                     VAlign::Center => tc.push_str(r#"<w:vAlign w:val="center"/>"#),
                     VAlign::Bottom => tc.push_str(r#"<w:vAlign w:val="bottom"/>"#),
                     VAlign::Top => {}
+                }
+                match cp.rot {
+                    90 => tc.push_str(r#"<w:textDirection w:val="btLr"/>"#),
+                    270 => tc.push_str(r#"<w:textDirection w:val="tbRl"/>"#),
+                    _ => {}
                 }
                 out.push_str(&format!("<w:tc><w:tcPr>{tc}</w:tcPr>"));
                 if continuation {

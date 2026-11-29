@@ -181,22 +181,36 @@ fn on(v: &str) -> bool {
     v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("ja")
 }
 
-/// Zeichnet ein Formular-Steuerelement in `r`.
-fn control_ops(ops: &mut Vec<VOp>, c: &Control, r: &Rect) {
+/// Anzeigeschrift eines Steuerelements: Größe (0 = aus der Höhe) und Farbe (0 = Tinte).
+fn control_look(c: &Control, r: &Rect) -> (f32, u32) {
+    let size = if c.size.is_finite() && c.size >= 4.0 { c.size.min(r.h.max(6.0)) } else { (r.h * 0.7).clamp(6.0, 12.0) };
+    (size, col(c.color, INK))
+}
+
+/// Zeichnet ein Formular-Steuerelement in `r`. Nicht druckbare Steuerelemente (`noprint`) fehlen.
+fn control_ops(doc: &Doc, ops: &mut Vec<VOp>, c: &Control, r: &Rect, imgs: &Images) {
     const BORDER: u32 = 0xFF6B7280;
+    const HINT: u32 = 0xFF9CA3AF;
+    if c.noprint {
+        return;
+    }
     if r.w <= 0.0 || r.h <= 0.0 || !r.x.is_finite() || !r.y.is_finite() || !r.w.is_finite() || !r.h.is_finite() {
         return;
     }
-    let size = (r.h * 0.7).clamp(6.0, 12.0);
+    let (size, ink) = control_look(c, r);
     let font = FontKey { fam: Family::Sans, bold: false, italic: false };
     let (asc, desc) = fonts::metrics(font, size);
     let base = r.y + r.h / 2.0 + (asc - desc) / 2.0;
-    let shown = |c: &Control| if !c.value.is_empty() { c.value.clone() } else { String::new() };
-    let caption = if !c.label.is_empty() { c.label.clone() } else if !c.value.is_empty() { c.value.clone() } else { c.name.clone() };
+    let line1 = r.h <= size * 2.6;
+    let shown = super::forms::shown(c);
+    let caption = if !c.label.is_empty() { c.label.clone() } else if !c.value.is_empty() { shown.clone() } else { c.name.clone() };
+    let miss = c.required && super::forms::has_value(c.kind) && super::forms::is_empty(c);
+    let bg = if c.readonly { 0xFFF3F4F6 } else { 0xFFFFFFFF };
+    let edge = if miss { 0xFFDC2626 } else { BORDER };
     let boxed = |ops: &mut Vec<VOp>| {
         let p = crate::canvas::round_rect_path(r.x, r.y, r.right(), r.bottom(), 1.5);
-        fill(ops, p.clone(), 0xFFFFFFFF);
-        stroke(ops, p, BORDER, 0.8);
+        fill(ops, p.clone(), bg);
+        stroke(ops, p, edge, if miss { 1.2 } else { 0.8 });
     };
     let clipped = |ops: &mut Vec<VOp>, x0: f32, x1: f32, f: &dyn Fn(&mut Vec<VOp>)| {
         ops.push(VOp::Save);
@@ -206,20 +220,55 @@ fn control_ops(ops: &mut Vec<VOp>, c: &Control, r: &Rect) {
         f(ops);
         ops.push(VOp::Restore);
     };
+    // Text eines Eingabefelds; mehrzeilig (Rich-Text) mit Umbruch an Zeilenenden
+    let field_text = |ops: &mut Vec<VOp>, right: bool, rw: f32| {
+        let v = shown.clone();
+        clipped(ops, r.x + 1.0, r.x + rw - 1.0, &|ops| {
+            if v.is_empty() {
+                text_at(ops, &c.label, r.x + 3.0, base, size, HINT);
+            } else if c.kind == ControlKind::Rich || !line1 {
+                let lh = size * 1.25;
+                for (k, ln) in v.lines().enumerate() {
+                    let y = r.y + 2.0 + asc.min(size) + k as f32 * lh;
+                    if y > r.bottom() {
+                        break;
+                    }
+                    text_at(ops, ln, r.x + 3.0, y, size, ink);
+                }
+            } else {
+                let x = if right { r.x + rw - 3.0 - text_width(&v, size) } else { r.x + 3.0 };
+                text_at(ops, &v, x.max(r.x + 1.0), base, size, ink);
+            }
+        });
+    };
+    let arrow = |ops: &mut Vec<VOp>, cx: f32, cy: f32, a: f32, up: bool| {
+        let mut pb = PathBuilder::new();
+        if up {
+            pb.move_to(cx - a, cy + a * 0.5);
+            pb.line_to(cx + a, cy + a * 0.5);
+            pb.line_to(cx, cy - a * 0.7);
+        } else {
+            pb.move_to(cx - a, cy - a * 0.5);
+            pb.line_to(cx + a, cy - a * 0.5);
+            pb.line_to(cx, cy + a * 0.7);
+        }
+        pb.close();
+        fill(ops, pb.finish(), ink);
+    };
     match c.kind {
         ControlKind::Check | ControlKind::Radio => {
             let s = r.w.min(r.h).min(16.0);
             let (x, y) = (r.x, r.y + (r.h - s) / 2.0);
             if c.kind == ControlKind::Check {
                 let p = crate::canvas::round_rect_path(x, y, x + s, y + s, 1.5);
-                fill(ops, p.clone(), 0xFFFFFFFF);
-                stroke(ops, p, BORDER, 0.8);
+                fill(ops, p.clone(), bg);
+                stroke(ops, p, edge, 0.8);
                 if on(&c.value) {
                     let mut pb = PathBuilder::new();
                     pb.move_to(x + s * 0.2, y + s * 0.55);
                     pb.line_to(x + s * 0.42, y + s * 0.77);
                     pb.line_to(x + s * 0.8, y + s * 0.25);
-                    stroke(ops, pb.finish(), INK, (s * 0.14).max(1.0));
+                    stroke(ops, pb.finish(), ink, (s * 0.14).max(1.0));
                 }
             } else {
                 let mut pb = PathBuilder::new();
@@ -227,75 +276,106 @@ fn control_ops(ops: &mut Vec<VOp>, c: &Control, r: &Rect) {
                     pb.push_oval(rc);
                 }
                 let p = pb.finish();
-                fill(ops, p.clone(), 0xFFFFFFFF);
-                stroke(ops, p, BORDER, 0.8);
+                fill(ops, p.clone(), bg);
+                stroke(ops, p, edge, 0.8);
                 if on(&c.value) {
                     let mut pb = PathBuilder::new();
                     if let Some(rc) = SkRect::from_xywh(x + s * 0.28, y + s * 0.28, s * 0.44, s * 0.44) {
                         pb.push_oval(rc);
                     }
-                    fill(ops, pb.finish(), INK);
+                    fill(ops, pb.finish(), ink);
                 }
             }
             if !c.label.is_empty() && r.w > s + 3.0 {
-                text_at(ops, &c.label, x + s + 3.0, base, size, INK);
+                text_at(ops, &c.label, x + s + 3.0, base, size, ink);
             }
         }
-        ControlKind::Text | ControlKind::Number => {
+        ControlKind::Text | ControlKind::Number | ControlKind::Time | ControlKind::Currency | ControlKind::Formatted | ControlKind::Pattern | ControlKind::File | ControlKind::Rich => {
             boxed(ops);
-            let v = shown(c);
-            let right = c.kind == ControlKind::Number;
-            clipped(ops, r.x + 1.0, r.right() - 1.0, &|ops| {
-                if v.is_empty() {
-                    text_at(ops, &c.label, r.x + 3.0, base, size, 0xFF9CA3AF);
-                } else {
-                    let x = if right { r.right() - 3.0 - text_width(&v, size) } else { r.x + 3.0 };
-                    text_at(ops, &v, x.max(r.x + 1.0), base, size, INK);
-                }
-            });
+            field_text(ops, matches!(c.kind, ControlKind::Number | ControlKind::Currency | ControlKind::Formatted), r.w);
         }
         ControlKind::List | ControlKind::Combo | ControlKind::Date => {
             boxed(ops);
             let bw = r.h.min(14.0).min(r.w / 2.0);
-            let v = shown(c);
-            clipped(ops, r.x + 1.0, r.right() - bw, &|ops| {
-                if v.is_empty() {
-                    text_at(ops, &c.label, r.x + 3.0, base, size, 0xFF9CA3AF);
-                } else {
-                    text_at(ops, &v, r.x + 3.0, base, size, INK);
-                }
-            });
+            field_text(ops, false, r.w - bw);
             rect_op(ops, r.right() - bw, r.y + 0.5, r.right() - 0.5, r.bottom() - 0.5, 0xFFE5E7EB);
             let (cx, cy) = (r.right() - bw / 2.0, r.y + r.h / 2.0);
             if c.kind == ControlKind::Date {
                 let s = (bw * 0.6).min(r.h * 0.6);
-                rect_op(ops, cx - s / 2.0, cy - s / 2.0, cx + s / 2.0, cy - s / 2.0 + s * 0.3, INK);
+                rect_op(ops, cx - s / 2.0, cy - s / 2.0, cx + s / 2.0, cy - s / 2.0 + s * 0.3, ink);
                 let mut pb = PathBuilder::new();
                 if let Some(rc) = SkRect::from_xywh(cx - s / 2.0, cy - s / 2.0, s, s) {
                     pb.push_rect(rc);
                 }
-                stroke(ops, pb.finish(), INK, 0.7);
+                stroke(ops, pb.finish(), ink, 0.7);
             } else {
-                let a = bw * 0.22;
-                let mut pb = PathBuilder::new();
-                pb.move_to(cx - a, cy - a * 0.5);
-                pb.line_to(cx + a, cy - a * 0.5);
-                pb.line_to(cx, cy + a * 0.7);
-                pb.close();
-                fill(ops, pb.finish(), INK);
+                arrow(ops, cx, cy, bw * 0.22, false);
             }
         }
-        ControlKind::Button => {
+        ControlKind::Spin => {
+            boxed(ops);
+            let bw = r.h.min(14.0).min(r.w / 2.0);
+            field_text(ops, true, r.w - bw);
+            rect_op(ops, r.right() - bw, r.y + 0.5, r.right() - 0.5, r.bottom() - 0.5, 0xFFE5E7EB);
+            let a = (bw * 0.22).min(r.h * 0.12);
+            arrow(ops, r.right() - bw / 2.0, r.y + r.h * 0.3, a, true);
+            arrow(ops, r.right() - bw / 2.0, r.y + r.h * 0.7, a, false);
+        }
+        ControlKind::Scroll => {
+            let (y, th) = (r.y + r.h / 2.0, (r.h * 0.18).clamp(2.0, 5.0));
+            rect_op(ops, r.x + 2.0, y - th / 2.0, r.right() - 2.0, y + th / 2.0, 0xFFD1D5DB);
+            let kx = r.x + 2.0 + (r.w - 4.0) * super::forms::fraction(c);
+            rect_op(ops, r.x + 2.0, y - th / 2.0, kx, y + th / 2.0, 0xFF93C5FD);
+            let kr = (r.h * 0.3).clamp(3.0, 7.0);
+            let mut pb = PathBuilder::new();
+            if let Some(rc) = SkRect::from_xywh(kx - kr, y - kr, kr * 2.0, kr * 2.0) {
+                pb.push_oval(rc);
+            }
+            let p = pb.finish();
+            fill(ops, p.clone(), 0xFFFFFFFF);
+            stroke(ops, p, edge, 1.0);
+        }
+        ControlKind::Group => {
+            let top = r.y + size * 0.6;
+            let p = crate::canvas::round_rect_path(r.x, top, r.right(), r.bottom(), 3.0);
+            stroke(ops, p, BORDER, 0.8);
+            if !c.label.is_empty() {
+                let tw = text_width(&c.label, size);
+                rect_op(ops, r.x + 6.0, top - 1.0, (r.x + 12.0 + tw).min(r.right()), top + 1.0, 0xFFFFFFFF);
+                text_at(ops, &c.label, r.x + 9.0, r.y + size * 0.9, size, ink);
+            }
+        }
+        ControlKind::Button | ControlKind::ImageButton => {
             let p = crate::canvas::round_rect_path(r.x, r.y, r.right(), r.bottom(), 3.0);
             fill(ops, p.clone(), 0xFFE5E7EB);
             stroke(ops, p, BORDER, 0.8);
-            let x = r.x + ((r.w - text_width(&caption, size)) / 2.0).max(1.0);
-            clipped(ops, r.x + 1.0, r.right() - 1.0, &|ops| text_at(ops, &caption, x, base, size, INK));
+            if c.kind == ControlKind::ImageButton && !c.img.is_empty() {
+                control_image(doc, ops, c, &Rect::new(r.x + 2.0, r.y + 2.0, (r.w - 4.0).max(1.0), (r.h - 4.0).max(1.0)), imgs);
+            } else {
+                let x = r.x + ((r.w - text_width(&caption, size)) / 2.0).max(1.0);
+                clipped(ops, r.x + 1.0, r.right() - 1.0, &|ops| text_at(ops, &caption, x, base, size, ink));
+            }
+        }
+        ControlKind::Image => {
+            if c.img.is_empty() {
+                boxed(ops);
+                clipped(ops, r.x + 1.0, r.right() - 1.0, &|ops| text_at(ops, if c.label.is_empty() { "Bild" } else { &c.label }, r.x + 4.0, base, size, HINT));
+            } else {
+                control_image(doc, ops, c, r, imgs);
+            }
         }
         ControlKind::Label => {
-            clipped(ops, r.x, r.right(), &|ops| text_at(ops, &caption, r.x, base, size, INK));
+            clipped(ops, r.x, r.right(), &|ops| text_at(ops, &caption, r.x, base, size, ink));
         }
     }
+}
+
+/// Bild eines Bild-Steuerelements (über einen Hilfsrahmen).
+fn control_image(doc: &Doc, ops: &mut Vec<VOp>, c: &Control, r: &Rect, imgs: &Images) {
+    use super::model::{Frame, FrameKind, Image};
+    let f = Frame { kind: FrameKind::Image(Image { file: c.img.clone(), ..Default::default() }), w: r.w, h: r.h, ..Default::default() };
+    let inner = objects::frame_ops(doc, &f, r.w, r.h, imgs);
+    ops.extend(transform_ops(inner, Transform::from_translate(r.x, r.y)));
 }
 
 // ---------------------------------------------------------------- Seiten
@@ -386,7 +466,7 @@ pub fn page_ops(doc: &Doc, lay: &Layout, page: usize, imgs: &Images) -> Vec<VOp>
             }
             Item::Inline(ib) => {
                 if let Some(Inline::Control(c)) = doc.para(doc.clamp(ib.pos)).and_then(|p| p.inline_at(ib.pos.o)) {
-                    control_ops(&mut ops, c, &ib.r);
+                    control_ops(doc, &mut ops, c, &ib.r, imgs);
                 }
             }
         }
@@ -785,15 +865,14 @@ mod tests {
     #[test]
     fn alle_steuerelemente() {
         let mut d = Doc::new();
-        let kinds = [ControlKind::Text, ControlKind::Check, ControlKind::Radio, ControlKind::List, ControlKind::Combo, ControlKind::Button, ControlKind::Label, ControlKind::Date, ControlKind::Number];
-        for k in kinds {
+        for k in ControlKind::ALLE.iter().map(|(k, _)| *k) {
             for value in ["", "1", "Wert"] {
                 let c = Control { kind: k, value: value.into(), label: "Name".into(), name: "n".into(), ..Control::default() };
                 let mut ops = Vec::new();
-                control_ops(&mut ops, &c, &Rect::new(10.0, 10.0, 80.0, 16.0));
+                control_ops(&d, &mut ops, &c, &Rect::new(10.0, 10.0, 80.0, 16.0), &Images::new());
                 assert!(!ops.is_empty(), "{k:?} {value}");
                 let mut ops = Vec::new();
-                control_ops(&mut ops, &c, &Rect::new(10.0, 10.0, 0.0, 0.0));
+                control_ops(&d, &mut ops, &c, &Rect::new(10.0, 10.0, 0.0, 0.0), &Images::new());
                 assert!(ops.is_empty());
             }
         }
@@ -801,10 +880,15 @@ mod tests {
         let ops = |v: &str| {
             let c = Control { kind: ControlKind::Radio, value: v.into(), ..Control::default() };
             let mut o = Vec::new();
-            control_ops(&mut o, &c, &Rect::new(0.0, 0.0, 16.0, 16.0));
+            control_ops(&Doc::new(), &mut o, &c, &Rect::new(0.0, 0.0, 16.0, 16.0), &Images::new());
             o.len()
         };
         assert!(ops("1") > ops("0"));
+        // nicht druckbar: nichts zeichnen
+        let c = Control { kind: ControlKind::Text, noprint: true, ..Control::default() };
+        let mut o = Vec::new();
+        control_ops(&d, &mut o, &c, &Rect::new(0.0, 0.0, 50.0, 16.0), &Images::new());
+        assert!(o.is_empty());
         d.set.watermark.text.clear();
     }
 }

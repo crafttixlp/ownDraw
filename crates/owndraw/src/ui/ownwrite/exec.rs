@@ -29,7 +29,7 @@ pub fn locked(c: Cmd) -> bool {
 /// Befehle, die das Dokument nicht ändern (auch bei Schreibschutz möglich).
 fn passive(c: Cmd) -> bool {
     use Cmd::*;
-    super::extra::passive(c) || matches!(
+    super::extra::passive(c) || super::custom::passive(c) || matches!(
         c,
         NewDoc | NewFromTemplate | Open | Close | Save | SaveAs | SaveCopy | SaveAsTemplate | Export | ExportPdf | ExportDocx | ExportOdt | Share | PrintPreview | Print | DocProps | Copy | SelectAll | SelMode(_) | Find | GotoPage | TrackShow | TrackNext | TrackPrev | TrackManage | EditMode | ViewNormal | ViewWeb | BarStandard | BarFormat | BarTable | BarFrame | BarDraw | BarTrack | BarForm | StatusBar | Rulers | RulerV | TextBounds | TableBounds | ShowImages | ShowComments | Marks | FieldShading | FieldNames | HiddenParas | Sidebar | DeckProps | DeckStyles | DeckGallery | DeckNavigator | DeckPage | DeckInspector | FullScreen | ZoomPage | ZoomWidth | ZoomOptimal | Zoom(_) | ZoomIn | ZoomOut | ZoomDialog | PageView(_) | SaveImage | SelCell | SelRow | SelCol | SelTable | AutoSpell | WordCount | AutoCorrect | MergePreview | Protect | Shortcuts | Palette | Help | WhatsThis | About | Back | NextPage | PrevPage | GotoHeader | GotoFooter | GotoNoteAnchor | FindNext | FindPrev | ManageStyles | Versions | Rename | Spelling | Reload | OpenRecent(_) | PreviewBrowser | SendMail | OutlineClip | AutoAbstract | HtmlDocs | ViewHideWhitespace | CalcSel | ViewBookmarks | UserData
     )
@@ -42,7 +42,7 @@ fn protect_ok(w: &Writer, c: Cmd) -> bool {
         return false;
     }
     match w.protect_mode() {
-        Some(1) => matches!(c, Comment | CommentReply | CommentDone | CommentDelete),
+        Some(1) => matches!(c, Comment | CommentEdit | CommentReply | CommentDone | CommentDelete),
         Some(3) => matches!(c, FormReset),
         _ => false,
     }
@@ -220,7 +220,7 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
         // Schutz aufheben und Bearbeitungsmodus bleiben erreichbar
         return false;
     }
-    if let Some(b) = super::extra::enabled(w, c) {
+    if let Some(b) = super::extra::enabled(w, c).or_else(|| super::custom::enabled(w, c)) {
         return b;
     }
     let tbl = || w.table_ctx().is_some();
@@ -276,7 +276,7 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
 /// Zustand eines Schalters (Haken im Menü, eingerasteter Knopf).
 pub fn checked(w: &Writer, c: Cmd) -> bool {
     use Cmd::*;
-    if let Some(b) = super::extra::checked(w, c) {
+    if let Some(b) = super::extra::checked(w, c).or_else(|| super::custom::checked(w, c)) {
         return b;
     }
     let v = &w.view;
@@ -495,6 +495,7 @@ pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) {
     }
     // Name des Befehls als Beschreibung des Rückgängig-Schritts
     w.zu.label = cmd::label(c).trim_end_matches('…').trim().to_string();
+    super::custom::note(w, c);
     run_inner(w, c, sh, ctx);
     w.zu.label.clear();
 }
@@ -536,6 +537,9 @@ fn view(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool {
     use Cmd::*;
     let now = sh.now;
     let tog = |b: &mut bool| *b = !*b;
+    if super::custom::run(w, c, sh, ctx) {
+        return true;
+    }
     match c {
         Undo => w.undo(now),
         Redo => w.redo(now),

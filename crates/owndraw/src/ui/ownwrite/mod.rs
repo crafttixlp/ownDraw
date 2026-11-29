@@ -19,10 +19,12 @@
 pub mod auswahl;
 pub mod canvas;
 pub mod cmd;
+pub mod custom;
 pub mod demo;
 pub mod dialogs;
 pub mod exec;
 pub mod extra;
+pub mod fenster;
 pub mod files;
 pub mod icons;
 pub mod menubar;
@@ -34,6 +36,7 @@ pub mod sidebar;
 pub mod statusbar;
 pub mod toolbar;
 pub mod widgets;
+pub mod ziehen;
 
 use crate::app::{PickPurpose, Shared};
 use crate::autosave::Autosave;
@@ -81,6 +84,8 @@ pub enum Deck {
     Changes,
     /// Designs (Farbpalette und Schriften).
     Design,
+    /// Datenquellen (eingebettete Seriendruck-Tabellen).
+    Data,
 }
 
 /// Symbolleisten.
@@ -102,10 +107,15 @@ pub enum Bar {
     TextObj = 10,
     Lists = 11,
     Align = 12,
+    #[allow(dead_code)]
+    Find = 13,
+    Fontwork = 14,
+    FormDesign = 15,
+    Redact = 16,
 }
 
 /// Anzahl der Leisten.
-pub const BARS: usize = 13;
+pub const BARS: usize = 17;
 
 /// Ansichtseinstellungen (Menü „Ansicht“).
 #[derive(Clone, Debug)]
@@ -162,7 +172,7 @@ pub struct View {
 
 impl Default for View {
     fn default() -> View {
-        View { zoom: 1.0, zoom_mode: ZoomMode::Manual, page_view: 0, web: false, bars: [true, true, true, true, false, false, false, false, false, false, false, false, false], statusbar: true, rulers: true, ruler_v: false, text_bounds: true, table_bounds: true, show_images: true, show_comments: true, marks: false, field_shading: true, field_names: false, hidden_paras: false, sidebar: false, deck: Deck::Props, fullscreen: false, preview: false, read_only: false, auto_spell: true, auto_correct: true, show_changes: true, spot_para: false, spot_char: false, page_cols: 0, hide_ws: false, web_w: 0.0, design: false, bookmarks: false }
+        View { zoom: 1.0, zoom_mode: ZoomMode::Manual, page_view: 0, web: false, bars: [true, true, true, true, false, false, false, false, false, false, false, false, false, false, false, false, false], statusbar: true, rulers: true, ruler_v: false, text_bounds: true, table_bounds: true, show_images: true, show_comments: true, marks: false, field_shading: true, field_names: false, hidden_paras: false, sidebar: false, deck: Deck::Props, fullscreen: false, preview: false, read_only: false, auto_spell: true, auto_correct: true, show_changes: true, spot_para: false, spot_char: false, page_cols: 0, hide_ws: false, web_w: 0.0, design: false, bookmarks: false }
     }
 }
 
@@ -414,6 +424,12 @@ pub struct Writer {
     pub side: sidebar::State,
     pub menu: menubar::State,
     pub rulers: ruler::State,
+    /// Anpassung (Aufzeichnung, Fensterliste, Kommentar-Bearbeitung).
+    pub cu: custom::State,
+    /// Zweite Ansicht desselben Dokuments (geteilt nebeneinander).
+    pub pane: Option<Box<fenster::Pane>>,
+    /// Die aktive Ansicht sitzt rechts (nach Klick in die zweite Ansicht).
+    pub pane_flip: bool,
 }
 
 impl Writer {
@@ -504,6 +520,9 @@ impl Writer {
             side: Default::default(),
             menu: Default::default(),
             rulers: Default::default(),
+            cu: Default::default(),
+            pane: None,
+            pane_flip: false,
         }
     }
 
@@ -534,6 +553,9 @@ impl Writer {
             field_names: self.view.field_names,
             merge_row: self.merge_row,
             user: self.opts.user.sender_parts(),
+            collapse_spacing: !self.opts.compat.add_spacing,
+            keep_top_space: self.opts.compat.top_spacing,
+            tabs_from_margin: !self.opts.compat.tabs_relative,
             ..Cx::default()
         }
     }
@@ -779,6 +801,9 @@ impl Writer {
         for c in std::mem::take(&mut self.demo_cmds) {
             self.run(c, sh, ctx);
         }
+        if !std::mem::replace(&mut self.cu.opened, true) && !self.read_only() {
+            custom::fire(self, custom::Event::Open, sh, ctx);
+        }
     }
 
     /// Ein Bild des Textdokuments.
@@ -816,7 +841,7 @@ impl Writer {
         }
         let p = crate::style::pal();
         let desk = if p.dark { 0xFF1B1C20 } else { 0xFFEEF0F4 };
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(crate::style::c(desk))).show(ui, |ui| canvas::show(self, ui, sh));
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(crate::style::c(desk))).show(ui, |ui| fenster::central(self, ui, sh));
         menubar::palette(self, &ctx, sh);
         if std::mem::take(&mut self.tip_due) && self.dlg.is_none() {
             self.tip = Some(dialogs::tools::tip_card(self));
@@ -835,6 +860,7 @@ impl Writer {
         if self.pending_save.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
+        ziehen::finish(self, &ctx, sh);
         dialogs::insert::auto_caption(self, sh);
         if let Some(m) = self.prot_hint.take() {
             sh.toast_for(&m, 3.5);

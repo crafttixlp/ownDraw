@@ -188,6 +188,10 @@ pub enum Pick {
     LoadStyles,
     /// Datenquelle für Serienbriefe (CSV).
     MergeData,
+    /// Weitere Datenquelle (CSV oder vCard) neben den vorhandenen.
+    DataAdd,
+    /// Adressbuch (vCard oder CSV) als aktive Datenquelle.
+    AddressBook,
     /// Bild für das Steuerelement `Writer::ctl_pick`.
     ControlImage,
     /// Datei für die Dateiauswahl `Writer::ctl_pick`.
@@ -356,6 +360,51 @@ pub fn merge_mails(w: &Writer, to_field: &str, subject: &str, from: &str, range:
 pub fn pick_merge_mail(w: &mut Writer, sh: &mut Shared, job: (String, String, String, Option<(usize, usize)>)) {
     w.mail_job = Some(job);
     sh.reqs.push(Req::PickSave { purpose: PickPurpose::Writer(Pick::MergeMail), name: format!("{} (E-Mails).zip", crate::app::safe_file_name(w.name())), kind: FileKind::Any });
+}
+
+/// Fragt nach einer weiteren Datenquelle (CSV oder vCard) bzw. nach einem Adressbuch.
+pub fn pick_data_source(sh: &mut Shared, address_book: bool) {
+    let p = if address_book { Pick::AddressBook } else { Pick::DataAdd };
+    sh.reqs.push(Req::PickOpen { purpose: PickPurpose::Writer(p), kinds: vec![FileKind::Any] });
+}
+
+/// Liest eine Datenquelle: vCard (.vcf) oder CSV, Name = Dateiname ohne Endung.
+pub fn read_source(name: &str, bytes: &[u8]) -> owndraw_core::ownwrite::MergeData {
+    let text = io::text::decode_text(bytes);
+    let ext = ext_of(name);
+    let mut data = if ext == "vcf" || text.trim_start().to_uppercase().starts_with("BEGIN:VCARD") {
+        owndraw_core::ownwrite::merge::from_vcard(&text)
+    } else {
+        owndraw_core::ownwrite::MergeData::from_csv(&text)
+    };
+    data.name = match name.rsplit_once('.') {
+        Some((n, _)) if !n.is_empty() => n.to_string(),
+        _ => name.to_string(),
+    };
+    data
+}
+
+/// Liest eine Datei als Datenquelle; `book`: wird die aktive, sonst eine weitere.
+fn add_source(w: &mut Writer, sh: &mut Shared, f: &FileRef, book: bool) -> Result<String, String> {
+    let now = sh.now;
+    let b = sh.platform.read(f).map_err(|e| e.to_string())?;
+    let data = read_source(&f.display_name(), &b);
+    if data.head.is_empty() {
+        return Err("Die Datei enthält keine Daten.".to_string());
+    }
+    let (rows, cols) = (data.rows.len(), data.head.len());
+    w.apply(now, |d| {
+        if book || d.merge.is_none() {
+            if let Some(old) = d.merge.replace(data) {
+                if !old.head.is_empty() {
+                    d.data_sources.push(old);
+                }
+            }
+        } else {
+            d.data_sources.push(data);
+        }
+    });
+    Ok(format!("Datenquelle geladen: {rows} Datensätze, {cols} Felder"))
 }
 
 /// Fragt nach der Datenquelle (CSV) für Serienbriefe.
@@ -759,6 +808,8 @@ pub fn apply_pick(w: &mut Writer, sh: &mut Shared, purpose: PickPurpose, f: File
                 w.concord_in = Some((f.display_name(), text));
                 format!("Konkordanzdatei geladen: {n} Begriffe")
             }),
+            Pick::DataAdd => add_source(w, sh, &f, false),
+            Pick::AddressBook => add_source(w, sh, &f, true),
             Pick::MergeData => sh.platform.read(&f).map_err(|e| e.to_string()).map(|b| {
                 let data = owndraw_core::ownwrite::MergeData::from_csv(&io::text::decode_text(&b));
                 let (rows, cols) = (data.rows.len(), data.head.len());

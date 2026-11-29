@@ -7,7 +7,10 @@ use crate::ui::ownwrite::opts::{Opts, BASE_FONTS};
 /// Karte „Benutzerdaten“.
 pub const USER_PAGE: usize = 8;
 
-const PAGES: [&str; 10] = ["Ansicht", "Formatierungshilfen", "Grundschriften", "Drucken", "Tabelle", "Änderungen", "Vergleichen", "AutoKorrektur", "Benutzerdaten", "Laden und Speichern"];
+const PAGES: [&str; 16] = ["Ansicht", "Formatierungshilfen", "Grundschriften", "Drucken", "Tabelle", "Änderungen", "Vergleichen", "AutoKorrektur", "Benutzerdaten", "Laden und Speichern", "Raster", "Farben", "Kompatibilität", "Sicherheit", "Barrierefreiheit", "Sprache"];
+
+/// Sprachen für Dokumente und Gebietsschemas.
+const LANGS: [(&str, &str); 8] = [("de-DE", "Deutsch (Deutschland)"), ("de-AT", "Deutsch (Österreich)"), ("de-CH", "Deutsch (Schweiz)"), ("en-GB", "Englisch (Vereinigtes Königreich)"), ("en-US", "Englisch (USA)"), ("fr-FR", "Französisch"), ("es-ES", "Spanisch"), ("it-IT", "Italienisch")];
 
 fn dw(ctx: &egui::Context, w: f32) -> f32 {
     w.min(ctx.content_rect().width() - 24.0)
@@ -21,13 +24,18 @@ pub struct OptionsDlg {
     /// Danach die AutoKorrektur-Optionen öffnen.
     open_ac: bool,
     track_col: Option<u32>,
+    /// Anwendungsfarben als Auswahl: Textbegrenzung, Feldschattierung, Kommentare.
+    cols: [Option<u32>; 3],
+    /// Sprache auch auf dieses Dokument anwenden.
+    apply_lang: bool,
 }
 
 impl OptionsDlg {
     pub fn new(w: &Writer) -> Self {
         let o = w.opts.clone();
         let track_col = (o.track_color != 0).then_some(o.track_color);
-        OptionsDlg { o, page: 0, apply_fonts: false, open_ac: false, track_col }
+        let cols = [(o.col_bounds != 0).then_some(o.col_bounds), (o.col_fields != 0).then_some(o.col_fields), (o.col_comment != 0).then_some(o.col_comment)];
+        OptionsDlg { o, page: 0, apply_fonts: false, open_ac: false, track_col, cols, apply_lang: false }
     }
 
     /// Mit dieser Karte öffnen.
@@ -135,6 +143,50 @@ impl Dialog for OptionsDlg {
                     widgets::row(ui, "E-Mail", |ui| widgets::text(ui, &mut u.email, ""));
                     widgets::hint(ui, "Der Name steht bei Kommentaren und Änderungen. Das Feld „Absender“ (Einfügen ▸ Feldbefehl ▸ Weitere Felder ▸ Dokument), Brief-Assistent, Briefumschlag, Visitenkarten und Serienbrief-E-Mails nehmen ihre Angaben von hier. Sie gelten für alle Dokumente auf diesem Gerät.");
                 }),
+                10 => {
+                    widgets::group(ui, "Raster", |ui| {
+                        widgets::check(ui, &mut o.grid_snap, "Objekte am Raster einrasten (beim Verschieben)");
+                        widgets::check(ui, &mut o.grid_show, "Raster anzeigen");
+                        widgets::row(ui, "Rasterweite", |ui| widgets::len(ui, &mut o.grid_size, 2.0..=200.0));
+                        widgets::hint(ui, "Das Raster gilt für Bilder, Rahmen und Formen auf der Seite. Halte Alt beim Ziehen, um es zeitweise zu umgehen.");
+                    });
+                }
+                11 => widgets::group(ui, "Anwendungsfarben", |ui| {
+                    widgets::row(ui, "Textbegrenzung", |ui| widgets::color_btn(ui, "w-opt-col-b", &mut self.cols[0], "Standard"));
+                    widgets::row(ui, "Feldschattierung", |ui| widgets::color_btn(ui, "w-opt-col-f", &mut self.cols[1], "Standard"));
+                    widgets::row(ui, "Kommentare und Verbindungslinien", |ui| widgets::color_btn(ui, "w-opt-col-c", &mut self.cols[2], "Standard"));
+                    widgets::row(ui, "Aufgezeichnete Änderungen", |ui| ui.label("siehe Karte „Änderungen“"));
+                }),
+                12 => widgets::group(ui, "Kompatibilität", |ui| {
+                    widgets::check(ui, &mut o.compat.add_spacing, "Absatzabstände addieren (aus: der größere der beiden Abstände gilt)");
+                    widgets::check(ui, &mut o.compat.tabs_relative, "Tabulatoren relativ zum Absatzeinzug (aus: vom Seitenrand)");
+                    widgets::check(ui, &mut o.compat.top_spacing, "Abstand über dem ersten Absatz einer Seite behalten");
+                    widgets::hint(ui, "Die Schalter ändern den Satz aller Dokumente auf diesem Gerät, auch beim Drucken und Exportieren.");
+                }),
+                13 => widgets::group(ui, "Sicherheit", |ui| {
+                    widgets::check(ui, &mut o.warn_save, "Vor dem Speichern warnen, wenn Änderungen oder Kommentare enthalten sind");
+                    widgets::check(ui, &mut o.strip_personal, "Beim Speichern persönliche Daten entfernen (Autor, Namen in Kommentaren und Änderungen)");
+                    widgets::hint(ui, "Die Namen werden durch „Autor“ ersetzt. Das geschieht beim Speichern, Speichern unter und Exportieren.");
+                }),
+                14 => widgets::group(ui, "Barrierefreiheit", |ui| {
+                    widgets::check(ui, &mut o.a11y_check, "Beim Speichern und Exportieren die Barrierefreiheit prüfen");
+                    widgets::check(ui, &mut o.a11y_hints, "Hinweis mit der Zahl der Probleme anzeigen");
+                    widgets::hint(ui, "Die Liste der Probleme zeigt Extras ▸ Barrierefreiheit prüfen oder die Seitenleiste „Barrierefreiheit“.");
+                }),
+                15 => {
+                    widgets::group(ui, "Sprache", |ui| {
+                        let items: Vec<(usize, &str)> = LANGS.iter().enumerate().map(|(i, l)| (i, l.1)).collect();
+                        let mut li = LANGS.iter().position(|l| l.0 == o.doc_lang).unwrap_or(0);
+                        widgets::row(ui, "Standardsprache neuer Dokumente", |ui| widgets::combo(ui, "w-opt-lang", &mut li, &items));
+                        o.doc_lang = LANGS[li].0.to_string();
+                        widgets::check(ui, &mut self.apply_lang, "Auch für dieses Dokument übernehmen");
+                    });
+                    widgets::group(ui, "Gebietsschema", |ui| {
+                        let items: Vec<(u8, &str)> = vec![(0, "Deutschland (1.234,5 · 31.12.2026)"), (1, "Schweiz (1’234.5 · 31.12.2026)"), (2, "Österreich (1.234,5 · 31.12.2026)"), (3, "USA (1,234.5 · 12/31/2026)")];
+                        widgets::row(ui, "Zahlen und Datum", |ui| widgets::combo(ui, "w-opt-locale", &mut o.locale, &items));
+                        widgets::hint(ui, "Gilt für Zahlen und Datum in Statistik, Eigenschaften, Versionen und anderen Anzeigen.");
+                    });
+                }
                 _ => {
                     widgets::group(ui, "Speichern unter", |ui| {
                         widgets::radio(ui, &mut o.save_fmt, 0, "OwnDraw-Dokument (.owndraw)");
@@ -152,6 +204,9 @@ impl Dialog for OptionsDlg {
             widgets::Done::Ok => {
                 let mut o = self.o.clone();
                 o.track_color = self.track_col.unwrap_or(0);
+                o.col_bounds = self.cols[0].unwrap_or(0);
+                o.col_fields = self.cols[1].unwrap_or(0);
+                o.col_comment = self.cols[2].unwrap_or(0);
                 // Teile, die der Dialog nicht anzeigt, bleiben erhalten
                 o.hidden_btns = w.opts.hidden_btns.clone();
                 o.keys = w.opts.keys.clone();
@@ -161,6 +216,10 @@ impl Dialog for OptionsDlg {
                 w.opts = o;
                 w.opts.save(sh);
                 w.apply_opts(sh, ctx);
+                if self.apply_lang && !w.opts.doc_lang.is_empty() && !w.read_only() {
+                    let l = w.opts.doc_lang.clone();
+                    w.apply(sh.now, |d| d.set.lang = l);
+                }
                 if self.apply_fonts {
                     w.apply_base_fonts(sh.now);
                 }
@@ -186,6 +245,28 @@ impl Dialog for OptionsDlg {
                 }
                 true
             }
+        }
+    }
+}
+
+/// Rückfrage „Optionen zurücksetzen“.
+pub struct ResetOptionsDlg;
+
+impl Dialog for ResetOptionsDlg {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        let r = widgets::Dlg::new("w-opt-reset", "Optionen zurücksetzen").width(dw(ctx, 440.0)).ok("Zurücksetzen").show(ctx, |ui| {
+            ui.label("Alle OwnWrite-Optionen kehren zu den Vorgaben zurück. Benutzerdaten, Tastenkürzel, angepasste Leisten, Menüs und Makros bleiben erhalten.");
+        });
+        match r {
+            widgets::Done::Ok => {
+                w.opts = w.opts.reset();
+                w.opts.save(sh);
+                w.apply_opts(sh, ctx);
+                sh.toast("Optionen zurückgesetzt.");
+                false
+            }
+            widgets::Done::Cancel => false,
+            _ => true,
         }
     }
 }

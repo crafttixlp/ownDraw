@@ -39,6 +39,8 @@ pub(super) struct Out {
     pub comment: Option<(u32, Option<Cmd>)>,
     /// Kärtchen der Kommentarspalte (für Klicks im nächsten Bild).
     pub cards: Vec<(u32, Rect)>,
+    /// In der Karte bearbeiteter Kommentar wurde gespeichert: Kennung, neuer Text.
+    pub comment_edit: Option<(u32, String)>,
     /// Pfeil neben einer Überschrift angeklickt: Block der Überschrift (Kapitel ein-/ausklappen).
     pub fold_toggle: Option<usize>,
 }
@@ -770,6 +772,23 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
                 pp.line_segment([m.p(x0, y0), m.p(x1, y1)], Stroke::new(1.0, gc));
             }
         }
+        // Raster (Extras ▸ Optionen ▸ Raster)
+        if w.opts.grid_show && !web && w.opts.grid_size >= 2.0 && w.opts.grid_size * k >= 5.0 {
+            let gc = Color32::from_rgba_unmultiplied(120, 140, 170, 70);
+            let step = w.opts.grid_size * k;
+            let (mut x, mut n) = (full.min.x, 0);
+            while x <= full.max.x && n < 400 {
+                pp.vline(x, full.y_range(), Stroke::new(1.0, gc));
+                x += step;
+                n += 1;
+            }
+            let (mut y, mut n) = (full.min.y, 0);
+            while y <= full.max.y && n < 600 {
+                pp.hline(full.x_range(), y, Stroke::new(1.0, gc));
+                y += step;
+                n += 1;
+            }
+        }
         // Zeilennummern
         for l in &pg.numbers {
             for s in &l.segs {
@@ -826,10 +845,10 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
                         if s.cmt != 0 {
                             let done = w.d.comments.iter().find(|x| x.id == s.cmt).is_some_and(|x| x.done);
                             if !done {
-                                p.rect_filled(r, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(255, 214, 10, 70));
+                                p.rect_filled(r, CornerRadius::ZERO, if w.opts.col_comment != 0 { alpha(w.opts.col_comment, 90) } else { Color32::from_rgba_unmultiplied(255, 214, 10, 70) });
                             }
                         } else if s.field && w.view.field_shading {
-                            p.rect_filled(r, CornerRadius::ZERO, Color32::from_gray(222));
+                            p.rect_filled(r, CornerRadius::ZERO, if w.opts.col_fields != 0 { col(w.opts.col_fields, 0xFFDEDEDE) } else { Color32::from_gray(222) });
                         }
                     }
                     for s in &l.segs {
@@ -913,7 +932,7 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
         }
         // Textbegrenzungen
         if w.view.text_bounds && !web {
-            let bc = alpha(pal.dim, 150);
+            let bc = if w.opts.col_bounds != 0 { alpha(w.opts.col_bounds, 190) } else { alpha(pal.dim, 150) };
             let br = m.r(&pg.body);
             let l = 10.0f32.min(br.width() / 4.0);
             for (cn, dx, dy) in [(br.left_top(), -1.0, -1.0), (br.right_top(), 1.0, -1.0), (br.right_bottom(), 1.0, 1.0), (br.left_bottom(), -1.0, 1.0)] {
@@ -1272,7 +1291,28 @@ pub(super) fn comments(w: &Writer, ui: &mut egui::Ui, out: &mut Out, gap: f32) {
                     ui.label(egui::RichText::new(&cm.author).strong().size(style::fs::SMALL));
                     ui.label(egui::RichText::new(cm.time.replace('T', " ").chars().take(16).collect::<String>()).size(style::fs::CAPTION).color(c(pal.dim)));
                 });
-                super::super::widgets::rich_label(ui, &cm.text, style::fs::SMALL, ui.visuals().text_color());
+                // Bearbeiten direkt in der Karte: Text liegt zwischen den Bildern im Speicher von egui
+                let eid = egui::Id::unique("w-cmt-edit").with(cm.id);
+                let editing: Option<String> = ui.data(|d| d.get_temp(eid));
+                if let Some(mut t) = editing {
+                    let r = super::super::widgets::text_multi(ui, &mut t, "Dein Kommentar …", 4);
+                    r.request_focus();
+                    let (mut save, mut cancel) = (false, false);
+                    ui.horizontal(|ui| {
+                        save = style::plain_btn(ui, "Speichern", 28.0).clicked();
+                        cancel = style::plain_btn(ui, "Abbrechen", 28.0).clicked();
+                    });
+                    if save && !t.trim().is_empty() {
+                        out.comment_edit = Some((cm.id, t.clone()));
+                    }
+                    if save || cancel {
+                        ui.data_mut(|d| d.remove::<String>(eid));
+                    } else {
+                        ui.data_mut(|d| d.insert_temp(eid, t));
+                    }
+                } else {
+                    super::super::widgets::rich_label(ui, &cm.text, style::fs::SMALL, ui.visuals().text_color());
+                }
                 for r in &cm.replies {
                     ui.add_space(style::sp::XS);
                     ui.label(egui::RichText::new(format!("{}: {}", r.author, owndraw_core::ownwrite::richtext::plain(&r.text))).size(style::fs::CAPTION).color(c(pal.dim)));
@@ -1283,6 +1323,10 @@ pub(super) fn comments(w: &Writer, ui: &mut egui::Ui, out: &mut Out, gap: f32) {
                 ui.add_space(style::sp::XS);
                 let mut act = None;
                 ui.horizontal_wrapped(|ui| {
+                    if style::plain_btn(ui, "Bearbeiten", 28.0).on_hover_text("Kommentartext direkt in der Karte ändern").clicked() {
+                        let eid = egui::Id::unique("w-cmt-edit").with(cm.id);
+                        ui.data_mut(|d| d.insert_temp(eid, cm.text.clone()));
+                    }
                     if style::plain_btn(ui, "Antworten", 28.0).on_hover_text("Auf diesen Kommentar antworten").clicked() {
                         act = Some(Cmd::CommentReply);
                     }

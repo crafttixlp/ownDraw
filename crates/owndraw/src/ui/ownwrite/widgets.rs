@@ -403,7 +403,7 @@ fn popup_frame(ui: &Ui) -> Frame {
 }
 
 /// Popup unter `anchor`; `toggle` öffnet/schließt. Liefert Some, solange offen.
-fn popup_at<R>(ui: &Ui, anchor: &Response, pid: Id, toggle: bool, behavior: egui::PopupCloseBehavior, body: impl FnOnce(&mut Ui) -> R) -> Option<R> {
+pub fn popup_at<R>(ui: &Ui, anchor: &Response, pid: Id, toggle: bool, behavior: egui::PopupCloseBehavior, body: impl FnOnce(&mut Ui) -> R) -> Option<R> {
     egui::Popup::from_response(anchor)
         .id(pid)
         .open_memory(toggle.then_some(egui::SetOpenCommand::Toggle))

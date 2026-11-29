@@ -1098,6 +1098,69 @@
           "text": "Ein vorhandener Literaturverweis lässt sich auf eine andere Quelle umstellen, oder die Angaben der Quelle werden geändert.",
           "how": ["Verzeichnis ▸ Literaturverweis bearbeiten (oder Doppelklick über Feldbefehl bearbeiten).", "Unter „Weitere Angaben“: Herausgeber, Zeitschrift, Reihe, Band, Monat, Auflage, Institution, ISBN, DOI und Anmerkung."],
           "covers": ["ownwrite:Literaturverweis bearbeiten"]
+        },
+        {
+          "id": "tx-q5-navigator",
+          "title": "Navigator: ziehen, umbenennen, einklappen",
+          "text": "Im Navigator lassen sich Einträge direkt in den Text ziehen, Kapitel einzeln einklappen und Tabellen, Bilder, Textmarken, Verzeichnisse und Überschriften umbenennen. Die Auswahl im Navigator folgt der Schreibmarke für alle Arten von Einträgen.",
+          "how": ["Eintrag mit der Maus in den Text ziehen; vorher oben die Art wählen: Als Hyperlink, Als Verweis (Querverweis) oder Als Kopie.", "Dreieck vor einer Überschrift klappt nur dieses Kapitel ein oder aus.", "Rechtsklick auf einen Eintrag ▸ Umbenennen (auch für Tabellen und Verzeichnisse).", "Bei mehreren geöffneten Dokumenten wechselt das Auswahlfeld „Dokument“ oben das Dokument."],
+          "covers": ["ownwrite:Gehe zu im Navigator"]
+        },
+        {
+          "id": "tx-q5-tasten",
+          "title": "Überschrift 5, Absatzvorlage wählen und mehrfache Auswahl",
+          "text": "Weitere Tastenkürzel: Strg+5 setzt Überschrift 5, Strg+F11 springt in die Liste der Absatzvorlagen, Strg+Umschalt+F5 öffnet den Navigator mit dem Seitenfeld. Mit gedrückter Strg-Taste ziehst du eine weitere Textauswahl auf, ohne die bisherige zu verlieren.",
+          "how": ["Strg+5 für Überschrift 5, Strg+F11 für die Vorlagenliste, Strg+Umschalt+F5 für „Gehe zu“.", "Strg gedrückt halten und Text markieren: die Auswahlen addieren sich (Formatieren, Kopieren und Löschen wirken auf alle)."],
+          "covers": ["ownwrite:Überschrift 5", "ownwrite:Absatzvorlage wählen"]
+        },
+        {
+          "id": "tx-q5-leisten",
+          "title": "Symbolleisten anpassen und andocken",
+          "text": "Alle Symbolleisten lassen sich anpassen: Schaltflächen hinzufügen, umordnen, Trennlinien einfügen, eigene Leisten anlegen, umbenennen und löschen. Leisten dockst du oben, unten, links, rechts an oder lässt sie als frei bewegliches Fenster schweben; die Anordnung bleibt gespeichert. Die Leisten Suchen, Schriftgrafik, Formularentwurf und Schwärzen schaltest du unter Ansicht ▸ Symbolleisten ein.",
+          "how": ["Extras ▸ Anpassen ▸ Symbolleisten: Leiste wählen, Befehle hinzufügen oder verschieben, Trennlinien setzen.", "Am Griff einer Leiste ziehen: andocken oder als Fenster lösen. „Leisten sperren“ verhindert versehentliches Verschieben.", "Ansicht ▸ Symbolleisten ▸ Schwärzen zeigt die Leiste mit den Befehlen zum Schwärzen."],
+          "covers": ["ownwrite:Symbolleiste Suchen", "ownwrite:Symbolleiste Schriftgrafik", "ownwrite:Symbolleiste Formularentwurf", "ownwrite:Symbolleiste Schwärzen"]
+        },
+        {
+          "id": "tx-q5-anpassen",
+          "title": "Menüs, Kontextmenüs, Ereignisse und Makros anpassen",
+          "text": "Unter Extras ▸ Anpassen blendest du Menüeinträge und Einträge der Kontextmenüs aus, benennst sie um, legst eigene Untermenüs an und setzt alles zurück. Die Karte „Ereignisse“ führt beim Öffnen, Speichern oder Drucken eine Befehlsfolge aus. Makros zeichnest du auf, spielst sie ab und verwaltest sie; sie liegen in den Einstellungen.",
+          "how": ["Extras ▸ Anpassen ▸ Menüs oder Kontextmenüs: Eintrag abwählen zum Ausblenden, Name ändern, „Zurücksetzen“.", "Karte Ereignisse: Befehle oder Makros für Öffnen, Speichern und Drucken wählen.", "Extras ▸ Makros ▸ Befehle aufzeichnen starten, Befehle ausführen, noch einmal wählen und benennen. Abspielen und Verwalten im selben Menü."],
+          "covers": ["ownwrite:Makro aufzeichnen", "ownwrite:Makro abspielen", "ownwrite:Makros verwalten"]
+        },
+        {
+          "id": "tx-q5-fenster",
+          "title": "Mehrere Fenster und Dokumente",
+          "text": "Fenster ▸ Neues Fenster zeigt dasselbe Dokument ein zweites Mal geteilt nebeneinander, etwa Anfang und Ende gleichzeitig. Schreibmarke, Auswahl, Zoom und Rollstand sind je Ansicht getrennt; Leisten und Menüs wirken auf die Ansicht, in die du zuletzt geklickt hast. Mehrere geöffnete Textdokumente stehen als Liste im Fenster-Menü und im Navigator.",
+          "how": ["Fenster ▸ Neues Fenster öffnet die zweite Ansicht, Fenster ▸ Zweite Ansicht schließen beendet sie.", "Fenster ▸ Dokument wählen (oder im Navigator „Dokument“) wechselt zwischen geöffneten Textdokumenten."],
+          "covers": ["ownwrite:Neues Fenster", "ownwrite:Zweite Ansicht schließen", "ownwrite:Fenster Dokument 1", "ownwrite:Fenster Dokument 2", "ownwrite:Fenster Dokument 3", "ownwrite:Fenster Dokument 4", "ownwrite:Fenster Dokument 5", "ownwrite:Fenster Dokument 6", "ownwrite:Fenster Dokument 7", "ownwrite:Fenster Dokument 8"]
+        },
+        {
+          "id": "tx-q5-vorschau",
+          "title": "Druckvorschau blättern und Kommentare bearbeiten",
+          "text": "Die Leiste der Druckvorschau hat Knöpfe für erste, vorherige, nächste und letzte Seite, ein Seitenfeld und einen Vollbildknopf. Kommentare lassen sich direkt in ihrer Karte bearbeiten, und die Suche findet auch Text in Kommentaren.",
+          "how": ["Ansicht ▸ Druckvorschau: Seitenzahl ins Feld tippen und Eingabetaste drücken.", "Kommentarkarte ▸ Bearbeiten ändert den Text in der Karte; ebenso Rechtsklick ▸ Kommentar bearbeiten.", "Suchen und Ersetzen: unter „Kommentare mit Treffer“ springst du zum gefundenen Kommentar."],
+          "covers": ["ownwrite:Erste Seite", "ownwrite:Letzte Seite", "ownwrite:Kommentar bearbeiten"]
+        },
+        {
+          "id": "tx-q5-optionen",
+          "title": "Weitere Optionen: Raster, Farben, Kompatibilität, Sicherheit, Sprache",
+          "text": "In den Optionen gibt es Karten für Raster (Objekte am Raster einrasten, Raster anzeigen), Farben der Anwendung (Textbegrenzung, Felder, Kommentare), Kompatibilität (Absatzabstände, Tabulatoren, Seitenanfang), Sicherheit (Warnung vor dem Speichern, persönliche Daten entfernen), Barrierefreiheit und Sprache (Standardsprache, Zahlen- und Datumsformat). „Optionen zurücksetzen“ stellt alle Vorgaben wieder her.",
+          "how": ["Extras ▸ OwnWrite-Optionen: Karte wählen und Werte ändern, mit OK übernehmen.", "Raster: gedrückte Alt-Taste hält das Einrasten beim Verschieben zurück.", "Extras ▸ Optionen zurücksetzen löscht alle eigenen Einstellungen nach einer Rückfrage."],
+          "covers": ["ownwrite:Optionen zurücksetzen"]
+        },
+        {
+          "id": "tx-q5-daten",
+          "title": "Datenquellen, Adressbuch und Datenbank austauschen",
+          "text": "Die Seitenleiste „Datenquellen“ zeigt die eingebetteten Seriendruck-Tabellen: Zellen bearbeiten, Datensätze hinzufügen, mehrere Quellen verwalten. Felder ziehst du mit der Maus in den Text. „Datenbank austauschen“ macht eine andere Quelle zur aktiven und ordnet die Feldnamen den neuen Spalten zu. Ein Adressbuch (vCard .vcf oder CSV) lässt sich als Quelle importieren.",
+          "how": ["Seitenleiste ▸ Datenquellen: Feldname in den Text ziehen oder anklicken.", "Extras ▸ Serienbrief ▸ Datenbank austauschen: Quelle wählen, Felder zuordnen, Austauschen.", "Extras ▸ Serienbrief ▸ Adressbuch importieren wählt eine .vcf- oder CSV-Datei."],
+          "covers": ["ownwrite:Datenquellen", "ownwrite:Datenbank austauschen", "ownwrite:Adressbuch importieren"]
+        },
+        {
+          "id": "tx-q5-assistenten",
+          "title": "Fax- und Agenda-Assistent, Designs speichern",
+          "text": "Datei ▸ Neu ▸ Fax und Agenda fragen zuerst nach Empfänger, Absender, Titel, Teilnehmern und Punkten und legen dann das fertige Dokument an. In der Seitenleiste „Design“ speicherst du die gewählte Palette samt Schriften unter einem Namen, lädst sie später wieder und löschst sie.",
+          "how": ["Datei ▸ Neu ▸ Fax bzw. Agenda: Felder ausfüllen (leere bleiben Platzhalter), Erstellen.", "Seitenleiste ▸ Design: Namen eingeben, Speichern; in der Liste Laden oder Löschen."],
+          "covers": []
         }
       ]
     },

@@ -132,12 +132,6 @@ pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool
             let n = w.apply(now, |d| owndraw_core::ownwrite::templates::sync_cells(d));
             sh.toast(&if n == 0 { "Hier gibt es keine Etiketten oder Visitenkarten zum Abgleichen.".to_string() } else { format!("{n} Felder mit dem ersten abgeglichen.") });
         }
-        NewFax | NewAgenda => {
-            let name = if c == NewFax { "Fax" } else { "Agenda" };
-            let today = crate::session::rfc3339_now();
-            let d = owndraw_core::ownwrite::templates::template(name, &w.author, today.get(..10).unwrap_or("2026-01-01"));
-            super::files::new_from_doc(sh, d, owndraw_core::ownwrite::io::Images::new(), name);
-        }
         UpdateCharts => {
             w.engine.reset();
             w.relayout();
@@ -375,6 +369,7 @@ impl Writer {
         owndraw_core::ownwrite::layout::engine::set_rev_color_override(self.opts.track_color);
         track::set_compare_chars(self.opts.compare_chars);
         super::cmd::set_key_overrides(&self.opts.keys);
+        super::custom::set_locale(self.opts.locale);
         self.ac = dialogs::format::autocorrect_opts(sh);
         self.engine.reset();
         self.relayout();

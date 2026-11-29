@@ -733,7 +733,49 @@ pub fn title_page(doc: &mut Doc, title: &str, subtitle: &str, author: &str, date
 
 // ---------------------------------------------------------------- Fax, Agenda, Brief-Assistent, Visitenkarten
 
+/// Wert oder – wenn leer – ein Platzhalter.
+fn val(v: &str, hint: &str) -> Run {
+    if v.trim().is_empty() {
+        ph(hint)
+    } else {
+        r(v.trim())
+    }
+}
+
+/// Eingaben des Fax-Assistenten (leer = Platzhalter im Dokument).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FaxOpts {
+    pub recipient: String,
+    pub fax_no: String,
+    pub sender: String,
+    pub phone: String,
+    pub pages: String,
+    pub subject: String,
+    pub message: String,
+}
+
+/// Eingaben des Agenda-Assistenten; `items`: ein Punkt je Zeile.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AgendaOpts {
+    pub title: String,
+    pub place: String,
+    pub host: String,
+    pub from: String,
+    pub to: String,
+    pub attendees: String,
+    pub items: String,
+}
+
 fn fax(author: &str, today: &str) -> Doc {
+    fax_with(&FaxOpts::default(), author, today)
+}
+
+fn agenda(author: &str, today: &str) -> Doc {
+    agenda_with(&AgendaOpts::default(), author, today)
+}
+
+/// Faxdeckblatt mit den Eingaben des Assistenten.
+pub fn fax_with(o: &FaxOpts, author: &str, today: &str) -> Doc {
     let mut d = base(author, today);
     d.meta.title = "Fax".into();
     base_font(&mut d, SANS, 11.0);
@@ -748,13 +790,13 @@ fn fax(author: &str, today: &str) -> Doc {
         &mut d,
         &[w * 0.2, w * 0.8],
         vec![
-            vec![cruns(vec![strong("An")]), cruns(vec![ph("Empfänger")])],
-            vec![cruns(vec![strong("Faxnummer")]), cruns(vec![ph("Faxnummer des Empfängers")])],
-            vec![cruns(vec![strong("Von")]), cruns(vec![who(author, "Absender")])],
-            vec![cruns(vec![strong("Telefon, Fax")]), cruns(vec![ph("Telefon und Faxnummer des Absenders")])],
+            vec![cruns(vec![strong("An")]), cruns(vec![val(&o.recipient, "Empfänger")])],
+            vec![cruns(vec![strong("Faxnummer")]), cruns(vec![val(&o.fax_no, "Faxnummer des Empfängers")])],
+            vec![cruns(vec![strong("Von")]), cruns(vec![if o.sender.trim().is_empty() { who(author, "Absender") } else { r(o.sender.trim()) }])],
+            vec![cruns(vec![strong("Telefon, Fax")]), cruns(vec![val(&o.phone, "Telefon und Faxnummer des Absenders")])],
             vec![cruns(vec![strong("Datum")]), cruns(vec![date_run(today, "T. MMMM JJJJ")])],
-            vec![cruns(vec![strong("Seiten")]), cruns(vec![ph("Anzahl der Seiten einschließlich Deckblatt")])],
-            vec![cruns(vec![strong("Betreff")]), cruns(vec![ph("Betreff")])],
+            vec![cruns(vec![strong("Seiten")]), cruns(vec![val(&o.pages, "Anzahl der Seiten einschließlich Deckblatt")])],
+            vec![cruns(vec![strong("Betreff")]), cruns(vec![val(&o.subject, "Betreff")])],
         ],
         Look::Rules,
         false,
@@ -763,14 +805,15 @@ fn fax(author: &str, today: &str) -> Doc {
     blocks.push(Block::table(head));
     blocks.extend(paras(vec![
         sb(tx("Überschrift 2", "Mitteilung"), 16.0),
-        pr("Textkörper", vec![ph("Text der Mitteilung")]),
+        pr("Textkörper", vec![val(&o.message, "Text der Mitteilung")]),
         sb(pr("Standard", vec![strong("Vertraulichkeitshinweis: "), r("Diese Sendung ist nur für den genannten Empfänger bestimmt. Sollte sie Sie irrtümlich erreicht haben, informieren Sie uns bitte und vernichten Sie sie.")]), 40.0),
     ]));
     finish(&mut d, blocks);
     d
 }
 
-fn agenda(author: &str, today: &str) -> Doc {
+/// Tagesordnung mit den Eingaben des Assistenten.
+pub fn agenda_with(o: &AgendaOpts, author: &str, today: &str) -> Doc {
     let mut d = base(author, today);
     d.meta.title = "Agenda".into();
     base_font(&mut d, SANS, 11.0);
@@ -789,30 +832,39 @@ fn agenda(author: &str, today: &str) -> Doc {
         &[w * 0.2, w * 0.8],
         vec![
             vec![cruns(vec![strong("Datum")]), cruns(vec![date_run(today, "NNNN, T. MMMM JJJJ")])],
-            vec![cruns(vec![strong("Zeit")]), cruns(vec![ph("Beginn"), r(" – "), ph("Ende")])],
-            vec![cruns(vec![strong("Ort")]), cruns(vec![ph("Ort / Raum")])],
-            vec![cruns(vec![strong("Einladung durch")]), cruns(vec![who(author, "Name")])],
+            vec![cruns(vec![strong("Zeit")]), cruns(vec![val(&o.from, "Beginn"), r(" – "), val(&o.to, "Ende")])],
+            vec![cruns(vec![strong("Ort")]), cruns(vec![val(&o.place, "Ort / Raum")])],
+            vec![cruns(vec![strong("Einladung durch")]), cruns(vec![if o.host.trim().is_empty() { who(author, "Name") } else { r(o.host.trim()) }])],
         ],
         Look::Rules,
         false,
     );
-    let items = mk_table(
-        &mut d,
-        &[w * 0.14, w * 0.5, w * 0.2, w * 0.16],
-        vec![
-            vec![hc("Zeit", true), hc("Thema", true), hc("Verantwortlich", true), hc("Dauer", true)],
-            vec![cruns(vec![ph("Uhrzeit")]), cruns(vec![r("Begrüßung")]), cruns(vec![ph("Name")]), cruns(vec![ph("Min.")])],
-            vec![cruns(vec![ph("Uhrzeit")]), cruns(vec![ph("Thema")]), cruns(vec![ph("Name")]), cruns(vec![ph("Min.")])],
-            vec![cruns(vec![ph("Uhrzeit")]), cruns(vec![ph("Thema")]), cruns(vec![ph("Name")]), cruns(vec![ph("Min.")])],
-            vec![cruns(vec![ph("Uhrzeit")]), cruns(vec![r("Verschiedenes und nächster Termin")]), cruns(vec![ph("Name")]), cruns(vec![ph("Min.")])],
-        ],
-        Look::Grid,
-        true,
-    );
-    let mut blocks = paras(vec![tx("Titel", "Agenda"), pr("Untertitel", vec![ph("Sitzung oder Veranstaltung")])]);
+    // Punkte: „Zeit; Thema; Verantwortlich; Minuten“ je Zeile (fehlende Teile bleiben Platzhalter)
+    let mut rows = vec![vec![hc("Zeit", true), hc("Thema", true), hc("Verantwortlich", true), hc("Dauer", true)]];
+    let lines: Vec<&str> = o.items.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if lines.is_empty() {
+        rows.push(vec![cruns(vec![ph("Uhrzeit")]), cruns(vec![r("Begrüßung")]), cruns(vec![ph("Name")]), cruns(vec![ph("Min.")])]);
+        rows.push(vec![cruns(vec![ph("Uhrzeit")]), cruns(vec![ph("Thema")]), cruns(vec![ph("Name")]), cruns(vec![ph("Min.")])]);
+        rows.push(vec![cruns(vec![ph("Uhrzeit")]), cruns(vec![ph("Thema")]), cruns(vec![ph("Name")]), cruns(vec![ph("Min.")])]);
+        rows.push(vec![cruns(vec![ph("Uhrzeit")]), cruns(vec![r("Verschiedenes und nächster Termin")]), cruns(vec![ph("Name")]), cruns(vec![ph("Min.")])]);
+    } else {
+        for l in lines.iter().take(60) {
+            let p: Vec<&str> = l.split(';').map(str::trim).collect();
+            let (zeit, thema, wer, min) = if p.len() == 1 { ("", p[0], "", "") } else { (p[0], p.get(1).copied().unwrap_or(""), p.get(2).copied().unwrap_or(""), p.get(3).copied().unwrap_or("")) };
+            rows.push(vec![cruns(vec![val(zeit, "Uhrzeit")]), cruns(vec![val(thema, "Thema")]), cruns(vec![val(wer, "Name")]), cruns(vec![val(min, "Min.")])]);
+        }
+    }
+    let items = mk_table(&mut d, &[w * 0.14, w * 0.5, w * 0.2, w * 0.16], rows, Look::Grid, true);
+    let mut blocks = paras(vec![tx("Titel", "Agenda"), pr("Untertitel", vec![val(&o.title, "Sitzung oder Veranstaltung")])]);
     blocks.push(Block::table(info));
     blocks.extend(paras(vec![sb(tx("Überschrift 2", "Ablauf"), 12.0)]));
     blocks.push(Block::table(items));
+    let att: Vec<&str> = o.attendees.lines().map(str::trim).filter(|l| !l.is_empty()).take(60).collect();
+    if !att.is_empty() {
+        let mut v = vec![sb(tx("Überschrift 2", "Teilnehmer"), 12.0)];
+        v.extend(att.iter().map(|a| li(pr("Liste", vec![r(a)]), LIST_BULLET, 0)));
+        blocks.extend(paras(v));
+    }
     blocks.extend(paras(vec![sb(tx("Überschrift 2", "Vorbereitung"), 12.0), li(pr("Liste", vec![ph("Unterlagen, die mitzubringen sind")]), LIST_BULLET, 0)]));
     finish(&mut d, blocks);
     set_footer(&mut d, vec![who(author, "Einladende Stelle"), r("\t")].into_iter().chain(page_x_of_y()).collect(), true);
@@ -1237,5 +1289,26 @@ mod tests {
         let first = d.story(t.rows[0].cells[0].story).para(0).unwrap().text();
         assert_eq!(d.story(t.rows[4].cells[1].story).para(0).unwrap().text(), first);
         assert_eq!(sync_cells(&mut Doc::new()), 0);
+    }
+
+    #[test]
+    fn fax_und_agenda_mit_eingaben() {
+        let o = FaxOpts { recipient: "Frau Beispiel".into(), subject: "Angebot".into(), message: "Anbei das Angebot.".into(), ..Default::default() };
+        let d = fax_with(&o, "Max", "2026-03-04");
+        check(&d, "Fax mit Eingaben");
+        let t = d.plain_text();
+        assert!(t.contains("Frau Beispiel") && t.contains("Angebot") && t.contains("Anbei das Angebot."));
+        // leere Eingaben: wie die Vorlage
+        let mut leer = fax_with(&FaxOpts::default(), "Max", "2026-03-04");
+        leer.repair();
+        assert_eq!(leer, template("Fax", "Max", "2026-03-04"));
+        let a = AgendaOpts { title: "Jahrestreffen".into(), items: "9:00; Begrüßung; Anna; 10\nKaffee\n\n".into(), attendees: "Anna\nBen".into(), ..Default::default() };
+        let d = agenda_with(&a, "Max", "2026-03-04");
+        check(&d, "Agenda mit Eingaben");
+        let t = d.plain_text();
+        assert!(t.contains("Jahrestreffen") && t.contains("Begrüßung") && t.contains("Kaffee") && t.contains("Teilnehmer") && t.contains("Ben"));
+        let mut leer = agenda_with(&AgendaOpts::default(), "Max", "2026-03-04");
+        leer.repair();
+        assert_eq!(leer, template("Agenda", "Max", "2026-03-04"));
     }
 }

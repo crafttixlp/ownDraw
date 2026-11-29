@@ -262,3 +262,94 @@ impl Dialog for LoadStylesDlg {
         }
     }
 }
+
+/// Fax-Assistent: Empfänger, Absender, Betreff und Mitteilung für ein Faxdeckblatt.
+pub struct FaxWizardDlg {
+    o: templates::FaxOpts,
+}
+
+impl FaxWizardDlg {
+    pub fn new(w: &Writer) -> Self {
+        let u = &w.opts.user;
+        let name = u.full_name();
+        let o = templates::FaxOpts { sender: if name.is_empty() { w.author.clone() } else { name }, phone: u.phone.clone(), ..Default::default() };
+        FaxWizardDlg { o }
+    }
+}
+
+impl Dialog for FaxWizardDlg {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        let done = widgets::Dlg::new("w-fax", "Fax-Assistent").width(help_width(ctx, 520.0)).ok("Fax erstellen").show(ctx, |ui| {
+            widgets::group(ui, "Empfänger", |ui| {
+                field(ui, "An", &mut self.o.recipient, "Name");
+                field(ui, "Faxnummer", &mut self.o.fax_no, "");
+            });
+            widgets::group(ui, "Absender", |ui| {
+                field(ui, "Von", &mut self.o.sender, "");
+                field(ui, "Telefon, Fax", &mut self.o.phone, "");
+            });
+            widgets::group(ui, "Sendung", |ui| {
+                field(ui, "Seiten", &mut self.o.pages, "mit Deckblatt");
+                field(ui, "Betreff", &mut self.o.subject, "");
+                dim(ui, "Mitteilung");
+                widgets::text_multi(ui, &mut self.o.message, "Text der Mitteilung", 4);
+            });
+            widgets::hint(ui, "Leere Felder bleiben als Platzhalter im Dokument stehen.");
+        });
+        match done {
+            widgets::Done::Ok => {
+                let today = crate::session::rfc3339_now();
+                let mut d = templates::fax_with(&self.o, &w.author, today.get(..10).unwrap_or("2026-01-01"));
+                d.repair();
+                files::new_from_doc(sh, d, Images::new(), "Fax");
+                false
+            }
+            widgets::Done::Cancel => false,
+            _ => true,
+        }
+    }
+}
+
+/// Agenda-Assistent: Titel, Ort, Zeit, Teilnehmer und Tagesordnungspunkte.
+pub struct AgendaWizardDlg {
+    o: templates::AgendaOpts,
+}
+
+impl AgendaWizardDlg {
+    pub fn new(w: &Writer) -> Self {
+        let name = w.opts.user.full_name();
+        AgendaWizardDlg { o: templates::AgendaOpts { host: if name.is_empty() { w.author.clone() } else { name }, ..Default::default() } }
+    }
+}
+
+impl Dialog for AgendaWizardDlg {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        let done = widgets::Dlg::new("w-agenda", "Agenda-Assistent").width(help_width(ctx, 540.0)).ok("Agenda erstellen").show(ctx, |ui| {
+            widgets::group(ui, "Sitzung", |ui| {
+                field(ui, "Titel", &mut self.o.title, "Sitzung oder Veranstaltung");
+                field(ui, "Ort", &mut self.o.place, "");
+                field(ui, "Beginn", &mut self.o.from, "");
+                field(ui, "Ende", &mut self.o.to, "");
+                field(ui, "Einladung durch", &mut self.o.host, "");
+            });
+            widgets::group(ui, "Teilnehmer", |ui| {
+                widgets::text_multi(ui, &mut self.o.attendees, "ein Name je Zeile", 3);
+            });
+            widgets::group(ui, "Punkte", |ui| {
+                widgets::text_multi(ui, &mut self.o.items, "Zeit; Thema; Verantwortlich; Minuten – eine Zeile je Punkt", 5);
+            });
+            widgets::hint(ui, "Fehlende Angaben bleiben als Platzhalter im Dokument stehen.");
+        });
+        match done {
+            widgets::Done::Ok => {
+                let today = crate::session::rfc3339_now();
+                let mut d = templates::agenda_with(&self.o, &w.author, today.get(..10).unwrap_or("2026-01-01"));
+                d.repair();
+                files::new_from_doc(sh, d, Images::new(), "Agenda");
+                false
+            }
+            widgets::Done::Cancel => false,
+            _ => true,
+        }
+    }
+}

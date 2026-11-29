@@ -57,6 +57,8 @@ pub enum Req {
     PickSave { purpose: PickPurpose, name: String, kind: FileKind },
     /// Neues Textdokument mit Inhalt (aus Dokumentvorlage, Umschlag, Etiketten) im Standard-Ort anlegen und öffnen.
     NewText(Box<Document>),
+    /// Zu einem anderen offenen Textdokument wechseln (Fenster-Menü, Navigator).
+    SwitchDoc(usize),
 }
 
 /// Von allen Bildschirmen gemeinsam genutzter Zustand.
@@ -113,6 +115,9 @@ pub struct App {
     back_screen: Screen,
     editor: Option<Editor>,
     writer: Option<Writer>,
+    /// Weitere geöffnete Textdokumente; an Stelle `at` steht `None` (das aktive in `writer`).
+    others: Vec<Option<Writer>>,
+    at: usize,
     start: StartState,
     tutorial: crate::ui::tutorial::TutorialState,
     recent: Recent,
@@ -146,6 +151,8 @@ impl App {
             back_screen: Screen::Start,
             editor: None,
             writer: None,
+            others: Vec::new(),
+            at: 0,
             start: StartState::default(),
             tutorial: Default::default(),
             recent,
@@ -193,12 +200,23 @@ impl App {
 
     /// Textdokument öffnen (schließt ein offenes Board/Dokument).
     fn enter_writer(&mut self, ctx: &egui::Context, w: Writer) {
-        if self.editor.is_some() || self.writer.is_some() {
+        if self.editor.is_some() {
             self.close_editor(ctx);
         }
         if let Some(f) = w.file().cloned().filter(Self::in_recent) {
             self.recent.add(Self::recent_writer(f, &w));
         }
+        // ein schon offenes Textdokument bleibt im Hintergrund erhalten (Fenster-Menü)
+        if let Some(mut old) = self.writer.take() {
+            old.flush(&mut self.sh);
+            if self.others.is_empty() {
+                self.others.push(None);
+                self.at = 0;
+            }
+            self.others[self.at] = Some(old);
+        }
+        self.others.push(None);
+        self.at = self.others.len() - 1;
         self.writer = Some(w);
         self.screen = Screen::Writer;
         self.title(ctx);
@@ -230,6 +248,48 @@ impl App {
         }
         if let Some(w) = self.writer.as_mut() {
             w.flush(&mut self.sh);
+        }
+        for w in self.others.iter_mut().flatten() {
+            w.flush(&mut self.sh);
+        }
+    }
+
+    /// Wechselt zum Textdokument Nummer `n` der Fensterliste.
+    fn switch_doc(&mut self, ctx: &egui::Context, n: usize) {
+        if n == self.at || n >= self.others.len() || self.writer.is_none() {
+            return;
+        }
+        let Some(next) = self.others[n].take() else { return };
+        if let Some(mut cur) = self.writer.take() {
+            cur.flush(&mut self.sh);
+            self.others[self.at] = Some(cur);
+        }
+        self.at = n;
+        self.writer = Some(next);
+        self.screen = Screen::Writer;
+        self.title(ctx);
+    }
+
+    /// Schließt nur das aktive Textdokument, wenn weitere offen sind; sonst wie `close_editor`.
+    fn back(&mut self, ctx: &egui::Context) {
+        if self.writer.is_some() && self.others.len() > 1 && self.editor.is_none() {
+            if let Some(mut w) = self.writer.take() {
+                w.flush(&mut self.sh);
+                if let Some(f) = w.file().cloned().filter(Self::in_recent) {
+                    self.recent.add(Self::recent_writer(f.clone(), &w));
+                    self.start.forget(&f);
+                }
+            }
+            self.others.remove(self.at);
+            self.at = self.at.min(self.others.len() - 1);
+            self.writer = self.others[self.at].take();
+            if self.others.len() == 1 && self.writer.is_some() {
+                self.others.clear();
+                self.at = 0;
+            }
+            self.title(ctx);
+        } else {
+            self.close_editor(ctx);
         }
     }
 
@@ -284,6 +344,14 @@ impl App {
                 self.start.forget(&f);
             }
         }
+        for mut w in std::mem::take(&mut self.others).into_iter().flatten() {
+            w.flush(&mut self.sh);
+            if let Some(f) = w.file().cloned().filter(Self::in_recent) {
+                self.recent.add(Self::recent_writer(f.clone(), &w));
+                self.start.forget(&f);
+            }
+        }
+        self.at = 0;
         // Liste der Server-Boards und Speicherplatz auffrischen
         {
             crate::net::refresh_boards();
@@ -313,6 +381,10 @@ impl App {
         }
         if self.writer.as_ref().and_then(|w| w.file()) == Some(&f) {
             self.screen = Screen::Writer;
+            return;
+        }
+        if let Some(n) = self.others.iter().position(|o| o.as_ref().and_then(|w| w.file()) == Some(&f)) {
+            self.switch_doc(ctx, n);
             return;
         }
         // Fremde Textformate (Word, ODT, RTF, HTML, Markdown, Text) werden zu einem Textdokument
@@ -536,7 +608,8 @@ impl App {
     fn handle_reqs(&mut self, ctx: &egui::Context) {
         for r in std::mem::take(&mut self.sh.reqs) {
             match r {
-                Req::Back => self.close_editor(ctx),
+                Req::Back => self.back(ctx),
+                Req::SwitchDoc(n) => self.switch_doc(ctx, n),
                 Req::OpenSettings => {
                     if self.screen != Screen::Settings {
                         self.back_screen = self.screen;
@@ -809,6 +882,15 @@ impl App {
             if w.recent_docs != list {
                 w.recent_docs = list;
             }
+            let names: Vec<String> = if self.others.len() > 1 {
+                self.others.iter().enumerate().map(|(i, o)| if i == self.at { w.name().to_string() } else { o.as_ref().map(|x| x.name().to_string()).unwrap_or_default() }).collect()
+            } else {
+                vec![w.name().to_string()]
+            };
+            if w.cu.docs != names {
+                w.cu.docs = names;
+            }
+            w.cu.doc_at = if self.others.len() > 1 { self.at } else { 0 };
         }
         if let Some(w) = &self.writer {
             if let (AutosaveStatus::Saved(t), Some(f)) = (w.autosave.status(), w.file().filter(|f| Self::in_recent(f))) {

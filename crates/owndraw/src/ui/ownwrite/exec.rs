@@ -256,7 +256,7 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
         Reload => w.file().is_some(),
         OpenRecent(n) => (n.max(0) as usize) < w.recent_docs.len(),
         OutlineClip | AutoAbstract => !lists::headings(&w.d).is_empty(),
-        TrackNext | TrackPrev | TrackAccept | TrackReject | TrackAcceptAll | TrackRejectAll => !w.d.revs.is_empty(),
+        TrackNext | TrackPrev => !w.d.revs.is_empty(),
         NoList | ListRestart | ListNoNumber | ListItemUp | ListItemDown | ListContinue => w.fmt().list.is_some(),
         ListAddTo => true,
         ObjGroup => w.sel_frames().len() >= 2,

@@ -1109,8 +1109,8 @@
         {
           "id": "live-konto-verwalten",
           "title": "Konto verwalten: Passwort, E-Mail, Löschen",
-          "text": "In den Einstellungen unter „Konto“ verwaltest du dein Konto: Name und E-Mail-Adresse ändern, Passwort ändern, sehen auf wie vielen Geräten du angemeldet bist, deine Daten herunterladen und das Konto löschen.",
-          "how": ["E-Mail ändern, Passwort ändern und Konto löschen fragen zur Sicherheit dein aktuelles Passwort ab. Danach bist du auf allen anderen Geräten abgemeldet.", "„Überall sonst abmelden“ beendet die Anmeldung auf allen anderen Geräten und Browsern, zum Beispiel wenn du ein Gerät verloren hast.", "„Daten herunterladen“ speichert eine ZIP-Datei mit allen deinen Boards auf dem Server als .owndraw-Dateien und deinen Kontodaten.", "„Konto löschen“ löscht dein Konto, deine Boards auf dem Server (auch für alle, mit denen du sie geteilt hast) und deine Lizenz. Lade vorher deine Daten herunter. Boards auf deinem Gerät bleiben."],
+          "text": "In den Einstellungen unter „Konto“ verwaltest du dein Konto: Name und E-Mail-Adresse ändern, Passwort ändern, dich abmelden, sehen auf wie vielen Geräten du angemeldet bist, deine Daten herunterladen und das Konto löschen.",
+          "how": ["„Abmelden“ im Abschnitt „Konto“ meldet dich nur auf diesem Gerät ab. Boards auf diesem Gerät bleiben.", "E-Mail ändern, Passwort ändern und Konto löschen fragen zur Sicherheit dein aktuelles Passwort ab. Danach bist du auf allen anderen Geräten abgemeldet.", "„Überall sonst abmelden“ beendet die Anmeldung auf allen anderen Geräten und Browsern, zum Beispiel wenn du ein Gerät verloren hast.", "„Daten herunterladen“ speichert eine ZIP-Datei mit allen deinen Boards auf dem Server als .owndraw-Dateien und deinen Kontodaten.", "„Konto löschen“ löscht dein Konto, deine Boards auf dem Server (auch für alle, mit denen du sie geteilt hast) und deine Lizenz. Lade vorher deine Daten herunter. Boards auf deinem Gerät bleiben."],
           "covers": ["extra:konto-verwalten"]
         },
         {

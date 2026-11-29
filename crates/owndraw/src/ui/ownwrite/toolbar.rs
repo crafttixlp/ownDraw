@@ -688,7 +688,7 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
 
 /// Registerleiste: oben die Reiter, darunter die Gruppen des gewählten Reiters.
 fn ribbon(w: &mut Writer, ui: &mut Ui, sh: &mut Shared) {
-    let tab_id = egui::Id::new("w-ribbon-tab");
+    let tab_id = egui::Id::unique("w-ribbon-tab");
     let mut tab: usize = ui.ctx().data(|d| d.get_temp(tab_id)).unwrap_or(0).min(RIBBON.len() - 1);
     let fr = egui::Frame::new().fill(c(pal().card)).inner_margin(Margin::symmetric(8, 0));
     egui::Panel::top("w-ribbon").exact_size(BAR_H + 44.0).frame(fr).show(ui, |ui| {
@@ -878,7 +878,7 @@ fn nav_cmd(kind: usize, dir: i32) -> Cmd {
 
 /// Art wählen und mit zwei Knöpfen zum vorherigen oder nächsten Element springen.
 fn nav_pick(w: &mut Writer, ui: &mut Ui, sh: &mut Shared) {
-    let id = egui::Id::new("w-nav-kind");
+    let id = egui::Id::unique("w-nav-kind");
     let mut k: usize = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(1).min(9);
     if widgets::combo(ui, "w-nav-kind-combo", &mut k, &NAV_KINDS) {
         ui.ctx().data_mut(|d| d.insert_temp(id, k));

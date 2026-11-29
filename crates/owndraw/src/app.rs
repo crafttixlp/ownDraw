@@ -959,6 +959,8 @@ mod tests {
         frame(&mut app, vec![egui::Event::Text("Welt".into())]);
         frame(&mut app, vec![]);
         let w = app.writer.as_ref().expect("Textdokument offen");
+        // der Tipp des Tages steht als Karte daneben und blockiert das Schreiben nicht
+        assert!(w.tip.is_some() && w.dlg.is_none());
         assert_eq!(w.d.plain_text().trim(), "Hallo\nWelt");
         let p = w.d.body().para(1).expect("zweiter Absatz");
         assert_eq!(w.d.styles.char_fmt(&p.style, &p.attr_at(2)).bold, true);

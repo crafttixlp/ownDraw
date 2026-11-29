@@ -423,23 +423,6 @@ pub enum NavKind {
     Footnote,
 }
 
-impl NavKind {
-    pub const ALL: [NavKind; 8] = [NavKind::Heading, NavKind::Table, NavKind::Frame, NavKind::Image, NavKind::Bookmark, NavKind::Comment, NavKind::Field, NavKind::Footnote];
-    /// Nominativ für Texte („Überschrift“).
-    pub fn noun(self) -> &'static str {
-        match self {
-            NavKind::Heading => "Überschrift",
-            NavKind::Table => "Tabelle",
-            NavKind::Frame => "Rahmen",
-            NavKind::Image => "Bild",
-            NavKind::Bookmark => "Textmarke",
-            NavKind::Comment => "Kommentar",
-            NavKind::Field => "Feld",
-            NavKind::Footnote => "Fußnote",
-        }
-    }
-}
-
 /// Icon eines Befehls (gezeichnet in `icons.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {

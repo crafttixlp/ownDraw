@@ -2,7 +2,6 @@
 
 use super::*;
 use super::files::TextFmt;
-use super::cmd::M;
 use owndraw_core::ownwrite::io::textenc::{Encoding, Eol};
 use owndraw_core::ownwrite::layout::Item;
 use owndraw_core::ownwrite::{io, Pos};
@@ -179,80 +178,6 @@ impl Dialog for PasteSpecialDlg {
 }
 
 // ---------------------------------------------------------------- Tastenkürzel
-
-/// Alter Dialog „Tastenkürzel“ (nur Anzeige); ersetzt durch `shortcuts::ShortcutsDlg`.
-#[allow(dead_code)]
-#[derive(Default)]
-pub struct ShortcutsDlg {
-    q: String,
-    /// (Menü, Befehlsname, Kürzel)
-    rows: Vec<(String, &'static str, &'static str)>,
-}
-
-fn walk(group: &str, items: &[M], seen: &mut Vec<Cmd>, out: &mut Vec<(String, &'static str, &'static str)>) {
-    for m in items {
-        match m {
-            M::C(cm) => {
-                if let Some(i) = cmd::info(*cm) {
-                    if !i.keys.is_empty() && !seen.contains(cm) {
-                        seen.push(*cm);
-                        out.push((group.to_string(), i.name, i.keys));
-                    }
-                }
-            }
-            M::Sub(_, s) => walk(group, s, seen, out),
-            M::Sep => {}
-        }
-    }
-}
-
-impl Dialog for ShortcutsDlg {
-    fn show(&mut self, ctx: &egui::Context, _w: &mut Writer, _sh: &mut Shared) -> bool {
-        if self.rows.is_empty() {
-            let mut seen = Vec::new();
-            for (title, items) in cmd::MENUS {
-                walk(title, items, &mut seen, &mut self.rows);
-            }
-            for i in cmd::CMDS {
-                if !i.keys.is_empty() && !seen.contains(&i.cmd) {
-                    seen.push(i.cmd);
-                    self.rows.push(("Weitere".to_string(), i.name, i.keys));
-                }
-            }
-        }
-        let q = self.q.trim().to_lowercase();
-        let done = widgets::Dlg::new("w-shortcuts", "Tastenkürzel").width(560.0).ok("").cancel("Schließen").show(ctx, |ui| {
-            widgets::text(ui, &mut self.q, "Suchen, z. B. „fett“ oder „Strg+H“");
-            let mut groups: Vec<&str> = Vec::new();
-            for r in &self.rows {
-                if !groups.contains(&r.0.as_str()) {
-                    groups.push(&r.0);
-                }
-            }
-            let mut any = false;
-            for g in groups {
-                let rows: Vec<_> = self.rows.iter().filter(|r| r.0 == g && (q.is_empty() || r.1.to_lowercase().contains(&q) || r.2.to_lowercase().contains(&q))).collect();
-                if rows.is_empty() {
-                    continue;
-                }
-                any = true;
-                widgets::group(ui, g, |ui| {
-                    egui::Grid::new(("keys", g)).num_columns(2).striped(true).spacing([sp::L, 6.0]).show(ui, |ui| {
-                        for (_, name, keys) in rows {
-                            ui.label(RichText::new(*name).size(fs::BODY).color(c(pal().text)));
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(*keys).size(fs::BODY).strong().color(c(pal().accent))));
-                            ui.end_row();
-                        }
-                    });
-                });
-            }
-            if !any {
-                widgets::hint(ui, "Kein Befehl gefunden.");
-            }
-        });
-        matches!(done, widgets::Done::Open | widgets::Done::Ok | widgets::Done::Extra(_))
-    }
-}
 
 // ---------------------------------------------------------------- Über
 

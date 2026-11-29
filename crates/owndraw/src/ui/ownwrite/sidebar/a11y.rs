@@ -14,7 +14,7 @@ fn dim(ui: &mut Ui, t: &str) {
 
 /// Barrierefreiheit: Befunde des Dokuments mit „Gehe zu“ und „Beheben“.
 pub fn show_access(w: &mut Writer, ui: &mut Ui, sh: &mut Shared) {
-    let id = ui.id().with("w-access");
+    let id = ui.scope_id().with("w-access");
     let cached: Option<(u64, Vec<Issue>)> = ui.data(|d| d.get_temp(id));
     let (rev, issues) = match cached {
         Some(c) if c.0 == w.rev => c,
@@ -155,7 +155,7 @@ pub fn apply_design(d: &mut owndraw_core::ownwrite::Doc, pal: &Palette, heading_
 
 /// Design: Palette und Schriften wählen und auf das Dokument anwenden.
 pub fn show_design(w: &mut Writer, ui: &mut Ui, sh: &mut Shared) {
-    let id = ui.id().with("w-design");
+    let id = ui.scope_id().with("w-design");
     let (mut sel, mut hf, mut tf): (usize, String, String) = ui.data(|d| d.get_temp(id)).unwrap_or((0, "OwnDraw Sans".into(), "OwnDraw Serif".into()));
     dim(ui, "Farbpalette");
     for (i, p) in PALETTES.iter().enumerate() {

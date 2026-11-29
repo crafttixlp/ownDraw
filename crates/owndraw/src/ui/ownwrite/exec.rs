@@ -1222,7 +1222,7 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
             }
             let ctx_t = w.table_ctx();
             w.begin(Edit::Other, now);
-            let mut ok = true;
+            let ok;
             match c {
                 PasteNested => match w.cell() {
                     Some(_) => {

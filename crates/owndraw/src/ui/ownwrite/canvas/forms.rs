@@ -183,7 +183,7 @@ fn hover_help(w: &mut Writer, ctx: &egui::Context) {
     if text.is_empty() {
         return;
     }
-    egui::Area::new(egui::Id::new("w-ctl-tip")).order(egui::Order::Tooltip).fixed_pos(hp + vec2(12.0, 16.0)).interactable(false).show(ctx, |ui| {
+    egui::Area::new(egui::Id::unique("w-ctl-tip")).order(egui::Order::Tooltip).fixed_pos(hp + vec2(12.0, 16.0)).interactable(false).show(ctx, |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             ui.set_max_width(280.0);
             ui.label(text);
@@ -208,7 +208,7 @@ pub fn popup(w: &mut Writer, ctx: &egui::Context, sh: &mut Shared) {
     let mut close = false;
     let k = ctl.kind;
     let width = ed.anchor.width().clamp(180.0, 340.0);
-    let area = egui::Area::new(egui::Id::new("w-ctl-popup")).order(egui::Order::Foreground).fixed_pos(ed.anchor.left_bottom() + vec2(0.0, 2.0)).constrain(true).show(ctx, |ui| {
+    let area = egui::Area::new(egui::Id::unique("w-ctl-popup")).order(egui::Order::Foreground).fixed_pos(ed.anchor.left_bottom() + vec2(0.0, 2.0)).constrain(true).show(ctx, |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             ui.set_width(width);
             if !ctl.help.is_empty() {

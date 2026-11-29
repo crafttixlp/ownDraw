@@ -65,10 +65,6 @@ impl User {
             }
         }
     }
-    /// Absenderzeile („Name, Firma, Straße, PLZ Ort“).
-    pub fn sender_line(&self) -> String {
-        self.address_lines().join(", ")
-    }
     /// Mehrzeilige Adresse für den Briefkopf.
     pub fn address_lines(&self) -> Vec<String> {
         [self.full_name(), self.company.trim().to_string(), self.street.trim().to_string(), self.place_line()].into_iter().filter(|s| !s.is_empty()).collect()
@@ -275,7 +271,7 @@ mod tests {
     #[test]
     fn absender() {
         let u = User { name: "Anna Muster".into(), street: "Weg 1".into(), city: "12345 Ort".into(), ..Default::default() };
-        assert_eq!(u.sender_line(), "Anna Muster, Weg 1, 12345 Ort");
+        assert_eq!(u.address_lines().join(", "), "Anna Muster, Weg 1, 12345 Ort");
         assert_eq!(u.address_lines().len(), 3);
     }
 

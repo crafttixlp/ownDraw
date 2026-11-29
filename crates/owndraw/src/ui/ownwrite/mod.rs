@@ -359,6 +359,8 @@ pub struct Writer {
     pub ac: owndraw_core::ownwrite::lang::AcOpts,
     /// Beim nächsten Bild den Tipp des Tages zeigen.
     pub tip_due: bool,
+    /// Tipp des Tages als Karte am Rand (blockiert das Dokument nicht, anders als `dlg`).
+    pub tip: Option<Box<dyn Dialog>>,
     /// Zeitpunkt der ersten ungespeicherten Änderung (für das Speicherintervall).
     pub(crate) pending_save: Option<f64>,
     /// Auftrag „Serienbrief als E-Mail speichern“: (Adressfeld, Betreff, Absender, Datensätze von–bis).
@@ -471,6 +473,7 @@ impl Writer {
             whats_this: false,
             ac: Default::default(),
             tip_due: false,
+            tip: None,
             pending_save: None,
             mail_job: None,
             refocus: false,
@@ -816,7 +819,13 @@ impl Writer {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(crate::style::c(desk))).show(ui, |ui| canvas::show(self, ui, sh));
         menubar::palette(self, &ctx, sh);
         if std::mem::take(&mut self.tip_due) && self.dlg.is_none() {
-            self.run(Cmd::TipOfDay, sh, &ctx);
+            self.tip = Some(dialogs::tools::tip_card(self));
+        }
+        if let Some(mut t) = self.tip.take() {
+            // solange ein Dialog offen ist, wartet die Karte
+            if (self.dlg.is_some() || t.show(&ctx, self, sh)) && self.tip.is_none() {
+                self.tip = Some(t);
+            }
         }
         if let Some(mut d) = self.dlg.take() {
             if d.show(&ctx, self, sh) && self.dlg.is_none() {

@@ -46,7 +46,11 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
         Cmd::ManageTemplates => Box::new(wizard::ManageTemplatesDlg::new()),
         Cmd::LetterWizard => Box::new(wizard::LetterWizardDlg::new(w)),
         Cmd::BusinessCards => Box::new(wizard::CardsDlg::new(w)),
-        Cmd::TipOfDay => Box::new(help::TipDlg::new(w)),
+        Cmd::TipOfDay => {
+            // die Karte vom Start weicht dem Dialog
+            w.tip = None;
+            Box::new(help::TipDlg::new(w))
+        }
         Cmd::License => Box::new(help::LicenseDlg::default()),
         Cmd::Feedback => Box::new(help::FeedbackDlg::default()),
         Cmd::CheckUpdate => Box::new(help::UpdateDlg),
@@ -81,7 +85,7 @@ pub(super) fn help_width(ctx: &egui::Context, w: f32) -> f32 {
 }
 
 pub use access::{issue_row, jump};
-pub use help::explain;
+pub use help::{explain, tip_card};
 pub use wizard::LoadStylesDlg;
 
 /// Nicht abdunkelndes, verschiebbares Fenster für Dialoge, die offen bleiben (Suchen, Zählen, Rechtschreibung …).

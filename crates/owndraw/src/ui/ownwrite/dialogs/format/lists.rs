@@ -252,12 +252,12 @@ pub(super) fn level_custom(ui: &mut Ui, lv: &mut [ListLevel], lvl: usize, all: b
                     }
                 }
             });
-            let img_ok = ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("w-bullet-img-ok"))).unwrap_or(false);
+            let img_ok = ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::unique("w-bullet-img-ok"))).unwrap_or(false);
             if img_ok || !x.image.is_empty() {
               widgets::row(ui, "Bild statt Zeichen", |ui| {
                 if x.image.is_empty() {
                     if crate::style::outline_btn(ui, "Bild aus Datei…", 28.0).clicked() {
-                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("w-bullet-img-pick"), true));
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("w-bullet-img-pick"), true));
                     }
                 } else {
                     ui.label("eingebettetes Bild");
@@ -349,11 +349,11 @@ impl Dialog for BulletsDlg {
                 }
             }
         }
-        if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new("w-bullet-img-pick"))).unwrap_or(false) {
+        if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("w-bullet-img-pick"))).unwrap_or(false) {
             sh.reqs.push(Req::PickOpen { purpose: PickPurpose::Writer(Pick::BulletImage), kinds: vec![FileKind::Image] });
         }
         let ok_ok = !self.new || !self.new_name.trim().is_empty() && !styleops::exists(&w.d, StyleKind::List, self.new_name.trim());
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new("w-bullet-img-ok"), true));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("w-bullet-img-ok"), true));
         let r = widgets::Dlg::new("w-bullets", "Aufzählung und Nummerierung").width(dw(ctx, 600.0)).ok_enabled(ok_ok).show(ctx, |ui| {
             widgets::group(ui, "Speichern als", |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -392,7 +392,7 @@ impl Dialog for BulletsDlg {
             ui.label(egui::RichText::new("Vorschau").size(fs::SMALL).color(c(pal().dim)));
             levels_preview(ui, &self.levels, self.lvl);
         });
-        ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new("w-bullet-img-ok")));
+        ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("w-bullet-img-ok")));
         match r {
             Done::Ok => {
                 let levels = self.levels.clone();

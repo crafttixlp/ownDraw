@@ -83,34 +83,76 @@ pub struct TipDlg {
     idx: usize,
     tips: Vec<(String, String)>,
     on: bool,
+    /// Beim Start als Karte am Rand gezeigt: nicht modal, das Dokument bleibt bedienbar (Tippen geht in den Text).
+    card: bool,
 }
 
 impl TipDlg {
     pub fn new(w: &Writer) -> Self {
         let tips = tips();
         let idx = if tips.is_empty() { 0 } else { w.opts.tip_index as usize % tips.len() };
-        TipDlg { idx, tips, on: w.opts.tip_start }
+        TipDlg { idx, tips, on: w.opts.tip_start, card: false }
     }
+
+    /// Inhalt: Tipp, Zähler, Schalter „beim Start zeigen“.
+    fn body(&mut self, ui: &mut egui::Ui) {
+        match self.tips.get(self.idx) {
+            Some((t, x)) => {
+                ui.label(RichText::new(t).size(fs::SECTION).strong().color(c(pal().text)));
+                ui.label(RichText::new(x).size(fs::BODY).color(c(pal().text)));
+                dim(ui, &format!("Tipp {} von {}", self.idx + 1, self.tips.len()));
+            }
+            None => widgets::hint(ui, "Es gibt keine Tipps."),
+        }
+        ui.add_space(sp::S);
+        widgets::check(ui, &mut self.on, "Tipp des Tages beim Start zeigen");
+    }
+
+    /// Karte unten rechts (ohne Abdunkeln, ohne Fokus). Liefert dasselbe wie der Dialog.
+    fn show_card(&mut self, ctx: &egui::Context) -> widgets::Done {
+        let mut done = widgets::Done::Open;
+        let width = dw(ctx, 380.0);
+        egui::Window::new("Tipp des Tages")
+            .id(egui::Id::unique("w-tip-card"))
+            .collapsible(false)
+            .resizable(false)
+            .title_bar(false)
+            .frame(style::card().inner_margin(egui::Margin::same(sp::L as i8)))
+            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -40.0))
+            .fixed_size(egui::vec2(width, 0.0))
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.y = sp::S;
+                ui.label(RichText::new("Tipp des Tages").size(fs::SECTION + 2.0).strong().color(c(pal().text)));
+                self.body(ui);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = sp::S;
+                    if style::outline_btn(ui, "Nächster Tipp", 30.0).clicked() {
+                        done = widgets::Done::Extra(0);
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if style::primary_btn(ui, "Schließen", 30.0).clicked() {
+                            done = widgets::Done::Ok;
+                        }
+                    });
+                });
+            });
+        done
+    }
+}
+
+/// Tipp des Tages beim Öffnen eines Dokuments: als Karte, die das Schreiben nicht blockiert.
+pub fn tip_card(w: &Writer) -> Box<dyn Dialog> {
+    Box::new(TipDlg { card: true, ..TipDlg::new(w) })
 }
 
 impl Dialog for TipDlg {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
-        let mut next = false;
-        let done = widgets::Dlg::new("w-tip", "Tipp des Tages").width(dw(ctx, 520.0)).ok("Schließen").cancel("").extra(&["Nächster Tipp"]).show(ctx, |ui| {
-            match self.tips.get(self.idx) {
-                Some((t, x)) => {
-                    ui.label(RichText::new(t).size(fs::SECTION).strong().color(c(pal().text)));
-                    ui.label(RichText::new(x).size(fs::BODY).color(c(pal().text)));
-                    dim(ui, &format!("Tipp {} von {}", self.idx + 1, self.tips.len()));
-                }
-                None => widgets::hint(ui, "Es gibt keine Tipps."),
-            }
-            ui.add_space(sp::S);
-            widgets::check(ui, &mut self.on, "Tipp des Tages beim Start zeigen");
-        });
-        if matches!(done, widgets::Done::Extra(_)) {
-            next = true;
-        }
+        let done = if self.card {
+            self.show_card(ctx)
+        } else {
+            let mut body = |ui: &mut egui::Ui| self.body(ui);
+            widgets::Dlg::new("w-tip", "Tipp des Tages").width(dw(ctx, 520.0)).ok("Schließen").cancel("").extra(&["Nächster Tipp"]).show(ctx, |ui| body(ui))
+        };
         let keep = match done {
             widgets::Done::Open => true,
             widgets::Done::Extra(_) => {
@@ -121,7 +163,6 @@ impl Dialog for TipDlg {
             }
             _ => false,
         };
-        let _ = next;
         if w.opts.tip_start != self.on || !keep {
             w.opts.tip_start = self.on;
             w.opts.tip_index = ((self.idx + if keep { 0 } else { 1 }) % self.tips.len().max(1)) as u32;

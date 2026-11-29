@@ -874,7 +874,7 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
                                 let folded = w.folds.contains(&l.b);
                                 let ctr = m.p((pg.body.x - 16.0).max(9.0), l.y + l.h * 0.5);
                                 let ar = Rect::from_center_size(ctr, Vec2::splat(16.0));
-                                let resp = ui.interact(ar, egui::Id::new(("w-fold", l.b)), egui::Sense::click());
+                                let resp = ui.interact(ar, egui::Id::unique(("w-fold", l.b)), egui::Sense::click());
                                 let cl = if resp.hovered() { c(pal.text) } else { alpha(pal.dim, 170) };
                                 let pts = if folded { vec![ctr + Vec2::new(-2.5, -4.0), ctr + Vec2::new(-2.5, 4.0), ctr + Vec2::new(3.5, 0.0)] } else { vec![ctr + Vec2::new(-4.0, -2.5), ctr + Vec2::new(4.0, -2.5), ctr + Vec2::new(0.0, 3.5)] };
                                 pp.add(Shape::convex_polygon(pts, cl, Stroke::NONE));

@@ -32,7 +32,7 @@ fn passive(c: Cmd) -> bool {
     use Cmd::*;
     matches!(
         c,
-        NewDoc | NewFromTemplate | Open | Close | Save | SaveAs | SaveCopy | SaveAsTemplate | Export | ExportPdf | ExportDocx | ExportOdt | Share | PrintPreview | Print | DocProps | Copy | SelectAll | SelMode(_) | Find | GotoPage | TrackShow | TrackNext | TrackPrev | TrackManage | EditMode | ViewNormal | ViewWeb | BarStandard | BarFormat | BarTable | BarFrame | BarDraw | BarTrack | BarForm | StatusBar | Rulers | RulerV | TextBounds | TableBounds | ShowImages | ShowComments | Marks | FieldShading | FieldNames | HiddenParas | Sidebar | DeckProps | DeckStyles | DeckGallery | DeckNavigator | DeckPage | DeckInspector | FullScreen | ZoomPage | ZoomWidth | ZoomOptimal | Zoom(_) | ZoomIn | ZoomOut | ZoomDialog | PageView(_) | SaveImage | SelCell | SelRow | SelCol | SelTable | AutoSpell | WordCount | AutoCorrect | MergePreview | Protect | Shortcuts | Palette | Help | WhatsThis | About | Back | NextPage | PrevPage | GotoHeader | GotoFooter | GotoNoteAnchor | FindNext | FindPrev | ManageStyles | Versions | Rename | Spelling
+        NewDoc | NewFromTemplate | Open | Close | Save | SaveAs | SaveCopy | SaveAsTemplate | Export | ExportPdf | ExportDocx | ExportOdt | Share | PrintPreview | Print | DocProps | Copy | SelectAll | SelMode(_) | Find | GotoPage | TrackShow | TrackNext | TrackPrev | TrackManage | EditMode | ViewNormal | ViewWeb | ViewHideWhitespace | BarStandard | BarFormat | BarTable | BarFrame | BarDraw | BarTrack | BarForm | StatusBar | Rulers | RulerV | TextBounds | TableBounds | ShowImages | ShowComments | Marks | FieldShading | FieldNames | HiddenParas | Sidebar | DeckProps | DeckStyles | DeckGallery | DeckNavigator | DeckPage | DeckInspector | FullScreen | ZoomPage | ZoomWidth | ZoomOptimal | Zoom(_) | ZoomIn | ZoomOut | ZoomDialog | PageView(_) | SaveImage | SelCell | SelRow | SelCol | SelTable | AutoSpell | WordCount | AutoCorrect | MergePreview | Protect | Shortcuts | Palette | Help | WhatsThis | About | Back | NextPage | PrevPage | GotoHeader | GotoFooter | GotoNoteAnchor | FindNext | FindPrev | ManageStyles | Versions | Rename | Spelling
     )
 }
 
@@ -207,6 +207,7 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
     let frm = || w.sel_frame().is_some();
     match c {
         Undo => w.can_undo(),
+        ViewHideWhitespace => !w.view.web && w.view.page_view == 0,
         Redo => w.can_redo(),
         Repeat => w.last_cmd.is_some(),
         Cut | Copy => w.has_sel(),
@@ -245,6 +246,7 @@ pub fn checked(w: &Writer, c: Cmd) -> bool {
         EditMode => !v.read_only,
         ViewNormal => !v.web,
         ViewWeb => v.web,
+        ViewHideWhitespace => v.hide_ws,
         BarStandard => v.bar(Bar::Standard),
         BarFormat => v.bar(Bar::Format),
         BarTable => v.bar(Bar::Table),
@@ -529,8 +531,15 @@ fn view(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool {
             }
         }
         EditMode => tog(&mut w.view.read_only),
-        ViewNormal => w.view.web = false,
-        ViewWeb => w.view.web = true,
+        ViewNormal => {
+            w.view.web = false;
+            w.relayout();
+        }
+        ViewWeb => {
+            w.view.web = true;
+            w.relayout();
+        }
+        ViewHideWhitespace => w.view.hide_ws = !w.view.hide_ws,
         BarStandard => tog(&mut w.view.bars[Bar::Standard as usize]),
         BarFormat => tog(&mut w.view.bars[Bar::Format as usize]),
         BarTable => tog(&mut w.view.bars[Bar::Table as usize]),

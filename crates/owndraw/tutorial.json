@@ -788,6 +788,41 @@
           "text": "Wer die Tastatur mag, kommt schneller voran. Wenn du den Menüpfad nicht kennst, findest du jede Funktion über die Befehlssuche.",
           "how": ["Extras ▸ Befehle suchen (Umschalt+Esc) öffnet die Suche: Wort eintippen, Befehl wählen.", "Extras ▸ Tastenkürzel zeigt alle Kürzel und lässt sie ändern.", "Hilfe ▸ Anleitung & Tipps (F1) öffnet diese Seite.", "Hilfe ▸ Direkthilfe (Umschalt+F1) erklärt, was du anklickst.", "Hilfe ▸ Über OwnWrite zeigt die Programmversion."],
           "covers": ["extra:befehlssuche", "ownwrite:Befehle suchen", "ownwrite:Tastenkürzel", "ownwrite:Anleitung & Tipps", "ownwrite:Direkthilfe", "ownwrite:Über OwnWrite"]
+        },
+        {
+          "id": "tx-leerraum",
+          "title": "Leerraum ausblenden und Weblayout",
+          "text": "Beim Schreiben stören Seitenränder und große Lücken zwischen den Seiten oft nur. „Leerraum ausblenden“ zeigt jede Seite nur von der Oberkante des Textbereichs bis zum Ende ihres Inhalts, Kopf- und Fußzeile sowie die Abstände zwischen den Seiten verschwinden. Gedruckt und exportiert wird weiter mit ganzen Seiten. In der Ansicht Web bricht der Text auf die Fensterbreite um, ganz ohne Seiten und Seitenumbrüche.",
+          "how": ["Ansicht ▸ Leerraum ausblenden schaltet die kompakte Darstellung ein und aus (nur bei Einzelseiten).", "Ansicht ▸ Web: Text so breit wie das Fenster; wird das Fenster schmaler, bricht der Text neu um.", "Drucken und PDF-Export benutzen auch in der Ansicht Web die echten Seiten."],
+          "covers": ["ownwrite:Leerraum ausblenden", "extra:weblayout-umbruch"]
+        },
+        {
+          "id": "tx-zeilennummern",
+          "title": "Zeilennummern",
+          "text": "Die Zeilennummerierung zählt die Zeilen des Haupttexts am Rand mit, etwa für Gutachten, Verträge oder Gedichte. Die Nummern erscheinen am Bildschirm, im Druck und im PDF.",
+          "how": ["Extras ▸ Zeilennummerierung: einschalten, Intervall (jede wievielte Zeile eine Nummer bekommt), Position links, rechts, innen oder außen, Abstand zum Text, Zahlformat und Zeichenvorlage.", "Ein Trenner (zum Beispiel ein Punkt) kann in den Zeilen dazwischen stehen, alle n Zeilen.", "Leerzeilen und Zeilen in Textrahmen mitzählen oder auf jeder Seite neu bei 1 beginnen.", "Format ▸ Absatz ▸ Gliederung und Liste: „In Zeilennummerierung einbeziehen“ abschalten nimmt einen Absatz heraus, „Neu beginnen mit“ startet die Zählung neu.", "Die Einstellungen bleiben beim Speichern als ODT und DOCX erhalten."],
+          "covers": ["extra:zeilennummern-optionen"]
+        },
+        {
+          "id": "tx-feinsatz",
+          "title": "Blocksatz, Silbentrennung und Unterschneidung",
+          "text": "Für einen ruhigen Satz lassen sich Blocksatz und Silbentrennung fein einstellen. Buchstabenpaare wie „AV“ oder „To“ rückt OwnWrite automatisch enger zusammen (paarweise Unterschneidung aus den Schriftdaten).",
+          "how": ["Format ▸ Absatz ▸ Ausrichtung: bei Blocksatz die letzte Zeile links, zentriert oder ebenfalls im Blocksatz; „Einzelnes Wort strecken“ verteilt ein einzelnes Wort der letzten Zeile über die ganze Breite.", "Format ▸ Absatz ▸ Textfluss: Zeichen am Zeilenende und -anfang, Mindestwortlänge, höchstens aufeinanderfolgende Trennungen, Wörter in Großbuchstaben nicht trennen und die Silbentrennzone.", "Format ▸ Absatz ▸ Einzüge und Abstände: „Erste Zeile automatisch einrücken“ rückt die erste Zeile um die Schriftgröße ein.", "Format ▸ Zeichen ▸ Position: „Paarweise Unterschneidung“ schaltet das Unterschneiden für markierten Text ab oder an."],
+          "covers": ["extra:blocksatz-letzte-zeile", "extra:silbentrennung-optionen", "extra:unterschneidung", "extra:einzug-automatisch"]
+        },
+        {
+          "id": "tx-raster",
+          "title": "Registerhaltigkeit und Textgitter",
+          "text": "Bei dünnem Papier sollen die Zeilen auf Vorder- und Rückseite genau übereinander stehen. Dafür setzt die Registerhaltigkeit die Zeilen auf ein festes Raster. Das Textgitter teilt die Seite in eine feste Zahl von Zeilen (und für asiatische Schriften Zeichen je Zeile).",
+          "how": ["Format ▸ Seitenvorlage ▸ Seite: „Registerhaltigkeit“ einschalten und die Referenzvorlage wählen; ihr Zeilenabstand bestimmt das Raster.", "Format ▸ Absatz ▸ Einzüge und Abstände: „Registerhaltigkeit“ für die Absätze einschalten, die auf dem Raster stehen sollen.", "Format ▸ Seitenvorlage ▸ Textgitter: kein Gitter, nur Zeilen oder Zeilen und Zeichen, Zeilen je Seite, Zeichen je Zeile, Gitter anzeigen und drucken.", "Format ▸ Absatz ▸ Ausrichtung: „Am Textgitter ausrichten“ abschalten nimmt einen Absatz vom Gitter aus."],
+          "covers": ["extra:registerhaltigkeit", "extra:textgitter"]
+        },
+        {
+          "id": "tx-umbruch-leeren",
+          "title": "Zeilenumbruch neben Bildern: Leeren",
+          "text": "Steht ein Zeilenumbruch neben einem Bild, um das der Text fließt, geht es normalerweise in der nächsten Zeile neben dem Bild weiter. Mit „Leeren“ beginnt die nächste Zeile erst unter dem Bild.",
+          "how": ["Einfügen ▸ Weitere Umbrüche ▸ Manueller Umbruch ▸ Zeilenumbruch, dann bei „Leeren“ wählen: unter Rahmen links, rechts oder unter allen Rahmen.", "Der Umbruch bleibt beim Speichern als DOCX erhalten."],
+          "covers": ["extra:umbruch-leeren"]
         }
       ]
     },

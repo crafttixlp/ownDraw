@@ -198,7 +198,7 @@ pub fn pick_merge_data(sh: &mut Shared) {
 /// Druckt das Dokument (`pages` = nur diese Seiten, 0-basiert).
 pub fn print(w: &mut Writer, sh: &mut Shared, pages: Option<&[usize]>) {
     let name = format!("{}.pdf", crate::app::safe_file_name(w.name()));
-    let lay = w.layout().clone();
+    let lay = w.print_layout();
     let pdf = match pages {
         Some(p) => render::pdf_pages(&w.d, &lay, w.name(), &w.doc.images.files, p),
         None => render::pdf(&w.d, &lay, w.name(), &w.doc.images.files),
@@ -213,7 +213,7 @@ pub fn print(w: &mut Writer, sh: &mut Shared, pages: Option<&[usize]>) {
 pub fn export_bytes(w: &mut Writer, f: TextFmt) -> Result<Vec<u8>, String> {
     let name = w.name().to_string();
     let page = w.cur_page();
-    let lay = w.layout().clone();
+    let lay = w.print_layout();
     let imgs = &w.doc.images.files;
     match f {
         TextFmt::Odt => io::odt::export(&w.d, imgs),

@@ -477,3 +477,37 @@ fn von_hand_probe_schreiben() {
     let path = std::env::var("DOCX_OUT").unwrap_or_else(|_| "probe.docx".into());
     std::fs::write(path, export(&doc, &imgs).unwrap()).unwrap();
 }
+
+#[test]
+fn word_zeilennummern_raster_und_umbruch_leeren() {
+    let mut d = Doc::new();
+    let mut p = Para::with_text("Standard", "Erste");
+    p.p.line_count = Some(false);
+    p.p.snap_grid = Some(false);
+    let a = Attr { p: CharProps { break_clear: Some(BreakClear::All), ..Default::default() }, ..Default::default() };
+    p.insert(5, &LINE_BREAK.to_string(), &a);
+    p.insert(6, "Zweite", &Attr::default());
+    d.stories.insert(BODY, Story::from_paras(vec![p]));
+    d.set.line_numbers = true;
+    d.set.line_numbers_every = 2;
+    d.set.line_num.dist = 18.0;
+    d.set.line_num.restart_page = true;
+    d.styles.page_style_mut("Standard").unwrap().p.grid.mode = GridMode::Lines;
+    d.styles.page_style_mut("Standard").unwrap().p.grid.lines = 40;
+    let bytes = export(&d, &Default::default()).expect("Export");
+    let (r, _) = import(&bytes).expect("Import");
+    assert!(r.set.line_numbers);
+    assert_eq!(r.set.line_numbers_every, 2);
+    assert!((r.set.line_num.dist - 18.0).abs() < 0.1);
+    assert!(r.set.line_num.restart_page);
+    let para = r.body().blocks.iter().find_map(|b| match b {
+        Block::Para(p) if p.text().contains("Erste") => Some(p.clone()),
+        _ => None,
+    }).unwrap();
+    let f = r.styles.para_fmt(&para);
+    assert!(!f.line_count && !f.snap_grid);
+    assert!(para.runs.iter().any(|run| run.t.contains(LINE_BREAK) && run.a.p.break_clear == Some(BreakClear::All)), "{:?}", para.runs);
+    let g = &r.styles.page_or_default("Standard").p.grid;
+    assert_eq!(g.mode, GridMode::Lines);
+    assert!((g.lines as i32 - 40).abs() <= 1, "{}", g.lines);
+}

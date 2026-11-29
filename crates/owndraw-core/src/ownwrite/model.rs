@@ -260,7 +260,10 @@ pub struct Attr {
 impl Attr {
     /// Attribute für neu getippten Text an dieser Stelle (ohne Element).
     pub fn for_typing(&self) -> Attr {
-        Attr { inl: None, ..self.clone() }
+        let mut a = Attr { inl: None, ..self.clone() };
+        // „Leeren“ gehört nur zum Zeilenumbruch selbst
+        a.p.break_clear = None;
+        a
     }
 }
 
@@ -1200,6 +1203,48 @@ pub struct Settings {
     pub first_page_style: String,
     /// Kapitelnummerierung: Name der Listenvorlage für Überschriften (leer = keine Nummern).
     pub outline_list: String,
+    /// Weitere Einstellungen der Zeilennummerierung (Position, Format, Trenner …).
+    pub line_num: LineNumOpts,
+}
+
+/// Lage der Zeilennummern.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LineNumPos {
+    #[default]
+    Left,
+    Right,
+    /// Innen (linke Seiten rechts, rechte Seiten links) / außen.
+    Inner,
+    Outer,
+}
+
+/// Einstellungen der Zeilennummerierung (an/aus und Abstand der Zählung stehen in [`Settings`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LineNumOpts {
+    pub pos: LineNumPos,
+    /// Abstand zwischen Nummer und Text (pt).
+    pub dist: f32,
+    /// Zahlformat.
+    pub num: NumKind,
+    /// Zeichenvorlage der Nummern (leer oder unbekannt = Grundschrift).
+    pub char_style: String,
+    /// Trenner: Text und alle wie viele Zeilen (0 = kein Trenner).
+    pub sep: String,
+    pub sep_every: u8,
+    /// Leere Absätze mitzählen.
+    pub count_empty: bool,
+    /// Zeilen in Textrahmen nummerieren (je Rahmen ab 1).
+    pub count_frames: bool,
+    /// Auf jeder Seite neu beginnen.
+    pub restart_page: bool,
+}
+
+impl Default for LineNumOpts {
+    fn default() -> Self {
+        LineNumOpts { pos: LineNumPos::Left, dist: 14.15, num: NumKind::Arabic, char_style: "Zeilennummerierung".into(), sep: String::new(), sep_every: 3, count_empty: true, count_frames: false, restart_page: false }
+    }
 }
 
 impl Default for Settings {
@@ -1216,6 +1261,7 @@ impl Default for Settings {
             line_numbers_every: 5,
             first_page_style: "Standard".into(),
             outline_list: String::new(),
+            line_num: LineNumOpts::default(),
         }
     }
 }

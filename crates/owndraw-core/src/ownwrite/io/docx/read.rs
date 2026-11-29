@@ -184,6 +184,11 @@ pub(super) struct SectInfo {
     pub ftr: [Option<String>; 3],
     pub borders: Borders,
     pub ln: Option<u8>,
+    /// Zeilennummern: Abstand zum Text, je Seite neu beginnen.
+    pub ln_dist: Option<f32>,
+    pub ln_page: bool,
+    /// Textgitter: Art und Zeilenabstand (pt).
+    pub grid: Option<(GridMode, f32)>,
     pub fnote: Option<(NumKind, u32, bool)>,
     pub enote: Option<(NumKind, u32, bool)>,
 }
@@ -615,6 +620,8 @@ impl<'a> R<'a> {
                     }
                 }
                 "keepNext" => p.keep_next = Some(truthy(v)),
+                "suppressLineNumbers" => p.line_count = Some(!truthy(v)),
+                "snapToGrid" => p.snap_grid = Some(truthy(v)),
                 "keepLines" => p.keep_together = Some(truthy(v)),
                 "pageBreakBefore" => {
                     if truthy(v) {
@@ -1554,7 +1561,24 @@ impl<'a> R<'a> {
                         self.flush(pb, text, attr);
                         pb.brk(Break::Column);
                     }
-                    _ => text.push(LINE_BREAK),
+                    _ => {
+                        let clear = match wa(c, "clear") {
+                            Some("left") => BreakClear::Left,
+                            Some("right") => BreakClear::Right,
+                            Some("all") => BreakClear::All,
+                            _ => BreakClear::None,
+                        };
+                        if clear == BreakClear::None {
+                            text.push(LINE_BREAK);
+                        } else {
+                            // Zeilenumbruch mit „Leeren“ als eigener Lauf
+                            self.flush(pb, text, attr);
+                            let mut a2 = attr.clone();
+                            a2.p.break_clear = Some(clear);
+                            text.push(LINE_BREAK);
+                            self.flush(pb, text, &a2);
+                        }
+                    }
                 },
                 "noBreakHyphen" => text.push('\u{2011}'),
                 "softHyphen" => text.push('\u{AD}'),
@@ -2267,6 +2291,15 @@ impl<'a> R<'a> {
         }
         if let Some(l) = ch(sp, "lnNumType") {
             s.ln = Some(an(l, "countBy").unwrap_or(1.0).clamp(1.0, 100.0) as u8);
+            s.ln_dist = an(l, "distance").map(|d| pt_of_tw(d));
+            s.ln_page = wa(l, "restart") == Some("newPage");
+        }
+        if let Some(g) = ch(sp, "docGrid") {
+            s.grid = match wa(g, "type") {
+                Some("lines") => Some((GridMode::Lines, an(g, "linePitch").map(|v| pt_of_tw(v)).unwrap_or(0.0))),
+                Some("linesAndChars") | Some("snapToChars") => Some((GridMode::Chars, an(g, "linePitch").map(|v| pt_of_tw(v)).unwrap_or(0.0))),
+                _ => None,
+            };
         }
         if let Some(n) = ch(sp, "footnotePr") {
             s.fnote = Some(note_settings(n));
@@ -2304,6 +2337,12 @@ impl<'a> R<'a> {
         let mut p = PageProps { w: s.w, h: s.h, ml: s.ml, mr: s.mr, gutter: s.gutter, num: s.num.clone(), borders: s.borders, cols: s.cols.clone(), bg: self.bg, ..Default::default() };
         if self.mirror {
             p.layout = PageLayout::Mirrored;
+        }
+        if let Some((mode, pitch)) = s.grid {
+            p.grid.mode = mode;
+            if pitch.is_finite() && pitch > 1.0 {
+                p.grid.lines = (((s.h - s.mt - s.mb).max(20.0) / pitch).floor() as u16).clamp(1, 500);
+            }
         }
         // Kopfzeile
         let mut hstories = [0u32; 3];
@@ -2399,6 +2438,10 @@ impl<'a> R<'a> {
                 if let Some(l) = s.ln {
                     self.doc.set.line_numbers = true;
                     self.doc.set.line_numbers_every = l;
+                    if let Some(d) = s.ln_dist.filter(|d| d.is_finite()) {
+                        self.doc.set.line_num.dist = d;
+                    }
+                    self.doc.set.line_num.restart_page = s.ln_page;
                 }
                 if let Some(f) = &s.fnote {
                     self.apply_note_settings(false, f.clone());

@@ -192,6 +192,9 @@ impl W<'_> {
         if let Some((id, lvl)) = num {
             s.push_str(&format!(r#"<w:numPr><w:ilvl w:val="{lvl}"/><w:numId w:val="{id}"/></w:numPr>"#));
         }
+        if let Some(v) = pp.line_count {
+            s.push_str(&tog("suppressLineNumbers", !v));
+        }
         if let Some(b) = &pp.borders {
             if b.any() {
                 let sh = b.shadow > 0.0;
@@ -230,6 +233,9 @@ impl W<'_> {
         }
         if let Some(h) = pp.hyphenate {
             s.push_str(&tog("suppressAutoHyphens", !h));
+        }
+        if let Some(v) = pp.snap_grid {
+            s.push_str(&tog("snapToGrid", v));
         }
         let mut sp = String::new();
         if let Some(v) = pp.space_before {
@@ -478,7 +484,16 @@ impl W<'_> {
         let a = &r.a;
         let rpr = self.rpr_for(a, !a.link.is_empty());
         let inner = match &a.inl {
-            None => text_xml(&r.t, &rpr, a.del > 0),
+            None => {
+                let x = text_xml(&r.t, &rpr, a.del > 0);
+                // Zeilenumbruch mit „Leeren“
+                match a.p.break_clear {
+                    Some(BreakClear::Left) => x.replace("<w:br/>", r#"<w:br w:type="textWrapping" w:clear="left"/>"#),
+                    Some(BreakClear::Right) => x.replace("<w:br/>", r#"<w:br w:type="textWrapping" w:clear="right"/>"#),
+                    Some(BreakClear::All) => x.replace("<w:br/>", r#"<w:br w:type="textWrapping" w:clear="all"/>"#),
+                    _ => x,
+                }
+            }
             Some(inl) => self.inline(inl, a, &rpr),
         };
         if inner.is_empty() {

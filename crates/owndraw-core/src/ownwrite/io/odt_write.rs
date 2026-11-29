@@ -484,7 +484,7 @@ impl<'a> W<'a> {
             extra.push_str(&a("style:master-page-name", &odf_name(Fam::Page, m)));
         }
         let ppx = para_props_xml(&pp);
-        let tpx = text_props_xml(&CharProps::default(), hyph, &mut self.fonts);
+        let tpx = text_props_xml_ex(&CharProps::default(), hyph, &pp, &mut self.fonts);
         let name = if ppx.is_empty() && tpx.is_empty() && extra.is_empty() { parent } else { self.auto.get("P", "paragraph", &parent, &extra, &format!("{ppx}{tpx}")) };
         self.cur_pid = p.id;
         let mut inner = self.runs_xml(p);
@@ -1227,7 +1227,7 @@ impl<'a> W<'a> {
             pp.list = None;
             pp.page_style = None;
             pp.outline_level = None;
-            let inner = format!("{}{}", para_props_xml(&pp), text_props_xml(&s.c, hyph, &mut self.fonts));
+            let inner = format!("{}{}", para_props_xml(&pp), text_props_xml_ex(&s.c, hyph, &pp, &mut self.fonts));
             st.push_str(&if inner.is_empty() { format!("<style:style{at}/>") } else { format!("<style:style{at}>{inner}</style:style>") });
         }
         for s in &doc.styles.chr {
@@ -1293,7 +1293,32 @@ impl<'a> W<'a> {
             x.push_str("/>");
             st.push_str(&x);
         }
-        st.push_str(&format!("<text:linenumbering-configuration text:number-lines=\"{}\" text:increment=\"{}\" style:num-format=\"1\" text:style-name=\"{}\" text:number-position=\"left\" text:offset=\"0.499cm\" text:restart-on-page=\"true\"/>", doc.set.line_numbers, doc.set.line_numbers_every.max(1), cname("Zeilennummerierung")));
+        {
+            let o = &doc.set.line_num;
+            let pos = match o.pos {
+                LineNumPos::Left => "left",
+                LineNumPos::Right => "right",
+                LineNumPos::Inner => "inner",
+                LineNumPos::Outer => "outer",
+            };
+            let cs = if o.char_style.is_empty() { String::new() } else { format!(" text:style-name=\"{}\"", cname(&o.char_style)) };
+            let mut x = format!(
+                "<text:linenumbering-configuration text:number-lines=\"{}\" text:increment=\"{}\" style:num-format=\"{}\"{cs} text:number-position=\"{pos}\" text:offset=\"{}\" text:count-empty-lines=\"{}\" text:count-in-text-boxes=\"{}\" text:restart-on-page=\"{}\"",
+                doc.set.line_numbers,
+                doc.set.line_numbers_every.max(1),
+                num_format(&o.num).max("1"),
+                cm(o.dist),
+                o.count_empty,
+                o.count_frames,
+                o.restart_page
+            );
+            if o.sep.is_empty() || o.sep_every == 0 {
+                x.push_str("/>");
+            } else {
+                x.push_str(&format!("><text:linenumbering-separator text:increment=\"{}\">{}</text:linenumbering-separator></text:linenumbering-configuration>", o.sep_every, esc(&o.sep)));
+            }
+            st.push_str(&x);
+        }
         // Seitenvorlagen: erste Seite zuerst
         let mut order: Vec<&PageStyle> = Vec::new();
         if let Some(f) = doc.styles.page_style(&doc.set.first_page_style) {

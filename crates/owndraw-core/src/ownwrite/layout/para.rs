@@ -52,6 +52,8 @@ pub(super) struct Sty {
     pub del: u32,
     pub cmt: u32,
     pub field: bool,
+    /// Paarweise Unterschneidung.
+    pub kern: bool,
     pub asc: f32,
     pub desc: f32,
 }
@@ -61,13 +63,28 @@ impl Sty {
     pub(super) fn adv(&self, c: char) -> f32 {
         (fonts::advance(self.font, c, self.size) * self.scale_x + self.spacing).max(0.0)
     }
-    /// Breite eines Textes.
+    /// Breite eines Textes (mit Unterschneidung zwischen seinen Zeichen, falls eingeschaltet).
     pub(super) fn width(&self, s: &str) -> f32 {
-        s.chars().map(|c| self.adv(c)).sum()
+        let mut w: f32 = s.chars().map(|c| self.adv(c)).sum();
+        if self.kern {
+            let v: Vec<char> = s.chars().collect();
+            for p in v.windows(2) {
+                w += self.kern_w(p[0], p[1]);
+            }
+        }
+        w
+    }
+    /// Unterschneidung zwischen zwei Zeichen samt Breitenskalierung (0, wenn aus).
+    pub(super) fn kern_w(&self, a: char, b: char) -> f32 {
+        if self.kern {
+            fonts::kern(self.font, a, b, self.size) * self.scale_x
+        } else {
+            0.0
+        }
     }
     /// Textstück in diesem Aussehen.
     pub(super) fn seg(&self, x: f32, w: f32, text: String, start: usize, len: usize) -> Seg {
-        Seg { x, w, text, start, len, font: self.font, size: self.size, color: self.color, bg: self.bg, dy: self.dy, under: self.under, line_color: self.line_color, over: self.over, strike: self.strike, scale_x: self.scale_x, spacing: self.spacing, shadow: self.shadow, outline: self.outline, link: self.link, ins: self.ins, del: self.del, cmt: self.cmt, field: self.field }
+        Seg { x, w, text, start, len, font: self.font, size: self.size, color: self.color, bg: self.bg, dy: self.dy, under: self.under, line_color: self.line_color, over: self.over, strike: self.strike, scale_x: self.scale_x, spacing: self.spacing, shadow: self.shadow, outline: self.outline, link: self.link, ins: self.ins, del: self.del, cmt: self.cmt, field: self.field, kern: self.kern }
     }
 }
 
@@ -133,6 +150,7 @@ pub(super) fn sty_of(doc: &Doc, cx: &Cx, f: &CharFmt, a: &Attr, dark: bool, fiel
         del: a.del,
         cmt: a.cmt,
         field,
+        kern: f.kerning,
         asc,
         desc,
     }
@@ -171,11 +189,26 @@ pub(super) struct Atom {
     pub hyph: bool,
     /// Höhe über der Grundlinie (als Zeichen verankerte Rahmen).
     pub up: f32,
+    /// Zeilenumbruch mit „Leeren“.
+    pub clear: BreakClear,
 }
 
 impl Atom {
     fn new(k: K, ch: char, w: f32, st: u16) -> Atom {
-        Atom { k, ch, alt: None, w, st, brk: false, hyph: false, up: 0.0 }
+        Atom { k, ch, alt: None, w, st, brk: false, hyph: false, up: 0.0, clear: BreakClear::None }
+    }
+    /// Anzahl angezeigter Zeichen.
+    fn nchars(&self) -> usize {
+        match &self.alt {
+            Some(t) => t.chars().count(),
+            None => 1,
+        }
+    }
+    fn first_char(&self) -> char {
+        self.alt.as_ref().and_then(|t| t.chars().next()).unwrap_or(self.ch)
+    }
+    fn last_char(&self) -> char {
+        self.alt.as_ref().and_then(|t| t.chars().last()).unwrap_or(self.ch)
     }
 }
 
@@ -336,7 +369,7 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
                 ' ' => Atom { brk: true, ..Atom::new(K::Space, ' ', stys[sp as usize].adv(' '), sp) },
                 '\u{A0}' | '\u{202F}' => Atom::new(K::Nbsp, ' ', stys[st as usize].adv(' ') * if c == '\u{202F}' { 0.6 } else { 1.0 }, st),
                 '\t' => Atom::new(K::Tab, '\t', 0.0, st),
-                LINE_BREAK | '\n' | '\r' => Atom::new(K::Break, c, 0.0, st),
+                LINE_BREAK | '\n' | '\r' => Atom { clear: if c == LINE_BREAK { f.break_clear } else { BreakClear::None }, ..Atom::new(K::Break, c, 0.0, st) },
                 '\u{AD}' => Atom { brk: true, hyph: true, ..Atom::new(K::Soft, c, 0.0, st) },
                 '\u{200B}' => Atom { brk: true, ..Atom::new(K::Zero, c, 0.0, st) },
                 OBJ => Atom::new(K::Zero, c, 0.0, st),
@@ -416,8 +449,21 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
             drop_lh = lh;
         }
     }
+    // Paarweise Unterschneidung: der Paarwert zählt zur Breite des linken Zeichens
+    for i in drop_n..n.saturating_sub(1) {
+        if atoms[i].k == K::Text && atoms[i + 1].k == K::Text && atoms[i].st == atoms[i + 1].st {
+            let sty = &stys[atoms[i].st as usize];
+            if sty.kern {
+                let kw = sty.kern_w(atoms[i].last_char(), atoms[i + 1].first_char());
+                atoms[i].w = (atoms[i].w + kw).max(0.0);
+            }
+        }
+    }
     // Silbentrennung
     if fmt.hyphenate {
+        let h_end = (fmt.hyph_end as usize).clamp(1, 30);
+        let h_start = (fmt.hyph_start as usize).clamp(1, 30);
+        let h_min = (fmt.hyph_min_word as usize).clamp(2, 60).max(h_end + h_start);
         let mut i = drop_n;
         while i < n {
             if atoms[i].k == K::Text && orig[i].is_alphabetic() {
@@ -425,10 +471,11 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
                 while i < n && atoms[i].k == K::Text && orig[i].is_alphabetic() {
                     i += 1;
                 }
-                if i - s0 >= 5 {
+                let caps = fmt.hyph_no_caps && orig[s0..i].iter().all(|c| !c.is_lowercase());
+                if i - s0 >= h_min && !caps {
                     let w: String = orig[s0..i].iter().collect();
                     for j in crate::office::lang::hyphenate(&w) {
-                        if j >= 2 && j + 2 <= i - s0 {
+                        if j >= h_end && j + h_start <= i - s0 {
                             atoms[s0 + j - 1].brk = true;
                             atoms[s0 + j - 1].hyph = true;
                         }
@@ -440,6 +487,32 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
         }
     }
     Prep { atoms, stys, base, drop_n, drop_lines: if drop_n > 0 { dc.lines.min(20) } else { 0 }, drop_w, drop_lh, page_fields }
+}
+
+/// Breite Zeichen (CJK, Vollbreite) eines Textgitters mit Zeichen auf ganze Zellen der Breite `cell` bringen. Die
+/// Zusatzbreite steckt im Zeichenabstand des Aussehens, damit der Zeichner dieselben Positionen erhält.
+pub(super) fn snap_chars(pr: &mut Prep, cell: f32) {
+    if !(cell.is_finite() && cell > 0.5) {
+        return;
+    }
+    let wide = |c: char| matches!(c as u32, 0x1100..=0x115F | 0x2E80..=0x303E | 0x3041..=0x33FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xA000..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFF60 | 0xFFE0..=0xFFE6);
+    for i in 0..pr.atoms.len() {
+        let a = &pr.atoms[i];
+        if a.k != K::Text || a.alt.is_some() || !wide(a.ch) {
+            continue;
+        }
+        let n = (a.w / cell - 0.05).ceil().clamp(1.0, 100.0);
+        let extra = n * cell - a.w;
+        if extra.abs() < 0.01 {
+            continue;
+        }
+        let mut st = pr.sty(a.st).clone();
+        st.spacing += extra;
+        let si = intern(&mut pr.stys, st);
+        let a = &mut pr.atoms[i];
+        a.st = si;
+        a.w = n * cell;
+    }
 }
 
 /// Zeilenhöhe und Grundlinie (ab Oberkante) aus Ober-/Unterlänge nach dem Zeilenabstand.
@@ -474,6 +547,12 @@ pub(super) struct Geo {
     pub ls: LineSpacing,
     /// Listennummer bzw. Notenzeichen der ersten Zeile.
     pub label: Option<Seg>,
+    /// Blocksatz: Ausrichtung der letzten Zeile, einzelnes Wort strecken.
+    pub align_last: Align,
+    pub justify_single: bool,
+    /// Silbentrennung: Trennzone (pt) und höchstens so viele Trennungen nacheinander (0 = beliebig).
+    pub hyph_zone: f32,
+    pub hyph_max: u8,
 }
 
 /// Geometrie eines Absatzes; `list` = Listennummer, `note` = (Notenzeichen, Zeichenvorlage) vor dem ersten Absatz
@@ -485,7 +564,23 @@ pub(super) fn geo(doc: &Doc, cx: &Cx, p: &Para, fmt: &ParaFmt, w: f32, list: Opt
     let il = lim(fmt.indent_left);
     let ir = fin(fmt.indent_right, 0.0).clamp(-w, (w - 10.0 - il.max(0.0)).max(0.0));
     let deftab = if doc.set.tab.is_finite() && doc.set.tab >= 1.0 { doc.set.tab } else { 35.4 };
-    let mut g = Geo { w, left: il, first: lim(il + fin(fmt.indent_first, 0.0)), right: ir, tab0: il, tabs: fmt.tabs.iter().filter(|t| t.pos.is_finite()).cloned().collect(), deftab, align: fmt.align, ls: fmt.line_spacing, label: None };
+    let first = if fmt.indent_auto { il + fin(doc.styles.para_style_char(&p.style).size, 12.0).clamp(1.0, 500.0) } else { il + fin(fmt.indent_first, 0.0) };
+    let mut g = Geo {
+        w,
+        left: il,
+        first: lim(first),
+        right: ir,
+        tab0: il,
+        tabs: fmt.tabs.iter().filter(|t| t.pos.is_finite()).cloned().collect(),
+        deftab,
+        align: fmt.align,
+        ls: fmt.line_spacing,
+        label: None,
+        align_last: fmt.align_last,
+        justify_single: fmt.justify_single,
+        hyph_zone: fin(fmt.hyph_zone, 0.0).clamp(0.0, 1000.0),
+        hyph_max: fmt.hyph_max,
+    };
     let label_sty = |cs: &str| {
         let mut f = doc.styles.para_style_char(&p.style);
         if !cs.is_empty() {
@@ -562,6 +657,9 @@ pub(super) struct PLine {
     pub forced: bool,
     pub objs: Vec<PObj>,
     pub notes: Vec<u32>,
+    /// Endet mit Trennstrich; Zeilenumbruch mit „Leeren“.
+    pub hyph: bool,
+    pub clear: BreakClear,
 }
 
 /// Breite eines Tabulators an x und sein Füllzeichen.
@@ -600,8 +698,8 @@ fn tab_w(pr: &Prep, g: &Geo, i: usize, x: f32) -> (f32, Option<char>) {
 }
 
 /// Baut eine Zeile ab Zeichen `start` (Zeile Nummer `li` des Absatzes); `bounds` begrenzt den Textbereich
-/// zusätzlich (Umlauf um Rahmen).
-pub(super) fn line(pr: &Prep, g: &Geo, start: usize, li: usize, bounds: (f32, f32)) -> PLine {
+/// zusätzlich (Umlauf um Rahmen). `allow_hy` = am Zeilenende darf getrennt werden.
+pub(super) fn line(pr: &Prep, g: &Geo, start: usize, li: usize, bounds: (f32, f32), allow_hy: bool) -> PLine {
     let n = pr.atoms.len();
     let start = start.min(n);
     let first = start == 0;
@@ -618,6 +716,9 @@ pub(super) fn line(pr: &Prep, g: &Geo, start: usize, li: usize, bounds: (f32, f3
     let mut forced = false;
     let mut hy = false;
     let mut cand: Option<(usize, bool)> = None;
+    // letzte Umbruchstelle ohne Trennung und Ende des Textes davor (für die Trennzone)
+    let mut plain: Option<(usize, f32)> = None;
+    let mut clear = BreakClear::None;
     let mut any = false;
     let mut i = start;
     while i < n {
@@ -627,10 +728,16 @@ pub(super) fn line(pr: &Prep, g: &Geo, start: usize, li: usize, bounds: (f32, f3
                 ws.push(0.0);
                 end = i + 1;
                 forced = true;
+                clear = a.clear;
                 break;
             }
             K::Space => {
                 ws.push(a.w);
+                if plain.is_none_or(|p| p.0 != i) {
+                    plain = Some((i + 1, x));
+                } else {
+                    plain = plain.map(|p| (i + 1, p.1));
+                }
                 x += a.w;
                 cand = Some((i + 1, false));
                 i += 1;
@@ -641,7 +748,8 @@ pub(super) fn line(pr: &Prep, g: &Geo, start: usize, li: usize, bounds: (f32, f3
                 if a.brk {
                     if !a.hyph {
                         cand = Some((i + 1, false));
-                    } else if x + pr.hyph_w(a) <= hi + 0.01 {
+                        plain = Some((i + 1, x));
+                    } else if allow_hy && x + pr.hyph_w(a) <= hi + 0.01 {
                         cand = Some((i + 1, true));
                     }
                 }
@@ -659,6 +767,10 @@ pub(super) fn line(pr: &Prep, g: &Geo, start: usize, li: usize, bounds: (f32, f3
         };
         if any && x + w > hi + 0.01 && i >= pr.drop_n {
             match cand {
+                // Trennzone: bleibt ohne Trennung höchstens so viel Platz frei, nicht trennen
+                Some((_, true)) if g.hyph_zone > 0.0 && plain.is_some_and(|p| p.0 > start && hi - p.1 <= g.hyph_zone + 0.01) => {
+                    end = plain.map(|p| p.0).unwrap_or(i);
+                }
                 Some((e, h)) => {
                     end = e;
                     hy = h;
@@ -673,7 +785,8 @@ pub(super) fn line(pr: &Prep, g: &Geo, start: usize, li: usize, bounds: (f32, f3
         if a.brk {
             if !a.hyph {
                 cand = Some((i + 1, false));
-            } else if x + pr.hyph_w(a) <= hi + 0.01 {
+                plain = Some((i + 1, x));
+            } else if allow_hy && x + pr.hyph_w(a) <= hi + 0.01 {
                 cand = Some((i + 1, true));
             }
         }
@@ -694,19 +807,37 @@ pub(super) fn line(pr: &Prep, g: &Geo, start: usize, li: usize, bounds: (f32, f3
     let free = (hi - lo - cw).max(0.0);
     let last_tab = fills.iter().filter(|t| t.0 < end).map(|t| t.0).max();
     let from = last_tab.map(|t| t + 1).unwrap_or(start);
-    let (off, stretch) = match g.align {
+    // Blocksatz: die letzte Zeile (und Zeilen vor einem Zeilenumbruch) nach „Letzte Zeile“ ausrichten
+    let align = match g.align {
+        Align::Justify if last || forced => match g.align_last {
+            Align::Center => Align::Center,
+            Align::Justify => Align::Justify,
+            _ => Align::Left,
+        },
+        a => a,
+    };
+    // Zusatzbreite je Zeichen beim Strecken eines einzelnen Worts
+    let mut letter = 0.0f32;
+    let (off, stretch) = match align {
         Align::Right => (free, 0.0),
         Align::Center => (free / 2.0, 0.0),
-        Align::Justify if !last && !forced => {
+        Align::Justify => {
             let cnt = (from..ce).filter(|&j| pr.atoms[j].k == K::Space).count();
             if cnt > 0 {
                 (0.0, free / cnt as f32)
             } else {
+                if (last || forced) && g.justify_single {
+                    let chars: usize = (from..ce).filter(|&j| matches!(pr.atoms[j].k, K::Text | K::Nbsp)).map(|j| pr.atoms[j].nchars()).sum();
+                    if chars > 1 {
+                        letter = free / (chars - 1) as f32;
+                    }
+                }
                 (0.0, 0.0)
             }
         }
         _ => (0.0, 0.0),
     };
+    let last_letter = if letter > 0.0 { (from..ce).rev().find(|&j| matches!(pr.atoms[j].k, K::Text | K::Nbsp)) } else { None };
     let mut xs = Vec::with_capacity(end - start + 1);
     let mut segs: Vec<Seg> = Vec::new();
     let mut objs = Vec::new();
@@ -724,6 +855,10 @@ pub(super) fn line(pr: &Prep, g: &Geo, start: usize, li: usize, bounds: (f32, f3
         let mut w = ws[i - start];
         if stretch > 0.0 && a.k == K::Space && i >= from && i < ce {
             w += stretch;
+        }
+        if letter > 0.0 && matches!(a.k, K::Text | K::Nbsp) && i >= from && i < ce {
+            let n = a.nchars() - usize::from(Some(i) == last_letter);
+            w += letter * n as f32;
         }
         xs.push(x);
         match a.k {
@@ -777,6 +912,14 @@ pub(super) fn line(pr: &Prep, g: &Geo, start: usize, li: usize, bounds: (f32, f3
     }
     xs.push(x);
     flush(&mut cur, &mut segs);
+    if letter > 0.0 {
+        // gestrecktes Wort: der Zeichner verteilt die Zusatzbreite über den Zeichenabstand
+        for sg in segs.iter_mut() {
+            if sg.len > 0 && sg.start >= from && sg.start < ce && matches!(pr.atoms.get(sg.start).map(|a| a.k), Some(K::Text | K::Nbsp)) {
+                sg.spacing += letter;
+            }
+        }
+    }
     if hy && end > start {
         let a = &pr.atoms[end - 1];
         segs.push(pr.sty(a.st).seg(x, hw, "-".into(), end, 0));
@@ -807,7 +950,7 @@ pub(super) fn line(pr: &Prep, g: &Geo, start: usize, li: usize, bounds: (f32, f3
         bot = st.desc;
     }
     let (h, base) = spaced(&g.ls, top, bot);
-    PLine { start, end, lx: lo, lw: hi - lo, h, base, xs, segs, label: if first { g.label.clone() } else { None }, first, last, forced, objs, notes }
+    PLine { start, end, lx: lo, lw: hi - lo, h, base, xs, segs, label: if first { g.label.clone() } else { None }, first, last, forced, objs, notes, hyph: hy && end > start, clear }
 }
 
 /// Bricht den Absatz ab Zeichen `o` (Zeilennummer `li`) bis zum Ende in Zeilen um.
@@ -815,8 +958,11 @@ pub(super) fn break_from(pr: &Prep, g: &Geo, o: usize, li: usize) -> Vec<PLine> 
     let n = pr.atoms.len();
     let mut out = Vec::new();
     let mut o = o.min(n);
+    let mut run = 0u32;
     loop {
-        let l = line(pr, g, o, li + out.len(), (f32::MIN, f32::MAX));
+        let allow = g.hyph_max == 0 || run < g.hyph_max as u32;
+        let l = line(pr, g, o, li + out.len(), (f32::MIN, f32::MAX), allow);
+        run = if l.hyph { run + 1 } else { 0 };
         let (e, last) = (l.end, l.last);
         out.push(l);
         if last || out.len() > 200_000 || (e <= o && o < n) {

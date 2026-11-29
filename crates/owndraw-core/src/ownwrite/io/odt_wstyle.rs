@@ -251,9 +251,26 @@ pub fn char_attrs(c: &CharProps, f: &mut Fonts) -> String {
 
 /// `<style:text-properties>` (leer, wenn nichts zu schreiben ist); `hyph` ist die Silbentrennung des Absatzes.
 pub fn text_props_xml(c: &CharProps, hyph: Option<bool>, f: &mut Fonts) -> String {
+    text_props_xml_ex(c, hyph, &ParaProps::default(), f)
+}
+
+/// Wie [`text_props_xml`], dazu die Trennparameter des Absatzes, die ODF bei den Zeicheneigenschaften führt.
+pub fn text_props_xml_ex(c: &CharProps, hyph: Option<bool>, p: &ParaProps, f: &mut Fonts) -> String {
     let mut at = char_attrs(c, f);
     if let Some(h) = hyph {
         at.push_str(&a("fo:hyphenate", if h { "true" } else { "false" }));
+    }
+    if let Some(v) = p.hyph_end {
+        at.push_str(&a("fo:hyphenation-remain-char-count", &v.to_string()));
+    }
+    if let Some(v) = p.hyph_start {
+        at.push_str(&a("fo:hyphenation-push-char-count", &v.to_string()));
+    }
+    if let Some(v) = p.hyph_no_caps {
+        at.push_str(&a("loext:hyphenation-no-caps", if v { "true" } else { "false" }));
+    }
+    if let Some(v) = p.hyph_min_word {
+        at.push_str(&a("loext:hyphenation-word-char-count", &v.to_string()));
     }
     if at.is_empty() {
         String::new()
@@ -376,6 +393,37 @@ pub fn para_props_xml(p: &ParaProps) -> String {
     }
     if let Some(b) = &p.borders {
         o.push_str(&border_attrs(b, true));
+    }
+    if let Some(al) = p.align_last {
+        o.push_str(&a("fo:text-align-last", match al {
+            Align::Center => "center",
+            Align::Justify => "justify",
+            _ => "start",
+        }));
+    }
+    if let Some(v) = p.justify_single {
+        o.push_str(&a("style:justify-single-word", if v { "true" } else { "false" }));
+    }
+    if let Some(v) = p.indent_auto {
+        o.push_str(&a("style:auto-text-indent", if v { "true" } else { "false" }));
+    }
+    if let Some(v) = p.register {
+        o.push_str(&a("style:register-true", if v { "true" } else { "false" }));
+    }
+    if let Some(v) = p.snap_grid {
+        o.push_str(&a("style:snap-to-layout-grid", if v { "true" } else { "false" }));
+    }
+    if let Some(v) = p.line_count {
+        o.push_str(&a("text:number-lines", if v { "true" } else { "false" }));
+    }
+    if let Some(v) = p.line_restart {
+        o.push_str(&a("text:line-number", &v.to_string()));
+    }
+    if let Some(v) = p.hyph_max {
+        o.push_str(&a("fo:hyphenation-ladder-count", &if v == 0 { "no-limit".to_string() } else { v.to_string() }));
+    }
+    if let Some(v) = p.hyph_zone {
+        o.push_str(&a("loext:hyphenation-zone", &cm(v)));
     }
     let mut kids = String::new();
     if let Some(tabs) = &p.tabs {
@@ -523,6 +571,24 @@ pub fn page_layout_xml(name: &str, p: &PageProps) -> String {
     at.push_str(&border_attrs(&p.borders, true));
     at.push_str(&a("style:writing-mode", "lr-tb"));
     at.push_str(&a("style:footnote-max-height", &cm(p.footnote.max_h)));
+    if p.register && !p.register_style.is_empty() {
+        at.push_str(&a("style:register-truth-ref-style-name", &odf_name(Fam::Para, &p.register_style)));
+    }
+    let g = &p.grid;
+    if g.mode != GridMode::None {
+        let lines = g.lines.max(1);
+        let body_h = (p.h - p.mt - p.mb).max(20.0);
+        at.push_str(&a("style:layout-grid-mode", if g.mode == GridMode::Chars { "both" } else { "line" }));
+        at.push_str(&a("style:layout-grid-lines", &lines.to_string()));
+        at.push_str(&a("style:layout-grid-base-height", &cm(body_h / lines as f32)));
+        at.push_str(&a("style:layout-grid-ruby-height", "0cm"));
+        if g.mode == GridMode::Chars {
+            at.push_str(&a("style:layout-grid-base-width", &cm(p.content_w() / g.chars.max(1) as f32)));
+        }
+        at.push_str(&a("style:layout-grid-display", if g.show { "true" } else { "false" }));
+        at.push_str(&a("style:layout-grid-print", if g.print { "true" } else { "false" }));
+        at.push_str(&a("style:layout-grid-color", &hex(g.color)));
+    }
     let sep = &p.footnote.sep;
     let fs = format!(
         "<style:footnote-sep style:width=\"{}\" style:distance-before-sep=\"{}\" style:distance-after-sep=\"{}\" style:line-style=\"{}\" style:adjustment=\"left\" style:rel-width=\"{}%\" style:color=\"{}\"/>",

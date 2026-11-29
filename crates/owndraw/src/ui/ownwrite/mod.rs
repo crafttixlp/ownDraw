@@ -124,11 +124,16 @@ pub struct View {
     pub auto_correct: bool,
     /// Aufgezeichnete Änderungen farbig anzeigen (aus = Endfassung).
     pub show_changes: bool,
+    /// Leerraum ausblenden: obere/untere Seitenränder samt Kopf-/Fußzeile und den Abstand zwischen den Seiten nicht
+    /// zeigen (nur Bildschirm, nur bei Einzelseiten).
+    pub hide_ws: bool,
+    /// Weblayout: Satzbreite in pt (aus der Fensterbreite; die Dokumentansicht hält sie aktuell).
+    pub web_w: f32,
 }
 
 impl Default for View {
     fn default() -> View {
-        View { zoom: 1.0, zoom_mode: ZoomMode::Manual, page_view: 0, web: false, bars: [true, true, true, true, false, false, false], statusbar: true, rulers: true, ruler_v: false, text_bounds: true, table_bounds: true, show_images: true, show_comments: true, marks: false, field_shading: true, field_names: false, hidden_paras: false, sidebar: false, deck: Deck::Props, fullscreen: false, preview: false, read_only: false, auto_spell: true, auto_correct: true, show_changes: true }
+        View { zoom: 1.0, zoom_mode: ZoomMode::Manual, page_view: 0, web: false, bars: [true, true, true, true, false, false, false], statusbar: true, rulers: true, ruler_v: false, text_bounds: true, table_bounds: true, show_images: true, show_comments: true, marks: false, field_shading: true, field_names: false, hidden_paras: false, sidebar: false, deck: Deck::Props, fullscreen: false, preview: false, read_only: false, auto_spell: true, auto_correct: true, show_changes: true, hide_ws: false, web_w: 0.0 }
     }
 }
 
@@ -165,11 +170,13 @@ pub struct Geo {
     pub view: Rect,
     /// Bildschirm-Rechteck jeder Seite.
     pub pages: Vec<Rect>,
+    /// Sichtbarer Ausschnitt jeder Seite bei „Leerraum ausblenden“ (leer = ganze Seiten).
+    pub vis: Vec<Rect>,
 }
 
 impl Default for Geo {
     fn default() -> Geo {
-        Geo { k: 1.0, view: Rect::NOTHING, pages: Vec::new() }
+        Geo { k: 1.0, view: Rect::NOTHING, pages: Vec::new(), vis: Vec::new() }
     }
 }
 
@@ -191,7 +198,7 @@ impl Geo {
     pub fn to_page(&self, p: Pos2) -> (usize, f32, f32) {
         let mut best = (0usize, f32::MAX);
         for (i, r) in self.pages.iter().enumerate() {
-            let d = r.distance_to_pos(p);
+            let d = self.vis.get(i).unwrap_or(r).distance_to_pos(p);
             if d < best.1 {
                 best = (i, d);
             }
@@ -388,6 +395,20 @@ impl Writer {
         }
     }
 
+    /// Umgebung für den Bildschirmsatz (mit Weblayout).
+    pub fn screen_cx(&self) -> Cx {
+        Cx { web: (self.view.web && self.view.web_w >= 60.0).then_some(self.view.web_w), ..self.cx() }
+    }
+
+    /// Satz für Druck und Export: im Weblayout ein eigener Satz mit Seiten, sonst der Bildschirmsatz.
+    pub fn print_layout(&mut self) -> Layout {
+        if self.view.web {
+            owndraw_core::ownwrite::layout::layout(&self.d, &self.cx())
+        } else {
+            self.layout().clone()
+        }
+    }
+
     fn job(&mut self) -> crate::autosave::Job {
         self.doc.meta.modified = session::rfc3339_now();
         let mut d = self.doc.clone();
@@ -429,7 +450,7 @@ impl Writer {
     /// Aktueller Satz (wird bei Bedarf neu berechnet).
     pub fn layout(&mut self) -> &Layout {
         if self.lay_rev != self.rev {
-            let cx = self.cx();
+            let cx = self.screen_cx();
             self.lay = self.engine.layout(&self.d, &cx);
             self.lay_rev = self.rev;
         }

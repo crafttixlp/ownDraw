@@ -305,6 +305,7 @@ pub enum Cmd {
     FindPrev,
     Overwrite,
     DelWord,
+    ViewHideWhitespace,
 }
 
 /// Icon eines Befehls (gezeichnet in `icons.rs`).
@@ -860,6 +861,7 @@ pub const CMDS: &[Info] = &[
     c(Cmd::FindPrev, "Vorheriger Suchtreffer", "Vorheriger Suchtreffer", "Strg+Umschalt+F3", Icon::FindPrev, "", ""),
     c(Cmd::Overwrite, "Einfügemodus umschalten", "Einfügemodus umschalten", "Einfg", Icon::None, "", "überschreiben"),
     c(Cmd::DelWord, "Ganzes Wort löschen", "Ganzes Wort löschen", "Strg+Rücktaste", Icon::None, "", ""),
+    c(Cmd::ViewHideWhitespace, "Leerraum ausblenden", "Leerraum ausblenden", "", Icon::None, "", "seitenränder seitenabstand kopfzeile fußzeile verbergen"),
 ];
 
 /// Eintrag im Menübaum.
@@ -968,6 +970,7 @@ pub const MENUS: &[(&str, &[M])] = &[
     ("Ansicht", &[
         M::C(Cmd::ViewNormal),
         M::C(Cmd::ViewWeb),
+        M::C(Cmd::ViewHideWhitespace),
         M::Sep,
         M::Sub("Symbolleisten", &[
             M::C(Cmd::BarStandard),

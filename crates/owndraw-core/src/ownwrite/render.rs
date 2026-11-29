@@ -7,7 +7,7 @@ use super::fonts::{self, Family, FontKey};
 use super::layout::{Item, Layout, Line, Page, Rect, Seg};
 use super::model::{Control, ControlKind, Doc, Inline};
 use super::objects::{self, line_ops, rect_op, transform_ops, INK};
-use super::props::{LineKind, Strike};
+use super::props::{BorderStyle, LineKind, Strike};
 use crate::canvas::VOp;
 use tiny_skia::{FillRule, Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Rect as SkRect, Transform};
 
@@ -117,9 +117,14 @@ fn seg_ops(ops: &mut Vec<VOp>, l: &Line, s: &Seg) {
     let sp = if s.spacing.is_finite() { s.spacing } else { 0.0 };
     let mut pos = Vec::with_capacity(s.text.len());
     let mut pen = s.x;
+    let mut prev: Option<char> = None;
     for ch in s.text.chars() {
+        if let (true, Some(p)) = (s.kern, prev) {
+            pen += fonts::kern(font, p, ch, size) * sx;
+        }
         pos.push((ch, pen));
         pen += fonts::advance(font, ch, size) * sx + sp;
+        prev = Some(ch);
     }
     if let Some(p) = glyph_path(&pos, font, size, base, sx) {
         if s.shadow {
@@ -389,6 +394,17 @@ pub fn page_ops(doc: &Doc, lay: &Layout, page: usize, imgs: &Images) -> Vec<VOp>
     for _ in 0..clips {
         ops.push(VOp::Restore);
     }
+    // Zeilennummern und mitgedruckte Gitterlinien
+    for l in &pg.numbers {
+        for s in &l.segs {
+            seg_ops(&mut ops, l, s);
+        }
+    }
+    if let Some(g) = pg.text_grid.as_ref().filter(|g| g.print) {
+        for (x0, y0, x1, y1) in g.strokes() {
+            line_ops(&mut ops, x0, y0, x1, y1, 0.25, col(g.color, 0xFFB0B0B0), BorderStyle::Solid);
+        }
+    }
     ops
 }
 
@@ -535,7 +551,7 @@ mod tests {
 
     fn seg(text: &str, x: f32, font: FontKey, size: f32) -> Seg {
         let w = fonts::width(font, text, size);
-        Seg { x, w, text: text.into(), start: 0, len: text.chars().count(), font, size, color: 0xFF000000, bg: 0, dy: 0.0, under: LineKind::None, line_color: 0, over: LineKind::None, strike: Strike::None, scale_x: 1.0, spacing: 0.0, shadow: false, outline: false, link: false, ins: 0, del: 0, cmt: 0, field: false }
+        Seg { x, w, text: text.into(), start: 0, len: text.chars().count(), font, size, color: 0xFF000000, bg: 0, dy: 0.0, under: LineKind::None, line_color: 0, over: LineKind::None, strike: Strike::None, scale_x: 1.0, spacing: 0.0, shadow: false, outline: false, link: false, ins: 0, del: 0, cmt: 0, field: false, kern: false }
     }
     fn line(y: f32, segs: Vec<Seg>) -> Item {
         Item::Line(Line { story: 0, b: 0, root: 0, start: 0, end: 0, x: 40.0, y, w: 400.0, h: 20.0, base: y + 15.0, xs: vec![40.0], segs, label: None, first: true, last: true })

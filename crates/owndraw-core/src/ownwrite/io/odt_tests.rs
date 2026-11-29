@@ -622,3 +622,44 @@ fn schreibt_probe() {
         std::fs::write(p, export(&d, &imgs).unwrap()).unwrap();
     }
 }
+
+#[test]
+fn rundreise_satzoptionen() {
+    let mut d = Doc::new();
+    let mut p = Para::with_text("Standard", "Blocksatz mit gestrecktem Wort");
+    p.p = ParaProps { align: Some(Align::Justify), align_last: Some(Align::Center), justify_single: Some(true), indent_auto: Some(true), register: Some(true), snap_grid: Some(false), line_count: Some(false), line_restart: Some(7), hyphenate: Some(true), hyph_max: Some(2), hyph_zone: Some(14.0), ..Default::default() };
+    d.stories.insert(BODY, Story::from_paras(vec![p, Para::with_text("Standard", "zwei")]));
+    if let Some(ps) = d.styles.para.iter_mut().find(|s| s.name == "Textkörper") {
+        ps.p.hyphenate = Some(true);
+        ps.p.hyph_end = Some(3);
+        ps.p.hyph_start = Some(4);
+        ps.p.hyph_min_word = Some(7);
+        ps.p.hyph_no_caps = Some(true);
+    }
+    {
+        let pg = d.styles.page_style_mut("Standard").unwrap();
+        pg.p.register = true;
+        pg.p.register_style = "Textkörper".into();
+        pg.p.grid = TextGrid { mode: GridMode::Chars, lines: 30, chars: 25, show: false, print: true, color: 0xFF336699 };
+    }
+    d.set.line_numbers = true;
+    d.set.line_numbers_every = 3;
+    d.set.line_num = LineNumOpts { pos: LineNumPos::Outer, dist: 20.0, num: NumKind::RomanUpper, char_style: "Zeilennummerierung".into(), sep: "·".into(), sep_every: 2, count_empty: false, count_frames: true, restart_page: true };
+    let bytes = export(&d, &Images::default()).unwrap();
+    let (r, _) = import(&bytes).unwrap();
+    let f = r.styles.para_fmt(body_para(&r, 0));
+    assert_eq!((f.align, f.align_last, f.justify_single, f.indent_auto, f.register, f.snap_grid), (Align::Justify, Align::Center, true, true, true, false));
+    assert_eq!((f.line_count, f.line_restart, f.hyph_max), (false, 7, 2));
+    assert!((f.hyph_zone - 14.0).abs() < 0.1);
+    let t = r.styles.para_style_fmt("Textkörper");
+    assert_eq!((t.hyph_end, t.hyph_start, t.hyph_min_word, t.hyph_no_caps), (3, 4, 7, true));
+    let pg = &r.styles.page_or_default("Standard").p;
+    assert!(pg.register);
+    assert_eq!(pg.register_style, "Textkörper");
+    assert_eq!((pg.grid.mode, pg.grid.lines, pg.grid.chars, pg.grid.show, pg.grid.print, pg.grid.color), (GridMode::Chars, 30, 25, false, true, 0xFF336699));
+    let o = &r.set.line_num;
+    assert_eq!((r.set.line_numbers, r.set.line_numbers_every), (true, 3));
+    assert_eq!((o.pos, o.num.clone(), o.sep.as_str(), o.sep_every, o.count_empty, o.count_frames, o.restart_page), (LineNumPos::Outer, NumKind::RomanUpper, "·", 2, false, true, true));
+    assert!((o.dist - 20.0).abs() < 0.1);
+    assert_eq!(o.char_style, "Zeilennummerierung");
+}

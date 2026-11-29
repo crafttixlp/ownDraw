@@ -22,6 +22,29 @@ use std::sync::Arc;
 /// Höchstzahl der Seiten eines Satzes.
 pub(super) const MAX_PAGES: usize = 5000;
 
+/// Weblayout: Höhe der einen Seite während des Satzes (danach auf den Inhalt gekürzt) und Ränder.
+const WEB_H: f32 = 500_000.0;
+const WEB_M: f32 = 14.17;
+
+/// Unterkante aller Elemente einer Ausgabe.
+fn content_bottom(sk: &Sink) -> f32 {
+    let mut y = 0.0f32;
+    for it in sk.back.iter().chain(sk.main.iter()).chain(sk.front.iter()) {
+        let b = match it {
+            Item::Fill { r, .. } => r.bottom(),
+            Item::Stroke { y0, y1, .. } => y0.max(*y1),
+            Item::Line(l) => l.y + l.h,
+            Item::Frame(f) => f.r.bottom(),
+            Item::Inline(i) => i.r.bottom(),
+            _ => 0.0,
+        };
+        if b.is_finite() {
+            y = y.max(b);
+        }
+    }
+    y
+}
+
 /// Farbe der Änderungen eines Autors (feste Palette in der Reihenfolge, in der die Autoren in `doc.revs` auftreten).
 pub fn rev_color(doc: &Doc, rev: u32) -> u32 {
     const PAL: [u32; 8] = [0xFFC2410C, 0xFF7C3AED, 0xFF0E7490, 0xFFBE185D, 0xFF4D7C0F, 0xFF1D4ED8, 0xFFB45309, 0xFF9F1239];
@@ -65,7 +88,7 @@ pub(super) struct Prev {
 pub struct Engine {
     styles: Option<StyleSheet>,
     set: Option<Settings>,
-    view: Option<(bool, bool, bool, Option<usize>)>,
+    view: Option<(bool, bool, bool, Option<usize>, Option<u32>)>,
     pub(super) cache: Cache,
     prev: Prev,
 }
@@ -104,7 +127,7 @@ impl Engine {
     }
     /// Setzt das ganze Dokument.
     pub fn layout(&mut self, doc: &Doc, cx: &Cx) -> Layout {
-        let view = Some((cx.show_changes, cx.show_hidden, cx.field_names, cx.merge_row));
+        let view = Some((cx.show_changes, cx.show_hidden, cx.field_names, cx.merge_row, cx.web.map(f32::to_bits)));
         if self.styles.as_ref() != Some(&doc.styles) || self.set.as_ref() != Some(&doc.set) || self.view != view {
             self.cache.map.clear();
             self.styles = Some(doc.styles.clone());
@@ -302,9 +325,26 @@ impl<'a> Pass<'a> {
 
     /// Baut eine Seite: Ränder, Kopf-/Fußzeile, Spalten, Regionen.
     fn make_page(&mut self, ps: &PageStyle, number: u32, blank: bool, first: bool) -> PB {
-        let p = &ps.p;
-        let pw = fin(p.w, 595.28).clamp(36.0, 20000.0);
-        let ph = fin(p.h, 841.89).clamp(36.0, 20000.0);
+        // Weblayout: eine Seite in Fensterbreite, schmale Ränder, ohne Kopf-/Fußzeile und Spalten
+        let web_p;
+        let p = match self.cx.web {
+            Some(ww) => {
+                let mut q = ps.p.clone();
+                q.w = fin(ww, 595.28).clamp(60.0, 20000.0);
+                q.h = WEB_H;
+                (q.ml, q.mr, q.mt, q.mb, q.gutter) = (WEB_M, WEB_M, WEB_M, WEB_M, 0.0);
+                q.layout = PageLayout::Both;
+                q.header.on = false;
+                q.footer.on = false;
+                q.cols = Columns::default();
+                q.borders = Borders::default();
+                web_p = q;
+                &web_p
+            }
+            None => &ps.p,
+        };
+        let pw = if self.cx.web.is_some() { p.w } else { fin(p.w, 595.28).clamp(36.0, 20000.0) };
+        let ph = if self.cx.web.is_some() { WEB_H } else { fin(p.h, 841.89).clamp(36.0, 20000.0) };
         let left = number % 2 == 0;
         let m = |v: f32| fin(v, 0.0).clamp(0.0, 10000.0);
         let (mut ml, mut mr) = (m(p.ml), m(p.mr));
@@ -387,7 +427,7 @@ impl<'a> Pass<'a> {
         }
         let ncols = cols.len();
         let col_bottom = cols.iter().map(|c| c.bottom()).collect();
-        let page = Page { w: pw, h: ph, style: ps.name.clone(), number, label, left, body, cols, header, footer, bg: p.bg, items: Vec::new(), regions, grids: Vec::new() };
+        let page = Page { w: pw, h: ph, style: ps.name.clone(), number, label, left, body, cols, header, footer, bg: p.bg, items: Vec::new(), regions, grids: Vec::new(), numbers: Vec::new(), text_grid: None };
         PB { page, sink, props: p.clone(), notes: vec![Vec::new(); ncols], note_h: vec![0.0; ncols], col_bottom, excl: Vec::new(), has_body: false, border_rect }
     }
 
@@ -533,7 +573,8 @@ impl<'a> Pass<'a> {
                 let col = pb.page.cols.get(ci).copied().unwrap_or(pb.page.body);
                 let fa = pb.props.footnote.clone();
                 let total = pb.note_h.get(ci).copied().unwrap_or(0.0);
-                let bottom = pb.col_bottom.get(ci).copied().unwrap_or(col.bottom());
+                // im Weblayout folgen die Fußnoten direkt dem Text
+                let bottom = if self.cx.web.is_some() { content_bottom(&pb.sink) + total } else { pb.col_bottom.get(ci).copied().unwrap_or(col.bottom()) };
                 let mut y = bottom - total + fin(fa.gap, 0.0).clamp(0.0, 1000.0);
                 if fa.sep.visible() {
                     let sw = fin(fa.sep.w, 0.0).clamp(0.0, 100.0);
@@ -575,8 +616,138 @@ impl<'a> Pass<'a> {
             pb.page.items = items;
             pb.page.regions.extend(sk.regions);
             pb.page.grids = sk.grids;
+            // Textgitter
+            let gr = &pb.props.grid;
+            if gr.mode != GridMode::None && self.cx.web.is_none() {
+                let body = pb.page.body;
+                let lines = gr.lines.clamp(1, 500) as f32;
+                let char_w = if gr.mode == GridMode::Chars { body.w / gr.chars.clamp(1, 500) as f32 } else { 0.0 };
+                pb.page.text_grid = Some(GridLines { r: body, pitch: body.h / lines, char_w, color: if gr.color == 0 { 0xFFB0B0B0 } else { gr.color }, show: gr.show, print: gr.print });
+            }
+        }
+        if self.cx.web.is_some() {
+            for pb in pages.iter_mut() {
+                web_shrink(&mut pb.page);
+            }
+        }
+        if self.doc.set.line_numbers {
+            line_numbers(self.doc, self.cx, &mut pages);
         }
         Layout { pages: pages.into_iter().map(|pb| pb.page).collect(), index: Default::default() }.finish()
+    }
+}
+
+/// Weblayout: Seite auf den Inhalt kürzen.
+fn web_shrink(pg: &mut Page) {
+    let mut y = pg.body.y;
+    for it in &pg.items {
+        let b = match it {
+            Item::Fill { r, .. } => r.bottom(),
+            Item::Stroke { y0, y1, .. } => y0.max(*y1),
+            Item::Line(l) => l.y + l.h,
+            Item::Frame(f) => f.r.bottom(),
+            Item::Inline(i) => i.r.bottom(),
+            _ => 0.0,
+        };
+        if b.is_finite() && b < WEB_H {
+            y = y.max(b);
+        }
+    }
+    let h = (y + WEB_M).max(pg.body.y + 40.0);
+    pg.h = h;
+    pg.body.h = (h - WEB_M - pg.body.y).max(20.0);
+    for c in &mut pg.cols {
+        c.h = pg.body.h;
+    }
+    for r in &mut pg.regions {
+        if matches!(r.kind, RegionKind::Body { .. }) {
+            r.r.h = pg.body.h;
+        }
+    }
+}
+
+/// Zeilennummern aller Seiten (Haupttext, auf Wunsch auch Textrahmen; nicht in Tabellen, Kopf-/Fußzeilen, Noten).
+fn line_numbers(doc: &Doc, cx: &Cx, pages: &mut [PB]) {
+    let o = &doc.set.line_num;
+    let every = doc.set.line_numbers_every.max(1) as u32;
+    let sep_every = o.sep_every as u32;
+    let sep = o.sep.trim_end_matches(['\n', '\r']).to_string();
+    let dist = fin(o.dist, 14.15).clamp(0.0, 500.0);
+    // Schrift: Grundschrift von „Standard“, darüber die Zeichenvorlage
+    let mut cf = doc.styles.para_style_char("Standard");
+    if !o.char_style.is_empty() {
+        cf.apply(&doc.styles.char_style_props(&o.char_style));
+    }
+    let sty = super::para::sty_of(doc, cx, &cf, &Attr::default(), false, false, false, false);
+    // Textrahmen: Story → Rahmen
+    let frame_of: HashMap<u32, u32> = doc.frames.iter().filter_map(|(id, f)| match f.kind {
+        FrameKind::Text { story, .. } => Some((story, *id)),
+        FrameKind::Shape { story, .. } if story != 0 => Some((story, *id)),
+        _ => None,
+    }).collect();
+    let mut fmts: HashMap<(u32, usize), (bool, u32)> = HashMap::new();
+    let mut body_n = 0u32;
+    let mut frame_n: HashMap<u32, u32> = HashMap::new();
+    for pb in pages.iter_mut() {
+        if o.restart_page {
+            body_n = 0;
+        }
+        let pg = &mut pb.page;
+        let mut out: Vec<Line> = Vec::new();
+        for it in &pg.items {
+            let Item::Line(l) = it else { continue };
+            let in_body = l.root == BODY && l.story == BODY;
+            let frame = if !in_body && o.count_frames && l.story == l.root { frame_of.get(&l.root).copied() } else { None };
+            if !in_body && frame.is_none() {
+                continue;
+            }
+            let (count, restart) = *fmts.entry((l.story, l.b)).or_insert_with(|| match doc.story(l.story).blocks.get(l.b) {
+                Some(Block::Para(p)) => {
+                    let f = doc.styles.para_fmt(p);
+                    (f.line_count, f.line_restart)
+                }
+                _ => (false, 0),
+            });
+            if !count {
+                continue;
+            }
+            let empty = l.start == l.end && l.first && l.last && l.segs.is_empty();
+            if empty && !o.count_empty {
+                continue;
+            }
+            let n = if in_body { &mut body_n } else { frame_n.entry(l.root).or_insert(0) };
+            if l.first && restart > 0 {
+                *n = restart - 1;
+            }
+            *n = n.saturating_add(1);
+            let text = if *n % every == 0 {
+                numbering::format_num(&o.num, *n)
+            } else if sep_every > 0 && !sep.is_empty() && *n % sep_every == 0 {
+                sep.clone()
+            } else {
+                continue;
+            };
+            if text.is_empty() {
+                continue;
+            }
+            // Bezugsfläche: Textbereich der Seite bzw. der Rahmen
+            let area = match frame {
+                Some(id) => pg.frames().find(|f| f.id == id).map(|f| f.r).unwrap_or(pg.body),
+                None => pg.body,
+            };
+            let right = match o.pos {
+                LineNumPos::Left => false,
+                LineNumPos::Right => true,
+                // linke Seiten (gerade Nummer): innen = rechts
+                LineNumPos::Inner => pg.left,
+                LineNumPos::Outer => !pg.left,
+            };
+            let w = sty.width(&text);
+            let x = if right { area.right() + dist } else { area.x - dist - w };
+            let seg = sty.seg(x, w, text, l.start, 0);
+            out.push(Line { story: l.story, b: l.b, root: l.root, start: l.start, end: l.start, x, y: l.y, w, h: l.h, base: l.base, xs: vec![x], segs: vec![seg], label: None, first: false, last: false });
+        }
+        pg.numbers = out;
     }
 }
 
@@ -1356,6 +1527,398 @@ mod tests {
         let l = layout(&d, &Cx { field_names: true, ..cx() });
         let ln = l.pages[0].lines().next().unwrap();
         assert_eq!(ln.segs.iter().find(|s| s.field).unwrap().text, "Seitennummer");
+    }
+
+    fn body_lines(l: &Layout) -> Vec<(usize, &Line)> {
+        all_lines(l).into_iter().filter(|(_, ln)| ln.story == BODY).collect()
+    }
+
+    #[test]
+    fn zeilennummern_position_intervall_und_trenner() {
+        let mut d = doc_with((0..30).map(|i| Para::with_text("Standard", &format!("{i} {}", text(30)))).collect());
+        d.set.line_numbers = true;
+        d.set.line_numbers_every = 5;
+        let l = layout(&d, &cx());
+        let pg = &l.pages[0];
+        let n = body_lines(&l).iter().filter(|(p, _)| *p == 0).count();
+        assert!(n > 20);
+        assert_eq!(pg.numbers.len(), n / 5);
+        let first = &pg.numbers[0];
+        assert_eq!(first.segs[0].text, "5");
+        // links vom Textbereich, Grundlinie der fünften Zeile
+        let fifth = pg.lines().filter(|ln| ln.story == BODY).nth(4).unwrap();
+        assert!((first.base - fifth.base).abs() < 0.01);
+        assert!(first.segs[0].x + first.segs[0].w <= pg.body.x - 10.0);
+        // Nummern stören Cursor und Treffer nicht
+        assert!(pg.items.iter().all(|it| !matches!(it, Item::Line(ln) if ln.segs.iter().any(|s| s.text == "5" && s.len == 0))));
+        // rechts, römisch, Trenner
+        d.set.line_num.pos = LineNumPos::Right;
+        d.set.line_num.num = NumKind::RomanLower;
+        d.set.line_num.sep = "·".into();
+        d.set.line_num.sep_every = 1;
+        let l = layout(&d, &cx());
+        let pg = &l.pages[0];
+        assert_eq!(pg.numbers.len(), n);
+        assert_eq!(pg.numbers[4].segs[0].text, "v");
+        assert_eq!(pg.numbers[0].segs[0].text, "·");
+        assert!(pg.numbers.iter().all(|ln| ln.segs[0].x >= pg.body.right() + 10.0));
+        // innen/außen auf linker Seite (Seite 2)
+        d.set.line_num.pos = LineNumPos::Inner;
+        let l = layout(&d, &cx());
+        assert!(l.pages.len() >= 2 && l.pages[1].left);
+        assert!(l.pages[1].numbers.iter().all(|ln| ln.segs[0].x >= l.pages[1].body.right()));
+        assert!(l.pages[0].numbers.iter().all(|ln| ln.segs[0].x < l.pages[0].body.x));
+        // im PDF/Vektor mitgezeichnet
+        let ops = crate::ownwrite::render::page_ops(&d, &l, 0, &Default::default());
+        let mut d2 = d.clone();
+        d2.set.line_numbers = false;
+        let l2 = layout(&d2, &cx());
+        assert!(ops.len() > crate::ownwrite::render::page_ops(&d2, &l2, 0, &Default::default()).len());
+    }
+
+    #[test]
+    fn zeilennummern_absatz_ausnehmen_neu_beginnen_und_je_seite() {
+        let mut paras: Vec<Para> = (0..60).map(|i| Para::with_text("Standard", &format!("Zeile {i}"))).collect();
+        paras[3].p.line_count = Some(false);
+        paras[10].p.line_restart = Some(100);
+        paras.insert(5, Para::with_text("Standard", ""));
+        let mut d = doc_with(paras);
+        d.set.line_numbers = true;
+        d.set.line_numbers_every = 1;
+        let l = layout(&d, &cx());
+        let nums: Vec<String> = l.pages[0].numbers.iter().map(|ln| ln.segs[0].text.clone()).collect();
+        // Absatz 3 ausgenommen: Nummern 1,2,3 dann Absatz 4 = 4
+        assert_eq!(&nums[..4], &["1", "2", "3", "4"]);
+        // Leerzeile mitgezählt (Standard), Absatz 10 (jetzt Block 11) beginnt bei 100
+        let b11 = l.pages[0].numbers.iter().find(|ln| ln.b == 11).unwrap();
+        assert_eq!(b11.segs[0].text, "100");
+        d.set.line_num.count_empty = false;
+        let l = layout(&d, &cx());
+        assert!(l.pages[0].numbers.iter().all(|ln| ln.b != 5));
+        // je Seite neu
+        let mut d = doc_with((0..120).map(|i| Para::with_text("Standard", &format!("Zeile {i}"))).collect());
+        d.set.line_numbers = true;
+        d.set.line_numbers_every = 1;
+        d.set.line_num.restart_page = true;
+        let l = layout(&d, &cx());
+        assert!(l.pages.len() >= 2);
+        assert_eq!(l.pages[1].numbers[0].segs[0].text, "1");
+        d.set.line_num.restart_page = false;
+        let l = layout(&d, &cx());
+        assert_ne!(l.pages[1].numbers[0].segs[0].text, "1");
+        // Zeilen in Textrahmen: je Rahmen ab 1
+        let mut d = doc_with(vec![Para::with_text("Standard", &text(40))]);
+        let fs = d.new_story("Rahmeninhalt");
+        d.story_mut(fs).para_mut(0).unwrap().insert(0, "Im Rahmen", &Attr::default());
+        let id = add_frame(&mut d, 0, 0, Frame { kind: FrameKind::Text { story: fs, cols: Columns::default() }, w: 150.0, h: 60.0, anchor: Anchor::Para, wrap: Wrap::None, ..Default::default() });
+        d.set.line_numbers = true;
+        d.set.line_numbers_every = 1;
+        let l = layout(&d, &cx());
+        assert!(l.pages[0].numbers.iter().all(|ln| ln.root == BODY));
+        d.set.line_num.count_frames = true;
+        let l = layout(&d, &cx());
+        let fl = l.pages[0].numbers.iter().find(|ln| ln.root == fs).unwrap();
+        assert_eq!(fl.segs[0].text, "1");
+        let (_, fb) = l.frame_box(id).unwrap();
+        assert!(fl.segs[0].x < fb.r.x);
+    }
+
+    #[test]
+    fn unterschneidung_im_satz() {
+        let mut d = doc_with(vec![Para::with_text("Standard", "AVAVAVAV Tower")]);
+        d.styles.para.iter_mut().find(|s| s.name == "Standard").unwrap().c.font = Some("OwnDraw Sans".into());
+        let l = layout(&d, &cx());
+        let ln = l.pages[0].lines().next().unwrap();
+        let kerned = ln.xs[8] - ln.xs[0];
+        assert!(ln.segs[0].kern);
+        // aus: Zeichenformat ohne Unterschneidung
+        d.styles.para.iter_mut().find(|s| s.name == "Standard").unwrap().c.kerning = Some(false);
+        let l2 = layout(&d, &cx());
+        let ln2 = l2.pages[0].lines().next().unwrap();
+        let plain = ln2.xs[8] - ln2.xs[0];
+        assert!(kerned < plain - 1.0, "{kerned} {plain}");
+        assert!(!ln2.segs[0].kern);
+        // Breite des Textstücks = Summe mit Paarwerten (so zeichnet auch render.rs)
+        let sg = &ln.segs[0];
+        let w = crate::ownwrite::fonts::width_kerned(sg.font, sg.text.trim_end(), sg.size);
+        let trail = crate::ownwrite::fonts::advance(sg.font, ' ', sg.size) * (sg.text.len() - sg.text.trim_end().len()) as f32;
+        assert!((sg.w - w - trail).abs() < 0.05, "{} vs {}", sg.w, w + trail);
+    }
+
+    #[test]
+    fn blocksatz_letzte_zeile_und_einzelnes_wort() {
+        let mk = |last: Align, single: bool, t: &str| {
+            let mut p = Para::with_text("Standard", t);
+            p.p.align = Some(Align::Justify);
+            p.p.align_last = Some(last);
+            p.p.justify_single = Some(single);
+            let d = doc_with(vec![p]);
+            let l = layout(&d, &cx());
+            check_lines(&l);
+            check_cover(&d, &l);
+            l
+        };
+        let t = text(60);
+        // zentriert
+        let l = mk(Align::Center, false, &t);
+        let last = l.pages[0].lines().last().unwrap().clone();
+        let left = last.xs[0] - last.x;
+        let right = last.x + last.w - last.segs.last().map(|s| s.x + crate::ownwrite::fonts::width(s.font, s.text.trim_end(), s.size)).unwrap();
+        assert!(left > 5.0 && (left - right).abs() < 3.0, "{left} {right}");
+        // Blocksatz in der letzten Zeile
+        let l = mk(Align::Justify, false, &t);
+        let last = l.pages[0].lines().last().unwrap();
+        let end = last.segs.iter().rev().find(|s| !s.text.trim().is_empty()).unwrap();
+        let we = end.x + crate::ownwrite::fonts::width(end.font, end.text.trim_end(), end.size);
+        assert!((we - (last.x + last.w)).abs() < 0.6, "{we} vs {}", last.x + last.w);
+        // einzelnes Wort: nur mit „strecken“
+        let l = mk(Align::Justify, false, "Wort");
+        let ln = l.pages[0].lines().next().unwrap();
+        assert!(ln.xs[4] < ln.x + ln.w - 50.0);
+        let l = mk(Align::Justify, true, "Wort");
+        let ln = l.pages[0].lines().next().unwrap();
+        assert!((ln.xs[4] - (ln.x + ln.w)).abs() < 0.6, "{} {}", ln.xs[4], ln.x + ln.w);
+        assert!(ln.segs[0].spacing > 10.0);
+        // Zeichner und Satz sind sich einig: letzter Buchstabe am rechten Rand
+        let sg = &ln.segs[0];
+        let mut pen = sg.x;
+        let cs: Vec<char> = sg.text.chars().collect();
+        for i in 0..3 {
+            pen += crate::ownwrite::fonts::advance(sg.font, cs[i], sg.size) * sg.scale_x + sg.spacing;
+            if sg.kern {
+                pen += crate::ownwrite::fonts::kern(sg.font, cs[i], cs[i + 1], sg.size) * sg.scale_x;
+            }
+        }
+        assert!((pen - ln.xs[3]).abs() < 0.05);
+    }
+
+    #[test]
+    fn silbentrennung_parameter() {
+        let words = vec!["Silbentrennungsmöglichkeiten"; 60].join(" ");
+        let hy = |f: &dyn Fn(&mut ParaProps)| {
+            let mut p = Para::with_text("Standard", &words);
+            p.p.hyphenate = Some(true);
+            f(&mut p.p);
+            let d = doc_with(vec![p]);
+            let l = layout(&d, &cx());
+            check_lines(&l);
+            check_cover(&d, &l);
+            all_lines(&l).iter().map(|(_, ln)| ln.segs.last().is_some_and(|s| s.text == "-" && s.len == 0)).collect::<Vec<bool>>()
+        };
+        let base = hy(&|_| {});
+        assert!(base.iter().filter(|h| **h).count() > 3);
+        // Mindestwortlänge größer als das Wort: keine Trennung
+        assert!(!hy(&|p| p.hyph_min_word = Some(40)).iter().any(|h| *h));
+        // Großbuchstaben
+        let mut p = Para::with_text("Standard", &vec!["SILBENTRENNUNGSMÖGLICHKEITEN"; 40].join(" "));
+        p.p.hyphenate = Some(true);
+        p.p.hyph_no_caps = Some(true);
+        let l = layout(&doc_with(vec![p]), &cx());
+        assert!(!all_lines(&l).iter().any(|(_, ln)| ln.segs.last().is_some_and(|s| s.text == "-" && s.len == 0)));
+        // höchstens eine Trennung nacheinander
+        let v = hy(&|p| p.hyph_max = Some(1));
+        assert!(v.windows(2).all(|w| !(w[0] && w[1])));
+        assert!(v.iter().any(|h| *h));
+        // Zeichen am Zeilenende: Trennstrich nie früher als nach 6 Zeichen
+        let mut p = Para::with_text("Standard", &words);
+        p.p.hyphenate = Some(true);
+        p.p.hyph_end = Some(6);
+        p.p.hyph_start = Some(6);
+        let d = doc_with(vec![p]);
+        let l = layout(&d, &cx());
+        let txt: Vec<char> = d.body().para(0).unwrap().text().chars().collect();
+        for (_, ln) in all_lines(&l) {
+            if ln.segs.last().is_some_and(|s| s.text == "-" && s.len == 0) {
+                let ws = txt[..ln.end].iter().rposition(|c| *c == ' ').map(|i| i + 1).unwrap_or(0);
+                assert!(ln.end - ws >= 6);
+                let we = txt[ln.end..].iter().position(|c| *c == ' ').unwrap_or(txt.len() - ln.end);
+                assert!(we >= 6);
+            }
+        }
+        // Trennzone: großer Wert verhindert die Trennung
+        assert!(hy(&|p| p.hyph_zone = Some(500.0)).iter().filter(|h| **h).count() < base.iter().filter(|h| **h).count());
+    }
+
+    #[test]
+    fn erste_zeile_automatisch_einruecken() {
+        let mut p = Para::with_text("Standard", &text(40));
+        p.p.indent_auto = Some(true);
+        p.p.indent_first = Some(100.0);
+        let l = layout(&doc_with(vec![p]), &cx());
+        let lines: Vec<&Line> = l.pages[0].lines().collect();
+        // Einzug = Schriftgröße (12 pt), der eingestellte Wert zählt nicht
+        assert!((lines[0].xs[0] - lines[1].xs[0] - 12.0).abs() < 0.01, "{} {}", lines[0].xs[0], lines[1].xs[0]);
+    }
+
+    #[test]
+    fn zeilenumbruch_mit_leeren() {
+        for (clear, expect_below) in [(BreakClear::None, false), (BreakClear::Left, true), (BreakClear::Right, false), (BreakClear::All, true)] {
+            let mut d = doc_with(vec![Para::with_text("Standard", "kurz")]);
+            {
+                let p = d.story_mut(BODY).para_mut(0).unwrap();
+                let a = Attr { p: CharProps { break_clear: Some(clear), ..Default::default() }, ..Default::default() };
+                p.insert(4, &LINE_BREAK.to_string(), &a);
+                p.insert(5, &text(20), &Attr::default());
+            }
+            let id = add_frame(&mut d, 0, 0, Frame { kind: FrameKind::Image(Image::default()), w: 150.0, h: 120.0, anchor: Anchor::Para, wrap: Wrap::After, halign: HAlign::Left, ..Default::default() });
+            let l = layout(&d, &cx());
+            check_lines(&l);
+            check_cover(&d, &l);
+            let (_, fb) = l.frame_box(id).unwrap();
+            // Rahmenanker an Stelle 0: der Umbruch steht bei 5, die zweite Zeile beginnt bei 6
+            let second = l.pages[0].lines().filter(|ln| ln.story == BODY).find(|ln| ln.start == 6).unwrap();
+            assert_eq!(second.y >= fb.r.bottom() - 0.01, expect_below, "{clear:?}: {} {}", second.y, fb.r.bottom());
+        }
+    }
+
+    #[test]
+    fn weblayout_ohne_seiten() {
+        let mut paras: Vec<Para> = (0..80).map(|i| Para::with_text("Standard", &format!("{i} {}", text(20)))).collect();
+        paras[10].p.break_before = Some(Break::Page);
+        let d = doc_with(paras);
+        let l = layout(&d, &Cx { web: Some(400.0), ..cx() });
+        check_lines(&l);
+        check_cover(&d, &l);
+        assert_eq!(l.pages.len(), 1);
+        let pg = &l.pages[0];
+        assert_eq!(pg.w, 400.0);
+        let bottom = pg.lines().map(|ln| ln.y + ln.h).fold(0.0, f32::max);
+        assert!(pg.h >= bottom && pg.h < bottom + 40.0, "{} {bottom}", pg.h);
+        assert!(pg.lines().all(|ln| ln.x + ln.w <= 400.0 - 10.0));
+        // schmaler = mehr Zeilen
+        let l2 = layout(&d, &Cx { web: Some(250.0), ..cx() });
+        assert!(l2.pages[0].lines().count() > pg.lines().count());
+        // Engine merkt die Breite
+        let mut e = Engine::new();
+        let a = e.layout(&d, &Cx { web: Some(400.0), ..cx() }).pages[0].lines().count();
+        let b = e.layout(&d, &Cx { web: Some(250.0), ..cx() }).pages[0].lines().count();
+        assert!(b > a);
+        assert!(e.layout(&d, &cx()).pages.len() > 1);
+        // Unsinn
+        for w in [f32::NAN, -5.0, 1.0e9, 0.0] {
+            let l = layout(&d, &Cx { web: Some(w), ..cx() });
+            assert_eq!(l.pages.len(), 1);
+        }
+    }
+
+    #[test]
+    fn registerhaltigkeit_zeilen_auf_raster() {
+        let mut paras: Vec<Para> = Vec::new();
+        for i in 0..40 {
+            let mut p = Para::with_text(if i % 3 == 0 { "Überschrift 2" } else { "Textkörper" }, &format!("{i} {}", text(15 + i % 7)));
+            p.p.register = Some(true);
+            paras.push(p);
+        }
+        let mut d = doc_with(paras);
+        d.styles.page_style_mut("Standard").unwrap().p.register = true;
+        d.styles.page_style_mut("Standard").unwrap().p.register_style = "Textkörper".into();
+        let l = layout(&d, &cx());
+        check_lines(&l);
+        check_cover(&d, &l);
+        let rf = d.styles.para_style_fmt("Textkörper");
+        let cf = d.styles.para_style_char("Textkörper");
+        let (asc, desc) = crate::ownwrite::fonts::metrics(crate::ownwrite::fonts::FontKey::new(&cf.font, cf.bold, cf.italic), cf.size);
+        let (pitch, rbase) = super::para::spaced(&rf.line_spacing, asc, desc);
+        for (pi, ln) in body_lines(&l) {
+            let top = l.pages[pi].body.y;
+            let k = (ln.y - top) / pitch;
+            assert!((k - k.round()).abs() < 1e-3, "Zeile nicht auf dem Raster: {k}");
+            let kb = (ln.base - top - rbase) / pitch;
+            assert!((kb - kb.round()).abs() < 1e-3, "Grundlinie nicht auf dem Raster: {kb}");
+        }
+        // ohne Seitenvorlagen-Schalter: kein Raster
+        d.styles.page_style_mut("Standard").unwrap().p.register = false;
+        let l = layout(&d, &cx());
+        assert!(body_lines(&l).iter().any(|(pi, ln)| {
+            let k = (ln.y - l.pages[*pi].body.y) / pitch;
+            (k - k.round()).abs() > 1e-2
+        }));
+    }
+
+    #[test]
+    fn textgitter_zeilen_und_zeichen() {
+        let mut d = doc_with((0..60).map(|i| Para::with_text("Standard", &format!("{i} {}", text(12)))).collect());
+        {
+            let ps = d.styles.page_style_mut("Standard").unwrap();
+            ps.p.grid.mode = GridMode::Lines;
+            ps.p.grid.lines = 30;
+        }
+        let l = layout(&d, &cx());
+        check_lines(&l);
+        check_cover(&d, &l);
+        let pg = &l.pages[0];
+        let g = pg.text_grid.as_ref().unwrap();
+        assert!((g.pitch - pg.body.h / 30.0).abs() < 1e-3);
+        assert!(g.show && !g.print);
+        // höchstens 30 Zeilen je Seite, alle auf dem Raster
+        assert!(pg.lines().filter(|ln| ln.story == BODY).count() <= 30);
+        for (pi, ln) in body_lines(&l) {
+            let k = (ln.y - l.pages[pi].body.y) / g.pitch;
+            assert!((k - k.round()).abs() < 1e-3);
+        }
+        assert_eq!(g.strokes().len(), 31);
+        // Absatz ohne „am Raster ausrichten“
+        let mut d2 = d.clone();
+        for b in 0..60 {
+            d2.story_mut(BODY).para_mut(b).unwrap().p.snap_grid = Some(false);
+        }
+        let l2 = layout(&d2, &cx());
+        assert!(l2.pages[0].lines().filter(|ln| ln.story == BODY).count() > 30);
+        // Zeilen und Zeichen: breite Zeichen füllen Zellen
+        let mut d3 = doc_with(vec![Para::with_text("Standard", "漢字かな漢字かな")]);
+        {
+            let ps = d3.styles.page_style_mut("Standard").unwrap();
+            ps.p.grid.mode = GridMode::Chars;
+            ps.p.grid.chars = 20;
+            ps.p.grid.print = true;
+        }
+        let l3 = layout(&d3, &cx());
+        let pg = &l3.pages[0];
+        let cell = pg.body.w / 20.0;
+        let ln = pg.lines().next().unwrap();
+        for i in 0..8 {
+            let w = ln.xs[i + 1] - ln.xs[i];
+            assert!((w / cell - (w / cell).round()).abs() < 1e-3 && w > 0.0, "{w} {cell}");
+        }
+        assert!(pg.text_grid.as_ref().unwrap().char_w > 0.0);
+        let ops = crate::ownwrite::render::page_ops(&d3, &l3, 0, &Default::default());
+        assert!(!ops.is_empty());
+    }
+
+    #[test]
+    fn satzoptionen_robust_bei_unsinn() {
+        let mut p = Para::with_text("Standard", &format!("{}{LINE_BREAK}x", text(80)));
+        p.p.hyphenate = Some(true);
+        p.p.hyph_end = Some(0);
+        p.p.hyph_start = Some(255);
+        p.p.hyph_min_word = Some(0);
+        p.p.hyph_max = Some(255);
+        p.p.hyph_zone = Some(f32::NAN);
+        p.p.align = Some(Align::Justify);
+        p.p.align_last = Some(Align::Right);
+        p.p.justify_single = Some(true);
+        p.p.indent_auto = Some(true);
+        p.p.register = Some(true);
+        p.p.line_restart = Some(u32::MAX);
+        let mut d = doc_with(vec![p, Para::with_text("Standard", ""), Para::with_text("Standard", "a")]);
+        d.set.line_numbers = true;
+        d.set.line_numbers_every = 0;
+        d.set.line_num.dist = f32::NAN;
+        d.set.line_num.sep = "\n".into();
+        d.set.line_num.sep_every = 255;
+        d.set.line_num.char_style = "gibt es nicht".into();
+        for mode in [GridMode::Lines, GridMode::Chars] {
+            let ps = d.styles.page_style_mut("Standard").unwrap();
+            ps.p.register = true;
+            ps.p.register_style = "gibt es nicht".into();
+            ps.p.grid.mode = mode;
+            ps.p.grid.lines = 0;
+            ps.p.grid.chars = 0;
+            let l = layout(&d, &cx());
+            check_lines(&l);
+            check_cover(&d, &l);
+            let _ = crate::ownwrite::render::page_ops(&d, &l, 0, &Default::default());
+        }
     }
 
     #[test]

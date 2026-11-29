@@ -573,6 +573,35 @@ impl<'a> Rd<'a> {
                     if let Some(i) = at_u::<u8>(n, "increment") {
                         self.doc.set.line_numbers_every = i.max(1);
                     }
+                    let o = &mut self.doc.set.line_num;
+                    o.pos = match at(n, "number-position") {
+                        Some("right") => LineNumPos::Right,
+                        Some("inner") => LineNumPos::Inner,
+                        Some("outer") => LineNumPos::Outer,
+                        _ => LineNumPos::Left,
+                    };
+                    if let Some(d) = at_len(n, "offset") {
+                        o.dist = d;
+                    }
+                    if let Some(f) = at(n, "num-format") {
+                        o.num = match parse_num_format(f) {
+                            NumKind::None | NumKind::Bullet(_) => NumKind::Arabic,
+                            k => k,
+                        };
+                    }
+                    o.count_empty = at(n, "count-empty-lines") != Some("false");
+                    o.count_frames = at(n, "count-in-text-boxes") == Some("true");
+                    o.restart_page = at(n, "restart-on-page") == Some("true");
+                    if let Some(sp) = child(n, "linenumbering-separator") {
+                        o.sep = sp.text().unwrap_or("").to_string();
+                        o.sep_every = at_u::<u8>(sp, "increment").unwrap_or(3);
+                    } else {
+                        o.sep.clear();
+                    }
+                    if let Some(x) = at(n, "style-name") {
+                        let cs = self.map_style(Fam::Char, "text", x);
+                        self.doc.set.line_num.char_style = cs;
+                    }
                 }
                 _ => {}
             }
@@ -657,6 +686,32 @@ impl<'a> Rd<'a> {
                 }
                 if let Some(h) = at_len(pl, "footnote-max-height") {
                     p.footnote.max_h = h;
+                }
+                if let Some(r) = at(pl, "register-truth-ref-style-name") {
+                    p.register = true;
+                    p.register_style = self.map_style(Fam::Para, "paragraph", r);
+                }
+                if let Some(m) = at(pl, "layout-grid-mode") {
+                    p.grid.mode = match m {
+                        "line" => GridMode::Lines,
+                        "both" => GridMode::Chars,
+                        _ => GridMode::None,
+                    };
+                    if let Some(l) = at_u::<u16>(pl, "layout-grid-lines").filter(|l| *l > 0) {
+                        p.grid.lines = l.min(500);
+                    }
+                    if let Some(bw) = at_len(pl, "layout-grid-base-width").filter(|v| *v > 0.5) {
+                        p.grid.chars = ((p.content_w() / bw).round() as u16).clamp(1, 500);
+                    }
+                    if let Some(v) = at_b(pl, "layout-grid-display") {
+                        p.grid.show = v;
+                    }
+                    if let Some(v) = at_b(pl, "layout-grid-print") {
+                        p.grid.print = v;
+                    }
+                    if let Some(c) = at(pl, "layout-grid-color").and_then(color) {
+                        p.grid.color = c;
+                    }
                 }
             }
         }

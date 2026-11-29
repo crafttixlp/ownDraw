@@ -83,11 +83,14 @@ pub struct Cx {
     pub field_names: bool,
     /// Seriendruck: diesen Datensatz in die Felder einsetzen.
     pub merge_row: Option<usize>,
+    /// Weblayout: eine einzige Seite dieser Breite (pt), ohne Seitenumbrüche, Kopf-/Fußzeilen und Spalten; die Höhe
+    /// richtet sich nach dem Inhalt. `None` = Seitenlayout.
+    pub web: Option<f32>,
 }
 
 impl Default for Cx {
     fn default() -> Self {
-        Cx { today: "2026-01-01".into(), now: "12:00:00".into(), file_name: String::new(), show_changes: true, show_hidden: false, field_names: false, merge_row: None }
+        Cx { today: "2026-01-01".into(), now: "12:00:00".into(), file_name: String::new(), show_changes: true, show_hidden: false, field_names: false, merge_row: None, web: None }
     }
 }
 
@@ -129,6 +132,8 @@ pub struct Seg {
     pub cmt: u32,
     /// Stammt aus einem Feld (grau hinterlegen).
     pub field: bool,
+    /// Paarweise Unterschneidung zwischen den Zeichen anwenden ([`super::fonts::kern`]).
+    pub kern: bool,
 }
 
 /// Eine gesetzte Zeile.
@@ -262,6 +267,47 @@ pub struct Page {
     pub items: Vec<Item>,
     pub regions: Vec<Region>,
     pub grids: Vec<TableGrid>,
+    /// Zeilennummern und Trenner (eigene Zeilen ohne Absatzbezug; nicht in `items`, damit Cursor und Treffer sie
+    /// nicht sehen).
+    pub numbers: Vec<Line>,
+    /// Textgitter der Seite (zum Anzeigen der Gitterlinien).
+    pub text_grid: Option<GridLines>,
+}
+
+/// Gitterlinien eines Textgitters: Zeilen der Höhe `pitch` ab `r.y` (und Zeichenzellen der Breite `char_w`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GridLines {
+    pub r: Rect,
+    pub pitch: f32,
+    /// Breite einer Zeichenzelle; 0 = nur Zeilen.
+    pub char_w: f32,
+    pub color: u32,
+    pub show: bool,
+    pub print: bool,
+}
+
+impl GridLines {
+    /// Die Linien als (x0, y0, x1, y1): je Zeile Ober- und Unterkante, bei Zeichen auch senkrechte Linien.
+    pub fn strokes(&self) -> Vec<(f32, f32, f32, f32)> {
+        let mut v = Vec::new();
+        if !(self.pitch.is_finite() && self.pitch > 0.5) || !self.r.w.is_finite() || !self.r.h.is_finite() {
+            return v;
+        }
+        let n = ((self.r.h / self.pitch + 1e-3).floor() as usize).min(2000);
+        for i in 0..=n {
+            let y = self.r.y + i as f32 * self.pitch;
+            v.push((self.r.x, y, self.r.right(), y));
+        }
+        if self.char_w.is_finite() && self.char_w > 0.5 {
+            let m = ((self.r.w / self.char_w + 1e-3).floor() as usize).min(2000);
+            let y1 = self.r.y + n as f32 * self.pitch;
+            for j in 0..=m {
+                let x = self.r.x + j as f32 * self.char_w;
+                v.push((x, self.r.y, x, y1));
+            }
+        }
+        v
+    }
 }
 
 impl Page {

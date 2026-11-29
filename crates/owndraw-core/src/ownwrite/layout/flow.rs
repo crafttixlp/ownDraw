@@ -227,6 +227,29 @@ impl Sink {
     }
 }
 
+/// „Leeren“ nach einem Zeilenumbruch: Unterkante der Rahmen auf der gewählten Seite des Bereichs `ax0..ax1`, die die
+/// Zeile `y..y+h` berühren (links = Rahmen, deren Mitte links der Bereichsmitte liegt). Ohne solche Rahmen `y`.
+pub(super) fn clear_below(excl: &[Excl], ax0: f32, ax1: f32, y: f32, h: f32, clear: BreakClear) -> f32 {
+    let mid = (ax0 + ax1) / 2.0;
+    let mut out = y;
+    for e in excl {
+        if e.wrap == Wrap::Through || e.r.right() <= ax0 || e.r.x >= ax1 || e.r.bottom() <= y + 0.01 || e.r.y >= y + h.max(0.5) {
+            continue;
+        }
+        let left = e.r.x + e.r.w / 2.0 < mid;
+        let hit = match clear {
+            BreakClear::None => false,
+            BreakClear::Left => left,
+            BreakClear::Right => !left,
+            BreakClear::All => true,
+        };
+        if hit {
+            out = out.max(e.r.bottom());
+        }
+    }
+    out
+}
+
 /// Von einem Rahmen gesperrte Fläche (samt Abstand) und Art des Umlaufs.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Excl {
@@ -510,6 +533,41 @@ fn label_hash(list: Option<&crate::ownwrite::numbering::ListLabel>, note: &Optio
     h.finish()
 }
 
+/// Zeilenraster (Textgitter oder Registerhaltigkeit): Oberkante, Zeilenabstand, Grundlinie in einer Rasterzeile,
+/// Zeichenzelle (0 = keine).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct LineGrid {
+    pub top: f32,
+    pub pitch: f32,
+    pub base: f32,
+    pub cell: f32,
+}
+
+impl LineGrid {
+    /// Nächste Rasterlinie ab `y`.
+    pub(super) fn snap_y(&self, y: f32) -> f32 {
+        if y <= self.top {
+            return self.top;
+        }
+        let k = ((y - self.top) / self.pitch - 1e-3).ceil().min(1.0e6);
+        self.top + k * self.pitch
+    }
+    /// Zeilen auf ganze Rasterzeilen bringen; die Grundlinie steht wie in der Referenzzeile.
+    pub(super) fn snap_lines(&self, lines: &[PLine]) -> Vec<PLine> {
+        lines
+            .iter()
+            .map(|l| {
+                let mut l = l.clone();
+                let n = (l.h / self.pitch - 1e-3).ceil().clamp(1.0, 1000.0);
+                let h = n * self.pitch;
+                l.base = (h - (self.pitch - self.base)).clamp(1.0, h);
+                l.h = h;
+                l
+            })
+            .collect()
+    }
+}
+
 /// Einstellungen und Zeilen eines Absatzes bei einer Bereichsbreite (so im Zwischenspeicher abgelegt).
 #[derive(Debug)]
 pub(super) struct Setup {
@@ -576,6 +634,10 @@ impl<'a> Pass<'a> {
         if !fl.paged {
             return;
         }
+        // Weblayout: keine Seitenumbrüche
+        if self.cx.web.is_some() && kind == Break::Page {
+            return;
+        }
         self.close_frag(fl);
         let ncols = self.pages.get(fl.page).map_or(1, |p| p.page.cols.len());
         if kind != Break::Page && fl.col + 1 < ncols {
@@ -598,7 +660,7 @@ impl<'a> Pass<'a> {
 
     /// Seitenumbruch vor einem Block (am Dokumentanfang bzw. auf leerer Seite nur die Vorlage wechseln).
     pub(super) fn page_break(&mut self, fl: &mut Flow, style: &str, number: u32) {
-        if !fl.paged {
+        if !fl.paged || self.cx.web.is_some() {
             return;
         }
         let empty = self.pages.get(fl.page).is_some_and(|p| !p.has_body) && fl.col == 0 && fl.fresh && fl.page + 1 == self.pages.len();
@@ -619,7 +681,7 @@ impl<'a> Pass<'a> {
 
     /// Spaltenumbruch vor einem Block.
     pub(super) fn col_break(&mut self, fl: &mut Flow) {
-        if fl.paged && !fl.doc_start {
+        if fl.paged && !fl.doc_start && self.cx.web.is_none() {
             self.advance(fl, Break::Column, "", 0);
         }
     }
@@ -838,7 +900,46 @@ impl<'a> Pass<'a> {
     fn prep(&self, fl: &Flow, p: &Para, s: u32, b: usize, fmt: &ParaFmt, dark: bool) -> Prep {
         let (doc, cx, nums) = (self.doc, self.cx, self.nums);
         let (pno, lab) = (fl.page_no, fl.page_label.clone());
-        para::prepare(doc, cx, nums, p, s, b, fmt, dark, &mut |f, pos| self.eval_field(f, pos, pno, &lab))
+        let mut pr = para::prepare(doc, cx, nums, p, s, b, fmt, dark, &mut |f, pos| self.eval_field(f, pos, pno, &lab));
+        if let Some(cell) = self.line_grid(fl, fmt).map(|g| g.cell).filter(|c| *c > 0.5) {
+            para::snap_chars(&mut pr, cell);
+        }
+        pr
+    }
+
+    /// Zeilenraster für einen Absatz im aktuellen Bereich: Textgitter der Seite (falls „am Raster ausrichten“) oder
+    /// Registerhaltigkeit (Seitenvorlage und Absatz). Nur im Haupttext und nicht im Weblayout.
+    pub(super) fn line_grid(&self, fl: &Flow, fmt: &ParaFmt) -> Option<LineGrid> {
+        if !fl.paged || fl.root != BODY || self.cx.web.is_some() {
+            return None;
+        }
+        let pb = self.pages.get(fl.page)?;
+        let p = &pb.props;
+        let body = pb.page.body;
+        let doc = self.doc;
+        let metrics = |name: &str| {
+            let cf = doc.styles.para_style_char(name);
+            let font = crate::ownwrite::fonts::FontKey::new(&cf.font, cf.bold, cf.italic);
+            crate::ownwrite::fonts::metrics(font, fin(cf.size, 12.0).clamp(1.0, 2000.0))
+        };
+        if p.grid.mode != GridMode::None && fmt.snap_grid {
+            let pitch = body.h / p.grid.lines.clamp(1, 500) as f32;
+            let (asc, desc) = metrics("Standard");
+            let nat = (asc + desc).max(0.1);
+            let base = if pitch >= nat { (pitch - nat) / 2.0 + asc } else { asc * pitch / nat };
+            let cell = if p.grid.mode == GridMode::Chars { body.w / p.grid.chars.clamp(1, 500) as f32 } else { 0.0 };
+            return Some(LineGrid { top: body.y, pitch, base, cell });
+        }
+        if p.register && fmt.register {
+            let name = if doc.styles.para_style(&p.register_style).is_some() { p.register_style.as_str() } else { "Standard" };
+            let rf = doc.styles.para_style_fmt(name);
+            let (asc, desc) = metrics(name);
+            let (pitch, base) = para::spaced(&rf.line_spacing, asc, desc);
+            if pitch.is_finite() && pitch >= 1.0 {
+                return Some(LineGrid { top: body.y, pitch, base, cell: 0.0 });
+            }
+        }
+        None
     }
 
     /// Format, Geometrie und Zeilen eines Absatzes bei der aktuellen Bereichsbreite (mit Zwischenspeicher).
@@ -849,7 +950,9 @@ impl<'a> Pass<'a> {
         let list = nums.label(s, b);
         let note = note.and_then(|id| doc.notes.get(&id).map(|n| (nums.note(id), if n.end { doc.set.endnotes.label_style.clone() } else { doc.set.footnotes.label_style.clone() })));
         let dynamic = p.runs.iter().any(|r| matches!(r.a.inl, Some(Inline::Field(_) | Inline::Note(_) | Inline::Frame(_))));
-        let key = (Arc::as_ptr(arc) as usize, fl.w.to_bits(), label_hash(list, &note, fl.dark));
+        let gkey = if fl.paged && fl.root == BODY { self.pages.get(fl.page).map(|pb| pb.props.grid.mode != GridMode::None).unwrap_or(false) } else { false };
+        let gcell = if gkey { self.line_grid(fl, &doc.styles.para_fmt(p)).map(|g| g.cell.to_bits() as u64).unwrap_or(0) } else { 0 };
+        let key = (Arc::as_ptr(arc) as usize, fl.w.to_bits(), label_hash(list, &note, fl.dark) ^ gcell.rotate_left(17));
         if !dynamic {
             let gen = self.cache.gen;
             if let Some(e) = self.cache.map.get_mut(&key) {
@@ -952,6 +1055,12 @@ impl<'a> Pass<'a> {
         let orph = fmt.orphans.max(1) as usize;
         let wid = fmt.widows.max(1) as usize;
         let mut lines = ps.lines.clone();
+        // Textgitter / Registerhaltigkeit: Zeilen auf das Raster der Seite
+        let mut grid = self.line_grid(fl, fmt);
+        if let Some(gr) = grid {
+            fl.y = gr.snap_y(fl.y);
+            lines = Arc::new(gr.snap_lines(&lines));
+        }
         let total = lines.len();
         let mut cur_w = ps.g.w;
         let mut g_own: Option<Geo> = None;
@@ -1007,6 +1116,27 @@ impl<'a> Pass<'a> {
             if i < lines.len() {
                 let pf = prep.as_ref().is_some_and(|p| p.page_fields);
                 self.advance(fl, Break::Column, "", 0);
+                // neue Seite: deren Raster gilt
+                let ng = self.line_grid(fl, fmt);
+                if ng != grid {
+                    if prep.is_none() {
+                        prep = Some(self.prep(fl, p, s, b, fmt, ps.dark));
+                    }
+                    let raw: Vec<PLine> = match prep.as_ref() {
+                        Some(pr) => para::break_from(pr, g_own.as_ref().unwrap_or(&ps.g), lines[i].start, li0 + i),
+                        None => Vec::new(),
+                    };
+                    li0 += i;
+                    i = 0;
+                    lines = Arc::new(match ng {
+                        Some(gr) => gr.snap_lines(&raw),
+                        None => raw,
+                    });
+                    grid = ng;
+                    if let Some(gr) = grid {
+                        fl.y = gr.snap_y(fl.y);
+                    }
+                }
                 let nw = (fl.w - bl - br).max(20.0);
                 if (nw - cur_w).abs() > 0.01 || (pf && li0 + i == 0) {
                     let o = lines[i].start;
@@ -1020,7 +1150,11 @@ impl<'a> Pass<'a> {
                         prep = Some(self.prep(fl, p, s, b, &fmt, ps.dark));
                     }
                     if let Some(pr) = prep.as_ref() {
-                        lines = Arc::new(para::break_from(pr, g_own.as_ref().unwrap_or(&ps.g), o, li0));
+                        let raw = para::break_from(pr, g_own.as_ref().unwrap_or(&ps.g), o, li0);
+                        lines = Arc::new(match grid {
+                            Some(gr) => gr.snap_lines(&raw),
+                            None => raw,
+                        });
                     }
                     i = 0;
                     cur_w = nw;
@@ -1075,6 +1209,7 @@ impl<'a> Pass<'a> {
     fn path_b(&mut self, fl: &mut Flow, s: u32, b: usize, pr: &Prep, g: &Geo, bl: f32, br: f32, mut o: usize, mut li: usize) {
         let mut last_h = pr.base_h(g);
         let mut guard = 0;
+        let mut run = 0u32;
         loop {
             guard += 1;
             if guard > 20_000 {
@@ -1094,24 +1229,29 @@ impl<'a> Pass<'a> {
                 fl.y = ny;
                 continue;
             }
-            let (o0, li0) = (o, li);
+            let (o0, li0, run0) = (o, li, run);
             let mut pieces: Vec<PLine> = Vec::new();
             let mut done = false;
+            let mut clear = BreakClear::None;
             for &(a, bnd) in &ivs {
-                let mut pl = para::line(pr, &g2, o, li, (a - ox, bnd - ox));
+                let allow = g.hyph_max == 0 || run < g.hyph_max as u32;
+                let mut pl = para::line(pr, &g2, o, li, (a - ox, bnd - ox), allow);
                 if pl.h > last_h + 0.5 {
                     let iv2 = free(&fl.excl, ox, ox + aw, fl.y, pl.h);
                     if let Some(&(a2, b2)) = iv2.iter().find(|(x0, x1)| *x0 < bnd && *x1 > a) {
                         if a2 > a + 0.01 || b2 < bnd - 0.01 {
-                            pl = para::line(pr, &g2, o, li, (a2.max(a) - ox, b2.min(bnd) - ox));
+                            pl = para::line(pr, &g2, o, li, (a2.max(a) - ox, b2.min(bnd) - ox), allow);
                         }
                     }
                 }
                 o = pl.end;
                 li += 1;
                 done = pl.last;
+                run = if pl.hyph { run + 1 } else { 0 };
+                clear = pl.clear;
                 pieces.push(pl);
-                if done {
+                // „Leeren“: der Rest dieser Höhe bleibt frei
+                if done || clear != BreakClear::None {
                     break;
                 }
             }
@@ -1121,6 +1261,7 @@ impl<'a> Pass<'a> {
             if fl.paged && fl.y + mh > fl.bottom - ex + 0.01 && !fl.fresh {
                 o = o0;
                 li = li0;
+                run = run0;
                 self.advance(fl, Break::Column, "", 0);
                 continue;
             }
@@ -1128,6 +1269,12 @@ impl<'a> Pass<'a> {
                 self.emit_line(fl, s, b, pl, ox, fl.y);
             }
             fl.y += mh;
+            if clear != BreakClear::None {
+                let y1 = clear_below(&fl.excl, ox, ox + aw, fl.y - mh, mh, clear);
+                if y1 > fl.y {
+                    fl.y = y1;
+                }
+            }
             last_h = mh.max(1.0);
             if !fl.paged {
                 fl.sink.breaks.push(fl.y);

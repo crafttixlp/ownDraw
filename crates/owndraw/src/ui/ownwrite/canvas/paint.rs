@@ -143,7 +143,7 @@ fn seg(p: &Painter, m: Map, fs: f32, l: &Line, s: &Seg, text: bool) {
             let whole = (sx - 1.0).abs() < 1e-3 && sp.abs() < 1e-3;
             if whole {
                 // ganzes Wort auf einmal, wenn egui gleich breit setzt wie der Satz
-                let want = fonts::width(s.font, &s.text, size) * k;
+                let want = if s.kern { fonts::width_kerned(s.font, &s.text, size) } else { fonts::width(s.font, &s.text, size) } * k;
                 let g = p.layout_no_wrap(s.text.clone(), font.clone(), cl);
                 if (g.size().x - want).abs() <= 0.75 {
                     let off = g.rows.first().map(|r| r.pos.y + r.row.glyphs.first().map(|gl| gl.pos.y).unwrap_or(0.0)).unwrap_or(0.0);
@@ -153,7 +153,12 @@ fn seg(p: &Painter, m: Map, fs: f32, l: &Line, s: &Seg, text: bool) {
             }
             let mut pen = s.x;
             let mut buf = [0u8; 4];
+            let mut prev: Option<char> = None;
             for ch in s.text.chars() {
+                if let (true, Some(pc)) = (s.kern, prev) {
+                    pen += fonts::kern(s.font, pc, ch, size) * sx;
+                }
+                prev = Some(ch);
                 if !ch.is_whitespace() && !ch.is_control() {
                     text_at(p, m.p(pen, 0.0).x + dx, by + dy, ch.encode_utf8(&mut buf), font.clone(), cl);
                 }
@@ -519,11 +524,13 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
     };
     let web = w.view.web;
     for (pi, pg) in lay.pages.iter().enumerate() {
-        let Some(&pr) = w.geo.pages.get(pi) else { continue };
+        let Some(&full) = w.geo.pages.get(pi) else { continue };
+        // „Leerraum ausblenden“: nur der sichtbare Ausschnitt der Seite
+        let pr = w.geo.vis.get(pi).copied().unwrap_or(full);
         if !pr.intersects(clip.expand(8.0)) {
             continue;
         }
-        let m = Map { o: pr.min, k };
+        let m = Map { o: full.min, k };
         // Papier
         if !web {
             let sh = if pal.dark { 110 } else { 30 };
@@ -532,6 +539,19 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
         }
         base.rect_filled(pr, CornerRadius::ZERO, if pg.bg != 0 { col(pg.bg, 0xFFFFFFFF) } else { Color32::WHITE });
         let pp = base.with_clip_rect(pr.intersect(clip));
+        // Textgitter
+        if let Some(g) = pg.text_grid.as_ref().filter(|g| g.show) {
+            let gc = { let c = col(g.color, 0xFFB0B0B0); Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 110) };
+            for (x0, y0, x1, y1) in g.strokes() {
+                pp.line_segment([m.p(x0, y0), m.p(x1, y1)], Stroke::new(1.0, gc));
+            }
+        }
+        // Zeilennummern
+        for l in &pg.numbers {
+            for s in &l.segs {
+                seg(&pp, m, fs, l, s, ready);
+            }
+        }
         if ready {
             watermark(w, &pp, fs, pr, pg, k);
         }

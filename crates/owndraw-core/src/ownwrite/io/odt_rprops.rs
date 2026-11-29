@@ -407,7 +407,26 @@ pub fn para_props(n: N, text_n: Option<N>) -> ParaProps {
         if let Some(h) = at_b(t, "hyphenate") {
             p.hyphenate = Some(h);
         }
+        p.hyph_end = at_u::<u8>(t, "hyphenation-remain-char-count");
+        p.hyph_start = at_u::<u8>(t, "hyphenation-push-char-count");
+        p.hyph_no_caps = at_b(t, "hyphenation-no-caps");
+        p.hyph_min_word = at_u::<u8>(t, "hyphenation-word-char-count");
     }
+    p.align_last = at(n, "text-align-last").map(|v| match v {
+        "center" => Align::Center,
+        "justify" => Align::Justify,
+        _ => Align::Left,
+    });
+    p.justify_single = at_b(n, "justify-single-word");
+    p.indent_auto = at_b(n, "auto-text-indent");
+    p.register = at_b(n, "register-true");
+    p.snap_grid = at_b(n, "snap-to-layout-grid");
+    p.line_count = at_b(n, "number-lines");
+    p.line_restart = at_u::<u32>(n, "line-number");
+    if let Some(v) = at(n, "hyphenation-ladder-count") {
+        p.hyph_max = Some(if v == "no-limit" { 0 } else { v.parse::<u8>().unwrap_or(0) });
+    }
+    p.hyph_zone = at_len(n, "hyphenation-zone");
     if let Some(o) = at_u::<u8>(n, "default-outline-level") {
         p.outline_level = Some(o.min(10));
     }

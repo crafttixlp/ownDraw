@@ -633,7 +633,8 @@ impl<'a> W<'a> {
             o.push_str("</w:pgBorders>");
         }
         if doc.set.line_numbers {
-            o.push_str(&format!(r#"<w:lnNumType w:countBy="{}" w:restart="continuous"/>"#, doc.set.line_numbers_every.max(1)));
+            let o2 = &doc.set.line_num;
+            o.push_str(&format!(r#"<w:lnNumType w:countBy="{}" w:distance="{}" w:restart="{}"/>"#, doc.set.line_numbers_every.max(1), tw(o2.dist), if o2.restart_page { "newPage" } else { "continuous" }));
         }
         let fmt = match p.num {
             NumKind::Arabic | NumKind::None | NumKind::Bullet(_) => "decimal",
@@ -645,6 +646,12 @@ impl<'a> W<'a> {
         o.push_str(&self.cols_xml(&s.cols, p.content_w()));
         if title_pg {
             o.push_str("<w:titlePg/>");
+        }
+        if p.grid.mode != GridMode::None {
+            let body_h = (p.h - p.mt - p.mb).max(20.0);
+            let pitch = body_h / p.grid.lines.max(1) as f32;
+            let ty = if p.grid.mode == GridMode::Chars { "linesAndChars" } else { "lines" };
+            o.push_str(&format!(r#"<w:docGrid w:type="{ty}" w:linePitch="{}"/>"#, tw(pitch)));
         }
         o.push_str("</w:sectPr>");
         o

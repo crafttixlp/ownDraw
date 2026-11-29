@@ -13,7 +13,7 @@ use owndraw_core::ownwrite::numbering::format_num;
 use owndraw_core::ownwrite::style::PageStyle;
 use owndraw_core::ownwrite::styleops::{self, StyleKind};
 use owndraw_core::ownwrite::{edit, templates};
-use owndraw_core::ownwrite::{Align as TAlign, Attr, Block, Break, Columns, Doc, Field, HeaderFooter, Inline, NumKind, PageLayout, PageProps, Para, ParaProps, Pos, Section, BODY, LINE_BREAK};
+use owndraw_core::ownwrite::{Align as TAlign, Attr, Block, Break, BreakClear, Columns, GridMode, Doc, Field, HeaderFooter, Inline, NumKind, PageLayout, PageProps, Para, ParaProps, Pos, Section, BODY, LINE_BREAK};
 use std::sync::Arc;
 
 /// Öffnet den Dialog zu `c`, wenn er in diese Gruppe gehört.
@@ -23,7 +23,8 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
             let name = w.cur_page_style();
             let ps = w.d.styles.page_or_default(&name);
             let names = styleops::names(&w.d, StyleKind::Page);
-            Some(Box::new(PageDialog { orig: ps.clone(), ps, tab: 1, names }))
+            let paras = styleops::names(&w.d, StyleKind::Para);
+            Some(Box::new(PageDialog { orig: ps.clone(), ps, tab: 1, names, paras }))
         }
         Cmd::Columns => {
             let name = w.cur_page_style();
@@ -60,7 +61,7 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
         Cmd::Watermark => Some(Box::new(WatermarkDialog { wm: w.d.set.watermark.clone(), orig: w.d.set.watermark.clone() })),
         Cmd::BreakDialog => {
             let names = styleops::names(&w.d, StyleKind::Page);
-            Some(Box::new(BreakDialog { kind: BreakKind::Page, style: String::new(), change_no: false, number: 1, names, body: w.cur.s == BODY }))
+            Some(Box::new(BreakDialog { kind: BreakKind::Page, clear: BreakClear::None, style: String::new(), change_no: false, number: 1, names, body: w.cur.s == BODY }))
         }
         Cmd::PageNumbers => {
             let name = w.cur_page_style();
@@ -293,7 +294,7 @@ fn card_manage(ui: &mut Ui, ps: &mut PageStyle, names: &[String], orig: &str) {
 }
 
 /// Karte „Seite“: Format, Ränder, Layout.
-fn card_page(ui: &mut Ui, p: &mut PageProps) {
+fn card_page(ui: &mut Ui, p: &mut PageProps, paras: &[String]) {
     widgets::group(ui, "Papierformat", |ui| {
         let mut f = format_idx(p);
         widgets::row(ui, "Format", |ui| {
@@ -325,11 +326,56 @@ fn card_page(ui: &mut Ui, p: &mut PageProps) {
     widgets::group(ui, "Layout", |ui| {
         widgets::row(ui, "Seitenlayout", |ui| widgets::combo(ui, "pg-layout", &mut p.layout, &[(PageLayout::Both, "Rechts und links"), (PageLayout::Mirrored, "Gespiegelt"), (PageLayout::OnlyRight, "Nur rechts"), (PageLayout::OnlyLeft, "Nur links")]));
         widgets::row(ui, "Seitennummern", |ui| num_combo(ui, "pg-num", &mut p.num));
-        ui.add_enabled_ui(false, |ui| {
-            let mut v = false;
-            widgets::check(ui, &mut v, "Registerhaltigkeit");
+        widgets::check(ui, &mut p.register, "Registerhaltigkeit");
+        ui.add_enabled_ui(p.register, |ui| {
+            widgets::row(ui, "Referenzvorlage", |ui| {
+                let mut cur = p.register_style.clone();
+                if widgets::combo_str(ui, "pg-reg", &mut cur, paras, 220.0) {
+                    p.register_style = cur;
+                }
+            });
         });
-        missing(ui, "Registerhaltigkeit gibt es noch nicht.");
+        widgets::hint(ui, "Absätze mit „Registerhaltigkeit“ (Absatz → Einzüge und Abstände) stehen auf dem Zeilenraster der Referenzvorlage, so dass Zeilen auf Vorder- und Rückseite deckungsgleich sind.");
+    });
+}
+
+/// Karte „Textgitter“: kein Gitter, nur Zeilen oder Zeilen und Zeichen.
+fn card_grid(ui: &mut Ui, p: &mut PageProps) {
+    let body_h = (p.h - p.mt - p.mb).max(20.0);
+    let body_w = p.content_w();
+    let g = &mut p.grid;
+    widgets::group(ui, "Gitter", |ui| {
+        widgets::radio(ui, &mut g.mode, GridMode::None, "Kein Gitter");
+        widgets::radio(ui, &mut g.mode, GridMode::Lines, "Gitter (nur Zeilen)");
+        widgets::radio(ui, &mut g.mode, GridMode::Chars, "Gitter (Zeilen und Zeichen)");
+    });
+    let on = g.mode != GridMode::None;
+    ui.add_enabled_ui(on, |ui| {
+        widgets::group(ui, "Gitterlayout", |ui| {
+            let mut n = g.lines as i32;
+            widgets::row(ui, "Zeilen je Seite", |ui| {
+                if widgets::int(ui, &mut n, 1..=500).changed() {
+                    g.lines = n.clamp(1, 500) as u16;
+                }
+            });
+            let u = widgets::unit(ui.ctx());
+            widgets::hint(ui, &format!("Zeilenhöhe {} (ohne Kopf- und Fußzeile).", widgets::fmt_len(body_h / g.lines.max(1) as f32, u)));
+            if g.mode == GridMode::Chars {
+                let mut c = g.chars as i32;
+                widgets::row(ui, "Zeichen je Zeile", |ui| {
+                    if widgets::int(ui, &mut c, 1..=500).changed() {
+                        g.chars = c.clamp(1, 500) as u16;
+                    }
+                });
+                widgets::hint(ui, &format!("Zeichenbreite {}; breite Zeichen (Chinesisch, Japanisch, Koreanisch) füllen ganze Zellen.", widgets::fmt_len(body_w / g.chars.max(1) as f32, u)));
+            }
+        });
+        widgets::group(ui, "Gitterlinien", |ui| {
+            widgets::check(ui, &mut g.show, "Gitter anzeigen");
+            widgets::check(ui, &mut g.print, "Gitter drucken");
+            widgets::row(ui, "Farbe", |ui| col_set(ui, "pg-grid-col", &mut g.color));
+        });
+        widgets::hint(ui, "Absätze richten sich am Gitter aus, solange „Am Textgitter ausrichten“ (Absatz → Ausrichtung) an ist.");
     });
 }
 
@@ -506,6 +552,8 @@ pub struct PageDialog {
     ps: PageStyle,
     tab: usize,
     names: Vec<String>,
+    /// Absatzvorlagen (Referenzvorlage der Registerhaltigkeit).
+    paras: Vec<String>,
 }
 
 impl PageDialog {
@@ -518,15 +566,15 @@ impl PageDialog {
 impl Dialog for PageDialog {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
         let ok = self.name_ok();
-        let Self { orig, ps, tab, names } = self;
+        let Self { orig, ps, tab, names, paras } = self;
         let res = widgets::Dlg::new("w-page", "Seitenvorlage").width(dlg_w(ctx, 640.0)).extra(&["Zurücksetzen"]).ok_enabled(ok).show(ctx, |ui| {
-            widgets::tabs(ui, tab, &["Verwalten", "Seite", "Fläche", "Kopfzeile", "Fußzeile", "Umrandung", "Spalten", "Fußnote"]);
+            widgets::tabs(ui, tab, &["Verwalten", "Seite", "Fläche", "Kopfzeile", "Fußzeile", "Umrandung", "Spalten", "Fußnote", "Textgitter"]);
             if *tab > 0 {
                 page_preview(ui, &ps.p, if *tab == 1 { 230.0 } else { 150.0 }, *tab == 7);
             }
             match *tab {
                 0 => card_manage(ui, ps, names, &orig.name),
-                1 => card_page(ui, &mut ps.p),
+                1 => card_page(ui, &mut ps.p, paras),
                 2 => card_fill(ui, &mut ps.p),
                 3 => card_hf(ui, &mut ps.p.header, false),
                 4 => card_hf(ui, &mut ps.p.footer, true),
@@ -536,7 +584,8 @@ impl Dialog for PageDialog {
                     });
                 }
                 6 => cols_card(ui, "pg-cols", &mut ps.p.cols, false),
-                _ => card_footnote(ui, &mut ps.p),
+                7 => card_footnote(ui, &mut ps.p),
+                _ => card_grid(ui, &mut ps.p),
             }
         });
         match res {
@@ -1151,6 +1200,8 @@ pub enum BreakKind {
 /// Dialog „Manueller Umbruch“.
 pub struct BreakDialog {
     kind: BreakKind,
+    /// Zeilenumbruch: „Leeren“ (unter umfließenden Rahmen fortsetzen).
+    clear: BreakClear,
     style: String,
     change_no: bool,
     number: i32,
@@ -1160,7 +1211,7 @@ pub struct BreakDialog {
 
 impl Dialog for BreakDialog {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
-        let Self { kind, style, change_no, number, names, body } = self;
+        let Self { kind, clear, style, change_no, number, names, body } = self;
         if !*body {
             *kind = BreakKind::Line;
         }
@@ -1175,6 +1226,12 @@ impl Dialog for BreakDialog {
                     widgets::hint(ui, "Spalten- und Seitenumbrüche gibt es nur im Haupttext.");
                 }
             });
+            if *kind == BreakKind::Line {
+                widgets::group(ui, "Leeren", |ui| {
+                    widgets::row(ui, "Fortsetzen", |ui| widgets::combo(ui, "w-break-clear", clear, &[(BreakClear::None, "Nächste Zeile"), (BreakClear::Left, "Unter Rahmen links"), (BreakClear::Right, "Unter Rahmen rechts"), (BreakClear::All, "Unter allen Rahmen")]));
+                    widgets::hint(ui, "Steht der Umbruch neben einem umflossenen Rahmen, beginnt die nächste Zeile erst unter diesem Rahmen.");
+                });
+            }
             if *kind == BreakKind::Page {
                 widgets::group(ui, "Neue Seite", |ui| {
                     let mut items = vec![String::new()];
@@ -1195,7 +1252,16 @@ impl Dialog for BreakDialog {
             Done::Ok => {
                 let now = sh.now;
                 match *kind {
-                    BreakKind::Line => w.type_text(&LINE_BREAK.to_string(), now),
+                    BreakKind::Line if *clear == BreakClear::None => w.type_text(&LINE_BREAK.to_string(), now),
+                    BreakKind::Line => {
+                        w.begin(Edit::Other, now);
+                        let mut a = w.type_attr();
+                        a.p.break_clear = Some(*clear);
+                        w.delete_sel();
+                        let p = edit::insert_text(&mut w.d, w.cur, &LINE_BREAK.to_string(), &a);
+                        w.set_cur(p, false);
+                        w.changed(now);
+                    }
                     k => {
                         w.begin(Edit::Other, now);
                         w.delete_sel();

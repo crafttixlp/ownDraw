@@ -151,7 +151,20 @@ props! {
         hidden: bool = false,
         /// Sprache als BCP-47 („de-DE“, „en-US“; „zxx“ = keine Prüfung).
         lang: String = String::new(),
+        /// Nur für einen Zeilenumbruch (`LINE_BREAK`): „Leeren“ – nächste Zeile unter umfließenden Rahmen fortsetzen.
+        break_clear: BreakClear = BreakClear::None,
     }
+}
+
+/// „Leeren“ bei einem Zeilenumbruch: unter welchen umfließenden Rahmen die nächste Zeile beginnt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BreakClear {
+    #[default]
+    None,
+    Left,
+    Right,
+    All,
 }
 
 /// Absatzausrichtung.
@@ -337,6 +350,31 @@ props! {
         drop_cap: DropCap = DropCap::default(),
         /// Listenvorlage (Name); leer = keine Liste.
         list: String = String::new(),
+        // --- Satz (Zeilennummern, Blocksatz, Silbentrennung, Raster)
+        /// Zeilen dieses Absatzes in der Zeilennummerierung mitzählen.
+        line_count: bool = true,
+        /// Zeilennummerierung an diesem Absatz neu beginnen mit … (0 = fortlaufend).
+        line_restart: u32 = 0,
+        /// Blocksatz: Ausrichtung der letzten Zeile (links, zentriert oder Blocksatz).
+        align_last: Align = Align::Left,
+        /// Blocksatz: einzelnes Wort in der letzten Zeile strecken.
+        justify_single: bool = false,
+        /// Silbentrennung: Mindestzeichen am Zeilenende / am Zeilenanfang, Mindestwortlänge.
+        hyph_end: u8 = 2,
+        hyph_start: u8 = 2,
+        hyph_min_word: u8 = 5,
+        /// Höchstens so viele Trennungen nacheinander (0 = beliebig viele).
+        hyph_max: u8 = 0,
+        /// Wörter in Großbuchstaben nicht trennen.
+        hyph_no_caps: bool = false,
+        /// Silbentrennzone (pt): bleibt am Zeilenende höchstens so viel Platz frei, wird nicht getrennt.
+        hyph_zone: f32 = 0.0,
+        /// Erste Zeile automatisch einziehen (um die Schriftgröße).
+        indent_auto: bool = false,
+        /// Registerhaltigkeit: Zeilen auf das Raster der Referenzvorlage der Seite setzen.
+        register: bool = false,
+        /// Am Textgitter der Seite ausrichten (falls eines eingeschaltet ist).
+        snap_grid: bool = true,
     }
 }
 
@@ -502,12 +540,51 @@ pub struct PageProps {
     pub header: HeaderFooter,
     pub footer: HeaderFooter,
     pub footnote: FootnoteArea,
+    /// Registerhaltigkeit: an (gilt für Absätze mit `ParaProps::register`) und Referenzvorlage (Absatzvorlage, deren
+    /// Zeilenhöhe den Abstand des Rasters bestimmt).
+    pub register: bool,
+    pub register_style: String,
+    /// Textgitter.
+    pub grid: TextGrid,
+}
+
+/// Art des Textgitters einer Seitenvorlage.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GridMode {
+    #[default]
+    None,
+    /// Nur Zeilen.
+    Lines,
+    /// Zeilen und Zeichen.
+    Chars,
+}
+
+/// Textgitter einer Seitenvorlage: feste Zeilen je Seite (und Zeichen je Zeile).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TextGrid {
+    pub mode: GridMode,
+    /// Zeilen je Seite und Zeichen je Zeile.
+    pub lines: u16,
+    pub chars: u16,
+    /// Gitterlinien am Bildschirm anzeigen / mitdrucken.
+    pub show: bool,
+    pub print: bool,
+    /// Farbe der Gitterlinien.
+    pub color: u32,
+}
+
+impl Default for TextGrid {
+    fn default() -> Self {
+        TextGrid { mode: GridMode::None, lines: 44, chars: 40, show: true, print: false, color: 0xFFB0B0B0 }
+    }
 }
 
 impl Default for PageProps {
     fn default() -> Self {
         // A4 hoch, 2 cm Rand
-        PageProps { w: 595.28, h: 841.89, ml: 56.7, mr: 56.7, mt: 56.7, mb: 56.7, gutter: 0.0, layout: PageLayout::Both, num: NumKind::Arabic, bg: 0, borders: Borders::default(), cols: Columns::default(), header: HeaderFooter::default(), footer: HeaderFooter::default(), footnote: FootnoteArea::default() }
+        PageProps { w: 595.28, h: 841.89, ml: 56.7, mr: 56.7, mt: 56.7, mb: 56.7, gutter: 0.0, layout: PageLayout::Both, num: NumKind::Arabic, bg: 0, borders: Borders::default(), cols: Columns::default(), header: HeaderFooter::default(), footer: HeaderFooter::default(), footnote: FootnoteArea::default(), register: false, register_style: "Textkörper".into(), grid: TextGrid::default() }
     }
 }
 

@@ -102,6 +102,8 @@ impl Numbers {
         let mut n = Numbers::default();
         // je Story: aktuelle Liste (leer = keine) und Zähler
         let mut state: HashMap<u32, (String, Counters)> = HashMap::new();
+        // je Story und Listeninstanz (`Para::list_id` ≠ 0): Vorlage und Zähler, die über Unterbrechungen hinweg gelten
+        let mut named: HashMap<(u32, u32), (String, Counters)> = HashMap::new();
         let mut chap: Counters = [None; 10];
         let mut seq: HashMap<String, u32> = HashMap::new();
         let (mut foot, mut end) = (0u32, 0u32);
@@ -119,14 +121,21 @@ impl Numbers {
             // Liste des Absatzes
             let own = if fmt.list.is_empty() { None } else { doc.styles.list_style(&fmt.list) };
             if let Some(ls) = own {
-                if st.0 != ls.name {
-                    st.0 = ls.name.clone();
-                    st.1 = [None; 10];
+                let key = if p.list_id != 0 { format!("{}\u{1}{}", ls.name, p.list_id) } else { ls.name.clone() };
+                if st.0 != key {
+                    st.0 = key;
+                    st.1 = match named.get(&(s, p.list_id)) {
+                        Some((nm, c)) if p.list_id != 0 && *nm == ls.name => *c,
+                        _ => [None; 10],
+                    };
                 }
                 if p.no_num {
                     n.labels.insert((s, b), ListLabel { text: String::new(), level: ls.level(level as u8), style: ls.name.clone() });
                 } else {
                     count(&mut st.1, ls, level, p.restart);
+                    if p.list_id != 0 {
+                        named.insert((s, p.list_id), (ls.name.clone(), st.1));
+                    }
                     let lv = ls.level(level as u8);
                     let pure = pure_number(&st.1, ls, level, &lv);
                     n.labels.insert((s, b), ListLabel { text: label_text(&lv, &pure), level: lv, style: ls.name.clone() });

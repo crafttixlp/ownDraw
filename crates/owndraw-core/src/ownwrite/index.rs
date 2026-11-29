@@ -322,7 +322,7 @@ fn build(doc: &mut Doc, sec: u32, def: &IndexDef, lay: &Layout) -> Vec<Para> {
         if let Some(pg) = e.page.as_ref().filter(|_| def.page_numbers) {
             text.push('\t');
             text.push_str(pg);
-            props.tabs = Some(vec![Tab { pos: width, kind: TabKind::Right, fill }]);
+            props.tabs = Some(vec![Tab { pos: width, kind: TabKind::Right, fill, dec: None }]);
         }
         if e.indent > 0.0 {
             props.indent_left = Some(e.indent);

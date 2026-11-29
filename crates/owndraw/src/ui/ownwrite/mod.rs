@@ -24,6 +24,7 @@ pub mod exec;
 pub mod files;
 pub mod icons;
 pub mod menubar;
+mod objgroup;
 pub mod ops;
 pub mod ruler;
 pub mod sidebar;
@@ -39,7 +40,7 @@ use egui::{Pos2, Rect};
 use owndraw_core::doc::Document;
 use owndraw_core::ownwrite::edit::Fragment;
 use owndraw_core::ownwrite::find::FindOpts;
-use owndraw_core::ownwrite::{Attr, Cx, Doc, Engine, Layout, Pos};
+use owndraw_core::ownwrite::{Attr, Cx, Doc, Engine, Layout, ParaProps, Pos};
 
 pub use cmd::Cmd;
 pub use ops::{CellSel, DrawTool, Edit};
@@ -229,6 +230,12 @@ pub struct Writer {
     pub cells: Option<CellSel>,
     /// Ausgewähltes Objekt (Bild, Rahmen, Form …).
     pub frame: Option<u32>,
+    /// Weitere gewählte Objekte (Umschalt+Klick) neben `frame`: für Ausrichten, Verteilen und Gruppieren.
+    pub frame_extra: Vec<u32>,
+    /// Betretene Gruppe (Gruppennummer; 0 = keine): darin lassen sich einzelne Objekte bearbeiten.
+    pub group_open: u32,
+    /// Bild für den Aufzählungspunkt, bis zum Bestätigen im Listendialog.
+    pub bullet_img: Option<String>,
     /// Wunsch-x für Pfeil hoch/runter.
     pub(crate) goal_x: Option<f32>,
     /// Format für den nächsten getippten Text (Fett ohne Auswahl usw.).
@@ -251,6 +258,10 @@ pub struct Writer {
     pub(crate) clip: Option<(String, Fragment)>,
     /// „Format übertragen“ aktiv: aufgenommenes Zeichenformat und Absatzvorlage.
     pub brush: Option<(Attr, String)>,
+    /// „Format übertragen“ bleibt nach dem Anwenden aktiv (Doppelklick auf den Pinsel; Esc beendet).
+    pub brush_multi: bool,
+    /// Mit aufgenommene direkte Absatzeigenschaften (fehlt bei Strg = nur Zeichen).
+    pub brush_para: Option<ParaProps>,
 
     // ---- Ansicht ----
     pub view: View,
@@ -319,6 +330,9 @@ impl Writer {
             origin: start,
             cells: None,
             frame: None,
+            frame_extra: Vec::new(),
+            group_open: 0,
+            bullet_img: None,
             goal_x: None,
             pend: None,
             sel_mode: 0,
@@ -330,6 +344,8 @@ impl Writer {
             last_cmd: None,
             clip: None,
             brush: None,
+            brush_multi: false,
+            brush_para: None,
             view: View::default(),
             find: Find::default(),
             geo: Geo::default(),

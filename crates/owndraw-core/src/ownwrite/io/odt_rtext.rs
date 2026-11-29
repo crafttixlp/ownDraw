@@ -64,6 +64,7 @@ fn anchor_of(s: &str) -> Anchor {
         "as-char" => Anchor::AsChar,
         "char" => Anchor::Char,
         "page" => Anchor::Page,
+        "frame" => Anchor::Frame,
         _ => Anchor::Para,
     }
 }
@@ -1194,6 +1195,25 @@ impl<'a> Rd<'a> {
         if let Some(p) = g.g("protect") {
             f.protect = [p.contains("content"), p.contains("position"), p.contains("size")];
         }
+        if g.g("print-content") == Some("false") {
+            f.no_print = true;
+        }
+        f.content_valign = match g.g("textarea-vertical-align") {
+            Some("top") => Some(VAlign::Top),
+            Some("middle") => Some(VAlign::Center),
+            Some("bottom") => Some(VAlign::Bottom),
+            _ => None,
+        };
+        f.wrap_first = g.g("wrap-first") == Some("true");
+        f.group = g.g("group").and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0);
+        f.line = match g.g("line-style") {
+            Some("dashed") => StrokeStyle::Dashed,
+            Some("dotted") => StrokeStyle::Dotted,
+            _ => StrokeStyle::Solid,
+        };
+        let arrow = |k: &str| g.g(k).and_then(|v| serde_json::from_value::<Arrow>(serde_json::Value::String(v.to_string())).ok()).unwrap_or(Arrow::None);
+        f.arrow_start = arrow("arrow-start");
+        f.arrow_end = arrow("arrow-end");
     }
 
     /// Liest einen Rahmen oder eine Form; `direct` = direkt im Text (seitenverankert).
@@ -1380,7 +1400,8 @@ impl<'a> Rd<'a> {
             }
         }
         let mirror = g.g("mirror").unwrap_or("");
-        Some(FrameKind::Image(Image { file, crop, nat_w: nw, nat_h: nh, flip_h: mirror.contains("horizontal"), flip_v: mirror.contains("vertical") }))
+        let fx = g.g("image-fx").and_then(|j| serde_json::from_str::<ImageFx>(j).ok()).unwrap_or_default();
+        Some(FrameKind::Image(Image { file, crop, nat_w: nw, nat_h: nh, flip_h: mirror.contains("horizontal"), flip_v: mirror.contains("vertical"), fx, ..Default::default() }))
     }
 
     fn add_image(&mut self, b: Vec<u8>, key: &str) -> Option<String> {

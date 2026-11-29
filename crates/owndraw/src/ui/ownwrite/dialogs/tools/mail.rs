@@ -255,7 +255,7 @@ impl Dialog for MergeRunDlg {
             }
             Some(2) => {
                 let all = merged(w, range);
-                let lay = owndraw_core::ownwrite::layout::layout(&all, &w.cx());
+                let lay = owndraw_core::ownwrite::layout::layout(&all, &owndraw_core::ownwrite::Cx { print: true, ..w.cx() });
                 let pdf = owndraw_core::ownwrite::render::pdf(&all, &lay, w.name(), &w.doc.images.files);
                 match sh.platform.print_pdf(&format!("{}.pdf", crate::app::safe_file_name(w.name())), &pdf) {
                     Ok(m) => sh.toast(&m),

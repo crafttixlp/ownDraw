@@ -9,6 +9,7 @@ pub mod fields;
 pub mod find;
 pub mod fonts;
 pub mod frames;
+pub mod imgfx;
 pub mod index;
 pub mod io;
 pub mod lang;

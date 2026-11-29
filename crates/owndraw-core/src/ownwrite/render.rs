@@ -4,10 +4,10 @@
 //! Rechnet genau wie der Satz: Zeichen für Zeichen mit `fonts::advance * scale_x + spacing`.
 
 use super::fonts::{self, Family, FontKey};
-use super::layout::{Item, Layout, Line, Page, Rect, Seg};
+use super::layout::{CharFx, Item, Layout, Line, Page, Rect, Seg};
 use super::model::{Control, ControlKind, Doc, Inline};
 use super::objects::{self, line_ops, rect_op, transform_ops, INK};
-use super::props::{LineKind, Strike};
+use super::props::{Emphasis, LineKind, Relief, Strike};
 use crate::canvas::VOp;
 use tiny_skia::{FillRule, Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Rect as SkRect, Transform};
 
@@ -105,52 +105,149 @@ fn glyph_path(pos: &[(char, f32)], font: FontKey, size: f32, base: f32, sx: f32)
     pb.finish()
 }
 
-/// Ein Textstück samt Hintergrund, Schatten, Kontur und Linien.
+/// Deckkraft `a` (0..=1) in die Farbe einrechnen.
+fn mul_alpha(c: u32, a: f32) -> u32 {
+    if !(a < 0.999) {
+        return c;
+    }
+    let al = ((c >> 24) as f32 * a.clamp(0.0, 1.0)).round() as u32;
+    (al << 24) | (c & 0x00FF_FFFF)
+}
+
+/// Kreis als Pfad.
+fn circle(x: f32, y: f32, r: f32) -> Option<Path> {
+    let mut pb = PathBuilder::new();
+    pb.push_circle(x, y, r.max(0.05));
+    pb.finish()
+}
+
+/// Ein Textstück samt Hintergrund, Umrandung, Schatten, Relief, Kontur, Betonungszeichen und Linien.
 fn seg_ops(ops: &mut Vec<VOp>, l: &Line, s: &Seg) {
-    if s.bg != 0 {
+    let fx = &s.fx;
+    let (font, size) = (s.font, if s.size.is_finite() && s.size > 0.0 { s.size } else { 10.0 });
+    let al = |c: u32| mul_alpha(c, fx.alpha);
+    let blank = s.text.trim().is_empty();
+    let base = l.base + s.dy;
+    // Zeichenumrandung samt Schatten
+    if fx.border.visible() && !blank && s.w > 0.0 {
+        let (asc, desc) = fonts::metrics(font, size);
+        let pad = if fx.border_pad.is_finite() { fx.border_pad.max(0.0) } else { 1.0 };
+        let (x0, y0, x1, y1) = (s.x - pad, base - asc - pad, s.x + s.w + pad, base + desc + pad);
+        if fx.border_shadow > 0.0 {
+            let d = fx.border_shadow;
+            rect_op(ops, x0 + d, y0 + d, x1 + d, y1 + d, al(col(fx.border_shadow_color, 0xFF808080)));
+        }
+        if s.bg != 0 {
+            rect_op(ops, x0, y0, x1, y1, col(s.bg, 0));
+        }
+        let (bw, bc, st) = (fx.border.w, al(col(fx.border.color, INK)), fx.border.style);
+        line_ops(ops, x0, y0, x1, y0, bw, bc, st);
+        line_ops(ops, x1, y0, x1, y1, bw, bc, st);
+        line_ops(ops, x1, y1, x0, y1, bw, bc, st);
+        line_ops(ops, x0, y1, x0, y0, bw, bc, st);
+    }
+    if s.bg != 0 && !(fx.border.visible() && !blank && s.w > 0.0) {
         rect_op(ops, s.x, l.y, s.x + s.w, l.y + l.h, col(s.bg, 0));
     }
-    let (font, size) = (s.font, if s.size.is_finite() && s.size > 0.0 { s.size } else { 10.0 });
-    let base = l.base + s.dy;
-    let color = col(s.color, INK);
+    let color = al(col(s.color, INK));
     let sx = if s.scale_x.is_finite() && s.scale_x > 0.0 { s.scale_x } else { 1.0 };
     let sp = if s.spacing.is_finite() { s.spacing } else { 0.0 };
+    let rot = if matches!(fx.rot, 90 | 270) && !blank { fx.rot } else { 0 };
     let mut pos = Vec::with_capacity(s.text.len());
-    let mut pen = s.x;
-    for ch in s.text.chars() {
+    let mut pen = if rot == 0 { s.x } else { 0.0 };
+    let txt: &str = if rot == 0 { &s.text } else { s.text.trim_end() };
+    for ch in txt.chars() {
         pos.push((ch, pen));
         pen += fonts::advance(font, ch, size) * sx + sp;
     }
-    if let Some(p) = glyph_path(&pos, font, size, base, sx) {
+    // Lage des Textpfads: unverändert oder um 90° bzw. 270° gedreht (Wort steht senkrecht in der Zeile)
+    let (path0, tr) = if rot == 0 {
+        (glyph_path(&pos, font, size, base, sx), Transform::identity())
+    } else {
+        let len = CharFx::text_len(s);
+        let f = if fx.fit && len > l.h && len > 0.0 { (l.h / len).clamp(0.05, 1.0) } else { 1.0 };
+        let (asc, desc) = fonts::metrics(font, size);
+        let off = (asc + desc) * (1.0 - f) / 2.0;
+        let mid = l.y + l.h / 2.0;
+        let t = if rot == 90 {
+            Transform::from_row(0.0, -f, f, 0.0, s.x + off + f * asc, mid + len * f / 2.0)
+        } else {
+            Transform::from_row(0.0, f, -f, 0.0, s.x + off + f * desc, mid - len * f / 2.0)
+        };
+        (glyph_path(&pos, font, size, 0.0, sx), t)
+    };
+    let shifted = |p: &Path, dx: f32, dy: f32| -> Option<Path> { p.clone().transform(tr.post_translate(dx, dy)) };
+    if let Some(p) = path0 {
+        let d = (size * 0.05).max(0.4);
         if s.shadow {
-            let d = (size * 0.05).max(0.4);
-            if let Some(q) = p.clone().transform(Transform::from_translate(d, d)) {
-                ops.push(VOp::Fill(q, 0x80808080));
+            if let Some(q) = shifted(&p, d, d) {
+                ops.push(VOp::Fill(q, al(0x80808080)));
             }
         }
-        if s.outline {
-            ops.push(VOp::Stroke { path: p, color, width: (size * 0.03).max(0.3), round_cap: false, dash: None });
-        } else {
-            ops.push(VOp::Fill(p, color));
+        match fx.relief {
+            Relief::None => {}
+            Relief::Raised => {
+                let r = (size * 0.04).max(0.3);
+                for (dx, dy, c) in [(r, r, 0xFF808080u32), (-r, -r, 0xFFFFFFFF)] {
+                    if let Some(q) = shifted(&p, dx, dy) {
+                        ops.push(VOp::Fill(q, al(c)));
+                    }
+                }
+            }
+            Relief::Engraved => {
+                let r = (size * 0.04).max(0.3);
+                for (dx, dy, c) in [(-r, -r, 0xFF808080u32), (r, r, 0xFFFFFFFF)] {
+                    if let Some(q) = shifted(&p, dx, dy) {
+                        ops.push(VOp::Fill(q, al(c)));
+                    }
+                }
+            }
+        }
+        if let Some(q) = shifted(&p, 0.0, 0.0) {
+            if s.outline {
+                ops.push(VOp::Stroke { path: q, color, width: (size * 0.03).max(0.3), round_cap: false, dash: None });
+            } else {
+                ops.push(VOp::Fill(q, color));
+            }
         }
     }
+    // Betonungszeichen
+    let (marks, r) = fx.emph_marks(s, base);
+    for (mx, my) in marks {
+        match fx.emph {
+            Emphasis::None => {}
+            Emphasis::Dot => fill(ops, circle(mx, my, r), color),
+            Emphasis::Disc => fill(ops, circle(mx, my, r * 1.5), color),
+            Emphasis::Circle => stroke(ops, circle(mx, my, r * 1.3), color, (r * 0.45).max(0.3)),
+            Emphasis::Accent => {
+                let mut pb = PathBuilder::new();
+                pb.move_to(mx - r, my + r * 1.2);
+                pb.line_to(mx + r, my - r * 1.2);
+                stroke(ops, pb.finish(), color, (r * 0.8).max(0.4));
+            }
+        }
+    }
+    if rot != 0 {
+        return;
+    }
     let th = (size * 0.06).max(0.5);
-    let lc = col(s.line_color, color);
+    let lc = al(col(s.line_color, color));
     let (x0, x1) = (s.x, s.x + s.w);
     hline(ops, s.under, x0, x1, base + size * 0.12 + th / 2.0, th, lc);
     if s.over != LineKind::None {
-        hline(ops, s.over, x0, x1, base - fonts::metrics(font, size).0 + th / 2.0, th, lc);
+        hline(ops, s.over, x0, x1, base - fonts::metrics(font, size).0 + th / 2.0, th, al(col(fx.over_color, s.line_color)));
     }
+    let stc = al(col(fx.strike_color, s.color));
     match s.strike {
         Strike::None => {}
-        Strike::Single => hline(ops, LineKind::Single, x0, x1, base - size * 0.28, th, color),
-        Strike::Double => hline(ops, LineKind::Double, x0, x1, base - size * 0.28, th, color),
-        Strike::Bold => hline(ops, LineKind::Bold, x0, x1, base - size * 0.28, th, color),
+        Strike::Single => hline(ops, LineKind::Single, x0, x1, base - size * 0.28, th, stc),
+        Strike::Double => hline(ops, LineKind::Double, x0, x1, base - size * 0.28, th, stc),
+        Strike::Bold => hline(ops, LineKind::Bold, x0, x1, base - size * 0.28, th, stc),
         Strike::Slash | Strike::Cross => {
             let over = if s.strike == Strike::Slash { '/' } else { 'X' };
             let ow = fonts::advance(font, over, size) * sx;
             let ov: Vec<(char, f32)> = pos.iter().filter(|(c, _)| !c.is_whitespace() && !c.is_control()).map(|&(c, x)| (over, x + (fonts::advance(font, c, size) * sx - ow) / 2.0)).collect();
-            fill(ops, glyph_path(&ov, font, size, base, sx), color);
+            fill(ops, glyph_path(&ov, font, size, base, sx), stc);
         }
     }
 }
@@ -325,6 +422,17 @@ fn watermark_ops(ops: &mut Vec<VOp>, doc: &Doc, pg: &Page) {
     }
 }
 
+/// Bild als Aufzählungszeichen: quadratisch (Seitenlänge `m.size`), unten auf der Grundlinie.
+pub fn bullet_img_ops(ops: &mut Vec<VOp>, l: &Line, m: &Seg, file: &str, imgs: &Images) {
+    let Some(pm) = imgs.get(file).and_then(|b| objects::decode(b)) else { return };
+    let side = if m.size.is_finite() && m.size > 0.0 { m.size } else { 10.0 };
+    let (pw, ph) = (pm.width().max(1) as f32, pm.height().max(1) as f32);
+    let k = (side / pw).min(side / ph);
+    let (w, h) = (pw * k, ph * k);
+    let t = Transform::from_row(k, 0.0, 0.0, k, m.x + (side - w) / 2.0, l.base + m.dy - h * 0.9 + (side - h) / 2.0);
+    ops.push(VOp::Image(pm, t));
+}
+
 /// Vektor-Befehle einer Seite in Seitenkoordinaten (pt). Der weiße Papiergrund gehört nicht dazu.
 pub fn page_ops(doc: &Doc, lay: &Layout, page: usize, imgs: &Images) -> Vec<VOp> {
     let mut ops = Vec::new();
@@ -356,7 +464,10 @@ pub fn page_ops(doc: &Doc, lay: &Layout, page: usize, imgs: &Images) -> Vec<VOp>
                     seg_ops(&mut ops, l, s);
                 }
                 if let Some(m) = &l.label {
-                    seg_ops(&mut ops, l, m);
+                    match &m.img {
+                        Some(file) => bullet_img_ops(&mut ops, l, m, file, imgs),
+                        None => seg_ops(&mut ops, l, m),
+                    }
                 }
             }
             Item::Frame(fb) => {
@@ -535,7 +646,7 @@ mod tests {
 
     fn seg(text: &str, x: f32, font: FontKey, size: f32) -> Seg {
         let w = fonts::width(font, text, size);
-        Seg { x, w, text: text.into(), start: 0, len: text.chars().count(), font, size, color: 0xFF000000, bg: 0, dy: 0.0, under: LineKind::None, line_color: 0, over: LineKind::None, strike: Strike::None, scale_x: 1.0, spacing: 0.0, shadow: false, outline: false, link: false, ins: 0, del: 0, cmt: 0, field: false }
+        Seg { x, w, text: text.into(), start: 0, len: text.chars().count(), font, size, color: 0xFF000000, bg: 0, dy: 0.0, under: LineKind::None, line_color: 0, over: LineKind::None, strike: Strike::None, scale_x: 1.0, spacing: 0.0, shadow: false, outline: false, link: false, ins: 0, del: 0, cmt: 0, field: false, fx: Default::default(), img: None }
     }
     fn line(y: f32, segs: Vec<Seg>) -> Item {
         Item::Line(Line { story: 0, b: 0, root: 0, start: 0, end: 0, x: 40.0, y, w: 400.0, h: 20.0, base: y + 15.0, xs: vec![40.0], segs, label: None, first: true, last: true })

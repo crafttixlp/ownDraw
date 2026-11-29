@@ -24,7 +24,7 @@ mod table;
 
 use super::fonts::FontKey;
 use super::model::Pos;
-use super::props::{BorderStyle, LineKind, Strike};
+use super::props::{Border, BorderStyle, Emphasis, LineKind, Relief, Strike};
 use std::collections::HashMap;
 
 pub use engine::{layout, Engine};
@@ -83,11 +83,75 @@ pub struct Cx {
     pub field_names: bool,
     /// Seriendruck: diesen Datensatz in die Felder einsetzen.
     pub merge_row: Option<usize>,
+    /// Für Druck und PDF: Rahmen mit „Nicht drucken“ werden gesetzt (Platz, Umlauf), aber nicht gezeichnet.
+    pub print: bool,
 }
 
 impl Default for Cx {
     fn default() -> Self {
-        Cx { today: "2026-01-01".into(), now: "12:00:00".into(), file_name: String::new(), show_changes: true, show_hidden: false, field_names: false, merge_row: None }
+        Cx { today: "2026-01-01".into(), now: "12:00:00".into(), file_name: String::new(), show_changes: true, show_hidden: false, field_names: false, merge_row: None, print: false }
+    }
+}
+
+/// Zusätzliche Zeicheneffekte eines Textstücks (Relief, Betonung, Transparenz, Umrandung, Blinken, Drehung …).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CharFx {
+    pub relief: Relief,
+    pub emph: Emphasis,
+    /// Betonungszeichen unter (sonst über) dem Zeichen.
+    pub emph_below: bool,
+    /// Deckkraft 0..=1.
+    pub alpha: f32,
+    /// Zeichenumrandung: Linie, Abstand, Schattenversatz (0 = keiner) und -farbe.
+    pub border: Border,
+    pub border_pad: f32,
+    pub border_shadow: f32,
+    pub border_shadow_color: u32,
+    /// Blinkend (nur Bildschirm).
+    pub blink: bool,
+    /// Aufgelöste Farben der Durch- und Überstreichung.
+    pub strike_color: u32,
+    pub over_color: u32,
+    /// Drehung 0, 90 (aufwärts) oder 270 (abwärts) und Anpassung an die Zeilenhöhe.
+    pub rot: u16,
+    pub fit: bool,
+}
+
+impl Default for CharFx {
+    fn default() -> Self {
+        CharFx { relief: Relief::None, emph: Emphasis::None, emph_below: false, alpha: 1.0, border: Border::NONE, border_pad: 1.0, border_shadow: 0.0, border_shadow_color: 0xFF808080, blink: false, strike_color: 0, over_color: 0, rot: 0, fit: false }
+    }
+}
+
+impl CharFx {
+    /// Mittelpunkte der Betonungszeichen eines Textstücks (x, y) und ihr Halbmesser; `base` = Grundlinie.
+    pub fn emph_marks(&self, s: &Seg, base: f32) -> (Vec<(f32, f32)>, f32) {
+        let mut out = Vec::new();
+        if self.emph == Emphasis::None || self.rot != 0 {
+            return (out, 0.0);
+        }
+        let size = if s.size.is_finite() && s.size > 0.0 { s.size } else { 10.0 };
+        let (asc, desc) = crate::ownwrite::fonts::metrics(s.font, size);
+        let r = (size * 0.07).max(0.4);
+        let y = if self.emph_below { base + desc + r * 1.5 } else { base - asc - r * 0.5 };
+        let sx = if s.scale_x.is_finite() && s.scale_x > 0.0 { s.scale_x } else { 1.0 };
+        let sp = if s.spacing.is_finite() { s.spacing } else { 0.0 };
+        let mut pen = s.x;
+        for ch in s.text.chars() {
+            let a = crate::ownwrite::fonts::advance(s.font, ch, size) * sx;
+            if !ch.is_whitespace() && !ch.is_control() && out.len() < 10_000 {
+                out.push((pen + a / 2.0, y));
+            }
+            pen += a + sp;
+        }
+        (out, r)
+    }
+    /// Länge eines Wortes beim Drehen (Summe der Vorschübe).
+    pub fn text_len(s: &Seg) -> f32 {
+        let size = if s.size.is_finite() && s.size > 0.0 { s.size } else { 10.0 };
+        let sx = if s.scale_x.is_finite() && s.scale_x > 0.0 { s.scale_x } else { 1.0 };
+        let sp = if s.spacing.is_finite() { s.spacing } else { 0.0 };
+        s.text.trim_end().chars().map(|c| crate::ownwrite::fonts::advance(s.font, c, size) * sx + sp).sum::<f32>().max(0.0)
     }
 }
 
@@ -129,6 +193,10 @@ pub struct Seg {
     pub cmt: u32,
     /// Stammt aus einem Feld (grau hinterlegen).
     pub field: bool,
+    /// Zusätzliche Zeicheneffekte.
+    pub fx: CharFx,
+    /// Bild statt Text (Aufzählungszeichen als Bild): Dateiname im Bildordner; `w` ist Breite und Höhe.
+    pub img: Option<Box<str>>,
 }
 
 /// Eine gesetzte Zeile.

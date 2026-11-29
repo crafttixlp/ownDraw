@@ -13,7 +13,7 @@ use owndraw_core::ownwrite::numbering::format_num;
 use owndraw_core::ownwrite::style::PageStyle;
 use owndraw_core::ownwrite::styleops::{self, StyleKind};
 use owndraw_core::ownwrite::{edit, templates};
-use owndraw_core::ownwrite::{Align as TAlign, Attr, Block, Break, Columns, Doc, Field, HeaderFooter, Inline, NumKind, PageLayout, PageProps, Para, ParaProps, Pos, Section, BODY, LINE_BREAK};
+use owndraw_core::ownwrite::{Align as TAlign, Attr, Block, Break, Columns, Doc, Field, GutterPos, HeaderFooter, Inline, NumKind, PageLayout, VAlign, PageProps, Para, ParaProps, Pos, Section, BODY, LINE_BREAK};
 use std::sync::Arc;
 
 /// Öffnet den Dialog zu `c`, wenn er in diese Gruppe gehört.
@@ -207,7 +207,8 @@ fn paint_cols(pt: &egui::Painter, body: Rect, cols: &Columns, k: f32, ink: Color
         ink_lines(pt, r, 11.0 * k, ink);
         if i + 1 < n && cols.sep.visible() {
             let mx = r.right() + (ws[i + 1].0 - x - cw) * k * 0.5;
-            pt.line_segment([pos2(mx, body.top()), pos2(mx, body.bottom())], Stroke::new((cols.sep.w * k).clamp(1.0, 3.0), c(pal().dim)));
+            let (y0, y1) = cols.sep_span(body.top(), body.bottom());
+            pt.line_segment([pos2(mx, y0), pos2(mx, y1)], Stroke::new((cols.sep.w * k).clamp(1.0, 3.0), c(pal().dim)));
         }
     }
 }
@@ -222,7 +223,8 @@ fn page_preview(ui: &mut Ui, p: &PageProps, h: f32, foot: bool) {
     pt.rect_filled(pr, CornerRadius::ZERO, paper);
     pt.rect_stroke(pr, CornerRadius::ZERO, Stroke::new(1.0, c(pal().line)), StrokeKind::Inside);
     let ink = Color32::from_rgb(170, 176, 186);
-    let mut body = Rect::from_min_max(pr.min + vec2((p.ml + p.gutter) * k, p.mt * k), pr.max - vec2(p.mr * k, p.mb * k));
+    let (gl, gt) = if p.gutter_pos == GutterPos::Top { (0.0, p.gutter) } else { (p.gutter, 0.0) };
+    let mut body = Rect::from_min_max(pr.min + vec2((p.ml + gl) * k, (p.mt + gt) * k), pr.max - vec2(p.mr * k, p.mb * k));
     if body.width() < 4.0 || body.height() < 4.0 {
         return;
     }
@@ -250,7 +252,13 @@ fn page_preview(ui: &mut Ui, p: &PageProps, h: f32, foot: bool) {
         let fr = Rect::from_min_max(pos2(body.left(), body.bottom() - fh), body.max);
         pt.rect_filled(fr, CornerRadius::ZERO, c(pal().accent_soft));
         let sy = fr.top() + (p.footnote.gap * k).min(fh * 0.5);
-        pt.line_segment([pos2(fr.left(), sy), pos2(fr.left() + fr.width() * p.footnote.sep_len / 100.0, sy)], Stroke::new((p.footnote.sep.w * k).clamp(1.0, 3.0), c(pal().text)));
+        let sl = fr.width() * p.footnote.sep_len / 100.0;
+        let sx = match p.footnote.sep_align {
+            TAlign::Center => fr.left() + (fr.width() - sl) / 2.0,
+            TAlign::Right => fr.right() - sl,
+            _ => fr.left(),
+        };
+        pt.line_segment([pos2(sx, sy), pos2(sx + sl, sy)], Stroke::new((p.footnote.sep.w * k).clamp(1.0, 3.0), c(pal().text)));
         ink_lines(&pt, Rect::from_min_max(pos2(fr.left(), sy + 3.0), fr.max), 5.0, ink);
         body.max.y -= fh;
     }
@@ -289,6 +297,27 @@ fn card_manage(ui: &mut Ui, ps: &mut PageStyle, names: &[String], orig: &str) {
             }
         });
         widgets::hint(ui, "Die Folgevorlage gilt für die Seite nach einem Seitenumbruch.");
+        widgets::row(ui, "Kategorie", |ui| {
+            let mut cat = ps.p.category.clone();
+            let items: Vec<String> = ["", "Briefe", "Berichte", "Titelseiten", "Eigene"].iter().map(|s| s.to_string()).collect();
+            let mut shown = if cat.is_empty() { "Keine".to_string() } else { cat.clone() };
+            let mut shown_items = items.clone();
+            shown_items[0] = "Keine".to_string();
+            if !shown_items.contains(&shown) {
+                shown_items.push(shown.clone());
+            }
+            if widgets::combo_str(ui, "pg-cat", &mut shown, &shown_items, 220.0) {
+                cat = if shown == "Keine" { String::new() } else { shown };
+                ps.p.category = cat;
+            }
+        });
+        widgets::row(ui, "Eigene Kategorie", |ui| {
+            let mut cat = ps.p.category.clone();
+            if widgets::text(ui, &mut cat, "Name der Kategorie").changed() {
+                ps.p.category = cat;
+            }
+        });
+        widgets::hint(ui, "Die Kategorie ordnet Seitenvorlagen (z. B. „Briefe“); sie wird mit der Vorlage gespeichert.");
     });
 }
 
@@ -321,6 +350,13 @@ fn card_page(ui: &mut Ui, p: &mut PageProps) {
         widgets::row(ui, "Oben", |ui| widgets::len(ui, &mut p.mt, 0.0..=1000.0));
         widgets::row(ui, "Unten", |ui| widgets::len(ui, &mut p.mb, 0.0..=1000.0));
         widgets::row(ui, "Bundsteg", |ui| widgets::len(ui, &mut p.gutter, 0.0..=500.0));
+        ui.add_enabled_ui(p.gutter > 0.0, |ui| {
+            let inner = p.layout == PageLayout::Mirrored;
+            widgets::row(ui, "Lage des Bundstegs", |ui| widgets::seg(ui, &mut p.gutter_pos, &[(GutterPos::Left, if inner { "Innen" } else { "Links" }), (GutterPos::Top, "Oben")]));
+        });
+        if p.gutter > 0.0 && p.layout == PageLayout::Mirrored && p.gutter_pos == GutterPos::Left {
+            widgets::hint(ui, "Bei gespiegelten Seiten liegt der Bundsteg innen (rechte Seiten links, linke Seiten rechts).");
+        }
     });
     widgets::group(ui, "Layout", |ui| {
         widgets::row(ui, "Seitenlayout", |ui| widgets::combo(ui, "pg-layout", &mut p.layout, &[(PageLayout::Both, "Rechts und links"), (PageLayout::Mirrored, "Gespiegelt"), (PageLayout::OnlyRight, "Nur rechts"), (PageLayout::OnlyLeft, "Nur links")]));
@@ -449,12 +485,13 @@ fn cols_card(ui: &mut Ui, id: &str, cols: &mut Columns, preview: bool) {
             widgets::row(ui, "Breite", |ui| widgets::line_width_combo(ui, &format!("{id}-w"), &mut cols.sep.w));
             widgets::row(ui, "Farbe", |ui| col_set(ui, &format!("{id}-col"), &mut cols.sep.color));
         });
-        ui.add_enabled_ui(false, |ui| {
-            let (mut h, mut pos) = (1.0f32, 0usize);
-            widgets::row(ui, "Höhe", |ui| widgets::percent(ui, &mut h, 0.1..=1.0));
-            widgets::row(ui, "Position", |ui| widgets::combo(ui, &format!("{id}-pos"), &mut pos, &[(0, "Oben"), (1, "Mitte"), (2, "Unten")]));
+        ui.add_enabled_ui(on, |ui| {
+            let mut h = (cols.sep_h / 100.0).clamp(0.1, 1.0);
+            if widgets::row(ui, "Höhe", |ui| widgets::percent(ui, &mut h, 0.1..=1.0)).changed() {
+                cols.sep_h = (h * 100.0).clamp(10.0, 100.0);
+            }
+            widgets::row(ui, "Position", |ui| widgets::combo(ui, &format!("{id}-pos"), &mut cols.sep_pos, &[(VAlign::Top, "Oben"), (VAlign::Center, "Mitte"), (VAlign::Bottom, "Unten")]));
         });
-        missing(ui, "Höhe und Position der Trennlinie gibt es noch nicht; sie läuft immer über die ganze Höhe.");
     });
     if preview {
         let (rect, pt) = widgets::preview(ui, vec2(ui.available_width(), 120.0));
@@ -490,11 +527,9 @@ fn card_footnote(ui: &mut Ui, p: &mut PageProps) {
             widgets::row(ui, "Länge", |ui| widgets::num(ui, &mut f.sep_len, 1.0..=100.0, 1.0, 0, "%"));
             widgets::row(ui, "Abstand zum Fußnotentext", |ui| widgets::len(ui, &mut f.sep_gap, 0.0..=300.0));
         });
-        ui.add_enabled_ui(false, |ui| {
-            let mut pos = 0usize;
-            widgets::row(ui, "Position", |ui| widgets::combo(ui, "pg-fn-pos", &mut pos, &[(0, "Links"), (1, "Zentriert"), (2, "Rechts")]));
+        ui.add_enabled_ui(on, |ui| {
+            widgets::row(ui, "Position", |ui| widgets::combo(ui, "pg-fn-pos", &mut f.sep_align, &[(TAlign::Left, "Links"), (TAlign::Center, "Zentriert"), (TAlign::Right, "Rechts")]));
         });
-        missing(ui, "Die Position der Trennlinie gibt es noch nicht; sie steht immer links.");
     });
 }
 

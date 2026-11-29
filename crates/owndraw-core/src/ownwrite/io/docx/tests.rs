@@ -99,7 +99,7 @@ fn rich_doc() -> (Doc, Images) {
 
     // Bild und Textfeld
     let img_id = doc.id();
-    doc.frames.insert(img_id, Frame { kind: FrameKind::Image(Image { file: "img/test.png".into(), crop: [0.0; 4], nat_w: 6.0, nat_h: 4.5, flip_h: false, flip_v: false }), w: 120.0, h: 90.0, anchor: Anchor::Para, wrap: Wrap::Parallel, halign: HAlign::Right, alt: "Ein rotes Bild".into(), ..Default::default() });
+    doc.frames.insert(img_id, Frame { kind: FrameKind::Image(Image { file: "img/test.png".into(), crop: [0.0; 4], nat_w: 6.0, nat_h: 4.5, flip_h: false, flip_v: false, ..Default::default() }), w: 120.0, h: 90.0, anchor: Anchor::Para, wrap: Wrap::Parallel, halign: HAlign::Right, alt: "Ein rotes Bild".into(), ..Default::default() });
     let tb_story = story_with(&mut doc, "Text im Kasten");
     let tb_id = doc.id();
     doc.frames.insert(tb_id, Frame { kind: FrameKind::Text { story: tb_story, cols: Columns::default() }, w: 150.0, h: 60.0, anchor: Anchor::Para, wrap: Wrap::Parallel, halign: HAlign::From, x: 20.0, bg: 0xFFFFFF99, ..Default::default() });
@@ -476,4 +476,27 @@ fn von_hand_probe_schreiben() {
     let (doc, imgs) = rich_doc();
     let path = std::env::var("DOCX_OUT").unwrap_or_else(|_| "probe.docx".into());
     std::fs::write(path, export(&doc, &imgs).unwrap()).unwrap();
+}
+
+#[test]
+fn zeicheneffekte_relief_betonung_blinken_rand_rundreise() {
+    let mut doc = Doc::new();
+    let mut a = Attr::default();
+    a.p.relief = Some(Relief::Engraved);
+    a.p.emphasis = Some(Emphasis::Circle);
+    a.p.emphasis_below = Some(false);
+    a.p.blink = Some(true);
+    a.p.char_border = Some(Border::solid(1.0, 0xFF112233));
+    a.p.char_border_pad = Some(2.0);
+    let mut p = Para::with_text("Standard", "Effekt");
+    p.runs[0].a = a;
+    doc.story_mut(BODY).blocks = vec![Block::para(p)];
+    let bytes = export(&doc, &Images::new()).unwrap();
+    let (back, _) = import(&bytes).unwrap();
+    let rc = &back.story(BODY).para(0).unwrap().runs[0].a.p;
+    assert_eq!(rc.relief, Some(Relief::Engraved));
+    assert_eq!((rc.emphasis, rc.emphasis_below), (Some(Emphasis::Circle), Some(false)));
+    assert_eq!(rc.blink, Some(true));
+    assert_eq!(rc.char_border.map(|b| b.color), Some(0xFF112233));
+    assert_eq!(rc.char_border_pad, Some(2.0));
 }

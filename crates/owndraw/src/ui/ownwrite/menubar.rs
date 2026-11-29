@@ -14,7 +14,7 @@ use crate::app::Shared;
 use crate::autosave::AutosaveStatus;
 use crate::style::{self, c, fs, pal, sp};
 use egui::{Align, Align2, Color32, CornerRadius, FontId, Frame, Margin, Pos2, Rect, Sense, Stroke, Vec2};
-use owndraw_core::ownwrite::{edit, lang, nav, track, Anchor, Wrap};
+use owndraw_core::ownwrite::{edit, lang, nav, track, Anchor, ImageFilter, ImageMode, Wrap};
 use std::sync::OnceLock;
 
 /// Zustand der Menüleiste.
@@ -607,14 +607,30 @@ static TABLE_SUBS: &[M] = &[
     M::Sub("Größe", &[M::C(Cmd::RowHeight), M::C(Cmd::RowOptimal), M::C(Cmd::RowsDistribute), M::Sep, M::C(Cmd::ColWidth), M::C(Cmd::ColOptimal), M::C(Cmd::ColsDistribute)]),
 ];
 static TABLE_CMDS: &[M] = &[M::C(Cmd::MergeCells), M::C(Cmd::SplitCells), M::Sep, M::C(Cmd::TableProps), M::C(Cmd::TableCaption)];
-static OBJ_PROPS_IMG: &[M] = &[M::C(Cmd::ImageProps), M::C(Cmd::Crop), M::C(Cmd::ReplaceImage), M::C(Cmd::SaveImage)];
+static IMG_MODES: &[M] = &[M::C(Cmd::ImageModeSet(ImageMode::Standard)), M::C(Cmd::ImageModeSet(ImageMode::Gray)), M::C(Cmd::ImageModeSet(ImageMode::BlackWhite)), M::C(Cmd::ImageModeSet(ImageMode::Watermark))];
+static IMG_FILTERS: &[M] = &[
+    M::C(Cmd::ImageFilterToggle(ImageFilter::Invert)),
+    M::C(Cmd::ImageFilterToggle(ImageFilter::Blur)),
+    M::C(Cmd::ImageFilterToggle(ImageFilter::Sharpen)),
+    M::C(Cmd::ImageFilterToggle(ImageFilter::Denoise)),
+    M::C(Cmd::ImageFilterToggle(ImageFilter::Mosaic)),
+    M::C(Cmd::ImageFilterToggle(ImageFilter::Relief)),
+    M::C(Cmd::ImageFilterToggle(ImageFilter::PopArt)),
+    M::C(Cmd::ImageFilterToggle(ImageFilter::Aging)),
+    M::C(Cmd::ImageFilterToggle(ImageFilter::Woodcut)),
+    M::C(Cmd::ImageFilterToggle(ImageFilter::Poster)),
+    M::Sep,
+    M::C(Cmd::ImageFxReset),
+];
+static OBJ_PROPS_IMG: &[M] = &[M::C(Cmd::ImageProps), M::C(Cmd::Crop), M::C(Cmd::ReplaceImage), M::C(Cmd::SaveImage), M::C(Cmd::ImageCompress), M::Sub("Bildmodus", IMG_MODES), M::Sub("Bildfilter", IMG_FILTERS)];
 static OBJ_PROPS_FRAME: &[M] = &[M::C(Cmd::FrameProps)];
 static OBJ_SUBS: &[M] = &[
-    M::Sub("Verankerung", &[M::C(Cmd::AnchorTo(Anchor::Page)), M::C(Cmd::AnchorTo(Anchor::Para)), M::C(Cmd::AnchorTo(Anchor::Char)), M::C(Cmd::AnchorTo(Anchor::AsChar))]),
+    M::Sub("Verankerung", &[M::C(Cmd::AnchorTo(Anchor::Page)), M::C(Cmd::AnchorTo(Anchor::Para)), M::C(Cmd::AnchorTo(Anchor::Char)), M::C(Cmd::AnchorTo(Anchor::AsChar)), M::C(Cmd::AnchorTo(Anchor::Frame))]),
     M::Sub("Umlauf", &[M::C(Cmd::WrapTo(Wrap::None)), M::C(Cmd::WrapTo(Wrap::Parallel)), M::C(Cmd::WrapTo(Wrap::Optimal)), M::C(Cmd::WrapTo(Wrap::Before)), M::C(Cmd::WrapTo(Wrap::After)), M::C(Cmd::WrapTo(Wrap::Through)), M::C(Cmd::WrapBehind)]),
     M::Sub("Anordnen", &[M::C(Cmd::ZFront), M::C(Cmd::ZForward), M::C(Cmd::ZBackward), M::C(Cmd::ZBack)]),
     M::Sub("Drehen und Spiegeln", &[M::C(Cmd::RotateLeft), M::C(Cmd::RotateRight), M::C(Cmd::FlipH), M::C(Cmd::FlipV)]),
-    M::Sub("Ausrichten", &[M::C(Cmd::ObjAlign(0)), M::C(Cmd::ObjAlign(1)), M::C(Cmd::ObjAlign(2))]),
+    M::Sub("Ausrichten", &[M::C(Cmd::ObjAlign(0)), M::C(Cmd::ObjAlign(1)), M::C(Cmd::ObjAlign(2)), M::C(Cmd::ObjAlign(3)), M::C(Cmd::ObjAlign(4)), M::C(Cmd::ObjAlign(5)), M::Sep, M::C(Cmd::ObjDistribute(0)), M::C(Cmd::ObjDistribute(1))]),
+    M::Sub("Gruppe", &[M::C(Cmd::ObjGroup), M::C(Cmd::ObjUngroup), M::C(Cmd::ObjGroupEnter), M::C(Cmd::ObjGroupLeave)]),
 ];
 static OBJ_CMDS: &[M] = &[M::C(Cmd::Caption), M::C(Cmd::FrameName), M::C(Cmd::EditObject)];
 

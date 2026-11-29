@@ -209,7 +209,7 @@ fn rich() -> (Doc, Images) {
     blocks.push(Block::para(p));
     // Bereich mit zwei Spalten
     let sid = d.id();
-    d.sections.insert(sid, Section { name: "Zweispaltig".into(), cols: Columns { n: 2, gap: 20.0, sep: Border::NONE, widths: vec![] }, ..Default::default() });
+    d.sections.insert(sid, Section { name: "Zweispaltig".into(), cols: Columns { n: 2, gap: 20.0, sep: Border::NONE, widths: vec![], ..Default::default() }, ..Default::default() });
     for t in ["Spalte Absatz eins", "Spalte Absatz zwei"] {
         let mut p = Para::with_text("Textkörper", t);
         p.sec = sid;
@@ -621,4 +621,64 @@ fn schreibt_probe() {
         let (d, imgs) = rich();
         std::fs::write(p, export(&d, &imgs).unwrap()).unwrap();
     }
+}
+
+#[test]
+fn rundreise_zeicheneffekte_absatzextras_und_objekte() {
+    let mut d = Doc::new();
+    let mut c = CharProps::default();
+    c.relief = Some(Relief::Engraved);
+    c.emphasis = Some(Emphasis::Circle);
+    c.emphasis_below = Some(true);
+    c.blink = Some(true);
+    c.rotate = Some(90);
+    c.rotate_fit = Some(true);
+    c.char_border = Some(Border::solid(1.0, 0xFF112233));
+    c.char_border_pad = Some(2.0);
+    c.strike_color = Some(0xFFAA0000);
+    c.overline_color = Some(0xFF00AA00);
+    c.overline = Some(LineKind::Single);
+    c.transparency = Some(40.0);
+    let mut p = Para::with_text("Textkörper", "Effekt");
+    p.runs[0].a.p = c;
+    p.p.tabs = Some(vec![Tab { pos: 100.0, kind: TabKind::Decimal, fill: Some('*'), dec: Some(',') }]);
+    p.p.border_merge = Some(false);
+    d.story_mut(BODY).blocks = vec![Block::para(p)];
+    crate::ownwrite::frames::insert_frame(
+        &mut d,
+        Pos::body(0, 3),
+        Frame {
+            anchor: Anchor::Para,
+            kind: FrameKind::Shape { shape: ShapeKind::Line, fill: 0, stroke: 0xFF000000, sw: 1.0, story: 0 },
+            no_print: true,
+            wrap_first: true,
+            group: 7,
+            line: StrokeStyle::Dashed,
+            arrow_end: Arrow::Circle,
+            content_valign: Some(VAlign::Bottom),
+            ..Default::default()
+        },
+    );
+    let imgs = Images::new();
+    let bytes = export(&d, &imgs).unwrap();
+    let (r, _) = import(&bytes).unwrap();
+    let rc = &body_para(&r, 0).runs[0].a.p;
+    assert_eq!(rc.relief, Some(Relief::Engraved));
+    assert_eq!(rc.emphasis, Some(Emphasis::Circle));
+    assert_eq!(rc.emphasis_below, Some(true));
+    assert_eq!(rc.blink, Some(true));
+    assert_eq!(rc.rotate, Some(90));
+    assert_eq!(rc.rotate_fit, Some(true));
+    assert_eq!(rc.char_border.map(|b| b.color), Some(0xFF112233));
+    assert_eq!(rc.strike_color, Some(0xFFAA0000));
+    assert_eq!(rc.overline_color, Some(0xFF00AA00));
+    assert_eq!(rc.transparency, Some(40.0));
+    let pp = &body_para(&r, 0).p;
+    assert_eq!(pp.border_merge, Some(false));
+    let t = &pp.tabs.as_ref().unwrap()[0];
+    assert_eq!((t.fill, t.dec), (Some('*'), Some(',')));
+    let f = r.frames.values().next().expect("Form fehlt");
+    assert!(f.no_print && f.wrap_first);
+    assert_eq!((f.line, f.arrow_end, f.content_valign), (StrokeStyle::Dashed, Arrow::Circle, Some(VAlign::Bottom)));
+    assert_ne!(f.group, 0);
 }

@@ -6,6 +6,7 @@
 //! sonst bearbeiten sie das ausgewählte.
 
 mod chart;
+mod compress;
 mod draw;
 mod formula;
 mod misc;
@@ -65,6 +66,13 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
     match c {
         Cmd::ImageProps => match w.sel_image() {
             Some(id) => Some(Box::new(props::FramePropsDlg::edit(w, id))),
+            None => {
+                sh.toast("Wähle zuerst ein Bild aus.");
+                None
+            }
+        },
+        Cmd::ImageCompress => match w.sel_image() {
+            Some(id) => Some(Box::new(compress::CompressDlg::new(w, id))),
             None => {
                 sh.toast("Wähle zuerst ein Bild aus.");
                 None

@@ -1,10 +1,12 @@
 //! Dialoge „Aufzählung und Nummerierung“ und „Kapitelnummerierung“ samt den Ebenen-Karten (auch für Listenvorlagen).
 
 use super::{dw, name_combo, Names};
-use crate::app::Shared;
+use crate::app::{PickPurpose, Req, Shared};
+use crate::platform::FileKind;
 use crate::style::{c, fs, pal, sp};
 use crate::ui::ownwrite::canvas::font_id;
 use crate::ui::ownwrite::widgets::{self, Done};
+use crate::ui::ownwrite::files::Pick;
 use crate::ui::ownwrite::{Dialog, Writer};
 use egui::{pos2, vec2, Rect, Sense, Stroke, Ui};
 use owndraw_core::ownwrite::fonts::FontKey;
@@ -180,7 +182,13 @@ pub(super) fn level_pos(ui: &mut Ui, lv: &mut [ListLevel], lvl: usize, all: bool
             rng.clone().for_each(|i| lv[i].text_at = x.text_at);
         }
         if widgets::row(ui, "Nach der Nummer", |ui| widgets::combo(ui, "ln-follow", &mut x.follow, &[(Follow::Tab, "Tabulator bis zum Text"), (Follow::Space, "Leerzeichen"), (Follow::Nothing, "Nichts")])) {
-            rng.for_each(|i| lv[i].follow = x.follow);
+            rng.clone().for_each(|i| lv[i].follow = x.follow);
+        }
+        if x.follow == Follow::Tab {
+            if widgets::row(ui, "Tabulator bei", |ui| widgets::len(ui, &mut x.tab_at, 0.0..=1000.0).changed()) {
+                rng.for_each(|i| lv[i].tab_at = x.tab_at);
+            }
+            widgets::hint(ui, "0 = der Tabulator endet am Text-Einzug.");
         }
     });
 }
@@ -244,6 +252,22 @@ pub(super) fn level_custom(ui: &mut Ui, lv: &mut [ListLevel], lvl: usize, all: b
                     }
                 }
             });
+            let img_ok = ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("w-bullet-img-ok"))).unwrap_or(false);
+            if img_ok || !x.image.is_empty() {
+              widgets::row(ui, "Bild statt Zeichen", |ui| {
+                if x.image.is_empty() {
+                    if crate::style::outline_btn(ui, "Bild aus Datei…", 28.0).clicked() {
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("w-bullet-img-pick"), true));
+                    }
+                } else {
+                    ui.label("eingebettetes Bild");
+                    if crate::style::plain_btn(ui, "Entfernen", 28.0).clicked() {
+                        x.image.clear();
+                        rng.clone().for_each(|i| lv[i].image.clear());
+                    }
+                }
+              });
+            }
         } else if x.kind != NumKind::None {
             let mut st = x.start as i32;
             if widgets::row(ui, "Beginnen bei", |ui| widgets::int(ui, &mut st, 0..=9999).changed()) {
@@ -268,7 +292,19 @@ pub(super) fn level_custom(ui: &mut Ui, lv: &mut [ListLevel], lvl: usize, all: b
             widgets::hint(ui, "Mehrere Ebenen ergeben Nummern wie „1.2.3“.");
         }
         if widgets::row(ui, "Zeichenvorlage", |ui| name_combo(ui, "ln-cs", &mut x.char_style, chars, "Keine")) {
-            rng.for_each(|i| lv[i].char_style = x.char_style.clone());
+            rng.clone().for_each(|i| lv[i].char_style = x.char_style.clone());
+        }
+        if x.kind != NumKind::None {
+            let mut col = if x.color == 0 { None } else { Some(x.color) };
+            if widgets::row(ui, "Farbe", |ui| widgets::color_btn(ui, "ln-color", &mut col, "Wie Text")) {
+                x.color = col.map_or(0, |v| v | 0xFF00_0000);
+                rng.clone().for_each(|i| lv[i].color = x.color);
+            }
+            let mut sz = x.rel_size;
+            if widgets::row(ui, "Relative Größe", |ui| ui.add(egui::Slider::new(&mut sz, 25.0..=400.0).suffix(" %").integer().clamping(egui::SliderClamping::Never)).changed()) {
+                x.rel_size = sz.max(10.0);
+                rng.for_each(|i| lv[i].rel_size = x.rel_size);
+            }
         }
     });
 }
@@ -303,7 +339,21 @@ impl BulletsDlg {
 impl Dialog for BulletsDlg {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
         let tabs = ["Unsortiert", "Sortiert", "Gliederung", "Position", "Anpassen"];
+        // Bild für das Aufzählungszeichen: gewählte Datei übernehmen bzw. Auswahl anfordern
+        if let Some(name) = w.bullet_img.take() {
+            let rng = if self.all { 0..N } else { self.lvl..self.lvl + 1 };
+            for i in rng {
+                self.levels[i].image = name.clone();
+                if !matches!(self.levels[i].kind, NumKind::Bullet(_)) {
+                    self.levels[i].kind = NumKind::Bullet('•');
+                }
+            }
+        }
+        if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new("w-bullet-img-pick"))).unwrap_or(false) {
+            sh.reqs.push(Req::PickOpen { purpose: PickPurpose::Writer(Pick::BulletImage), kinds: vec![FileKind::Image] });
+        }
         let ok_ok = !self.new || !self.new_name.trim().is_empty() && !styleops::exists(&w.d, StyleKind::List, self.new_name.trim());
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("w-bullet-img-ok"), true));
         let r = widgets::Dlg::new("w-bullets", "Aufzählung und Nummerierung").width(dw(ctx, 600.0)).ok_enabled(ok_ok).show(ctx, |ui| {
             widgets::group(ui, "Speichern als", |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -342,6 +392,7 @@ impl Dialog for BulletsDlg {
             ui.label(egui::RichText::new("Vorschau").size(fs::SMALL).color(c(pal().dim)));
             levels_preview(ui, &self.levels, self.lvl);
         });
+        ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new("w-bullet-img-ok")));
         match r {
             Done::Ok => {
                 let levels = self.levels.clone();

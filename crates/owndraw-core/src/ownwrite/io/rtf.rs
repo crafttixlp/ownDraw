@@ -2007,7 +2007,7 @@ impl Imp {
             "tlul" => self.st().tab_fill = Some('_'),
             "tx" => {
                 let s = self.st();
-                let t = Tab { pos: pt(nv).max(0.0), kind: s.tab_kind, fill: s.tab_fill };
+                let t = Tab { pos: pt(nv).max(0.0), kind: s.tab_kind, fill: s.tab_fill, dec: None };
                 s.tab_kind = TabKind::Left;
                 s.tab_fill = None;
                 let v = s.p.tabs.get_or_insert_with(Vec::new);
@@ -2403,7 +2403,7 @@ mod tests {
         p.p.space_after = Some(20.0);
         p.p.indent_left = Some(36.0);
         p.p.line_spacing = Some(LineSpacing::Prop(1.5));
-        p.p.tabs = Some(vec![Tab { pos: 100.0, kind: TabKind::Right, fill: Some('.') }]);
+        p.p.tabs = Some(vec![Tab { pos: 100.0, kind: TabKind::Right, fill: Some('.'), dec: None }]);
         p.p.borders = Some(Borders::all(Border::solid(1.0, 0xFF0000FF), 3.0));
         p.p.bg = Some(0xFFEEEEEE);
         doc.stories.insert(BODY, Story { blocks: vec![Block::para(p)] });

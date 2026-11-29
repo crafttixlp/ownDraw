@@ -1019,6 +1019,11 @@ pub(super) fn rpr_inner(p: &CharProps) -> String {
     if let Some(o) = p.shadow {
         s.push_str(&tog("shadow", o));
     }
+    match p.relief {
+        Some(Relief::Raised) => s.push_str("<w:emboss/>"),
+        Some(Relief::Engraved) => s.push_str("<w:imprint/>"),
+        _ => {}
+    }
     if let Some(o) = p.hidden {
         s.push_str(&tog("vanish", o));
     }
@@ -1055,6 +1060,12 @@ pub(super) fn rpr_inner(p: &CharProps) -> String {
         };
         s.push_str(&format!(r#"<w:u w:val="{val}"{col}/>"#));
     }
+    if p.blink == Some(true) {
+        s.push_str(r#"<w:effect w:val="blinkBackground"/>"#);
+    }
+    if let Some(b) = p.char_border.filter(|b| b.visible()) {
+        s.push_str(&format!("<w:bdr {}/>", border_attrs(&b, p.char_border_pad.unwrap_or(1.0), p.char_border_shadow.unwrap_or(0.0) > 0.0)));
+    }
     if let Some(h) = p.highlight {
         s.push_str(&format!(r#"<w:shd w:val="clear" w:color="auto" w:fill="{}"/>"#, if (h >> 24) == 0 { "auto".to_string() } else { hex6(h) }));
     }
@@ -1063,6 +1074,15 @@ pub(super) fn rpr_inner(p: &CharProps) -> String {
         Some(VPos::Sub) => s.push_str(r#"<w:vertAlign w:val="subscript"/>"#),
         Some(VPos::Base) => s.push_str(r#"<w:vertAlign w:val="baseline"/>"#),
         None => {}
+    }
+    match (p.emphasis, p.emphasis_below == Some(true)) {
+        (Some(Emphasis::Dot | Emphasis::Disc), false) => s.push_str(r#"<w:em w:val="dot"/>"#),
+        (Some(Emphasis::Dot | Emphasis::Disc), true) => s.push_str(r#"<w:em w:val="underDot"/>"#),
+        (Some(Emphasis::Circle), false) => s.push_str(r#"<w:em w:val="circle"/>"#),
+        (Some(Emphasis::Circle), true) => s.push_str(r#"<w:em w:val="underDot"/>"#),
+        (Some(Emphasis::Accent), _) => s.push_str(r#"<w:em w:val="comma"/>"#),
+        (Some(Emphasis::None), _) => s.push_str(r#"<w:em w:val="none"/>"#),
+        _ => {}
     }
     if let Some(l) = &p.lang {
         if !l.is_empty() {

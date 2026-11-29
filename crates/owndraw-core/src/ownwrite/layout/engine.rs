@@ -180,6 +180,8 @@ pub(super) struct Pass<'a> {
     pub pages: Vec<PB>,
     /// Stories, die gerade gesetzt werden (Zyklen abbrechen).
     pub visiting: Vec<u32>,
+    /// Inhaltsbereiche (Breite, Höhe) der Rahmen, in denen gerade gesetzt wird (für „Am Rahmen“ verankerte Objekte).
+    pub hosts: Vec<(f32, f32)>,
     /// Im Text verankerte Rahmen; bereits platzierte Rahmen.
     pub frame_refs: HashSet<u32>,
     pub placed: HashSet<u32>,
@@ -194,7 +196,7 @@ pub(super) struct Pass<'a> {
 
 impl<'a> Pass<'a> {
     pub(super) fn new(doc: &'a Doc, cx: &'a Cx, nums: &'a Numbers, cache: &'a mut Cache, prev: &'a Prev) -> Pass<'a> {
-        Pass { doc, cx, nums, cache, prev, pages: Vec::new(), visiting: vec![BODY], frame_refs: HashSet::new(), placed: HashSet::new(), endnotes: Vec::new(), end_seen: HashSet::new(), notes_memo: HashMap::new(), used_pages: StdCell::new(false), used_targets: RefCell::new(Vec::new()) }
+        Pass { doc, cx, nums, cache, prev, pages: Vec::new(), visiting: vec![BODY], hosts: Vec::new(), frame_refs: HashSet::new(), placed: HashSet::new(), endnotes: Vec::new(), end_seen: HashSet::new(), notes_memo: HashMap::new(), used_pages: StdCell::new(false), used_targets: RefCell::new(Vec::new()) }
     }
 
     /// Ganzer Durchlauf.
@@ -312,12 +314,15 @@ impl<'a> Pass<'a> {
         if mirrored && left {
             std::mem::swap(&mut ml, &mut mr);
         }
-        if mirrored && left {
+        let mut mt = m(p.mt);
+        if p.gutter_pos == GutterPos::Top {
+            mt += m(p.gutter);
+        } else if mirrored && left {
             mr += m(p.gutter);
         } else {
             ml += m(p.gutter);
         }
-        let (mt, mb) = (m(p.mt), m(p.mb));
+        let mb = m(p.mb);
         let mut body = Rect::new(ml, mt, (pw - ml - mr).max(20.0), (ph - mt - mb).max(20.0));
         let border_rect = body;
         let label = numbering::format_num(&p.num, number);
@@ -538,7 +543,12 @@ impl<'a> Pass<'a> {
                 if fa.sep.visible() {
                     let sw = fin(fa.sep.w, 0.0).clamp(0.0, 100.0);
                     let len = col.w * fin(fa.sep_len, 25.0).clamp(0.0, 100.0) / 100.0;
-                    pb.sink.main.push(Item::Stroke { x0: col.x, y0: y + sw / 2.0, x1: col.x + len, y1: y + sw / 2.0, w: sw, color: fa.sep.color, style: fa.sep.style });
+                    let sx = match fa.sep_align {
+                        Align::Center => col.x + (col.w - len) / 2.0,
+                        Align::Right => col.x + col.w - len,
+                        _ => col.x,
+                    };
+                    pb.sink.main.push(Item::Stroke { x0: sx, y0: y + sw / 2.0, x1: sx + len, y1: y + sw / 2.0, w: sw, color: fa.sep.color, style: fa.sep.style });
                     y += sw;
                 }
                 y += fin(fa.sep_gap, 0.0).clamp(0.0, 1000.0);
@@ -560,7 +570,8 @@ impl<'a> Pass<'a> {
                 let cols = &pb.page.cols;
                 for i in 0..cols.len().saturating_sub(1) {
                     let x = (cols[i].right() + cols[i + 1].x) / 2.0;
-                    pb.sink.back.push(Item::Stroke { x0: x, y0: pb.page.body.y, x1: x, y1: pb.page.body.bottom(), w: p.cols.sep.w, color: p.cols.sep.color, style: p.cols.sep.style });
+                    let (sy0, sy1) = p.cols.sep_span(pb.page.body.y, pb.page.body.bottom());
+                    pb.sink.back.push(Item::Stroke { x0: x, y0: sy0, x1: x, y1: sy1, w: p.cols.sep.w, color: p.cols.sep.color, style: p.cols.sep.style });
                 }
             }
             if p.borders.any() {
@@ -727,7 +738,7 @@ mod tests {
     #[test]
     fn tabulatoren() {
         let mut p = Para::with_text("Standard", "a\tb\tc\td\t12,5");
-        p.p.tabs = Some(vec![Tab { pos: 100.0, kind: TabKind::Left, fill: None }, Tab { pos: 200.0, kind: TabKind::Right, fill: Some('.') }, Tab { pos: 300.0, kind: TabKind::Center, fill: None }, Tab { pos: 400.0, kind: TabKind::Decimal, fill: None }]);
+        p.p.tabs = Some(vec![Tab { pos: 100.0, kind: TabKind::Left, fill: None, dec: None }, Tab { pos: 200.0, kind: TabKind::Right, fill: Some('.'), dec: None }, Tab { pos: 300.0, kind: TabKind::Center, fill: None, dec: None }, Tab { pos: 400.0, kind: TabKind::Decimal, fill: None, dec: None }]);
         p.p.indent_left = Some(10.0);
         let d = doc_with(vec![p]);
         let l = layout(&d, &cx());
@@ -1125,7 +1136,7 @@ mod tests {
     fn zwei_spalten() {
         let mut d = doc_with((0..120).map(|i| Para::with_text("Standard", &format!("Absatz {i} {}", text(8)))).collect());
         let ps = d.styles.page_style_mut("Standard").unwrap();
-        ps.p.cols = Columns { n: 2, gap: 20.0, sep: Border::solid(0.5, 0xFF000000), widths: Vec::new() };
+        ps.p.cols = Columns { n: 2, gap: 20.0, sep: Border::solid(0.5, 0xFF000000), widths: Vec::new(), ..Default::default() };
         let l = layout(&d, &cx());
         check_lines(&l);
         check_cover(&d, &l);
@@ -1356,6 +1367,238 @@ mod tests {
         let l = layout(&d, &Cx { field_names: true, ..cx() });
         let ln = l.pages[0].lines().next().unwrap();
         assert_eq!(ln.segs.iter().find(|s| s.field).unwrap().text, "Seitennummer");
+    }
+
+    // ---------------------------------------------------------------- Paket 2: Zeichen, Absatz, Seite, Listen, Objekte
+
+    fn fx_para(cp: CharProps, t: &str) -> Para {
+        Para { runs: vec![Run::new(t, Attr { p: cp, ..Default::default() })], ..Para::default() }
+    }
+
+    #[test]
+    fn zeicheneffekte_erreichen_das_textstueck() {
+        let cp = CharProps { relief: Some(Relief::Raised), emphasis: Some(Emphasis::Circle), emphasis_below: Some(true), transparency: Some(40.0), char_border: Some(Border::solid(1.0, 0xFF112233)), char_border_pad: Some(3.0), char_border_shadow: Some(2.0), blink: Some(true), strike_color: Some(0xFFFF0000), overline_color: Some(0xFF00FF00), strike: Some(Strike::Single), overline: Some(LineKind::Single), ..Default::default() };
+        let l = layout(&doc_with(vec![fx_para(cp, "Wort")]), &cx());
+        let s = &l.pages[0].lines().next().unwrap().segs[0];
+        assert_eq!((s.fx.relief, s.fx.emph, s.fx.emph_below), (Relief::Raised, Emphasis::Circle, true));
+        assert!((s.fx.alpha - 0.6).abs() < 1e-5);
+        assert_eq!((s.fx.border.color, s.fx.border_pad, s.fx.border_shadow, s.fx.blink), (0xFF112233, 3.0, 2.0, true));
+        assert_eq!((s.fx.strike_color, s.fx.over_color), (0xFFFF0000, 0xFF00FF00));
+        let (marks, r) = s.fx.emph_marks(s, 10.0);
+        assert_eq!(marks.len(), 4);
+        assert!(r > 0.0 && marks.iter().all(|m| m.1 > 10.0), "Betonung steht unter der Grundlinie");
+        // ohne Effekte: Standardwerte
+        let l = layout(&doc_with(vec![Para::with_text("Standard", "x")]), &cx());
+        assert_eq!(l.pages[0].lines().next().unwrap().segs[0].fx.alpha, 1.0);
+        // Unsinn stürzt nicht ab
+        let bad = CharProps { transparency: Some(f32::NAN), char_border_pad: Some(f32::INFINITY), rotate: Some(45), ..Default::default() };
+        let l = layout(&doc_with(vec![fx_para(bad, "x y")]), &cx());
+        assert_eq!(l.pages[0].lines().next().unwrap().segs[0].fx.rot, 0);
+    }
+
+    #[test]
+    fn gedrehter_text_macht_zeile_hoeher_oder_passt_sich_an() {
+        let norm = layout(&doc_with(vec![Para::with_text("Standard", "Donaudampfschiff")]), &cx());
+        let h0 = norm.pages[0].lines().next().unwrap().h;
+        let rot = CharProps { rotate: Some(90), ..Default::default() };
+        let l = layout(&doc_with(vec![fx_para(rot, "Donaudampfschiff")]), &cx());
+        let ln = l.pages[0].lines().next().unwrap();
+        let seg = &ln.segs[0];
+        assert_eq!(seg.fx.rot, 90);
+        assert!(ln.h > h0 * 3.0, "Zeile wächst auf die Wortlänge: {} vs {h0}", ln.h);
+        assert!(seg.w < 20.0, "Wort belegt nur die Schrifthöhe in der Breite: {}", seg.w);
+        let fit = CharProps { rotate: Some(270), rotate_fit: Some(true), ..Default::default() };
+        let l = layout(&doc_with(vec![fx_para(fit, "Donaudampfschiff")]), &cx());
+        let ln = l.pages[0].lines().next().unwrap();
+        assert!((ln.h - h0).abs() < 0.5, "angepasst: Zeilenhöhe bleibt");
+        check_lines(&l);
+        // mehrere Wörter, Umbruch bleibt lückenlos
+        let d = doc_with(vec![fx_para(CharProps { rotate: Some(90), ..Default::default() }, &text(40))]);
+        let l = layout(&d, &cx());
+        check_lines(&l);
+        check_cover(&d, &l);
+    }
+
+    #[test]
+    fn absatzumrandung_verbinden_oder_trennen() {
+        let mk = |merge: bool| {
+            let bd = Borders::all(Border::solid(1.0, 0xFF000000), 2.0);
+            let p = |t: &str| Para { p: ParaProps { borders: Some(bd), border_merge: Some(merge), ..Default::default() }, ..Para::with_text("Standard", t) };
+            let l = layout(&doc_with(vec![p("eins"), p("zwei")]), &cx());
+            l.pages[0].items.iter().filter(|it| matches!(it, Item::Stroke { y0, y1, .. } if (y0 - y1).abs() < 0.01)).count()
+        };
+        assert_eq!(mk(true), 2, "ein Kasten: oben und unten");
+        assert_eq!(mk(false), 4, "zwei Kästen");
+    }
+
+    #[test]
+    fn bundsteg_oben_verkleinert_den_textbereich_von_oben() {
+        let mut d = doc_with(vec![Para::with_text("Standard", "x")]);
+        let ps = d.styles.page_style_mut("Standard").unwrap();
+        ps.p.gutter = 30.0;
+        let (ml, mt) = (ps.p.ml, ps.p.mt);
+        let l = layout(&d, &cx());
+        assert!((l.pages[0].body.x - (ml + 30.0)).abs() < 0.01 && (l.pages[0].body.y - mt).abs() < 0.01);
+        d.styles.page_style_mut("Standard").unwrap().p.gutter_pos = GutterPos::Top;
+        let l = layout(&d, &cx());
+        assert!((l.pages[0].body.x - ml).abs() < 0.01 && (l.pages[0].body.y - (mt + 30.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn spaltentrennlinie_hoehe_und_lage() {
+        let mut d = doc_with((0..120).map(|i| Para::with_text("Standard", &format!("Absatz {i} {}", text(8)))).collect());
+        d.styles.page_style_mut("Standard").unwrap().p.cols = Columns { n: 2, gap: 20.0, sep: Border::solid(0.5, 0xFF000000), sep_h: 50.0, sep_pos: VAlign::Bottom, ..Default::default() };
+        let l = layout(&d, &cx());
+        let p = &l.pages[0];
+        let (y0, y1) = p.items.iter().find_map(|it| match it {
+            Item::Stroke { x0, y0, y1, .. } if *x0 > p.cols[0].right() && *x0 < p.cols[1].x => Some((*y0, *y1)),
+            _ => None,
+        }).unwrap();
+        assert!((y1 - p.body.bottom()).abs() < 0.01 && ((y1 - y0) - p.body.h / 2.0).abs() < 0.01, "halbe Höhe, unten");
+        let c = Columns { sep_h: 50.0, sep_pos: VAlign::Center, ..Default::default() };
+        assert_eq!(c.sep_span(0.0, 100.0), (25.0, 75.0));
+        assert_eq!(Columns { sep_h: f32::NAN, ..Default::default() }.sep_span(0.0, 10.0), (0.0, 10.0));
+    }
+
+    #[test]
+    fn dezimaltabulator_mit_eigenem_zeichen() {
+        let mk = |dec: Option<char>| {
+            let mut p = Para::with_text("Standard", "\t12:34");
+            p.p.tabs = Some(vec![Tab { pos: 100.0, kind: TabKind::Decimal, fill: None, dec }]);
+            let l = layout(&doc_with(vec![p]), &cx());
+            let ln = l.pages[0].lines().next().unwrap().clone();
+            let s = ln.segs.iter().find(|s| s.text.starts_with("12")).unwrap().clone();
+            (s.x - ln.x, crate::ownwrite::fonts::width(s.font, "12", s.size), crate::ownwrite::fonts::width(s.font, "12:34", s.size))
+        };
+        let (x, w12, _) = mk(Some(':'));
+        assert!((x + w12 - 100.0).abs() < 0.5, "Doppelpunkt steht an der Tabulatorposition: {x} {w12}");
+        let (x2, _, w_all) = mk(None);
+        assert!((x2 + w_all - 100.0).abs() < 0.5, "ohne Dezimalzeichen: Zahl endet am Tabulator (Standard , .)");
+    }
+
+    #[test]
+    fn initiale_mit_freiem_text_und_zeichenvorlage() {
+        let mut p = Para::with_text("Standard", "Anfang des Textes mit mehreren Zeilen. ".repeat(12).as_str());
+        p.p.drop_cap = Some(DropCap { lines: 3, chars: 1, word: false, gap: 2.0 });
+        let d0 = doc_with(vec![p.clone()]);
+        let l0 = layout(&d0, &cx());
+        let big0 = l0.pages[0].lines().next().unwrap().segs[0].clone();
+        assert_eq!(big0.text, "A");
+        p.p.drop_text = Some("Zw".into());
+        let l1 = layout(&doc_with(vec![p.clone()]), &cx());
+        let big1 = &l1.pages[0].lines().next().unwrap().segs[0];
+        assert_eq!(big1.text, "Zw", "frei gewählter Text");
+        assert!(big1.size > 20.0);
+        let mut d2 = doc_with(vec![p.clone()]);
+        d2.styles.chr.push(crate::ownwrite::style::CharStyle { name: "Zierbuchstabe".into(), c: CharProps { color: Some(0xFFAA0000), bold: Some(true), ..Default::default() }, ..Default::default() });
+        d2.story_mut(BODY).para_mut(0).unwrap().p.drop_style = Some("Zierbuchstabe".into());
+        d2.story_mut(BODY).para_mut(0).unwrap().p.drop_text = None;
+        let l2 = layout(&d2, &cx());
+        let big2 = &l2.pages[0].lines().next().unwrap().segs[0];
+        assert_eq!((big2.color, big2.font.bold), (0xFFAA0000, true), "Zeichenvorlage der Initiale");
+        assert!(l2.pages[0].lines().skip(1).take(2).all(|ln| ln.segs.iter().all(|s| s.color != 0xFFAA0000)));
+    }
+
+    #[test]
+    fn aufzaehlungszeichen_farbe_groesse_bild_und_tabposition() {
+        use crate::ownwrite::style::LIST_BULLET;
+        let mk = |f: &dyn Fn(&mut ListLevel)| {
+            let mut d = doc_with(vec![Para::with_text("Standard", "Eintrag")]);
+            d.story_mut(BODY).para_mut(0).unwrap().p.list = Some(LIST_BULLET.into());
+            let ls = d.styles.list.iter_mut().find(|l| l.name == LIST_BULLET).unwrap();
+            f(&mut ls.levels[0]);
+            let l = layout(&d, &cx());
+            let ln = l.pages[0].lines().next().unwrap().clone();
+            let text_x = ln.segs.iter().find(|s| s.text == "Eintrag").unwrap().x;
+            (ln.label.clone().unwrap(), text_x)
+        };
+        let (plain, x0) = mk(&|_| {});
+        let (col, _) = mk(&|lv| lv.color = 0xFF00AA00);
+        assert_eq!(col.color, 0xFF00AA00);
+        let (big, _) = mk(&|lv| lv.rel_size = 200.0);
+        assert!((big.size - plain.size * 2.0).abs() < 0.01 && big.w > plain.w);
+        let (pic, _) = mk(&|lv| lv.image = "img/punkt.png".into());
+        assert_eq!(pic.img.as_deref(), Some("img/punkt.png"));
+        assert!(pic.text.is_empty() && (pic.w - pic.size).abs() < 0.01);
+        let (_, xt) = mk(&|lv| lv.tab_at = 80.0);
+        assert!(xt > x0 + 20.0, "Tabposition je Ebene verschiebt den Text der ersten Zeile: {xt} vs {x0}");
+        let (nan, _) = mk(&|lv| lv.rel_size = f32::NAN);
+        assert_eq!(nan.size, plain.size);
+    }
+
+    #[test]
+    fn umlauf_nur_erster_absatz() {
+        let mk = |first: bool| {
+            let mut d = doc_with(vec![Para::with_text("Standard", "kurz"), Para::with_text("Standard", &text(120))]);
+            let f = Frame { kind: FrameKind::Image(Image::default()), w: 150.0, h: 120.0, anchor: Anchor::Para, wrap: Wrap::After, halign: HAlign::Left, wrap_first: first, ..Default::default() };
+            add_frame(&mut d, 0, 0, f);
+            let l = layout(&d, &cx());
+            let body = l.pages[0].body;
+            let narrow = l.lines_of(BODY, 1).iter().any(|(_, ln)| ln.w < body.w - 50.0);
+            narrow
+        };
+        assert!(mk(false), "mit Umlauf werden Zeilen des zweiten Absatzes schmaler");
+        assert!(!mk(true), "nur der erste Absatz weicht aus");
+    }
+
+    #[test]
+    fn senkrechte_ausrichtung_im_textrahmen() {
+        let mk = |va: Option<VAlign>| {
+            let mut d = doc_with(vec![Para::with_text("Standard", "x")]);
+            let fs = d.new_story("Rahmeninhalt");
+            d.story_mut(fs).para_mut(0).unwrap().insert(0, "Inhalt", &Attr::default());
+            let f = Frame { kind: FrameKind::Text { story: fs, cols: Columns::default() }, w: 120.0, h: 120.0, anchor: Anchor::Para, wrap: Wrap::None, content_valign: va, ..Default::default() };
+            let id = add_frame(&mut d, 0, 0, f);
+            let l = layout(&d, &cx());
+            let (_, fb) = l.frame_box(id).unwrap();
+            let ln = l.pages[0].lines().find(|ln| ln.story == fs).unwrap();
+            ln.y - fb.r.y
+        };
+        let (top, mid, bot) = (mk(None), mk(Some(VAlign::Center)), mk(Some(VAlign::Bottom)));
+        assert!(top < 1.0 && mid > 40.0 && mid < 70.0 && bot > 90.0, "{top} {mid} {bot}");
+    }
+
+    #[test]
+    fn nicht_drucken_laesst_rahmen_im_druck_weg() {
+        let mut d = doc_with(vec![Para::with_text("Standard", "x")]);
+        let f = Frame { kind: FrameKind::Image(Image::default()), w: 50.0, h: 50.0, anchor: Anchor::Para, no_print: true, ..Default::default() };
+        let id = add_frame(&mut d, 0, 0, f);
+        assert!(layout(&d, &cx()).frame_box(id).is_some(), "am Bildschirm sichtbar");
+        let l = layout(&d, &Cx { print: true, ..cx() });
+        assert!(l.frame_box(id).is_none(), "im Druck weggelassen");
+        d.frames.get_mut(&id).unwrap().no_print = false;
+        assert!(layout(&d, &Cx { print: true, ..cx() }).frame_box(id).is_some());
+    }
+
+    #[test]
+    fn verankerung_am_rahmen_bezieht_sich_auf_den_textrahmen() {
+        let mut d = doc_with(vec![Para::with_text("Standard", "x")]);
+        let fs = d.new_story("Rahmeninhalt");
+        d.story_mut(fs).para_mut(0).unwrap().insert(0, "Text", &Attr::default());
+        let host = Frame { kind: FrameKind::Text { story: fs, cols: Columns::default() }, w: 200.0, h: 120.0, anchor: Anchor::Para, wrap: Wrap::None, ..Default::default() };
+        let hid = add_frame(&mut d, 0, 0, host);
+        let child = Frame { kind: FrameKind::Image(Image::default()), w: 40.0, h: 30.0, anchor: Anchor::Frame, hrel: RelTo::PageText, vrel: RelTo::PageText, halign: HAlign::Right, valign: VAlignF::Bottom, wrap: Wrap::Through, ..Default::default() };
+        let cid = d.id();
+        d.frames.insert(cid, child);
+        d.story_mut(fs).para_mut(0).unwrap().insert_inline(0, Inline::Frame(cid), &Attr::default());
+        let l = layout(&d, &cx());
+        let (_, h) = l.frame_box(hid).unwrap();
+        let (_, c) = l.frame_box(cid).unwrap();
+        assert!((c.r.right() - h.r.right()).abs() < 0.01 && (c.r.bottom() - h.r.bottom()).abs() < 0.01, "{:?} in {:?}", c.r, h.r);
+    }
+
+    #[test]
+    fn getrennte_listeninstanzen_zaehlen_ueber_text_hinweg() {
+        use crate::ownwrite::style::LIST_NUMBER;
+        let mut ps: Vec<Para> = ["a", "Text", "b"].iter().map(|t| Para::with_text("Standard", t)).collect();
+        ps[0].p.list = Some(LIST_NUMBER.into());
+        ps[2].p.list = Some(LIST_NUMBER.into());
+        let l = layout(&doc_with(ps.clone()), &cx());
+        assert_eq!(l.lines_of(BODY, 2)[0].1.label.as_ref().unwrap().text, "1.");
+        ps[0].list_id = 7;
+        ps[2].list_id = 7;
+        let l = layout(&doc_with(ps), &cx());
+        assert_eq!(l.lines_of(BODY, 2)[0].1.label.as_ref().unwrap().text, "2.");
     }
 
     #[test]

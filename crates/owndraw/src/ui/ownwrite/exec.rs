@@ -227,7 +227,14 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
         CommentReply | CommentDone | CommentDelete => w.cur_comment().is_some(),
         CommentDeleteAll => !w.d.comments.is_empty(),
         TrackNext | TrackPrev | TrackAccept | TrackReject | TrackAcceptAll | TrackRejectAll => !w.d.revs.is_empty(),
-        NoList | ListRestart | ListNoNumber => w.fmt().list.is_some(),
+        NoList | ListRestart | ListNoNumber | ListItemUp | ListItemDown | ListContinue => w.fmt().list.is_some(),
+        ListAddTo => true,
+        ObjGroup => w.sel_frames().len() >= 2,
+        ObjUngroup => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.group != 0),
+        ObjGroupEnter => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.group != 0 && f.group != w.group_open),
+        ObjGroupLeave => w.group_open != 0,
+        ObjDistribute(_) => w.sel_frames().len() >= 3,
+        ImageCompress | ImageModeSet(_) | ImageFilterToggle(_) | ImageFxReset => w.sel_image().is_some(),
         UpdateIndex => index::index_at(&w.d, w.cur).is_some(),
         MergeField | MergePreview | MergeRun => w.d.merge.as_ref().is_some_and(|m| !m.head.is_empty()),
         FindNext | FindPrev => !w.find.q.is_empty(),
@@ -313,6 +320,8 @@ pub fn checked(w: &Writer, c: Cmd) -> bool {
             }
         }
         AnchorTo(a) => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.anchor == a),
+        ImageModeSet(m) => w.sel_image().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| matches!(&f.kind, FrameKind::Image(im) if im.fx.mode == m)),
+        ImageFilterToggle(x) => w.sel_image().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| matches!(&f.kind, FrameKind::Image(im) if im.fx.filters.contains(&x))),
         WrapTo(x) => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.wrap == x && !f.behind),
         WrapBehind => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.behind),
         RepeatHeader => w.table_ctx().and_then(|t| w.d.table(t.0, t.1)).is_some_and(|t| t.p.header_rows > 0),
@@ -683,8 +692,15 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
         CellBorders => w.set_cell_borders(BorderSet::All, Border { w: 0.5, style: BorderStyle::Solid, color: 0xFF000000 }, now),
         CloneFormat => {
             w.brush = if w.brush.is_some() { None } else { Some((edit::attr_at(&w.d, w.cur).for_typing(), w.fmt().pstyle.clone().unwrap_or_default())) };
+            w.brush_multi = false;
+            w.brush_para = None;
             if w.brush.is_some() {
-                sh.toast("Format aufgenommen – jetzt den Zieltext markieren (Esc bricht ab).");
+                // Strg gedrückt: nur Zeichenformat; sonst auch die direkten Absatzeigenschaften mitnehmen
+                let chars_only = ctx.input(|i| i.modifiers.command);
+                if !chars_only {
+                    w.brush_para = w.d.story(w.cur.s).para(w.cur.b).map(|p| p.p.clone());
+                }
+                sh.toast(if chars_only { "Zeichenformat aufgenommen – jetzt den Zieltext markieren (Esc bricht ab)." } else { "Format aufgenommen – jetzt den Zieltext markieren (Doppelklick auf den Pinsel: mehrfach, Esc beendet)." });
             }
             return true;
         }
@@ -764,6 +780,29 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
         ListNoNumber => {
             let cur = w.cur;
             w.apply(now, |d| lists::toggle_no_num(d, cur));
+        }
+        ListContinue => {
+            let cur = w.cur;
+            if !w.apply(now, |d| lists::continue_list(d, cur)) {
+                sh.toast("Vor dieser Liste gibt es keine Liste derselben Vorlage zum Fortsetzen (oder sie zählt schon weiter).");
+            }
+        }
+        ListAddTo => {
+            let (a, b) = w.sel();
+            if !w.apply(now, |d| lists::add_to_list(d, a, b)) {
+                sh.toast("Vor der Auswahl gibt es keine Liste, zu der sich die Absätze hinzufügen lassen.");
+            }
+        }
+        ListItemUp | ListItemDown => {
+            let cur = w.cur;
+            let dir = if c == ListItemDown { 1 } else { -1 };
+            w.begin(Edit::Other, now);
+            let moved = lists::move_item(&mut w.d, cur, dir);
+            w.changed(now);
+            match moved {
+                Some(p) => w.set_cur(p, false),
+                None => sh.toast("Der Eintrag lässt sich hier nicht weiter verschieben."),
+            }
         }
 
         // ---- Einfügen ----
@@ -895,6 +934,64 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
                 }
             }
             _ => f.rot = if c == FlipH { (360.0 - f.rot).rem_euclid(360.0) } else { (180.0 - f.rot).rem_euclid(360.0) },
+        }),
+        ObjAlign(n) if n >= 3 || w.sel_frames().len() >= 2 => {
+            if let Err(m) = w.align_objects(n.clamp(0, 5), now) {
+                sh.toast(m);
+            }
+        }
+        ObjDistribute(n) => {
+            if let Err(m) = w.distribute_objects(n == 1, now) {
+                sh.toast(m);
+            }
+        }
+        ObjGroup => {
+            let ids = w.sel_frames();
+            match w.apply(now, |d| frames::group(d, &ids)) {
+                Some(g) => {
+                    w.frame_extra.clear();
+                    w.group_open = 0;
+                    sh.toast(&format!("{} Objekte gruppiert. Gruppe betreten: einzelne Objekte bearbeiten.", ids.len()));
+                    let _ = g;
+                }
+                None => sh.toast("Zum Gruppieren mindestens zwei Objekte wählen (Umschalt+Klick)."),
+            }
+        }
+        ObjUngroup => {
+            let Some(id) = w.sel_frame() else { return true };
+            let n = w.apply(now, |d| frames::ungroup(d, id));
+            w.group_open = 0;
+            sh.toast(&if n > 0 { format!("Gruppierung aufgehoben ({n} Objekte).") } else { "Das Objekt gehört zu keiner Gruppe.".to_string() });
+        }
+        ObjGroupEnter => {
+            if let Some(g) = w.sel_frame().and_then(|id| w.d.frames.get(&id)).map(|f| f.group).filter(|g| *g != 0) {
+                w.group_open = g;
+                sh.toast("Gruppe betreten: Objekte lassen sich einzeln bewegen und ändern.");
+            } else {
+                sh.toast("Wähle ein Objekt einer Gruppe.");
+            }
+        }
+        ObjGroupLeave => {
+            w.group_open = 0;
+        }
+        ImageModeSet(m) => w.edit_frame(now, |f| {
+            if let FrameKind::Image(im) = &mut f.kind {
+                im.fx.mode = m;
+            }
+        }),
+        ImageFilterToggle(x) => w.edit_frame(now, |f| {
+            if let FrameKind::Image(im) = &mut f.kind {
+                if let Some(i) = im.fx.filters.iter().position(|y| *y == x) {
+                    im.fx.filters.remove(i);
+                } else {
+                    im.fx.filters.push(x);
+                }
+            }
+        }),
+        ImageFxReset => w.edit_frame(now, |f| {
+            if let FrameKind::Image(im) = &mut f.kind {
+                im.fx = Default::default();
+            }
         }),
         ObjAlign(n) => {
             let al = [HAlign::Left, HAlign::Center, HAlign::Right][n.clamp(0, 2) as usize];

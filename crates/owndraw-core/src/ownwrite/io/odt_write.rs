@@ -872,6 +872,36 @@ impl<'a> W<'a> {
                 let (l, t, r, b) = (im.crop[0] * im.nat_w, im.crop[1] * im.nat_h, im.crop[2] * im.nat_w, im.crop[3] * im.nat_h);
                 o.push_str(&a("fo:clip", &format!("rect({}, {}, {}, {})", cm(t), cm(r), cm(b), cm(l))));
             }
+            if !im.fx.is_plain() {
+                // Erweiterung: Farbkorrektur, Modus und Filter bleiben beim Speichern erhalten
+                if let Ok(j) = serde_json::to_string(&im.fx) {
+                    o.push_str(&a("od:image-fx", &j));
+                }
+            }
+        }
+        if f.no_print {
+            o.push_str(&a("style:print-content", "false"));
+        }
+        if let Some(v) = f.content_valign {
+            o.push_str(&a("draw:textarea-vertical-align", match v {
+                VAlign::Top => "top",
+                VAlign::Center => "middle",
+                VAlign::Bottom => "bottom",
+            }));
+        }
+        if f.wrap_first {
+            o.push_str(&a("od:wrap-first", "true"));
+        }
+        if f.group != 0 {
+            o.push_str(&a("od:group", &f.group.to_string()));
+        }
+        if !f.line.is_solid() {
+            o.push_str(&a("od:line-style", if f.line == StrokeStyle::Dashed { "dashed" } else { "dotted" }));
+        }
+        for (k, ar) in [("od:arrow-start", f.arrow_start), ("od:arrow-end", f.arrow_end)] {
+            if !ar.is_none() {
+                o.push_str(&a(k, &serde_json::to_string(&ar).unwrap_or_default().trim_matches('"').to_string()));
+            }
         }
         o
     }
@@ -898,6 +928,7 @@ impl<'a> W<'a> {
             Anchor::Para => "paragraph",
             Anchor::Char => "char",
             Anchor::Page => "page",
+            Anchor::Frame => "frame",
         };
         let mut fr = f.clone();
         let mut kind_json = String::new();
@@ -1247,6 +1278,7 @@ impl<'a> W<'a> {
                 Anchor::Para => "paragraph",
                 Anchor::Char => "char",
                 Anchor::Page => "page",
+                Anchor::Frame => "frame",
             };
             st.push_str(&format!("<style:style style:name=\"{}\"{} style:family=\"graphic\" style:parent-style-name=\"Graphics\"><style:graphic-properties text:anchor-type=\"{anchor}\"{g}/></style:style>", odf_name(Fam::Frame, &s.name), display_attr(Fam::Frame, &s.name)));
         }

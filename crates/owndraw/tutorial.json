@@ -788,6 +788,62 @@
           "text": "Wer die Tastatur mag, kommt schneller voran. Wenn du den Menüpfad nicht kennst, findest du jede Funktion über die Befehlssuche.",
           "how": ["Extras ▸ Befehle suchen (Umschalt+Esc) öffnet die Suche: Wort eintippen, Befehl wählen.", "Extras ▸ Tastenkürzel zeigt alle Kürzel und lässt sie ändern.", "Hilfe ▸ Anleitung & Tipps (F1) öffnet diese Seite.", "Hilfe ▸ Direkthilfe (Umschalt+F1) erklärt, was du anklickst.", "Hilfe ▸ Über OwnWrite zeigt die Programmversion."],
           "covers": ["extra:befehlssuche", "ownwrite:Befehle suchen", "ownwrite:Tastenkürzel", "ownwrite:Anleitung & Tipps", "ownwrite:Direkthilfe", "ownwrite:Über OwnWrite"]
+        },
+        {
+          "id": "tx-zeicheneffekte",
+          "title": "Zeicheneffekte: Relief, Betonung, Umrandung, Drehung",
+          "text": "Im Dialog „Format ▸ Zeichen“ gibt es mehr als Fett und Kursiv. Alles wirkt am Bildschirm, im PDF und im Ausdruck; Blinkend nur am Bildschirm.",
+          "how": ["Karte „Schrifteffekte“: Relief (erhaben oder vertieft), Betonungszeichen (Punkt, Kreis, Akzent; über oder unter dem Text), Transparenz der Zeichen und Blinkend.", "Eigene Farbe für Durchstreichen und Überstreichen: Karte „Schrifteffekte“ neben den Linienarten.", "Karte „Umrandung“: Rand um die Zeichen mit Abstand und Schatten; Schatten und Kontur der Zeichen bleiben dabei erhalten.", "Karte „Position“: Zeichendrehung 0°, 90° oder 270°; „An Zeile anpassen“ staucht gedrehten Text auf die Zeilenhöhe."],
+          "covers": []
+        },
+        {
+          "id": "tx-absatzextras",
+          "title": "Initialen, Tabulatoren und verbundene Umrandung",
+          "text": "Kleine Absatz-Extras im Dialog „Format ▸ Absatz“.",
+          "how": ["Karte „Initialen“: den Text frei wählen (nicht nur den ersten Buchstaben) und eine Zeichenvorlage darauf anwenden, z. B. „Initialen“.", "Karte „Tabulatoren“: bei Dezimaltabulatoren das Dezimalzeichen wählen; als Füllzeichen geht jedes Zeichen, nicht nur Punkte.", "Karte „Umrandung“: „Mit nächstem Absatz verbinden“ schaltet ab, dass benachbarte Absätze mit gleicher Umrandung einen gemeinsamen Kasten bilden."],
+          "covers": []
+        },
+        {
+          "id": "tx-seite-extras",
+          "title": "Seitenvorlage: Kategorie, Bundsteg, Trennlinien",
+          "text": "Weitere Einstellungen der Seitenvorlage unter „Format ▸ Seitenvorlage“.",
+          "how": ["Karte „Verwalten“: die Kategorie der Vorlage festlegen (z. B. für eigene Gruppen).", "Karte „Seite“: der Bundsteg liegt links bzw. innen oder oben.", "Karte „Spalten“: die Trennlinie zwischen den Spalten hat eine Höhe in Prozent und steht oben, mittig oder unten.", "Karte „Fußnote“: die Trennlinie über den Fußnoten steht links, zentriert oder rechts."],
+          "covers": []
+        },
+        {
+          "id": "tx-listen-extras",
+          "title": "Listen: Farbe, Größe, Bild, Fortsetzen und Verschieben",
+          "text": "Der Dialog „Aufzählungszeichen und Nummerierung“ kennt je Ebene mehr Einstellungen, und es gibt Befehle für getrennte Listen.",
+          "how": ["Karte „Anpassen“: Farbe und relative Größe des Aufzählungszeichens je Ebene; bei Aufzählungszeichen zusätzlich „Bild aus Datei …“ (das Bild wird eingebettet).", "Karte „Position“: bei „Tabulator bis zum Text“ lässt sich die Tabulatorposition je Ebene setzen.", "Format ▸ Liste ▸ „Liste fortsetzen“ zählt die vorige Liste derselben Vorlage weiter, auch wenn Text dazwischen steht.", "Format ▸ Liste ▸ „Zur Liste hinzufügen“ macht die markierten Absätze zu Einträgen der Liste davor.", "Format ▸ Liste ▸ „Eintrag mit Unterpunkten nach oben“ und „… nach unten“ verschieben einen Eintrag samt seinen Unterpunkten."],
+          "covers": ["ownwrite:Liste fortsetzen", "ownwrite:Zur Liste hinzufügen", "ownwrite:Eintrag mit Unterpunkten nach oben", "ownwrite:Eintrag mit Unterpunkten nach unten"]
+        },
+        {
+          "id": "tx-pinsel-mehrfach",
+          "title": "Formatierung übertragen: mehrfach und mit Absatzformat",
+          "text": "Der Pinsel nimmt auch die direkten Absatzeigenschaften mit (Einzüge, Abstände, Ausrichtung).",
+          "how": ["Einmal klicken: das Format wird auf die nächste Markierung übertragen.", "Doppelklick auf den Pinsel: der Mehrfachmodus bleibt aktiv, bis du Esc drückst.", "Mit gedrückter Strg-Taste beim Aufnehmen werden nur die Zeichenformate übernommen."],
+          "covers": []
+        },
+        {
+          "id": "tx-objekte-ausrichten",
+          "title": "Objekte ausrichten, verteilen und gruppieren",
+          "text": "Mit Umschalt+Klick wählst du mehrere Objekte. Ausrichten bezieht sich dann auf die gewählten Objekte; ein einzelnes Objekt richtet sich an Seite bzw. Absatz aus. Verteilen braucht mindestens drei Objekte und richtet sie zueinander aus (eine Verteilung relativ zur Seite gibt es nicht).",
+          "how": ["Objekt ▸ Objekt ausrichten: links, zentriert, rechts sowie oben, mittig, unten.", "Objekt ▸ Objekt ausrichten ▸ „Waagerecht verteilen“ und „Senkrecht verteilen“: gleiche Abstände zwischen drei oder mehr Objekten.", "Objekt ▸ Gruppe ▸ „Gruppieren“ fasst die gewählten Objekte zusammen; sie werden danach gemeinsam verschoben und in der Größe geändert.", "„Gruppierung aufheben“ löst die Gruppe; „Gruppe betreten“ erlaubt, einzelne Objekte zu bearbeiten, „Gruppe verlassen“ kehrt zurück.", "Verankerung „Am Rahmen“: das Objekt bezieht sich auf den Textrahmen, in dem es verankert ist."],
+          "covers": ["ownwrite:Objekt oben", "ownwrite:Objekt mittig", "ownwrite:Objekt unten", "ownwrite:Objekte waagerecht verteilen", "ownwrite:Objekte senkrecht verteilen", "ownwrite:Objekte gruppieren", "ownwrite:Gruppierung aufheben", "ownwrite:Gruppe betreten", "ownwrite:Gruppe verlassen", "ownwrite:Am Rahmen"]
+        },
+        {
+          "id": "tx-objekt-optionen",
+          "title": "Objektoptionen: Nicht drucken, Umlauf, Linienart",
+          "text": "Weitere Einstellungen in „Objekt ▸ Eigenschaften“.",
+          "how": ["Karte „Zusätze“: „Nicht drucken“ zeigt das Objekt am Bildschirm, lässt es aber im Ausdruck und im PDF weg.", "Karte „Umlauf“: „Nur erster Absatz“ lässt den Text nur am ersten Absatz um das Objekt laufen.", "Karte „Fläche“ bei Formen: Linienart (durchgezogen, gestrichelt, gepunktet), Pfeilenden an Linien und die senkrechte Ausrichtung des Inhalts (oben, mittig, unten); die Ausrichtung gibt es auch bei Textrahmen."],
+          "covers": []
+        },
+        {
+          "id": "tx-bild-farbe",
+          "title": "Bildfarbe, Filter und Komprimieren",
+          "text": "Bildeinstellungen verändern die eingebettete Bilddatei nicht: sie werden beim Zeichnen und Exportieren angewendet und lassen sich jederzeit zurücknehmen.",
+          "how": ["Bild ▸ Eigenschaften ▸ Karte „Farbe und Filter“: Helligkeit, Kontrast, Gamma, Rot/Grün/Blau.", "Bildmodus: Standard, Graustufen, Schwarzweiß oder Wasserzeichen; Filter: Invertieren, Weichzeichnen, Schärfen, Rauschen entfernen, Mosaik, Relief, Pop-Art, Altern, Holzschnitt, Poster (auch in der Bildleiste und im Menü „Bildfilter“).", "„Bildeinstellungen zurücksetzen“ entfernt alle Korrekturen und Filter.", "„Bild komprimieren“ verkleinert Auflösung und Qualität der eingebetteten Bilder, für das gewählte oder alle Bilder."],
+          "covers": ["ownwrite:Bild komprimieren", "ownwrite:Bildmodus Standard", "ownwrite:Bildmodus Graustufen", "ownwrite:Bildmodus Schwarzweiß", "ownwrite:Bildmodus Wasserzeichen", "ownwrite:Bildfilter Invertieren", "ownwrite:Bildfilter Weichzeichnen", "ownwrite:Bildfilter Schärfen", "ownwrite:Bildfilter Rauschen entfernen", "ownwrite:Bildfilter Mosaik", "ownwrite:Bildfilter Relief", "ownwrite:Bildfilter Pop-Art", "ownwrite:Bildfilter Altern", "ownwrite:Bildfilter Holzschnitt", "ownwrite:Bildfilter Poster", "ownwrite:Bildeinstellungen zurücksetzen"]
         }
       ]
     },

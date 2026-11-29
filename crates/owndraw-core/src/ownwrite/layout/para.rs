@@ -3,7 +3,7 @@
 //! Die Lage auf der Seite bestimmt erst der Textfluss ([`super::flow`]).
 
 use super::engine::rev_color;
-use super::{Cx, Seg};
+use super::{CharFx, Cx, Seg};
 use crate::ownwrite::fields;
 use crate::ownwrite::fonts::{self, FontKey};
 use crate::ownwrite::model::*;
@@ -52,6 +52,7 @@ pub(super) struct Sty {
     pub del: u32,
     pub cmt: u32,
     pub field: bool,
+    pub fx: CharFx,
     pub asc: f32,
     pub desc: f32,
 }
@@ -67,7 +68,7 @@ impl Sty {
     }
     /// Textstück in diesem Aussehen.
     pub(super) fn seg(&self, x: f32, w: f32, text: String, start: usize, len: usize) -> Seg {
-        Seg { x, w, text, start, len, font: self.font, size: self.size, color: self.color, bg: self.bg, dy: self.dy, under: self.under, line_color: self.line_color, over: self.over, strike: self.strike, scale_x: self.scale_x, spacing: self.spacing, shadow: self.shadow, outline: self.outline, link: self.link, ins: self.ins, del: self.del, cmt: self.cmt, field: self.field }
+        Seg { x, w, text, start, len, font: self.font, size: self.size, color: self.color, bg: self.bg, dy: self.dy, under: self.under, line_color: self.line_color, over: self.over, strike: self.strike, scale_x: self.scale_x, spacing: self.spacing, shadow: self.shadow, outline: self.outline, link: self.link, ins: self.ins, del: self.del, cmt: self.cmt, field: self.field, fx: self.fx, img: None }
     }
 }
 
@@ -114,6 +115,21 @@ pub(super) fn sty_of(doc: &Doc, cx: &Cx, f: &CharFmt, a: &Attr, dark: bool, fiel
     }
     let line_color = if f.underline_color != 0 && !ins { f.underline_color } else { color };
     let (asc, desc) = fonts::metrics(font, size);
+    let fx = CharFx {
+        relief: f.relief,
+        emph: f.emphasis,
+        emph_below: f.emphasis_below,
+        alpha: 1.0 - fin(f.transparency, 0.0).clamp(0.0, 100.0) / 100.0,
+        border: f.char_border,
+        border_pad: fin(f.char_border_pad, 1.0).clamp(0.0, 50.0),
+        border_shadow: fin(f.char_border_shadow, 0.0).clamp(0.0, 50.0),
+        border_shadow_color: f.char_border_shadow_color,
+        blink: f.blink,
+        strike_color: if f.strike_color != 0 && !del { f.strike_color } else { color },
+        over_color: if f.overline_color != 0 { f.overline_color } else { line_color },
+        rot: if matches!(f.rotate, 90 | 270) { f.rotate } else { 0 },
+        fit: f.rotate_fit,
+    };
     Sty {
         font,
         size,
@@ -133,6 +149,7 @@ pub(super) fn sty_of(doc: &Doc, cx: &Cx, f: &CharFmt, a: &Attr, dark: bool, fiel
         del: a.del,
         cmt: a.cmt,
         field,
+        fx,
         asc,
         desc,
     }
@@ -247,6 +264,7 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
     let mut atoms: Vec<Atom> = Vec::with_capacity(p.len());
     let mut orig: Vec<char> = Vec::with_capacity(p.len());
     let mut base: Option<u16> = None;
+    let mut first_fa: Option<(CharFmt, Attr)> = None;
     let mut page_fields = false;
     let mut prev_alnum = false;
     for run in &p.runs {
@@ -255,6 +273,7 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
         let st = intern(&mut stys, sty_of(doc, cx, &f, &run.a, dark, false, false, false));
         if base.is_none() {
             base = Some(st);
+            first_fa = Some((f.clone(), run.a.clone()));
         }
         let gone = (run.a.del != 0 && !cx.show_changes) || (f.hidden && !cx.show_hidden);
         if gone {
@@ -376,6 +395,35 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
         }
     }
     let n = atoms.len();
+    // Gedrehter Text: jedes Wort belegt die Breite der Schrifthöhe, seine Länge steht senkrecht (und macht die Zeile
+    // ggf. höher); die übrigen Zeichen des Worts haben keine Breite.
+    {
+        let mut i = 0;
+        while i < n {
+            if atoms[i].k == K::Text && stys[atoms[i].st as usize].fx.rot != 0 {
+                let st0 = atoms[i].st;
+                let mut j = i;
+                let mut len = 0.0;
+                while j < n && atoms[j].k == K::Text && atoms[j].st == st0 {
+                    len += atoms[j].w;
+                    j += 1;
+                }
+                let mut s1 = stys[st0 as usize].clone();
+                let cell = s1.asc + s1.desc;
+                if !s1.fx.fit && len > cell {
+                    s1.asc = (len - s1.desc).max(s1.asc);
+                }
+                let ns = intern(&mut stys, s1);
+                for (k, a) in atoms[i..j].iter_mut().enumerate() {
+                    a.st = ns;
+                    a.w = if k == 0 { cell } else { 0.0 };
+                }
+                i = j;
+            } else {
+                i += 1;
+            }
+        }
+    }
     // Umbruch nach Bindestrich (nur vor einem Buchstaben)
     for i in 0..n.saturating_sub(1) {
         if atoms[i].k == K::Text && matches!(orig.get(i), Some('-' | '–')) && atoms[i + 1].k == K::Text && orig.get(i + 1).is_some_and(|c| c.is_alphanumeric()) {
@@ -389,10 +437,29 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
     let dc = fmt.drop_cap;
     let base = base.unwrap_or_else(|| intern(&mut stys, sty_of(doc, cx, &base_c, &Attr::default(), dark, false, false, false)));
     if dc.lines >= 2 && n > 0 {
-        let want = if dc.word { atoms.iter().take_while(|a| a.k == K::Text).count() } else { (dc.chars.max(1) as usize).min(n) };
+        let free: Vec<char> = fmt.drop_text.chars().take(20).collect();
+        let want = if !free.is_empty() {
+            free.len().min(n)
+        } else if dc.word {
+            atoms.iter().take_while(|a| a.k == K::Text).count()
+        } else {
+            (dc.chars.max(1) as usize).min(n)
+        };
         drop_n = atoms.iter().take(want).take_while(|a| a.k == K::Text).count();
         if drop_n > 0 {
-            let b0 = stys[atoms[0].st as usize].clone();
+            // frei gewählter Text der Initiale ersetzt die Anzeige der ersten Zeichen
+            for (a, c) in atoms.iter_mut().take(drop_n).zip(free.iter()) {
+                a.ch = *c;
+                a.alt = None;
+            }
+            let b0 = match (&first_fa, fmt.drop_style.is_empty()) {
+                (Some((f0, a0)), false) => {
+                    let mut f2 = f0.clone();
+                    f2.apply(&doc.styles.char_style_props(&fmt.drop_style));
+                    sty_of(doc, cx, &f2, a0, dark, false, false, false)
+                }
+                _ => stys[atoms[0].st as usize].clone(),
+            };
             let (lh, _) = spaced(&fmt.line_spacing, b0.asc, b0.desc);
             let lines = dc.lines.min(20) as f32;
             let target = (lines - 1.0) * lh + b0.asc * 0.7;
@@ -500,18 +567,30 @@ pub(super) fn geo(doc: &Doc, cx: &Cx, p: &Para, fmt: &ParaFmt, w: f32, list: Opt
         g.left = text_at;
         g.first = text_at;
         if !l.text.is_empty() {
-            let st = label_sty(&lv.char_style);
-            let lw = st.width(&l.text);
+            let mut st = label_sty(&lv.char_style);
+            let rs = fin(lv.rel_size, 100.0).clamp(10.0, 500.0);
+            if (rs - 100.0).abs() > 0.01 {
+                st.size = (st.size * rs / 100.0).clamp(1.0, 2000.0);
+                let (a, d) = fonts::metrics(st.font, st.size);
+                st.asc = a;
+                st.desc = d;
+            }
+            if lv.color >> 24 != 0 {
+                st.color = lv.color;
+            }
+            let pic = !lv.image.is_empty() && matches!(lv.kind, NumKind::Bullet(_));
+            let lw = if pic { st.size } else { st.width(&l.text) };
             let lx = match lv.align {
                 Align::Right => lab - lw,
                 Align::Center => lab - lw / 2.0,
                 _ => lab,
             };
             let end = lx + lw;
+            let tab_to = if fin(lv.tab_at, 0.0) > 0.0 { lim(il + lv.tab_at) } else { text_at };
             g.first = lim(match lv.follow {
                 Follow::Tab => {
-                    if end <= text_at + 0.01 {
-                        text_at
+                    if end <= tab_to + 0.01 {
+                        tab_to
                     } else {
                         il + ((end - il) / deftab).floor() * deftab + deftab
                     }
@@ -519,7 +598,11 @@ pub(super) fn geo(doc: &Doc, cx: &Cx, p: &Para, fmt: &ParaFmt, w: f32, list: Opt
                 Follow::Space => end + st.adv(' '),
                 Follow::Nothing => end,
             });
-            g.label = Some(st.seg(lx, lw, l.text.clone(), 0, 0));
+            let mut sg = st.seg(lx, lw, if pic { String::new() } else { l.text.clone() }, 0, 0);
+            if pic {
+                sg.img = Some(lv.image.clone().into_boxed_str());
+            }
+            g.label = Some(sg);
         }
     } else if let Some((text, cs)) = note {
         if !text.is_empty() {
@@ -567,24 +650,24 @@ pub(super) struct PLine {
 /// Breite eines Tabulators an x und sein Füllzeichen.
 fn tab_w(pr: &Prep, g: &Geo, i: usize, x: f32) -> (f32, Option<char>) {
     let rel = x - g.tab0;
-    let mut best: Option<(f32, TabKind, Option<char>)> = None;
+    let mut best: Option<(f32, TabKind, Option<char>, Option<char>)> = None;
     for t in &g.tabs {
         if t.pos > rel + 0.01 && best.is_none_or(|b| t.pos < b.0) {
-            best = Some((t.pos, t.kind, t.fill));
+            best = Some((t.pos, t.kind, t.fill, t.dec));
         }
     }
     // Hängender Einzug: der linke Einzug wirkt als Tabulator
     if rel < -0.01 && best.is_none_or(|b| b.0 > 0.0) {
-        best = Some((0.0, TabKind::Left, None));
+        best = Some((0.0, TabKind::Left, None, None));
     }
-    let (pos, kind, fill) = best.unwrap_or((((rel / g.deftab).floor() + 1.0) * g.deftab, TabKind::Left, None));
+    let (pos, kind, fill, decc) = best.unwrap_or((((rel / g.deftab).floor() + 1.0) * g.deftab, TabKind::Left, None, None));
     let target = g.tab0 + pos;
     let follow = |dec: bool| {
         let mut s = 0.0;
         for a in &pr.atoms[(i + 1).min(pr.atoms.len())..] {
             match a.k {
                 K::Tab | K::Break => break,
-                K::Text if dec && matches!(a.ch, ',' | '.') => break,
+                K::Text if dec && decc.map_or(matches!(a.ch, ',' | '.'), |d| a.ch == d) => break,
                 _ => s += a.w,
             }
         }

@@ -126,6 +126,8 @@ pub enum Pick {
     LoadStyles,
     /// Datenquelle für Serienbriefe (CSV).
     MergeData,
+    /// Bild als Aufzählungszeichen (Dialog „Aufzählung und Nummerierung“).
+    BulletImage,
 }
 
 /// Datei-Befehle. `true` = erledigt.
@@ -195,10 +197,20 @@ pub fn pick_merge_data(sh: &mut Shared) {
     sh.reqs.push(Req::PickOpen { purpose: PickPurpose::Writer(Pick::MergeData), kinds: vec![FileKind::Any] });
 }
 
+/// Satz für Druck, PDF und Bildexport: Objekte mit „Nicht drucken“ bleiben an ihrem Platz, werden aber nicht gezeichnet.
+pub fn print_layout(w: &mut Writer) -> owndraw_core::ownwrite::Layout {
+    if w.d.frames.values().any(|f| f.no_print) {
+        let cx = owndraw_core::ownwrite::Cx { print: true, ..w.cx() };
+        owndraw_core::ownwrite::layout::layout(&w.d, &cx)
+    } else {
+        w.layout().clone()
+    }
+}
+
 /// Druckt das Dokument (`pages` = nur diese Seiten, 0-basiert).
 pub fn print(w: &mut Writer, sh: &mut Shared, pages: Option<&[usize]>) {
     let name = format!("{}.pdf", crate::app::safe_file_name(w.name()));
-    let lay = w.layout().clone();
+    let lay = print_layout(w);
     let pdf = match pages {
         Some(p) => render::pdf_pages(&w.d, &lay, w.name(), &w.doc.images.files, p),
         None => render::pdf(&w.d, &lay, w.name(), &w.doc.images.files),
@@ -213,7 +225,7 @@ pub fn print(w: &mut Writer, sh: &mut Shared, pages: Option<&[usize]>) {
 pub fn export_bytes(w: &mut Writer, f: TextFmt) -> Result<Vec<u8>, String> {
     let name = w.name().to_string();
     let page = w.cur_page();
-    let lay = w.layout().clone();
+    let lay = if matches!(f, TextFmt::Pdf | TextFmt::Png) { print_layout(w) } else { w.layout().clone() };
     let imgs = &w.doc.images.files;
     match f {
         TextFmt::Odt => io::odt::export(&w.d, imgs),
@@ -319,7 +331,7 @@ pub fn apply_pick(w: &mut Writer, sh: &mut Shared, purpose: PickPurpose, f: File
             Pick::Export(tf) => export_bytes(w, tf).and_then(|b| write(sh, &b)).map(|_| format!("Gespeichert als {}", tf.ext().to_uppercase())),
             Pick::MergePdf => {
                 let all = owndraw_core::ownwrite::merge::merge_all(&w.d);
-                let lay = owndraw_core::ownwrite::layout::layout(&all, &w.cx());
+                let lay = owndraw_core::ownwrite::layout::layout(&all, &owndraw_core::ownwrite::Cx { print: true, ..w.cx() });
                 let pdf = render::pdf(&all, &lay, w.name(), &w.doc.images.files);
                 write(sh, &pdf).map(|_| "Serienbriefe gespeichert".into())
             }
@@ -328,6 +340,13 @@ pub fn apply_pick(w: &mut Writer, sh: &mut Shared, purpose: PickPurpose, f: File
                 "Eingefügt".into()
             }),
             Pick::Image => unreachable!(),
+            Pick::BulletImage => sh.platform.read(&f).map_err(|e| e.to_string()).and_then(|b| {
+                image::load_from_memory(&b).map_err(|e| format!("Bild konnte nicht geladen werden: {e}"))?;
+                let ext = ext_of(&f.display_name());
+                let name = w.doc.images.add(b, if ext.is_empty() { "png" } else { &ext });
+                w.bullet_img = Some(name);
+                Ok("Bild für das Aufzählungszeichen gewählt".into())
+            }),
             Pick::ReplaceImage(id) => sh.platform.read(&f).map_err(|e| e.to_string()).and_then(|b| {
                 let img = image::load_from_memory(&b).map_err(|e| format!("Bild konnte nicht geladen werden: {e}"))?;
                 let ext = ext_of(&f.display_name());

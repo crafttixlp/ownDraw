@@ -256,9 +256,19 @@ pub fn set_anchor(doc: &mut Doc, id: u32, a: Anchor) {
                 f.vrel = RelTo::Para;
             }
         }
+        Anchor::Frame => {
+            // Bezug ist der umgebende Rahmen (dessen Inhaltsfläche)
+            f.page = 0;
+            if matches!(f.hrel, RelTo::Para | RelTo::Char) {
+                f.hrel = RelTo::PageText;
+            }
+            if matches!(f.vrel, RelTo::Para | RelTo::Char) {
+                f.vrel = RelTo::PageText;
+            }
+        }
         _ => f.page = 0,
     }
-    if old == Anchor::Page && matches!(f.hrel, RelTo::Page | RelTo::PageText) && a != Anchor::Page {
+    if matches!(old, Anchor::Page | Anchor::Frame) && matches!(f.hrel, RelTo::Page | RelTo::PageText) && !matches!(a, Anchor::Page | Anchor::Frame) {
         f.hrel = RelTo::Para;
         f.vrel = RelTo::Para;
     }
@@ -308,6 +318,126 @@ pub fn resize(doc: &mut Doc, id: u32, w: f32, h: f32) {
         f.w = w.max(6.0);
         f.h = h.max(6.0);
     }
+}
+
+// ---------------------------------------------------------------- Gruppen
+
+/// Alle Rahmen der Gruppe von `id` (einschließlich `id`); ohne Gruppe nur `id` selbst. Leer, wenn es `id` nicht gibt.
+pub fn group_members(doc: &Doc, id: u32) -> Vec<u32> {
+    let Some(f) = doc.frames.get(&id) else { return Vec::new() };
+    if f.group == 0 {
+        return vec![id];
+    }
+    let g = f.group;
+    let v: Vec<u32> = doc.frames.iter().filter(|(_, f)| f.group == g).map(|(k, _)| *k).collect();
+    if v.len() < 2 {
+        vec![id]
+    } else {
+        v
+    }
+}
+
+/// Fasst Rahmen zu einer Gruppe zusammen (sie werden danach gemeinsam verschoben und in der Größe geändert).
+/// Rahmen, die schon in einer Gruppe sind, wechseln in die neue. Liefert die Gruppennummer; `None` bei weniger als
+/// zwei vorhandenen Rahmen.
+pub fn group(doc: &mut Doc, ids: &[u32]) -> Option<u32> {
+    let mut v: Vec<u32> = ids.iter().copied().filter(|i| doc.frames.contains_key(i)).collect();
+    v.sort_unstable();
+    v.dedup();
+    if v.len() < 2 {
+        return None;
+    }
+    let g = doc.id();
+    for i in v {
+        if let Some(f) = doc.frames.get_mut(&i) {
+            f.group = g;
+        }
+    }
+    Some(g)
+}
+
+/// Löst die Gruppe von `id` auf. Liefert die Zahl der Rahmen, die aus der Gruppe gelöst wurden.
+pub fn ungroup(doc: &mut Doc, id: u32) -> usize {
+    let Some(g) = doc.frames.get(&id).map(|f| f.group).filter(|g| *g != 0) else { return 0 };
+    let mut n = 0;
+    for f in doc.frames.values_mut().filter(|f| f.group == g) {
+        f.group = 0;
+        n += 1;
+    }
+    n
+}
+
+/// Die übrigen Rahmen der Gruppe von `id` folgen einer Änderung von Lage und Größe des Rahmens `id`
+/// (`alt`/`neu` = x, y, Breite, Höhe): Abstände und Größen werden im selben Verhältnis geändert. Nur Rahmen mit
+/// freier Lage (Abstand von links/oben) werden verschoben; die Größe ändert sich bei allen.
+pub fn group_follow(doc: &mut Doc, id: u32, alt: [f32; 4], neu: [f32; 4]) {
+    if alt.iter().chain(neu.iter()).any(|v| !v.is_finite()) {
+        return;
+    }
+    let sx = if alt[2] > 0.5 { (neu[2] / alt[2]).clamp(0.01, 100.0) } else { 1.0 };
+    let sy = if alt[3] > 0.5 { (neu[3] / alt[3]).clamp(0.01, 100.0) } else { 1.0 };
+    for m in group_members(doc, id) {
+        if m == id {
+            continue;
+        }
+        let Some(f) = doc.frames.get_mut(&m) else { continue };
+        if f.halign == HAlign::From {
+            f.x = neu[0] + (f.x - alt[0]) * sx;
+        }
+        if f.valign == VAlignF::From {
+            f.y = neu[1] + (f.y - alt[1]) * sy;
+        }
+        if (sx - 1.0).abs() > 1e-4 || (sy - 1.0).abs() > 1e-4 {
+            f.w = (f.w * sx).max(6.0);
+            f.h = (f.h * sy).max(6.0);
+        }
+    }
+}
+
+/// Verschiebungen (dx, dy) für „Objekte ausrichten“ bezogen auf den gemeinsamen Umriss der Rechtecke
+/// (x, y, Breite, Höhe). `modus`: 0 links, 1 waagerecht mittig, 2 rechts, 3 oben, 4 senkrecht mittig, 5 unten.
+pub fn align_deltas(rects: &[[f32; 4]], modus: i32) -> Vec<[f32; 2]> {
+    if rects.is_empty() || rects.iter().flatten().any(|v| !v.is_finite()) {
+        return vec![[0.0; 2]; rects.len()];
+    }
+    let l = rects.iter().map(|r| r[0]).fold(f32::MAX, f32::min);
+    let t = rects.iter().map(|r| r[1]).fold(f32::MAX, f32::min);
+    let r = rects.iter().map(|r| r[0] + r[2]).fold(f32::MIN, f32::max);
+    let b = rects.iter().map(|r| r[1] + r[3]).fold(f32::MIN, f32::max);
+    rects
+        .iter()
+        .map(|q| match modus {
+            0 => [l - q[0], 0.0],
+            1 => [(l + r) / 2.0 - (q[0] + q[2] / 2.0), 0.0],
+            2 => [r - (q[0] + q[2]), 0.0],
+            3 => [0.0, t - q[1]],
+            4 => [0.0, (t + b) / 2.0 - (q[1] + q[3] / 2.0)],
+            5 => [0.0, b - (q[1] + q[3])],
+            _ => [0.0; 2],
+        })
+        .collect()
+}
+
+/// Verschiebungen für „Objekte verteilen“: Das erste und das letzte Objekt (nach Lage) bleiben stehen, die
+/// Abstände dazwischen werden gleich groß. Erst ab drei Rechtecken sinnvoll, sonst `None`.
+pub fn distribute_deltas(rects: &[[f32; 4]], senkrecht: bool) -> Option<Vec<f32>> {
+    if rects.len() < 3 || rects.iter().flatten().any(|v| !v.is_finite()) {
+        return None;
+    }
+    let (p, s) = if senkrecht { (1, 3) } else { (0, 2) };
+    let mut idx: Vec<usize> = (0..rects.len()).collect();
+    idx.sort_by(|a, b| rects[*a][p].total_cmp(&rects[*b][p]));
+    let first = rects[idx[0]];
+    let end = rects.iter().map(|r| r[p] + r[s]).fold(f32::MIN, f32::max);
+    let total: f32 = idx.iter().map(|i| rects[*i][s]).sum();
+    let gap = (end - first[p] - total) / (rects.len() - 1) as f32;
+    let mut out = vec![0.0; rects.len()];
+    let mut pos = first[p] + first[s] + gap;
+    for &i in &idx[1..] {
+        out[i] = pos - rects[i][p];
+        pos += rects[i][s] + gap;
+    }
+    Some(out)
 }
 
 /// IDs aller Rahmen in Lesereihenfolge ihrer Anker (Rahmen ohne Anker am Ende).
@@ -427,6 +557,30 @@ pub fn chart_series(data: &[Vec<String>]) -> (Vec<String>, Vec<(String, Vec<f32>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ausrichten_und_verteilen() {
+        let r = [[10.0, 0.0, 20.0, 10.0], [50.0, 30.0, 10.0, 10.0], [100.0, 5.0, 30.0, 20.0]];
+        let d = align_deltas(&r, 0);
+        assert_eq!(d.iter().map(|v| v[0]).collect::<Vec<_>>(), vec![0.0, -40.0, -90.0]);
+        let d = align_deltas(&r, 2);
+        assert_eq!(d[2][0], 0.0);
+        assert_eq!(d[0][0], 100.0);
+        let d = align_deltas(&r, 5);
+        assert_eq!(d[1][1], 0.0);
+        assert_eq!(d[0][1], 30.0);
+        let d = align_deltas(&r, 4);
+        assert_eq!(d[1][1], -15.0);
+        assert!(align_deltas(&[], 0).is_empty());
+        assert_eq!(align_deltas(&[[f32::NAN; 4]], 1), vec![[0.0; 2]]);
+        // verteilen: Breiten 20/10/30, Gesamtbreite 10..130 -> Lücke (120-60)/2 = 30
+        let v = distribute_deltas(&r, false).unwrap();
+        assert_eq!(v[0], 0.0);
+        assert_eq!(v[1], 10.0 + 20.0 + 30.0 - 50.0);
+        assert_eq!(v[2], 0.0);
+        assert!(distribute_deltas(&r[..2], false).is_none());
+        assert!(distribute_deltas(&r, true).is_some());
+    }
+
     use super::*;
     use crate::ownwrite::table::tests::check;
     use std::collections::BTreeSet;
@@ -560,6 +714,54 @@ mod tests {
         let id = insert_shape(&mut d, Pos::body(0, 0), ShapeKind::Rect);
         assert!(d.frames.contains_key(&id));
         assert!(frame_pos(&d, id).is_some_and(|p| d.para(p).is_some()));
+        check(&d);
+    }
+
+    #[test]
+    fn gruppen_bilden_verschieben_loesen() {
+        let mut d = doc_with("x");
+        let ids: Vec<u32> = (0..3).map(|_| insert_shape(&mut d, Pos::body(0, 0), ShapeKind::Rect)).collect();
+        assert_eq!(group(&mut d, &ids[..1]), None, "eine allein ist keine Gruppe");
+        assert_eq!(group(&mut d, &[ids[0], 999]), None);
+        for (i, id) in ids.iter().enumerate() {
+            let f = d.frames.get_mut(id).unwrap();
+            f.halign = HAlign::From;
+            f.valign = VAlignF::From;
+            f.x = 10.0 * (i + 1) as f32;
+            f.y = 20.0;
+            f.w = 40.0;
+            f.h = 20.0;
+        }
+        let g = group(&mut d, &[ids[0], ids[1]]).unwrap();
+        assert_eq!(group_members(&d, ids[1]).len(), 2);
+        assert_eq!(group_members(&d, ids[2]), vec![ids[2]]);
+        assert_eq!(d.frames[&ids[0]].group, g);
+        // verschieben: ids[0] um 5 nach rechts, 7 nach unten
+        group_follow(&mut d, ids[0], [10.0, 20.0, 40.0, 20.0], [15.0, 27.0, 40.0, 20.0]);
+        assert_eq!((d.frames[&ids[1]].x, d.frames[&ids[1]].y), (25.0, 27.0));
+        assert_eq!(d.frames[&ids[2]].x, 30.0, "nicht in der Gruppe");
+        // Größe doppelt: Abstand und Größe der Nachbarn wachsen mit
+        group_follow(&mut d, ids[0], [15.0, 27.0, 40.0, 20.0], [15.0, 27.0, 80.0, 40.0]);
+        let f = &d.frames[&ids[1]];
+        assert_eq!((f.x, f.w, f.h), (35.0, 80.0, 40.0));
+        group_follow(&mut d, ids[0], [f32::NAN, 0.0, 1.0, 1.0], [0.0; 4]);
+        assert_eq!(ungroup(&mut d, ids[0]), 2);
+        assert_eq!(ungroup(&mut d, ids[0]), 0);
+        assert_eq!(group_members(&d, ids[1]), vec![ids[1]]);
+        assert!(group_members(&d, 999).is_empty());
+        check(&d);
+    }
+
+    #[test]
+    fn verankerung_am_rahmen() {
+        let mut d = doc_with("x");
+        let id = insert_shape(&mut d, Pos::body(0, 0), ShapeKind::Rect);
+        set_anchor(&mut d, id, Anchor::Frame);
+        let f = &d.frames[&id];
+        assert_eq!((f.anchor, f.hrel, f.vrel), (Anchor::Frame, RelTo::PageText, RelTo::PageText));
+        set_anchor(&mut d, id, Anchor::Para);
+        let f = &d.frames[&id];
+        assert_eq!((f.hrel, f.vrel), (RelTo::Para, RelTo::Para));
         check(&d);
     }
 

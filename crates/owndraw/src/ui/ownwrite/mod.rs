@@ -568,9 +568,8 @@ impl Writer {
     /// Aktueller Satz (wird bei Bedarf neu berechnet).
     pub fn layout(&mut self) -> &Layout {
         if self.lay_rev != self.rev {
-            let cx = self.screen_cx();
-            self.lay = self.engine.layout(&self.d, &cx);
-            let mut cx = self.cx();
+            // Bildschirmsatz (Weblayout) auch für die eingeklappte Gliederung
+            let mut cx = self.screen_cx();
             self.lay = match extra::folded_view(&self.d, &self.folds) {
                 Some(fd) => {
                     cx.show_hidden = false;

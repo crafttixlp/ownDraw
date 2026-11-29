@@ -58,7 +58,30 @@ impl Dialog for OptionsDlg {
                     widgets::group(ui, "Bedienung", |ui| {
                         widgets::check(ui, &mut o.guides, "Hilfslinien beim Verschieben von Objekten");
                         widgets::check(ui, &mut o.direct_cursor, "Direkt-Cursor: Klick in leeren Bereich setzt Text dort (mit Tabulatoren und Absätzen)");
-                        widgets::check(ui, &mut o.word_complete, "Wortergänzung: Vorschlag nach 3 Buchstaben, Enter übernimmt");
+                        widgets::check(ui, &mut o.word_complete, "Wortergänzung: Vorschlag beim Tippen, grau hinter der Schreibmarke");
+                    });
+                    widgets::group(ui, "Wortergänzung", |ui| {
+                        ui.add_enabled_ui(o.word_complete, |ui| {
+                            let mut mn = o.wc_min as i32;
+                            widgets::row(ui, "Mindestlänge des Wortanfangs", |ui| {
+                                if widgets::int(ui, &mut mn, 2..=10).changed() {
+                                    o.wc_min = mn.clamp(2, 10) as u32;
+                                }
+                            });
+                            let mut cnt = o.wc_count as i32;
+                            widgets::row(ui, "Anzahl der Vorschläge", |ui| {
+                                if widgets::int(ui, &mut cnt, 1..=9).changed() {
+                                    o.wc_count = cnt.clamp(1, 9) as u32;
+                                }
+                            });
+                            let acc: Vec<(u8, &str)> = vec![(0, "Eingabetaste"), (1, "Tabulator"), (2, "Eingabetaste oder Tabulator")];
+                            widgets::row(ui, "Vorschlag annehmen mit", |ui| widgets::combo(ui, "w-opt-wc-acc", &mut o.wc_accept, &acc));
+                            widgets::check(ui, &mut o.wc_collect, "Wörter sammeln (auch aus anderen Dokumenten dieser Sitzung)");
+                            if ui.button("Gesammelte Wörter löschen").clicked() {
+                                super::super::super::extra::clear_collected_words();
+                            }
+                            widgets::hint(ui, "Bei mehreren Vorschlägen wechselt Alt+Pfeil unten/oben zwischen ihnen.");
+                        });
                     });
                 }
                 1 => widgets::group(ui, "Diese Zeichen zeigt „Formatierungszeichen“ an", |ui| {

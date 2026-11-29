@@ -57,6 +57,8 @@ pub(super) struct Sty {
     pub fx: CharFx,
     pub asc: f32,
     pub desc: f32,
+    /// Sprache für die Silbentrennung.
+    pub scope: crate::ownwrite::lang::Scope,
 }
 
 impl Sty {
@@ -170,6 +172,7 @@ pub(super) fn sty_of(doc: &Doc, cx: &Cx, f: &CharFmt, a: &Attr, dark: bool, fiel
         fx,
         asc,
         desc,
+        scope: crate::ownwrite::lang::Scope::from_tag(if f.lang.trim().is_empty() { &doc.set.lang } else { &f.lang }),
     }
 }
 
@@ -588,7 +591,8 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
                 let caps = fmt.hyph_no_caps && orig[s0..i].iter().all(|c| !c.is_lowercase());
                 if i - s0 >= h_min && !caps {
                     let w: String = orig[s0..i].iter().collect();
-                    for j in crate::office::lang::hyphenate(&w) {
+                    let scope = stys[atoms[s0].st as usize].scope;
+                    for j in crate::ownwrite::lang::hyphenate_in(&w, scope) {
                         if j >= h_end && j + h_start <= i - s0 {
                             atoms[s0 + j - 1].brk = true;
                             atoms[s0 + j - 1].hyph = true;

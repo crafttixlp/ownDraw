@@ -17,6 +17,7 @@ pub mod frames;
 pub mod imgfx;
 pub mod index;
 pub mod io;
+pub mod grammar;
 pub mod lang;
 pub mod layout;
 pub mod lists;
@@ -38,6 +39,7 @@ pub mod style;
 pub mod styleops;
 pub mod table;
 pub mod templates;
+pub mod thes;
 pub mod track;
 
 pub use layout::{Cx, Engine, Layout};

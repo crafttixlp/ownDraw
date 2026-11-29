@@ -168,6 +168,14 @@ impl Dialog for LangDlg {
     }
 }
 
+/// Sprachen der Ersetzungstabellen: (Sprachcode, Name); der erste Eintrag gilt für alle Sprachen.
+const TABLE_LANGS: &[(&str, &str)] = &[("", "Alle Sprachen"), ("de", "Deutsch"), ("en", "Englisch"), ("fr", "Französisch"), ("es", "Spanisch"), ("it", "Italienisch"), ("nl", "Niederländisch"), ("pt", "Portugiesisch")];
+
+/// Sprachkennung für die eingebaute Tabelle (leer = Deutsch und Englisch).
+fn code_tag(code: &str) -> &str {
+    code
+}
+
 /// Schalter der Karte „Optionen“: (Schlüssel, Beschriftung, Vorgabe).
 const OPTS: &[(&str, &str, bool)] = &[
     ("url", "Internetadressen erkennen und als Link einfügen", true),
@@ -183,7 +191,8 @@ const OPTS: &[(&str, &str, bool)] = &[
 
 /// Einstellungen der AutoKorrektur (liegen in `settings.extra["writer_autocorrect"]`).
 struct Ac {
-    entries: Vec<(String, String)>,
+    /// Eigene Ersetzungen: (Kürzel, Ersatz, Sprachcode; leer = alle Sprachen).
+    entries: Vec<(String, String, String)>,
     abbr: Vec<String>,
     caps: Vec<String>,
     opts: Vec<bool>,
@@ -196,7 +205,7 @@ impl Ac {
     fn load(sh: &Shared) -> Ac {
         let v = sh.settings.extra.get("writer_autocorrect").cloned().unwrap_or(Value::Null);
         let strs = |k: &str| v.get(k).and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect::<Vec<_>>()).unwrap_or_default();
-        let entries = v.get("entries").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|e| Some((e.get(0)?.as_str()?.to_string(), e.get(1)?.as_str()?.to_string()))).collect()).unwrap_or_default();
+        let entries = v.get("entries").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|e| Some((e.get(0)?.as_str()?.to_string(), e.get(1)?.as_str()?.to_string(), e.get(2).and_then(|l| l.as_str()).unwrap_or("").to_string()))).collect()).unwrap_or_default();
         let opts = OPTS.iter().map(|(k, _, d)| v.get("opts").and_then(|o| o.get(*k)).and_then(|b| b.as_bool()).unwrap_or(*d)).collect();
         let q = |k: &str, d: &str| v.get("quotes").and_then(|o| o.get(k)).and_then(|s| s.as_str()).unwrap_or(d).to_string();
         let b = |k: &str| v.get("quotes").and_then(|o| o.get(k)).and_then(|s| s.as_bool()).unwrap_or(true);
@@ -205,16 +214,37 @@ impl Ac {
 
     fn save(&self, sh: &mut Shared) {
         let opts: serde_json::Map<String, Value> = OPTS.iter().zip(&self.opts).map(|((k, _, _), b)| (k.to_string(), json!(b))).collect();
-        let entries: Vec<Value> = self.entries.iter().filter(|(k, _)| !k.is_empty()).map(|(k, v)| json!([k, v])).collect();
+        let entries: Vec<Value> = self.entries.iter().filter(|(k, _, _)| !k.is_empty()).map(|(k, v, l)| json!([k, v, l])).collect();
         let v = json!({ "entries": entries, "abbr": self.abbr, "caps": self.caps, "opts": opts, "quotes": { "dbl": self.dbl, "sgl": self.sgl, "do": self.q[0], "dc": self.q[1], "so": self.q[2], "sc": self.q[3] } });
         sh.settings.extra.insert("writer_autocorrect".into(), v);
         let _ = sh.settings.save(&*sh.platform);
     }
 }
 
-/// Eigene Ersetzungen der AutoKorrektur aus den Einstellungen (Kürzel, Ersatz).
+/// Eigene Ersetzungen der AutoKorrektur aus den Einstellungen (Kürzel, Ersatz), die für alle Sprachen gelten.
 pub fn autocorrect_entries(sh: &Shared) -> Vec<(String, String)> {
-    Ac::load(sh).entries.into_iter().filter(|(k, _)| !k.is_empty()).collect()
+    Ac::load(sh).entries.into_iter().filter(|(k, _, l)| !k.is_empty() && l.is_empty()).map(|(k, v, _)| (k, v)).collect()
+}
+
+/// Eigene Ersetzungen, die nur für eine Sprache gelten: (Sprachcode wie „fr“, Kürzel, Ersatz).
+pub fn autocorrect_lang_entries(sh: &Shared) -> Vec<(String, String, String)> {
+    Ac::load(sh).entries.into_iter().filter(|(k, _, l)| !k.is_empty() && !l.is_empty()).map(|(k, v, l)| (l, k, v)).collect()
+}
+
+/// Trägt ein Paar in die Ersetzungstabelle ein (`lang` leer = alle Sprachen; sonst Sprachcode oder BCP-47-Kennung).
+/// Ein vorhandenes Kürzel wird überschrieben. Gespeichert wird sofort.
+pub fn add_autocorrect(sh: &mut Shared, lang: &str, from: &str, to: &str) {
+    let code = owndraw_core::ownwrite::lang::Lang::from_tag(lang).map(|l| l.code().to_string()).unwrap_or_default();
+    let mut a = Ac::load(sh);
+    let from = from.trim().to_string();
+    if from.is_empty() {
+        return;
+    }
+    match a.entries.iter_mut().find(|(k, _, l)| *k == from && *l == code) {
+        Some(e) => e.1 = to.to_string(),
+        None => a.entries.push((from, to.to_string(), code)),
+    }
+    a.save(sh);
 }
 
 /// Schalter der AutoKorrektur beim Tippen aus den Einstellungen.
@@ -237,12 +267,15 @@ pub fn autocorrect_opts(sh: &Shared) -> owndraw_core::ownwrite::lang::AcOpts {
         ordinal: on("ordinal"),
         list: on("list"),
         rule: on("rule"),
+        lang: String::new(),
     }
 }
 
 /// Dialog „AutoKorrektur-Optionen“.
 pub struct AutoCorrectDlg {
     ac: Ac,
+    /// Sprache der angezeigten Ersetzungstabelle (Index in [`TABLE_LANGS`]).
+    lang_sel: usize,
     tab: usize,
     sel: usize,
     sel_abbr: usize,
@@ -254,7 +287,7 @@ pub struct AutoCorrectDlg {
 impl AutoCorrectDlg {
     /// Öffnet den Dialog mit den gespeicherten Einstellungen.
     pub fn new(sh: &Shared) -> Self {
-        AutoCorrectDlg { ac: Ac::load(sh), tab: 0, sel: 0, sel_abbr: 0, sel_caps: 0, in_abbr: String::new(), in_caps: String::new() }
+        AutoCorrectDlg { ac: Ac::load(sh), lang_sel: 0, tab: 0, sel: 0, sel_abbr: 0, sel_caps: 0, in_abbr: String::new(), in_caps: String::new() }
     }
 }
 
@@ -281,25 +314,46 @@ impl Dialog for AutoCorrectDlg {
             widgets::tabs(ui, &mut self.tab, &["Ersetzen", "Ausnahmen", "Optionen", "Anführungszeichen"]);
             let ac = &mut self.ac;
             match self.tab {
-                0 => widgets::group(ui, "Eigene Ersetzungen", |ui| {
-                    let items: Vec<String> = ac.entries.iter().map(|(k, v)| format!("{k}  →  {v}")).collect();
-                    widgets::list_box(ui, "ac-list", &items, &mut self.sel, 150.0);
-                    if let Some(e) = ac.entries.get_mut(self.sel) {
-                        widgets::row(ui, "Kürzel", |ui| widgets::text(ui, &mut e.0, "z. B. mfg").changed());
-                        widgets::row(ui, "Ersetzung", |ui| widgets::text(ui, &mut e.1, "z. B. Mit freundlichen Grüßen").changed());
+                0 => {
+                    let langs: Vec<(usize, &str)> = TABLE_LANGS.iter().enumerate().map(|(i, (_, n))| (i, *n)).collect();
+                    if widgets::row(ui, "Tabelle für", |ui| widgets::combo(ui, "ac-lang", &mut self.lang_sel, &langs)) {
+                        self.sel = 0;
                     }
-                    ui.horizontal(|ui| {
-                        if style::outline_btn(ui, "Neu", 30.0).clicked() {
-                            ac.entries.push((String::new(), String::new()));
-                            self.sel = ac.entries.len() - 1;
+                    let code = TABLE_LANGS.get(self.lang_sel).map_or("", |l| l.0);
+                    widgets::group(ui, "Eigene Ersetzungen", |ui| {
+                        // Einträge dieser Sprache (Index in ac.entries)
+                        let idx: Vec<usize> = ac.entries.iter().enumerate().filter(|(_, e)| e.2 == code).map(|(i, _)| i).collect();
+                        let items: Vec<String> = idx.iter().map(|&i| format!("{}  →  {}", ac.entries[i].0, ac.entries[i].1)).collect();
+                        if self.sel >= items.len() {
+                            self.sel = items.len().saturating_sub(1);
                         }
-                        if style::outline_btn(ui, "Löschen", 30.0).clicked() && self.sel < ac.entries.len() {
-                            ac.entries.remove(self.sel);
-                            self.sel = self.sel.saturating_sub(1);
+                        widgets::list_box(ui, "ac-list", &items, &mut self.sel, 130.0);
+                        if let Some(&i) = idx.get(self.sel) {
+                            let e = &mut ac.entries[i];
+                            widgets::row(ui, "Kürzel", |ui| widgets::text(ui, &mut e.0, "z. B. mfg").changed());
+                            widgets::row(ui, "Ersetzung", |ui| widgets::text(ui, &mut e.1, "z. B. Mit freundlichen Grüßen").changed());
                         }
+                        ui.horizontal(|ui| {
+                            if style::outline_btn(ui, "Neu", 30.0).clicked() {
+                                ac.entries.push((String::new(), String::new(), code.to_string()));
+                                self.sel = items.len();
+                            }
+                            if style::outline_btn(ui, "Löschen", 30.0).clicked() {
+                                if let Some(&i) = idx.get(self.sel) {
+                                    ac.entries.remove(i);
+                                    self.sel = self.sel.saturating_sub(1);
+                                }
+                            }
+                        });
+                        widgets::hint(ui, "Eigene Einträge für „Alle Sprachen“ gelten überall, die für eine Sprache nur im Text dieser Sprache. Sie werden gespeichert.");
                     });
-                    widgets::hint(ui, "Die eingebauten Ersetzungen (--, (c), ->, häufige Tippfehler …) gelten immer. Eigene Einträge werden gespeichert.");
-                }),
+                    let built: Vec<String> = owndraw_core::ownwrite::lang::typo_table(code_tag(code)).iter().map(|(k, v)| format!("{k}  →  {v}")).collect();
+                    widgets::group(ui, &format!("Eingebaute Tippfehler ({})", built.len()), |ui| {
+                        let mut none = usize::MAX;
+                        widgets::list_box(ui, "ac-built", &built, &mut none, 110.0);
+                        widgets::hint(ui, "Die eingebaute Tabelle gilt immer, wenn „Ersetzungstabelle verwenden“ an ist. Dazu kommen Symbole wie (c) und ->.");
+                    });
+                }
                 1 => {
                     widgets::group(ui, "Abkürzungen (danach beginnt kein neuer Satz)", |ui| word_list(ui, "ac-abbr", &mut ac.abbr, &mut self.sel_abbr, &mut self.in_abbr));
                     widgets::group(ui, "Wörter mit zwei Großbuchstaben (nicht korrigieren)", |ui| word_list(ui, "ac-caps", &mut ac.caps, &mut self.sel_caps, &mut self.in_caps));

@@ -1,0 +1,335 @@
+# Selbst erstellte Synonymliste (Deutsch) für OwnWrite. Lizenz wie der Programmcode (Apache-2.0).
+# Format: Bedeutung | Wort, Wort, ...   (Verben im Infinitiv, Nomen im Singular, Adjektive in der Grundform)
+schnell | rasch, zügig, flott, geschwind, flink, rapide, hurtig, fix
+schnell (sofort) | umgehend, unverzüglich, prompt, sogleich, augenblicklich
+langsam | gemächlich, schleppend, träge, gemütlich, bedächtig, behäbig
+groß | riesig, gewaltig, mächtig, enorm, gigantisch, umfangreich, ausgedehnt, beträchtlich
+groß (Körpergröße) | hochgewachsen, lang, hoch, hoch aufgeschossen
+klein | winzig, gering, kurz, minimal, zierlich, knapp, bescheiden, kleinwüchsig
+schön | hübsch, attraktiv, ansehnlich, reizvoll, anmutig, ästhetisch, wunderbar, herrlich
+schön (angenehm) | angenehm, erfreulich, nett, wohltuend, erquicklich
+hässlich | unansehnlich, abstoßend, scheußlich, unschön, widerwärtig
+gut | prima, ausgezeichnet, hervorragend, vorzüglich, exzellent, erstklassig, toll, großartig
+gut (nett) | freundlich, hilfsbereit, liebenswürdig, anständig, herzlich
+schlecht | mies, schlimm, übel, mangelhaft, minderwertig, miserabel, dürftig, unzureichend
+neu | frisch, modern, aktuell, neuartig, jung, unbenutzt, zeitgemäß
+alt | betagt, bejahrt, antik, veraltet, ehemalig, überholt, altertümlich, gealtert
+jung | jugendlich, frisch, unreif, heranwachsend, juvenil
+wichtig | bedeutend, wesentlich, entscheidend, bedeutsam, zentral, relevant, maßgeblich, grundlegend
+unwichtig | belanglos, nebensächlich, unbedeutend, irrelevant, bedeutungslos, nebensächlich
+einfach | leicht, simpel, unkompliziert, mühelos, problemlos, schlicht, anspruchslos
+schwierig | schwer, kompliziert, knifflig, mühsam, anspruchsvoll, heikel, verzwickt, aufwendig
+schwer (Gewicht) | gewichtig, massig, bleischwer, wuchtig
+leicht (Gewicht) | federleicht, leichtgewichtig, zart
+stark | kräftig, mächtig, robust, kraftvoll, stabil, durchsetzungsfähig, stämmig
+schwach | kraftlos, zart, matt, gebrechlich, hinfällig, kränklich, anfällig
+glücklich | froh, zufrieden, fröhlich, heiter, vergnügt, beglückt, selig, erfreut
+traurig | betrübt, niedergeschlagen, bedrückt, unglücklich, wehmütig, bekümmert, deprimiert, trübselig
+wütend | zornig, verärgert, erbost, aufgebracht, grimmig, empört, sauer, ungehalten
+ängstlich | furchtsam, scheu, besorgt, verängstigt, schreckhaft, zaghaft
+mutig | tapfer, furchtlos, kühn, beherzt, unerschrocken, couragiert, wagemutig
+klug | intelligent, schlau, gescheit, weise, aufgeweckt, clever, begabt, scharfsinnig
+dumm | töricht, unklug, einfältig, beschränkt, unintelligent, naiv, albern
+müde | erschöpft, abgespannt, schläfrig, matt, ausgelaugt, k. o., ermattet
+fleißig | eifrig, arbeitsam, emsig, strebsam, tüchtig, unermüdlich
+faul | träge, bequem, untätig, arbeitsscheu, lustlos
+freundlich | nett, liebenswürdig, höflich, zuvorkommend, entgegenkommend, herzlich, sympathisch
+unfreundlich | schroff, barsch, abweisend, kühl, unhöflich, mürrisch
+ehrlich | aufrichtig, offen, redlich, wahrhaftig, direkt, verlässlich, glaubwürdig
+falsch | unrichtig, fehlerhaft, irrig, verkehrt, unzutreffend, unwahr
+richtig | korrekt, zutreffend, fehlerfrei, stimmig, passend, exakt, einwandfrei
+wahr | zutreffend, tatsächlich, wirklich, echt, wahrhaftig, authentisch
+sicher | gewiss, zuverlässig, unzweifelhaft, bestimmt, eindeutig, fraglos, geschützt
+möglich | denkbar, machbar, realisierbar, eventuell, durchführbar, potenziell
+unmöglich | undenkbar, ausgeschlossen, unerreichbar, unmachbar
+interessant | spannend, fesselnd, aufschlussreich, reizvoll, kurzweilig, packend
+langweilig | öde, eintönig, fade, trocken, ermüdend, uninteressant, monoton
+laut | lärmend, dröhnend, schallend, geräuschvoll, ohrenbetäubend, lautstark
+leise | still, ruhig, gedämpft, sacht, lautlos, flüsternd
+hell | licht, strahlend, leuchtend, sonnig, klar, taghell
+dunkel | finster, düster, lichtlos, schattig, zappenduster, unbeleuchtet
+heiß | glühend, brennend, kochend, siedend, sengend, tropisch
+warm | lauwarm, mollig, behaglich, angenehm temperiert, sommerlich
+kalt | frostig, eisig, kühl, frisch, winterlich, eiskalt, klirrend
+nass | feucht, durchnässt, triefend, klamm, tropfnass, durchfeuchtet
+trocken | dürr, ausgetrocknet, regenlos, vertrocknet, staubig, wasserarm
+sauber | rein, gepflegt, hygienisch, blitzblank, reinlich, makellos
+schmutzig | dreckig, verschmutzt, unsauber, verdreckt, beschmutzt, schmuddelig
+teuer | kostspielig, aufwendig, hochpreisig, kostbar, wertvoll
+billig | günstig, preiswert, erschwinglich, kostengünstig, wohlfeil, ramschig
+reich | wohlhabend, vermögend, begütert, betucht, finanzkräftig
+arm | mittellos, bedürftig, verarmt, unbemittelt, notleidend, pleite
+voll | gefüllt, überfüllt, randvoll, besetzt, gesättigt, angefüllt
+leer | unbesetzt, ausgeräumt, hohl, unbewohnt, entleert
+nah | nahe, benachbart, angrenzend, in der Nähe, unweit
+weit | entfernt, fern, abgelegen, ausgedehnt, geräumig
+oft | häufig, öfters, wiederholt, regelmäßig, mehrfach, immer wieder
+selten | kaum, vereinzelt, ausnahmsweise, rar, spärlich, gelegentlich
+immer | stets, jederzeit, ständig, allzeit, fortwährend, dauernd
+nie | niemals, keinesfalls, zu keiner Zeit, nimmermehr
+vielleicht | eventuell, möglicherweise, womöglich, unter Umständen, gegebenenfalls, wohl
+sehr | äußerst, überaus, besonders, ungemein, außerordentlich, höchst, ausgesprochen, extrem
+fast | beinahe, nahezu, annähernd, ungefähr, so gut wie
+jetzt | nun, gegenwärtig, derzeit, momentan, aktuell, im Augenblick, heutzutage
+bald | demnächst, in Kürze, in Kürze, binnen Kurzem, alsbald
+später | danach, anschließend, nachher, hernach, darauf
+früher | einst, ehemals, vormals, damals, ehedem
+plötzlich | unerwartet, jäh, abrupt, überraschend, unvermittelt, schlagartig
+gehen | laufen, schreiten, wandern, marschieren, spazieren, schlendern, treten
+gehen (abreisen) | verlassen, fortgehen, weggehen, aufbrechen, abreisen, verschwinden
+laufen | rennen, eilen, sprinten, joggen, hetzen, spurten
+kommen | eintreffen, ankommen, erscheinen, auftauchen, anreisen, hinzukommen
+fahren | reisen, düsen, steuern, lenken, unterwegs sein
+sehen | erblicken, bemerken, wahrnehmen, erkennen, entdecken, gewahren, ansehen
+schauen | blicken, gucken, betrachten, starren, äugen, beobachten
+hören | vernehmen, zuhören, lauschen, wahrnehmen, mitbekommen
+sagen | äußern, erklären, mitteilen, bemerken, erwähnen, aussprechen, verkünden, behaupten
+sprechen | reden, sich unterhalten, plaudern, erzählen, äußern, sich äußern
+fragen | erkundigen, nachfragen, anfragen, befragen, hinterfragen, ausfragen
+antworten | erwidern, entgegnen, beantworten, reagieren, zurückgeben, kontern
+rufen | schreien, brüllen, zurufen, herbeirufen, jemanden holen, ausrufen
+denken | überlegen, nachdenken, grübeln, erwägen, meinen, glauben, sinnen
+glauben | meinen, vermuten, annehmen, denken, vertrauen, halten für
+wissen | kennen, verstehen, beherrschen, kundig sein, im Bilde sein
+verstehen | begreifen, erfassen, kapieren, einsehen, durchschauen, nachvollziehen
+lernen | studieren, üben, erlernen, einprägen, sich aneignen, büffeln, pauken
+lehren | unterrichten, beibringen, vermitteln, ausbilden, schulen
+machen | tun, herstellen, anfertigen, erledigen, ausführen, erzeugen, bewerkstelligen
+bauen | errichten, konstruieren, erbauen, aufbauen, erstellen, fertigen
+arbeiten | schaffen, werken, tätig sein, wirken, schuften, jobben
+helfen | unterstützen, beistehen, assistieren, zur Hand gehen, behilflich sein, fördern
+geben | reichen, überreichen, übergeben, schenken, überlassen, aushändigen, spenden
+nehmen | greifen, ergreifen, packen, fassen, annehmen, sich aneignen, entgegennehmen
+bekommen | erhalten, kriegen, empfangen, erlangen, erwerben, beziehen
+kaufen | erwerben, anschaffen, einkaufen, besorgen, erstehen
+verkaufen | veräußern, absetzen, vertreiben, losschlagen, anbieten, handeln mit
+finden | entdecken, auffinden, aufspüren, stoßen auf, antreffen, ausfindig machen
+suchen | forschen, fahnden, durchsuchen, nachforschen, ausschauen nach
+brauchen | benötigen, benutzen, verlangen, bedürfen, erfordern
+benutzen | verwenden, nutzen, gebrauchen, einsetzen, anwenden, einsetzen
+beginnen | anfangen, starten, loslegen, einleiten, eröffnen, aufnehmen, anlaufen
+enden | aufhören, schließen, abschließen, beenden, ablaufen, auslaufen, zu Ende gehen
+beenden | abschließen, vollenden, beschließen, fertigstellen, erledigen, abbrechen
+halten | festhalten, greifen, tragen, behalten, bewahren, umklammern
+bleiben | verweilen, verharren, übrig bleiben, ausharren, wohnen, sich aufhalten
+wohnen | leben, hausen, residieren, logieren, hausen, ansässig sein
+leben | existieren, bestehen, dasein, atmen, wohnen
+sterben | verscheiden, entschlafen, ableben, umkommen, erlöschen, dahingehen
+essen | speisen, verzehren, futtern, schmausen, tafeln, vertilgen, naschen
+trinken | schlürfen, nippen, schlucken, zechen, süffeln
+schlafen | ruhen, schlummern, dösen, nächtigen, ruhen, träumen
+lachen | schmunzeln, grinsen, kichern, prusten, lächeln
+weinen | heulen, schluchzen, tränen vergießen, jammern, klagen
+lieben | gernhaben, mögen, schätzen, verehren, vergöttern, begehren
+hassen | verabscheuen, verachten, nicht ausstehen können, ablehnen
+mögen | gernhaben, schätzen, leiden können, bevorzugen, gefallen
+wollen | wünschen, beabsichtigen, vorhaben, anstreben, begehren, trachten
+müssen | sollen, genötigt sein, gezwungen sein, verpflichtet sein
+können | vermögen, imstande sein, in der Lage sein, fähig sein
+erlauben | gestatten, zulassen, genehmigen, bewilligen, einwilligen
+verbieten | untersagen, sperren, unterbinden, verwehren, ausschließen
+zeigen | vorführen, präsentieren, darbieten, hinweisen, aufzeigen, demonstrieren, offenbaren
+erklären | erläutern, darlegen, begründen, verdeutlichen, erörtern, klarmachen, beschreiben
+beschreiben | schildern, darstellen, erzählen, skizzieren, charakterisieren
+vergleichen | gegenüberstellen, abgleichen, messen, abwägen, prüfen
+prüfen | kontrollieren, testen, untersuchen, überprüfen, begutachten, checken, inspizieren
+ändern | wechseln, verändern, umgestalten, abwandeln, anpassen, modifizieren, umstellen
+wachsen | zunehmen, größer werden, gedeihen, sich entwickeln, anwachsen, steigen
+fallen | stürzen, hinfallen, sinken, herabfallen, abstürzen, kippen
+steigen | klettern, aufsteigen, ansteigen, emporsteigen, hinaufgehen, zunehmen
+öffnen | aufmachen, aufschließen, aufsperren, entriegeln, aufschlagen
+schließen | zumachen, verschließen, abschließen, zusperren, zuschlagen
+zerstören | vernichten, ruinieren, demolieren, zertrümmern, verwüsten, zunichtemachen
+reparieren | instand setzen, ausbessern, flicken, wiederherstellen, beheben, richten
+bringen | tragen, holen, liefern, befördern, überbringen, mitbringen, zustellen
+schicken | senden, versenden, zusenden, übermitteln, absenden, verschicken
+warten | abwarten, ausharren, verharren, harren, zögern
+treffen | begegnen, zusammenkommen, antreffen, sich sehen, aufeinandertreffen
+versuchen | probieren, ausprobieren, testen, trachten, sich bemühen, anstreben
+entscheiden | beschließen, bestimmen, festlegen, sich entschließen, urteilen, wählen
+wählen | auswählen, aussuchen, entscheiden, küren, bevorzugen
+vergessen | verlernen, entfallen, verlegen, übersehen, verdrängen
+erinnern | gedenken, sich entsinnen, ins Gedächtnis rufen, ermahnen
+freuen | erfreuen, beglücken, jubeln, sich begeistern, entzücken
+ärgern | verärgern, aufregen, erzürnen, reizen, verdrießen, nerven
+fürchten | ängstigen, sich sorgen, bangen, scheuen, befürchten
+hoffen | wünschen, erwarten, zuversichtlich sein, erhoffen
+danken | sich bedanken, dankbar sein, Dank sagen
+bitten | ersuchen, anflehen, verlangen, bestellen, einladen
+Haus | Gebäude, Heim, Wohnung, Bau, Behausung, Domizil, Anwesen
+Wohnung | Appartement, Unterkunft, Quartier, Bleibe, Behausung
+Zimmer | Raum, Stube, Kammer, Gemach, Saal
+Straße | Weg, Gasse, Allee, Chaussee, Boulevard, Pfad, Route
+Stadt | Metropole, Ort, Gemeinde, Großstadt, Kommune, Siedlung
+Land | Staat, Nation, Reich, Heimat, Gebiet, Territorium
+Land (ländlich) | Provinz, Feld, Flur, Gegend, Umland
+Mensch | Person, Individuum, Wesen, Sterblicher, Zeitgenosse
+Mann | Herr, Kerl, Gentleman, Bursche, Typ
+Frau | Dame, Lady, Gattin, Weib, Ehefrau
+Kind | Sprössling, Nachwuchs, Knirps, Kleine, Spross, Balg
+Freund | Kamerad, Kumpel, Gefährte, Vertrauter, Bekannter, Weggefährte
+Feind | Gegner, Widersacher, Kontrahent, Rivale, Widerpart
+Arbeit | Tätigkeit, Beruf, Job, Beschäftigung, Aufgabe, Werk, Anstellung
+Beruf | Tätigkeit, Gewerbe, Profession, Handwerk, Laufbahn
+Aufgabe | Auftrag, Pflicht, Mission, Verpflichtung, Übung, Obliegenheit
+Problem | Schwierigkeit, Hindernis, Komplikation, Frage, Streitpunkt, Hürde
+Lösung | Ausweg, Antwort, Klärung, Beilegung, Erklärung
+Fehler | Irrtum, Versehen, Patzer, Mangel, Defekt, Schnitzer, Missgriff
+Idee | Einfall, Gedanke, Vorschlag, Plan, Konzept, Eingebung
+Plan | Vorhaben, Konzept, Entwurf, Absicht, Programm, Strategie
+Ziel | Zweck, Absicht, Vorhaben, Ende, Endpunkt, Bestimmung
+Grund | Ursache, Anlass, Motiv, Veranlassung, Begründung
+Grund (Boden) | Boden, Erdreich, Untergrund, Land, Gelände
+Ergebnis | Resultat, Ausgang, Folge, Erfolg, Ertrag, Befund
+Erfolg | Gelingen, Triumph, Sieg, Treffer, Durchbruch, Leistung
+Sieg | Triumph, Erfolg, Gewinn, Bezwingung
+Niederlage | Misserfolg, Schlappe, Verlust, Fiasko, Pleite
+Anfang | Beginn, Start, Auftakt, Ursprung, Eröffnung, Einstieg
+Ende | Schluss, Abschluss, Finale, Ausgang, Ausklang, Beendigung
+Mitte | Zentrum, Kern, Herz, Mittelpunkt
+Teil | Stück, Abschnitt, Anteil, Segment, Bestandteil, Ausschnitt, Fragment
+Ganzes | Gesamtheit, Summe, Einheit, Komplex
+Gruppe | Team, Mannschaft, Runde, Clique, Verband, Kreis, Schar
+Menge | Anzahl, Masse, Quantität, Haufen, Vielzahl, Unmenge
+Zahl | Ziffer, Nummer, Betrag, Wert, Anzahl
+Geld | Kapital, Mittel, Finanzen, Bargeld, Vermögen, Barschaft
+Preis | Kosten, Betrag, Gebühr, Tarif, Wert
+Wert | Preis, Bedeutung, Nutzen, Gehalt, Kostbarkeit
+Zeit | Dauer, Zeitraum, Epoche, Periode, Frist, Weile
+Augenblick | Moment, Sekunde, Nu, Wimpernschlag, Zeitpunkt
+Tag | Datum, Termin, Zeitabschnitt, Tageszeit
+Jahr | Zeitraum, zwölf Monate, Jahreszeit
+Weg | Pfad, Strecke, Route, Strecke, Bahn, Steig
+Reise | Fahrt, Trip, Ausflug, Tour, Urlaub, Expedition
+Auto | Wagen, Fahrzeug, Pkw, Kraftwagen, Karre
+Buch | Band, Werk, Lektüre, Schrift, Roman, Schmöker
+Brief | Schreiben, Zuschrift, Mitteilung, Nachricht, Post
+Nachricht | Meldung, Mitteilung, Botschaft, Information, Neuigkeit, Bericht
+Information | Auskunft, Angabe, Hinweis, Mitteilung, Kenntnis, Daten
+Frage | Anfrage, Erkundigung, Problem, Thema, Zweifel
+Antwort | Erwiderung, Entgegnung, Reaktion, Bescheid, Rückmeldung
+Gespräch | Unterhaltung, Dialog, Diskussion, Plauderei, Konversation, Aussprache
+Streit | Zank, Auseinandersetzung, Konflikt, Krach, Differenz, Zwist
+Hilfe | Unterstützung, Beistand, Förderung, Beihilfe, Assistenz
+Angst | Furcht, Sorge, Befürchtung, Bange, Schrecken, Panik
+Freude | Vergnügen, Glück, Begeisterung, Spaß, Wonne, Lust
+Spaß | Vergnügen, Freude, Scherz, Witz, Gaudi, Jux
+Liebe | Zuneigung, Leidenschaft, Hingabe, Verbundenheit, Sympathie
+Traum | Vision, Wunsch, Illusion, Fantasie, Hirngespinst
+Ruhe | Stille, Frieden, Entspannung, Erholung, Gelassenheit, Muße
+Lärm | Krach, Getöse, Radau, Geräusch, Tumult
+Kraft | Stärke, Energie, Macht, Power, Leistungsfähigkeit
+Macht | Gewalt, Einfluss, Autorität, Befugnis, Herrschaft
+Recht | Gesetz, Anspruch, Befugnis, Berechtigung, Gerechtigkeit
+Gesetz | Vorschrift, Norm, Regel, Verordnung, Bestimmung, Paragraf
+Regel | Vorschrift, Norm, Richtlinie, Grundsatz, Prinzip
+Schule | Lehranstalt, Bildungseinrichtung, Unterricht, Institut
+Lehrer | Pädagoge, Dozent, Erzieher, Ausbilder, Unterrichtender
+Chef | Leiter, Vorgesetzter, Boss, Direktor, Führungskraft, Prinzipal
+Firma | Unternehmen, Betrieb, Gesellschaft, Konzern, Geschäft, Haus
+Geschäft | Laden, Handel, Unternehmen, Shop, Handlung
+Markt | Handel, Absatzgebiet, Basar, Wochenmarkt
+Essen | Mahlzeit, Speise, Gericht, Kost, Verpflegung, Menü
+Getränk | Trunk, Drink, Gebräu, Erfrischung
+Wasser | Nass, Flüssigkeit, Gewässer, Nass
+Feuer | Brand, Flamme, Glut, Lohe, Flammenmeer
+Luft | Atmosphäre, Wind, Brise, Atem, Hauch
+Wind | Brise, Luftzug, Sturm, Hauch, Böe, Windhauch
+Regen | Niederschlag, Schauer, Guss, Nass
+Sonne | Tagesgestirn, Sonnenschein, Helios, Gestirn
+Berg | Gipfel, Hügel, Anhöhe, Erhebung, Massiv
+Meer | See, Ozean, Weltmeer, Salzwasser, die See
+Fluss | Strom, Bach, Wasserlauf, Gewässer
+Wald | Forst, Gehölz, Dickicht, Hain, Waldung
+Baum | Gewächs, Holzgewächs, Stamm, Laubbaum
+Tier | Lebewesen, Geschöpf, Vieh, Kreatur
+Hund | Vierbeiner, Rüde, Köter, Hündin, Haustier
+Katze | Mieze, Stubentiger, Kater, Samtpfote
+Körper | Leib, Figur, Gestalt, Statur, Physis
+Kopf | Haupt, Schädel, Birne, Denkapparat
+Hand | Pranke, Greifer, Pfote, Klaue
+Auge | Sehorgan, Blick, Augapfel
+Herz | Gefühl, Kern, Mitte, Innerstes, Gemüt
+Gefühl | Empfindung, Emotion, Regung, Stimmung, Gespür
+Meinung | Ansicht, Auffassung, Standpunkt, Einschätzung, Haltung, Urteil
+Wunsch | Verlangen, Bitte, Sehnsucht, Begehren, Anliegen
+Gedanke | Einfall, Idee, Überlegung, Vorstellung, Gedankengang
+Wahrheit | Tatsache, Richtigkeit, Wirklichkeit, Realität, Ehrlichkeit
+Lüge | Unwahrheit, Schwindel, Falschaussage, Flunkerei, Täuschung
+Geheimnis | Rätsel, Mysterium, Heimlichkeit, Verborgenes, Rätselhaftes
+Unterschied | Differenz, Abweichung, Gegensatz, Kluft, Abstand
+Ähnlichkeit | Gleichheit, Übereinstimmung, Verwandtschaft, Analogie
+Möglichkeit | Chance, Gelegenheit, Option, Alternative, Aussicht
+Gelegenheit | Chance, Möglichkeit, Anlass, Zeitpunkt
+Verbindung | Kontakt, Beziehung, Zusammenhang, Anschluss, Verknüpfung, Bindung
+Beziehung | Verhältnis, Verbindung, Bindung, Partnerschaft, Zusammenhang
+Entwicklung | Fortschritt, Wandel, Verlauf, Wachstum, Entfaltung, Trend
+Veränderung | Wandel, Umbruch, Wechsel, Neuerung, Umstellung, Modifikation
+Verbesserung | Fortschritt, Optimierung, Steigerung, Aufwertung, Korrektur
+Bedeutung | Sinn, Inhalt, Gewicht, Wichtigkeit, Relevanz, Tragweite
+Sinn | Zweck, Bedeutung, Gehalt, Wahrnehmung, Verstand
+Eindruck | Wirkung, Empfindung, Gefühl, Anschein, Impression
+Beispiel | Muster, Vorbild, Exempel, Beleg, Fall, Modell
+Thema | Gegenstand, Stoff, Inhalt, Motiv, Angelegenheit, Sache
+Sache | Ding, Angelegenheit, Gegenstand, Thema, Objekt, Fall
+Ding | Sache, Gegenstand, Objekt, Zeug, Teil
+Art | Weise, Sorte, Typ, Form, Gattung, Variante, Methode
+Weise | Art, Methode, Verfahren, Form, Manier
+Methode | Verfahren, Vorgehen, Technik, Weg, System, Strategie
+Fortschritt | Verbesserung, Entwicklung, Aufschwung, Vorankommen
+Gefahr | Risiko, Bedrohung, Gefährdung, Wagnis, Unsicherheit
+Hilfsmittel | Werkzeug, Instrument, Gerät, Behelf, Utensil
+Werkzeug | Gerät, Instrument, Hilfsmittel, Handwerkszeug, Utensil
+Zusammenarbeit | Kooperation, Teamarbeit, Mitarbeit, Zusammenwirken
+Treffen | Zusammenkunft, Begegnung, Versammlung, Sitzung, Besprechung
+Besprechung | Sitzung, Konferenz, Meeting, Zusammenkunft, Unterredung
+Bericht | Darstellung, Schilderung, Reportage, Meldung, Protokoll
+Text | Wortlaut, Schrift, Schriftstück, Dokument, Beitrag
+Dokument | Urkunde, Schriftstück, Unterlage, Akte, Papier, Datei
+Fenster | Luke, Scheibe, Öffnung, Lichtöffnung
+Tür | Eingang, Pforte, Portal, Zugang, Tor
+Tisch | Pult, Ablage, Tafel, Schreibtisch
+Bild | Foto, Gemälde, Abbildung, Darstellung, Grafik, Aufnahme
+Lied | Song, Gesang, Weise, Melodie, Stück
+Spiel | Partie, Match, Wettkampf, Zeitvertreib, Vergnügen
+Krieg | Kampf, Konflikt, Waffengang, Feldzug, Fehde
+Frieden | Ruhe, Eintracht, Harmonie, Friedlichkeit, Waffenstillstand
+Fest | Feier, Party, Feierlichkeit, Veranstaltung, Gala
+fest | stabil, hart, solide, kompakt, dauerhaft, unnachgiebig, verbindlich
+weich | zart, sanft, geschmeidig, flauschig, nachgiebig, butterweich
+hart | fest, steif, unnachgiebig, streng, strikt, kompromisslos
+glatt | eben, flach, spiegelglatt, rutschig, poliert, geschliffen
+rau | uneben, holprig, grob, rissig, borstig, struppig
+rund | kugelförmig, kreisförmig, gewölbt, abgerundet, gerundet
+eckig | kantig, winklig, spitzwinklig, rechtwinklig
+breit | weit, ausladend, geräumig, umfangreich, ausgedehnt
+schmal | eng, dünn, schlank, knapp, begrenzt
+dick | stark, kräftig, korpulent, füllig, beleibt, wuchtig, mollig
+dünn | schmal, schlank, mager, zart, fein, hager, zierlich
+lang | ausgedehnt, langgestreckt, langwierig, weitläufig
+kurz | knapp, gedrängt, bündig, flüchtig, kurzzeitig, prägnant
+tief | abgrundtief, bodenlos, tiefgründig, eingesenkt
+hoch | erhöht, aufragend, turmhoch, erhaben
+niedrig | flach, tief, gering, klein, bescheiden
+gleich | identisch, übereinstimmend, ähnlich, einheitlich, deckungsgleich
+verschieden | unterschiedlich, abweichend, ungleich, anders, vielfältig, divers
+ganz | komplett, vollständig, völlig, gesamt, vollkommen, restlos, intakt
+teilweise | zum Teil, stückweise, partiell, in Teilen, bedingt
+genug | ausreichend, hinreichend, genügend, reichlich
+viel | zahlreich, reichlich, massenhaft, vielfach, eine Menge, ein Haufen
+wenig | gering, spärlich, kaum, knapp, bisschen, mäßig
+gern | bereitwillig, mit Vergnügen, liebend gern, freiwillig
+leider | bedauerlicherweise, schade, unglücklicherweise, ach
+trotzdem | dennoch, gleichwohl, nichtsdestotrotz, dessen ungeachtet, allerdings
+deshalb | daher, darum, deswegen, folglich, aus diesem Grund, somit
+aber | jedoch, doch, allerdings, dagegen, indes, hingegen
+auch | außerdem, ebenfalls, zudem, ferner, überdies, gleichfalls
+außerdem | zudem, überdies, ferner, darüber hinaus, obendrein, des Weiteren
+zuerst | anfangs, zunächst, erst, zu Beginn, in erster Linie
+schließlich | endlich, letztlich, am Ende, zuletzt, abschließend
+sofort | gleich, umgehend, unverzüglich, auf der Stelle, augenblicklich
+heute | gegenwärtig, derzeit, momentan, am heutigen Tag
+morgen | am nächsten Tag, tags darauf, der kommende Tag
+hier | an dieser Stelle, da, an diesem Ort, vor Ort
+dort | da, drüben, an jener Stelle, jenseits
+überall | allerorten, allseits, an jedem Ort, ringsum, landauf landab

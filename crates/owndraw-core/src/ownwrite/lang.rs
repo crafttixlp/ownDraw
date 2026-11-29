@@ -1,19 +1,159 @@
-//! Rechtschreibprüfung, Silbentrennung und Autokorrektur (Deutsch/Englisch), reines Rust.
+//! Rechtschreibprüfung, Silbentrennung und Autokorrektur, reines Rust.
 //!
-//! Daten (gzip, per `include_bytes!`): Häufigkeitslisten (FrequencyWords, CC-BY-SA-4.0) und
-//! Trennmuster (hyph-utf8, MIT bzw. Kuiken-Lizenz); siehe `assets/lang/LICENSE-wortlisten.md`.
-//! Alles wird beim ersten Aufruf entpackt (`OnceLock`).
+//! Deutsch und Englisch: Wörterbuch aus Häufigkeitslisten (FrequencyWords, CC-BY-SA-4.0) und Trennmuster
+//! (hyph-utf8, MIT bzw. Kuiken-Lizenz); siehe `assets/lang/LICENSE-wortlisten.md`. Die Daten sind gzip-komprimiert
+//! (`include_bytes!`) und werden beim ersten Aufruf entpackt (`OnceLock`).
+//!
+//! Französisch, Spanisch, Italienisch, Niederländisch, Portugiesisch: selbst erstellte Grundwortliste
+//! (`assets/lang/grund-*.txt`, von OwnDraw geschrieben, Lizenz wie der Programmcode) und regelbasierte
+//! Silbentrennung (`lang/small.rs`). Für diese Sprachen gibt es kein vollständiges Wörterbuch; die Prüfung meldet
+//! nur offensichtlich unmögliche Wörter.
+//!
+//! Die Sprache gilt je Textstelle ([`Scope`]): `zxx` wird nicht geprüft, Sprachen ohne Wörterbuch ebenfalls nicht.
+
+pub mod collate;
+pub mod doc;
+mod small;
 
 use flate2::read::GzDecoder;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// Sprache für Trennung und Wörterbuch.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Lang {
     De,
     En,
+    Fr,
+    Es,
+    It,
+    Nl,
+    Pt,
+}
+
+impl Lang {
+    /// Alle Sprachen mit Wörterbuch oder Grundwortliste.
+    pub const ALL: [Lang; 7] = [Lang::De, Lang::En, Lang::Fr, Lang::Es, Lang::It, Lang::Nl, Lang::Pt];
+
+    /// Sprache aus einer BCP-47-Kennung („de-DE“, „fr“, „pt_BR“); `None` bei leer, `zxx` und unbekannten Sprachen.
+    pub fn from_tag(tag: &str) -> Option<Lang> {
+        let t = tag.trim().to_ascii_lowercase();
+        let base = t.split(['-', '_']).next().unwrap_or("");
+        Some(match base {
+            "de" | "deu" | "ger" => Lang::De,
+            "en" | "eng" => Lang::En,
+            "fr" | "fra" | "fre" => Lang::Fr,
+            "es" | "spa" => Lang::Es,
+            "it" | "ita" => Lang::It,
+            "nl" | "nld" | "dut" => Lang::Nl,
+            "pt" | "por" => Lang::Pt,
+            _ => return None,
+        })
+    }
+
+    /// Zweibuchstabiger Sprachcode.
+    pub fn code(self) -> &'static str {
+        match self {
+            Lang::De => "de",
+            Lang::En => "en",
+            Lang::Fr => "fr",
+            Lang::Es => "es",
+            Lang::It => "it",
+            Lang::Nl => "nl",
+            Lang::Pt => "pt",
+        }
+    }
+
+    /// Deutscher Name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Lang::De => "Deutsch",
+            Lang::En => "Englisch",
+            Lang::Fr => "Französisch",
+            Lang::Es => "Spanisch",
+            Lang::It => "Italienisch",
+            Lang::Nl => "Niederländisch",
+            Lang::Pt => "Portugiesisch",
+        }
+    }
+
+    /// Hat die Sprache ein vollständiges Wörterbuch (sonst nur Grundwortliste und Regeln)?
+    pub fn has_dictionary(self) -> bool {
+        matches!(self, Lang::De | Lang::En)
+    }
+}
+
+/// Wofür ein Textstück geprüft wird.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// Keine Prüfung und keine Trennung (`zxx`, Sprache ohne Daten).
+    Skip,
+    /// Eine bestimmte Sprache.
+    Lang(Lang),
+    /// Ohne Sprachangabe: Deutsch und Englisch zusammen (wie früher).
+    Auto,
+}
+
+impl Scope {
+    /// Aus einer Sprachkennung: leer = [`Scope::Auto`], `zxx`/unbekannt = [`Scope::Skip`].
+    pub fn from_tag(tag: &str) -> Scope {
+        let t = tag.trim();
+        if t.is_empty() {
+            return Scope::Auto;
+        }
+        match Lang::from_tag(t) {
+            Some(l) => Scope::Lang(l),
+            None => Scope::Skip,
+        }
+    }
+}
+
+/// Schalter der Rechtschreibprüfung (Rechtschreibdialog ▸ Optionen).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpellOpts {
+    /// Großschreibung prüfen: kleiner Wortanfang am Satzanfang und Großbuchstaben mitten im Wort melden.
+    pub check_caps: bool,
+    /// Wörter mit Zahlen prüfen (sonst übersprungen).
+    pub check_numbers: bool,
+    /// Wörter in GROSSBUCHSTABEN ignorieren (Abkürzungen).
+    pub ignore_upper: bool,
+}
+
+impl Default for SpellOpts {
+    fn default() -> Self {
+        SpellOpts { check_caps: false, check_numbers: false, ignore_upper: true }
+    }
+}
+
+fn opts_cell() -> &'static Mutex<SpellOpts> {
+    static O: OnceLock<Mutex<SpellOpts>> = OnceLock::new();
+    O.get_or_init(|| Mutex::new(SpellOpts::default()))
+}
+
+static GEN: AtomicU64 = AtomicU64::new(0);
+
+/// Zähler, der bei jeder Änderung an Wörterlisten oder Schaltern der Prüfung steigt (zum Entwerten von
+/// Zwischenspeichern der Wellenlinien).
+pub fn generation() -> u64 {
+    GEN.load(Ordering::Relaxed)
+}
+
+/// Meldet eine Änderung an den Einstellungen der Prüfung.
+pub fn bump_generation() {
+    GEN.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Aktuelle Schalter der Rechtschreibprüfung.
+pub fn spell_opts() -> SpellOpts {
+    opts_cell().lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Schalter der Rechtschreibprüfung setzen.
+pub fn set_spell_opts(o: SpellOpts) {
+    *opts_cell().lock().unwrap_or_else(|e| e.into_inner()) = o;
+    bump_generation();
 }
 
 // ---------------------------------------------------------------- Daten
@@ -53,7 +193,11 @@ const MAX_BUCKET: usize = 32;
 
 impl Dict {
     fn load(gz: &[u8], blocked: &HashSet<&str>) -> Dict {
-        let text: &'static str = Box::leak(gunzip(gz).into_boxed_str());
+        Dict::from_text(Box::leak(gunzip(gz).into_boxed_str()), blocked)
+    }
+
+    /// Wörterbuch aus Text mit einem Wort je Zeile (in Häufigkeitsreihenfolge).
+    fn from_text(text: &'static str, blocked: &HashSet<&str>) -> Dict {
         let mut spans = Vec::new();
         let mut buckets: Vec<Vec<(u32, u64)>> = vec![Vec::new(); MAX_BUCKET + 1];
         let mut pos = 0usize;
@@ -103,51 +247,136 @@ fn dicts() -> &'static Dicts {
     })
 }
 
-// ---------------------------------------------------------------- Benutzerwörter
+// ---------------------------------------------------------------- Benutzerwörter, Ausnahmen, ignorierte Wörter
 
+/// Wortliste ohne Duplikate (Groß-/Kleinschreibung egal), Reihenfolge des Hinzufügens.
 #[derive(Default)]
-struct UserWords {
+struct WordList {
     list: Vec<String>,
     lower: HashSet<String>,
 }
 
-fn user() -> &'static Mutex<UserWords> {
-    static U: OnceLock<Mutex<UserWords>> = OnceLock::new();
-    U.get_or_init(|| Mutex::new(UserWords::default()))
-}
-
-/// Wort zum Benutzerwörterbuch hinzufügen (ohne Duplikate, Groß-/Kleinschreibung egal).
-pub fn add_user_word(w: &str) {
-    let w = w.trim();
-    if w.is_empty() {
-        return;
+impl WordList {
+    fn add(&mut self, w: &str) -> bool {
+        let w = w.trim();
+        if w.is_empty() || !self.lower.insert(w.to_lowercase()) {
+            return false;
+        }
+        self.list.push(w.to_string());
+        true
     }
-    let mut u = user().lock().unwrap_or_else(|e| e.into_inner());
-    if u.lower.insert(w.to_lowercase()) {
-        u.list.push(w.to_string());
+
+    fn remove(&mut self, w: &str) -> bool {
+        let lc = w.trim().to_lowercase();
+        if !self.lower.remove(&lc) {
+            return false;
+        }
+        self.list.retain(|x| x.to_lowercase() != lc);
+        true
     }
-}
 
-/// Alle Benutzerwörter (Reihenfolge des Hinzufügens).
-pub fn user_words() -> Vec<String> {
-    user().lock().unwrap_or_else(|e| e.into_inner()).list.clone()
-}
-
-/// Benutzerwörter ersetzen (z. B. beim Laden der Einstellungen).
-pub fn set_user_words(v: Vec<String>) {
-    let mut u = user().lock().unwrap_or_else(|e| e.into_inner());
-    u.list.clear();
-    u.lower.clear();
-    for w in v {
-        let w = w.trim().to_string();
-        if !w.is_empty() && u.lower.insert(w.to_lowercase()) {
-            u.list.push(w);
+    fn set(&mut self, v: Vec<String>) {
+        self.list.clear();
+        self.lower.clear();
+        for w in v {
+            self.add(&w);
         }
     }
 }
 
+fn user() -> &'static Mutex<WordList> {
+    static U: OnceLock<Mutex<WordList>> = OnceLock::new();
+    U.get_or_init(|| Mutex::new(WordList::default()))
+}
+
+/// Ausnahmen: Wörter, die immer als falsch gelten (auch wenn das Wörterbuch sie kennt).
+fn exceptions() -> &'static Mutex<WordList> {
+    static U: OnceLock<Mutex<WordList>> = OnceLock::new();
+    U.get_or_init(|| Mutex::new(WordList::default()))
+}
+
+/// „Alle ignorieren“: gilt nur für diese Sitzung.
+fn ignored() -> &'static Mutex<WordList> {
+    static U: OnceLock<Mutex<WordList>> = OnceLock::new();
+    U.get_or_init(|| Mutex::new(WordList::default()))
+}
+
+fn locked(m: &'static Mutex<WordList>) -> std::sync::MutexGuard<'static, WordList> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Wort zum Benutzerwörterbuch hinzufügen (ohne Duplikate, Groß-/Kleinschreibung egal).
+pub fn add_user_word(w: &str) {
+    bump_generation();
+    locked(user()).add(w);
+    locked(exceptions()).remove(w);
+}
+
+/// Wort aus dem Benutzerwörterbuch löschen; `true`, wenn es darin war.
+pub fn remove_user_word(w: &str) -> bool {
+    bump_generation();
+    locked(user()).remove(w)
+}
+
+/// Alle Benutzerwörter (Reihenfolge des Hinzufügens).
+pub fn user_words() -> Vec<String> {
+    locked(user()).list.clone()
+}
+
+/// Benutzerwörter ersetzen (z. B. beim Laden der Einstellungen).
+pub fn set_user_words(v: Vec<String>) {
+    bump_generation();
+    locked(user()).set(v);
+}
+
+/// Wort als Ausnahme eintragen: es wird immer als falsch gemeldet. Ein gleiches Benutzerwort wird entfernt.
+pub fn add_exception_word(w: &str) {
+    bump_generation();
+    if locked(exceptions()).add(w) {
+        locked(user()).remove(w);
+    }
+}
+
+/// Ausnahme löschen; `true`, wenn sie vorhanden war.
+pub fn remove_exception_word(w: &str) -> bool {
+    bump_generation();
+    locked(exceptions()).remove(w)
+}
+
+/// Alle Ausnahmewörter.
+pub fn exception_words() -> Vec<String> {
+    locked(exceptions()).list.clone()
+}
+
+/// Ausnahmewörter ersetzen.
+pub fn set_exception_words(v: Vec<String>) {
+    bump_generation();
+    locked(exceptions()).set(v);
+}
+
+/// Wort für diese Sitzung ignorieren („Alle ignorieren“).
+pub fn ignore_word(w: &str) {
+    bump_generation();
+    locked(ignored()).add(w);
+}
+
+/// Alle in dieser Sitzung ignorierten Wörter.
+pub fn ignored_words() -> Vec<String> {
+    locked(ignored()).list.clone()
+}
+
+/// Die Liste der ignorierten Wörter leeren.
+pub fn clear_ignored() {
+    bump_generation();
+    locked(ignored()).set(Vec::new());
+}
+
 fn is_user_word(lc: &str) -> bool {
-    user().lock().unwrap_or_else(|e| e.into_inner()).lower.contains(lc)
+    locked(user()).lower.contains(lc) || locked(ignored()).lower.contains(lc)
+}
+
+fn is_exception(lc: &str) -> bool {
+    locked(exceptions()).lower.contains(lc)
 }
 
 // ---------------------------------------------------------------- Rechtschreibung
@@ -184,53 +413,84 @@ fn is_compound(lc: &str) -> bool {
 }
 
 /// Ein Wort ohne Bindestrich.
-fn check_single(p: &str) -> bool {
-    if p.chars().count() <= 1 {
+fn check_single_in(p: &str, sc: Scope) -> bool {
+    if p.chars().count() <= 1 || sc == Scope::Skip {
         return true;
     }
     let lc = lower(p);
+    if is_exception(&lc) {
+        return false;
+    }
     if is_user_word(&lc) {
         return true;
     }
     let d = dicts();
-    if d.de.contains(&lc) || d.en.contains(&lc) {
+    // Wörterbücher, die zur Sprache gehören
+    let (use_de, use_en) = match sc {
+        Scope::Lang(Lang::De) => (true, false),
+        Scope::Lang(Lang::En) => (false, true),
+        Scope::Lang(l) => return small::known(&lc, l),
+        _ => (true, true),
+    };
+    let known = |t: &str| (use_de && d.de.contains(t)) || (use_en && d.en.contains(t));
+    if known(&lc) {
         return true;
     }
     // Apostroph: "geht's", "it's", "Peter's": Teile einzeln, kurze Reste (s, ll, t ...) erlaubt
     if lc.contains('\'') {
-        return lc
-            .split('\'')
-            .filter(|t| !t.is_empty())
-            .all(|t| t.chars().count() <= 2 || d.de.contains(t) || d.en.contains(t));
+        return lc.split('\'').filter(|t| !t.is_empty()).all(|t| t.chars().count() <= 2 || known(t));
     }
-    is_compound(&lc)
+    use_de && is_compound(&lc)
 }
 
 /// Ist das Wort in Deutsch oder Englisch bekannt, ein Benutzerwort, eine Zahl, Abkürzung oder URL?
 pub fn is_correct(word: &str) -> bool {
+    is_correct_in(word, Scope::Auto)
+}
+
+/// Wie [`is_correct`] für eine bestimmte Sprache (und mit den Schaltern aus [`spell_opts`]).
+pub fn is_correct_in(word: &str, sc: Scope) -> bool {
+    if sc == Scope::Skip {
+        return true;
+    }
+    let o = spell_opts();
     let w = word.trim().replace('\u{2019}', "'");
     if w.contains('@') || w.contains("://") || w.starts_with("www.") {
         return true;
     }
     let w = w.trim_matches(|c: char| !c.is_alphanumeric());
-    if w.is_empty() || w.chars().any(|c| c.is_ascii_digit()) {
+    if w.is_empty() {
         return true;
+    }
+    if w.chars().any(|c| c.is_ascii_digit()) {
+        if !o.check_numbers {
+            return true;
+        }
+        // nur die Buchstabenteile prüfen ("10kg" -> "kg")
+        return w.split(|c: char| c.is_ascii_digit()).filter(|t| t.chars().count() > 1 && t.chars().all(|c| c.is_alphabetic())).all(|t| check_single_in(t, sc));
     }
     let letters = w.chars().filter(|c| c.is_alphabetic());
     // Abkürzung in Großbuchstaben (USA, PDF, ÖPNV)
-    if letters.clone().count() <= 6 && letters.clone().all(|c| c.is_uppercase()) && !w.contains('-') {
+    if o.ignore_upper && letters.clone().count() >= 2 && letters.clone().all(|c| c.is_uppercase()) && !w.contains('-') {
         return true;
     }
     // "z.B", "u.a": kurze Teile mit Punkten
     if w.contains('.') {
         return w.split('.').all(|t| t.chars().count() <= 3);
     }
-    w.split('-').filter(|t| !t.is_empty()).all(check_single)
+    w.split('-').filter(|t| !t.is_empty()).all(|t| check_single_in(t, sc))
 }
 
-/// Zeichenbereiche (Start, Ende exklusiv; char-Indizes) falsch geschriebener Wörter.
+/// Zeichenbereiche (Start, Ende exklusiv; char-Indizes) falsch geschriebener Wörter (Deutsch und Englisch).
 pub fn misspelled(text: &str) -> Vec<(usize, usize)> {
+    misspelled_in(text, &|_| Scope::Auto)
+}
+
+/// Wie [`misspelled`], aber mit Sprache je Textstelle: `scope_at(i)` liefert den [`Scope`] des Zeichens `i`.
+/// Wörter in Stellen mit [`Scope::Skip`] werden nicht geprüft.
+pub fn misspelled_in(text: &str, scope_at: &dyn Fn(usize) -> Scope) -> Vec<(usize, usize)> {
     let c: Vec<char> = text.chars().collect();
+    let o = spell_opts();
     let mut out = Vec::new();
     let mut i = 0;
     while i < c.len() {
@@ -264,10 +524,11 @@ pub fn misspelled(text: &str) -> Vec<(usize, usize)> {
                         break;
                     }
                 }
+                let sc = scope_at(j);
                 let w: String = c[j..k].iter().collect();
                 // Abkürzungen mit Punkt ("z.B.") nicht zerlegen
                 let abk = k < e && c[k] == '.' && k + 1 < e && c[k + 1].is_alphabetic();
-                if !abk && !is_correct(&w) {
+                if sc != Scope::Skip && !abk && (!is_correct_in(&w, sc) || (o.check_caps && caps_error(&c, j, k))) {
                     out.push((j, k));
                 }
                 j = k.max(j + 1);
@@ -276,6 +537,20 @@ pub fn misspelled(text: &str) -> Vec<(usize, usize)> {
         i = e;
     }
     out
+}
+
+/// Großschreibung: kleiner Anfang am Satzanfang oder Großbuchstabe mitten im Wort („hAus“).
+fn caps_error(c: &[char], j: usize, k: usize) -> bool {
+    let w = &c[j..k];
+    if w.len() < 2 || w.iter().any(|ch| ch.is_ascii_digit()) {
+        return false;
+    }
+    let s: String = w.iter().collect();
+    if is_user_word(&lower(&s)) {
+        return false;
+    }
+    let mixed = w.windows(2).any(|p| p[0].is_lowercase() && p[1].is_uppercase());
+    mixed || (w[0].is_lowercase() && w.iter().all(|ch| ch.is_alphabetic() || *ch == '-') && satzanfang(c, j, &[]))
 }
 
 /// Editierdistanz (Damerau/OSA) bis 2; sonst 3.
@@ -320,7 +595,7 @@ fn capitalize(s: &str) -> String {
 }
 
 /// Schreibweise von `orig` (alles groß / erster Buchstabe groß / klein) auf `s` übertragen.
-fn apply_case(orig: &str, s: &str) -> String {
+pub(crate) fn apply_case(orig: &str, s: &str) -> String {
     let letters: Vec<char> = orig.chars().filter(|c| c.is_alphabetic()).collect();
     if letters.len() > 1 && letters.iter().all(|c| c.is_uppercase()) {
         s.to_uppercase()
@@ -333,6 +608,11 @@ fn apply_case(orig: &str, s: &str) -> String {
 
 /// Bis zu `n` Vorschläge (Editierdistanz <= 2, nach Distanz, dann Häufigkeit).
 pub fn suggest(word: &str, n: usize) -> Vec<String> {
+    suggest_in(word, n, Scope::Auto)
+}
+
+/// Wie [`suggest`] für eine bestimmte Sprache (nur deren Wörterbuch).
+pub fn suggest_in(word: &str, n: usize, sc: Scope) -> Vec<String> {
     let lc: Vec<char> = lower(word.trim()).chars().collect();
     if n == 0 || lc.is_empty() || lc.len() > 30 {
         return Vec::new();
@@ -340,10 +620,21 @@ pub fn suggest(word: &str, n: usize) -> Vec<String> {
     let lcs: String = lc.iter().collect();
     let m = mask(&lc);
     let d = dicts();
+    let small_d;
+    let list: Vec<&Dict> = match sc {
+        Scope::Skip => return Vec::new(),
+        Scope::Auto => vec![&d.de, &d.en],
+        Scope::Lang(Lang::De) => vec![&d.de],
+        Scope::Lang(Lang::En) => vec![&d.en],
+        Scope::Lang(l) => {
+            small_d = small::dict(l);
+            vec![small_d]
+        }
+    };
     // (Distanz, Rang, Wort)
     let mut cand: Vec<(u8, u32, &str)> = Vec::new();
     let mut buf: Vec<char> = Vec::new();
-    for dict in [&d.de, &d.en] {
+    for dict in list {
         let lo = lc.len().saturating_sub(2).max(1);
         for len in lo..=(lc.len() + 2).min(MAX_BUCKET) {
             for &(rank, wm) in &dict.buckets[len] {
@@ -432,8 +723,8 @@ fn patterns(l: Lang) -> &'static Patterns {
     static DE: OnceLock<Patterns> = OnceLock::new();
     static EN: OnceLock<Patterns> = OnceLock::new();
     match l {
-        Lang::De => DE.get_or_init(|| load_patterns(HYPH_DE_GZ, 2, 2)),
         Lang::En => EN.get_or_init(|| load_patterns(HYPH_EN_GZ, 2, 3)),
+        _ => DE.get_or_init(|| load_patterns(HYPH_DE_GZ, 2, 2)),
     }
 }
 
@@ -479,8 +770,14 @@ fn pick_lang(lc: &str) -> Lang {
     }
 }
 
-/// Erlaubte Trennstellen als char-Index (Trennung vor diesem Zeichen).
+/// Erlaubte Trennstellen als char-Index (Trennung vor diesem Zeichen); Sprache wird je Wort erraten.
 pub fn hyphenate(word: &str) -> Vec<usize> {
+    hyphenate_in(word, Scope::Auto)
+}
+
+/// Wie [`hyphenate`] für eine bestimmte Sprache: Deutsch und Englisch über Trennmuster, die übrigen Sprachen über
+/// Silbenregeln. Bei [`Scope::Skip`] gibt es nur die Stellen hinter Bindestrichen.
+pub fn hyphenate_in(word: &str, sc: Scope) -> Vec<usize> {
     let c: Vec<char> = word.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -493,9 +790,17 @@ pub fn hyphenate(word: &str) -> Vec<usize> {
         while e < c.len() && c[e].is_alphabetic() {
             e += 1;
         }
-        let seg: String = c[i..e].iter().collect();
-        let lang = pick_lang(&lower(&seg));
-        out.extend(liang(&c[i..e], patterns(lang)).into_iter().map(|x| x + i));
+        let seg = &c[i..e];
+        let breaks = match sc {
+            Scope::Skip => Vec::new(),
+            Scope::Lang(l) if !l.has_dictionary() => small::hyphenate(seg, l),
+            Scope::Lang(Lang::En) => liang(seg, patterns(Lang::En)),
+            _ => {
+                let s: String = seg.iter().collect();
+                liang(seg, patterns(pick_lang(&lower(&s))))
+            }
+        };
+        out.extend(breaks.into_iter().map(|x| x + i));
         // Bindestrich selbst ist auch eine Trennstelle (danach)
         if e + 1 < c.len() && c[e] == '-' && c[e + 1].is_alphabetic() {
             out.push(e + 1);
@@ -547,8 +852,35 @@ const TYPOS: &[(&str, &str)] = &[
     ("poeple", "people"),
 ];
 
-fn typo_fix(lc: &str) -> Option<&'static str> {
-    TYPOS.iter().find(|t| t.0 == lc).map(|t| t.1)
+/// Häufige Tippfehler weiterer Sprachen (nur Autokorrektur; selbst erstellt).
+const TYPOS_FR: &[(&str, &str)] = &[("jai", "j'ai"), ("sil", "s'il"), ("quil", "qu'il"), ("tres", "très"), ("deja", "déjà"), ("apres", "après"), ("ete", "été"), ("voila", "voilà"), ("francais", "français"), ("mercie", "merci"), ("bonjoure", "bonjour"), ("beacoup", "beaucoup"), ("beaucop", "beaucoup")];
+const TYPOS_ES: &[(&str, &str)] = &[("tambien", "también"), ("mas", "más"), ("ahi", "ahí"), ("aqui", "aquí"), ("asi", "así"), ("despues", "después"), ("estan", "están"), ("espanol", "español"), ("senor", "señor"), ("manana", "mañana"), ("graciaz", "gracias"), ("porfavor", "por favor"), ("aver", "a ver"), ("haber si", "a ver si")];
+const TYPOS_IT: &[(&str, &str)] = &[("perche", "perché"), ("piu", "più"), ("gia", "già"), ("cosi", "così"), ("pero", "però"), ("citta", "città"), ("qual'è", "qual è"), ("un'po", "un po'"), ("grazzie", "grazie"), ("ciaoo", "ciao"), ("sopratutto", "soprattutto"), ("qualcheduno", "qualcuno")];
+const TYPOS_NL: &[(&str, &str)] = &[("mischien", "misschien"), ("nogsteeds", "nog steeds"), ("asjeblieft", "alsjeblieft"), ("alsjebleift", "alsjeblieft"), ("hoeveal", "hoeveel"), ("bedakt", "bedankt"), ("vandaa", "vandaag")];
+const TYPOS_PT: &[(&str, &str)] = &[("voce", "você"), ("tambem", "também"), ("nao", "não"), ("ate", "até"), ("so", "só"), ("ja", "já"), ("entao", "então"), ("obrigdo", "obrigado"), ("porfavor", "por favor"), ("agente", "a gente"), ("mt", "muito")];
+
+/// Index in [`TYPOS`], ab dem die englischen Einträge beginnen.
+fn typos_en_start() -> usize {
+    TYPOS.iter().position(|t| t.0 == "teh").unwrap_or(0)
+}
+
+/// Tippfehlertabelle für eine Sprachkennung (leer = Deutsch und Englisch zusammen).
+pub fn typo_table(tag: &str) -> &'static [(&'static str, &'static str)] {
+    match Scope::from_tag(tag) {
+        Scope::Lang(Lang::De) => &TYPOS[..typos_en_start()],
+        Scope::Lang(Lang::En) => &TYPOS[typos_en_start()..],
+        Scope::Lang(Lang::Fr) => TYPOS_FR,
+        Scope::Lang(Lang::Es) => TYPOS_ES,
+        Scope::Lang(Lang::It) => TYPOS_IT,
+        Scope::Lang(Lang::Nl) => TYPOS_NL,
+        Scope::Lang(Lang::Pt) => TYPOS_PT,
+        Scope::Skip => &[],
+        Scope::Auto => TYPOS,
+    }
+}
+
+fn typo_fix_in(lc: &str, tag: &str) -> Option<&'static str> {
+    typo_table(tag).iter().find(|t| t.0 == lc && t.1 != lc).map(|t| t.1)
 }
 
 /// Kürzel, nach deren Punkt kein neuer Satz beginnt.
@@ -558,6 +890,11 @@ const ABKUERZUNGEN: &[&str] = &[
     "engl", "dt", "frz", "bd", "kap", "abs", "art", "vol", "no", "fig", "sen", "jun", "fa", "hr", "fr",
 ];
 
+/// Ist `lc` (klein, ohne Punkt) eine bekannte Abkürzung?
+pub(crate) fn is_abbrev(lc: &str) -> bool {
+    ABKUERZUNGEN.contains(&lc)
+}
+
 const OEFFNER: &str = "\"„‚“‘'([{«»¡¿";
 const SCHLIESSER: &str = "\"“”‘’')]}«»";
 
@@ -566,7 +903,7 @@ fn is_boundary(c: char) -> bool {
 }
 
 /// Beginnt an Position `s` (Wortanfang) ein neuer Satz?
-fn satzanfang(c: &[char], s: usize, extra: &[String]) -> bool {
+pub(crate) fn satzanfang(c: &[char], s: usize, extra: &[String]) -> bool {
     let mut j = s;
     while j > 0 && OEFFNER.contains(c[j - 1]) {
         j -= 1;
@@ -647,11 +984,13 @@ pub struct AcOpts {
     pub ordinal: bool,
     pub list: bool,
     pub rule: bool,
+    /// Sprache der Textstelle (BCP-47, z. B. „fr-FR“) für die Tippfehlertabelle; leer = Deutsch und Englisch.
+    pub lang: String,
 }
 
 impl Default for AcOpts {
     fn default() -> Self {
-        AcOpts { replace: true, dash: true, sentence: true, two_caps: true, dbl: true, sgl: true, quotes: ['„', '“', '‚', '‘'], abbr: Vec::new(), keep_caps: Vec::new(), url: true, bold: true, ordinal: false, list: false, rule: false }
+        AcOpts { replace: true, dash: true, sentence: true, two_caps: true, dbl: true, sgl: true, quotes: ['„', '“', '‚', '‘'], abbr: Vec::new(), keep_caps: Vec::new(), url: true, bold: true, ordinal: false, list: false, rule: false, lang: String::new() }
     }
 }
 
@@ -742,7 +1081,7 @@ pub fn autocorrect_with(before: &str, typed: char, o: &AcOpts) -> Option<Correct
         }
     }
     let orig: String = c[s..].iter().collect();
-    let mut w = match o.replace.then(|| typo_fix(&lower(&orig))).flatten() {
+    let mut w = match o.replace.then(|| typo_fix_in(&lower(&orig), &o.lang)).flatten() {
         Some(r) => apply_case(&orig, r),
         None => orig.clone(),
     };

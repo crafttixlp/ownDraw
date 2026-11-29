@@ -34,6 +34,7 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
         Cmd::WordCount => Box::new(stats::WordCountDlg::default()),
         Cmd::DocProps => Box::new(stats::DocPropsDlg::new(w)),
         Cmd::Spelling => Box::new(spell::SpellDlg::new(w, sh)),
+        Cmd::Thesaurus => Box::new(spell::ThesaurusDlg::new(w)),
         Cmd::Protect => Box::new(review::ProtectDlg::new(w)),
         Cmd::SaveVersion => Box::new(review::SaveVersionDlg::new(w)),
         Cmd::Versions => Box::new(review::VersionsDlg::default()),
@@ -86,6 +87,7 @@ pub(super) fn help_width(ctx: &egui::Context, w: f32) -> f32 {
 
 pub use access::{issue_row, jump};
 pub use help::{explain, tip_card};
+pub use spell::{load_settings as load_spell_settings, save_settings as save_spell_settings, synonyms_at, GrammarInfoDlg};
 pub use wizard::LoadStylesDlg;
 
 /// Nicht abdunkelndes, verschiebbares Fenster für Dialoge, die offen bleiben (Suchen, Zählen, Rechtschreibung …).
@@ -185,7 +187,7 @@ mod tests {
         let base = tempfile::tempdir().unwrap();
         let mut app = App::new(Box::new(crate::platform::stub::StubPlatform::with_base(base.path().to_path_buf())), Settings::default(), None);
         let cmds = [
-            Cmd::Replace, Cmd::WordCount, Cmd::DocProps, Cmd::Spelling, Cmd::Protect, Cmd::SaveVersion, Cmd::Versions, Cmd::TrackManage, Cmd::Shortcuts, Cmd::ManageTemplates, Cmd::LetterWizard, Cmd::BusinessCards, Cmd::CustomizeBars, Cmd::AccessCheck, Cmd::Redact, Cmd::RedactAuto, Cmd::TipOfDay, Cmd::License, Cmd::Feedback, Cmd::CheckUpdate, Cmd::Options, Cmd::About, Cmd::SaveAs, Cmd::Export, Cmd::PasteSpecial, Cmd::NewFromTemplate,
+            Cmd::Replace, Cmd::WordCount, Cmd::DocProps, Cmd::Spelling, Cmd::Thesaurus, Cmd::Protect, Cmd::SaveVersion, Cmd::Versions, Cmd::TrackManage, Cmd::Shortcuts, Cmd::ManageTemplates, Cmd::LetterWizard, Cmd::BusinessCards, Cmd::CustomizeBars, Cmd::AccessCheck, Cmd::Redact, Cmd::RedactAuto, Cmd::TipOfDay, Cmd::License, Cmd::Feedback, Cmd::CheckUpdate, Cmd::Options, Cmd::About, Cmd::SaveAs, Cmd::Export, Cmd::PasteSpecial, Cmd::NewFromTemplate,
             Cmd::SaveAsTemplate, Cmd::MergeData, Cmd::MergeRun, Cmd::Envelope, Cmd::Labels, Cmd::Print, Cmd::ExportPdf, Cmd::SendMail, Cmd::AutoAbstract, Cmd::HtmlDocs, Cmd::CommentsDeleteBy,
         ];
         for narrow_screen in [false, true] {

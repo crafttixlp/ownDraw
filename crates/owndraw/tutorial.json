@@ -1098,6 +1098,27 @@
           "text": "Ein vorhandener Literaturverweis lässt sich auf eine andere Quelle umstellen, oder die Angaben der Quelle werden geändert.",
           "how": ["Verzeichnis ▸ Literaturverweis bearbeiten (oder Doppelklick über Feldbefehl bearbeiten).", "Unter „Weitere Angaben“: Herausgeber, Zeitschrift, Reihe, Band, Monat, Auflage, Institution, ISBN, DOI und Anmerkung."],
           "covers": ["ownwrite:Literaturverweis bearbeiten"]
+        },
+        {
+          "id": "tx-thesaurus",
+          "title": "Thesaurus: Synonyme nachschlagen",
+          "text": "Der Thesaurus zeigt Wörter gleicher Bedeutung für das Wort an der Schreibmarke, nach Bedeutungen gruppiert. Er kennt Deutsch und Englisch (selbst erstellte Liste häufiger Wörter; gebeugte Formen werden auf die Grundform zurückgeführt).",
+          "how": ["Extras ▸ Sprache ▸ Thesaurus (Strg+F7) öffnet den Dialog. Wähle eine Bedeutung und ein Synonym und klicke „Ersetzen“; die Groß-/Kleinschreibung passt sich an.", "Doppelklick auf ein Synonym schlägt dieses Wort nach, „Zurück“ geht zum vorigen Wort. Oben tippst du jedes beliebige Wort zum Nachschlagen.", "Rechtsklick auf ein Wort ▸ Synonyme zeigt die häufigsten Synonyme direkt im Kontextmenü."],
+          "covers": ["ownwrite:Thesaurus"]
+        },
+        {
+          "id": "tx-grammatik",
+          "title": "Grammatikprüfung mit blauer Wellenlinie",
+          "text": "Neben der roten Rechtschreib-Wellenlinie markiert OwnWrite regelbasiert Grammatik- und Stilhinweise in Deutsch und Englisch mit einer blauen Wellenlinie: doppelte Wörter, Leerzeichen vor und nach Satzzeichen, kleiner Satzanfang, Komma vor „dass/weil/obwohl/aber“, „das/dass“, „seid/seit“, „wider/wieder“, Anführungszeichen, „a/an“, „its/it's“, Zahl und Einheit und mehr (über 25 Regeln).",
+          "how": ["Rechtsklick auf die unterstrichene Stelle: Vorschlag übernehmen, „Regel ignorieren“ oder „Erklärung“.", "Extras ▸ Grammatikprüfung schaltet die Prüfung ein oder aus.", "Extras ▸ Rechtschreibung (F7) zeigt Grammatikhinweise mit „Vorschlag übernehmen“, „Einmal ignorieren“ und „Regel ignorieren“; der Reiter „Grammatikregeln“ schaltet jede Regel einzeln ein oder aus."],
+          "covers": ["ownwrite:Automatische Grammatikprüfung"]
+        },
+        {
+          "id": "tx-sprachen-pruefung",
+          "title": "Sprachen, Wörterbuch und Prüfoptionen",
+          "text": "Die Prüfung richtet sich nach der Sprache jeder Textstelle (Extras ▸ Sprache). Text in „Keine Sprache“ und in Sprachen ohne Wörterbuch bleibt ungeprüft. Neben Deutsch und Englisch gibt es für Französisch, Spanisch, Italienisch, Niederländisch und Portugiesisch eine selbst erstellte Grundwortliste mit Silbentrennung nach Regeln; dort werden nur unmögliche Wörter markiert.",
+          "how": ["Im Rechtschreibdialog wählst du die Sprache der Fundstelle; „AutoKorrektur“ übernimmt das Paar „falsch → richtig“ in die Ersetzungstabelle der Sprache.", "Reiter „Optionen“: Großschreibung prüfen, Wörter mit Zahlen prüfen, Wörter in GROSSBUCHSTABEN ignorieren, Grammatik ein/aus.", "Reiter „Wörterbuch“: Benutzerwörter und Ausnahmen (gelten immer als falsch) ansehen, hinzufügen und löschen.", "Extras ▸ AutoKorrektur ▸ Optionen ▸ Ersetzen: eigene Ersetzungen gelten für alle Sprachen oder nur für eine; die eingebaute Tippfehlertabelle gibt es je Sprache.", "Optionen ▸ Wortergänzung: Mindestlänge, Anzahl der Vorschläge, Annehmen mit Eingabetaste und/oder Tabulator, Wörter sammeln; Alt+Pfeil unten/oben wechselt den Vorschlag.", "Tabelle ▸ Sortieren: „Sortierregel (Sprache)“ – Deutsch, Deutsch (Telefonbuch: ä = ae), Englisch, Französisch, Spanisch (ñ nach n), Schwedisch (å ä ö nach z) oder binär."],
+          "covers": ["extra:ownwrite-sprachen"]
         }
       ]
     },

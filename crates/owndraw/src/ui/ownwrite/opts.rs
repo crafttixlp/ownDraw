@@ -14,26 +14,88 @@ pub struct BaseFont {
     pub size: f32,
 }
 
-/// Benutzerdaten für Absender, Briefe, Visitenkarten, Kommentare und Änderungen.
+/// Benutzerdaten – die eine Quelle für Absender-Felder, Briefe, Visitenkarten, Serienbrief-E-Mails, Kommentare und
+/// Änderungen (Extras ▸ OwnWrite-Optionen ▸ Benutzerdaten bzw. Extras ▸ Benutzerdaten).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct User {
+    /// Name (leer = „Vorname Nachname“).
     pub name: String,
+    pub first: String,
+    pub last: String,
+    /// Kürzel.
+    pub initials: String,
     pub company: String,
+    pub position: String,
     pub street: String,
+    /// Postleitzahl (ältere Einstellungen haben sie vorn in `city`, siehe [`User::normalize`]).
+    pub zip: String,
+    /// Ort.
     pub city: String,
+    pub country: String,
     pub phone: String,
     pub email: String,
 }
 
+/// Schlüssel der früheren eigenen Ablage der Absender-Daten (vor der Zusammenführung mit den Optionen).
+const LEGACY_USER_KEY: &str = "writer_user";
+
 impl User {
-    /// Absenderzeile („Firma, Straße, PLZ Ort“).
+    /// Name für Kommentare, Änderungen und Absender: „Name“, sonst „Vorname Nachname“.
+    pub fn full_name(&self) -> String {
+        let n = self.name.trim();
+        if !n.is_empty() {
+            return n.to_string();
+        }
+        [self.first.trim(), self.last.trim()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ")
+    }
+    /// „PLZ Ort“.
+    pub fn place_line(&self) -> String {
+        [self.zip.trim(), self.city.trim()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ")
+    }
+    /// Ältere Einstellungen: „PLZ Ort“ stand zusammen in `city` – Postleitzahl abtrennen.
+    pub fn normalize(&mut self) {
+        if self.zip.trim().is_empty() {
+            let c = self.city.trim().to_string();
+            if let Some((z, rest)) = c.split_once(char::is_whitespace) {
+                if z.chars().next().is_some_and(|ch| ch.is_ascii_digit()) && !rest.trim().is_empty() {
+                    self.zip = z.to_string();
+                    self.city = rest.trim().to_string();
+                }
+            }
+        }
+    }
+    /// Absenderzeile („Name, Firma, Straße, PLZ Ort“).
     pub fn sender_line(&self) -> String {
-        [self.name.as_str(), self.company.as_str(), self.street.as_str(), self.city.as_str()].iter().filter(|s| !s.trim().is_empty()).map(|s| s.trim()).collect::<Vec<_>>().join(", ")
+        self.address_lines().join(", ")
     }
     /// Mehrzeilige Adresse für den Briefkopf.
     pub fn address_lines(&self) -> Vec<String> {
-        [self.name.as_str(), self.company.as_str(), self.street.as_str(), self.city.as_str()].iter().filter(|s| !s.trim().is_empty()).map(|s| s.trim().to_string()).collect()
+        [self.full_name(), self.company.trim().to_string(), self.street.trim().to_string(), self.place_line()].into_iter().filter(|s| !s.is_empty()).collect()
+    }
+    /// Werte für das Absender-Feld: (Schlüssel aus `fields::SENDER_PARTS`, Wert), nur ausgefüllte.
+    pub fn sender_parts(&self) -> Vec<(String, String)> {
+        let name = self.full_name();
+        let v: [(&str, &str); 12] = [
+            ("name", &name),
+            ("vorname", &self.first),
+            ("nachname", &self.last),
+            ("kuerzel", &self.initials),
+            ("firma", &self.company),
+            ("position", &self.position),
+            ("strasse", &self.street),
+            ("plz", &self.zip),
+            ("ort", &self.city),
+            ("land", &self.country),
+            ("telefon", &self.phone),
+            ("email", &self.email),
+        ];
+        v.iter().filter(|(_, x)| !x.trim().is_empty()).map(|(k, x)| (k.to_string(), x.trim().to_string())).collect()
+    }
+    /// Übernimmt die frühere eigene Ablage (`settings.extra["writer_user"]`, Schlüssel wie im Absender-Feld).
+    fn from_legacy(v: &serde_json::Value) -> User {
+        let g = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        User { name: g("name"), first: g("vorname"), last: g("nachname"), initials: g("kuerzel"), company: g("firma"), position: g("position"), street: g("strasse"), zip: g("plz"), city: g("ort"), country: g("land"), phone: g("telefon"), email: g("email") }
     }
 }
 
@@ -134,6 +196,12 @@ impl Opts {
         o.fonts.resize(5, BaseFont::default());
         o.unit = o.unit.min(3);
         o.ui_mode = o.ui_mode.min(3);
+        if o.user == User::default() {
+            if let Some(v) = sh.settings.extra.get(LEGACY_USER_KEY) {
+                o.user = User::from_legacy(v);
+            }
+        }
+        o.user.normalize();
         o
     }
 
@@ -209,5 +277,24 @@ mod tests {
         let u = User { name: "Anna Muster".into(), street: "Weg 1".into(), city: "12345 Ort".into(), ..Default::default() };
         assert_eq!(u.sender_line(), "Anna Muster, Weg 1, 12345 Ort");
         assert_eq!(u.address_lines().len(), 3);
+    }
+
+    #[test]
+    fn benutzerdaten_eine_quelle_fuer_absenderfeld() {
+        let mut u = User { first: "Eva".into(), last: "Kern".into(), city: "53111 Bonn".into(), email: "e@x.de".into(), ..Default::default() };
+        assert_eq!(u.full_name(), "Eva Kern");
+        u.normalize();
+        assert_eq!((u.zip.as_str(), u.city.as_str()), ("53111", "Bonn"));
+        assert_eq!(u.place_line(), "53111 Bonn");
+        let p = u.sender_parts();
+        let get = |k: &str| p.iter().find(|(x, _)| x == k).map(|(_, v)| v.as_str());
+        assert_eq!((get("name"), get("plz"), get("ort"), get("email"), get("firma")), (Some("Eva Kern"), Some("53111"), Some("Bonn"), Some("e@x.de"), None));
+        // Ort ohne Postleitzahl bleibt, wie er ist
+        let mut v = User { city: "Bad Ems".into(), ..Default::default() };
+        v.normalize();
+        assert_eq!((v.zip.as_str(), v.city.as_str()), ("", "Bad Ems"));
+        // frühere Ablage des Absender-Felds
+        let l = User::from_legacy(&serde_json::json!({ "vorname": "Max", "plz": "1010", "ort": "Wien", "x": 1 }));
+        assert_eq!((l.first.as_str(), l.zip.as_str(), l.city.as_str()), ("Max", "1010", "Wien"));
     }
 }

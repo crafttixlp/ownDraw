@@ -4,6 +4,9 @@
 use super::*;
 use crate::ui::ownwrite::opts::{Opts, BASE_FONTS};
 
+/// Karte „Benutzerdaten“.
+pub const USER_PAGE: usize = 8;
+
 const PAGES: [&str; 10] = ["Ansicht", "Formatierungshilfen", "Grundschriften", "Drucken", "Tabelle", "Änderungen", "Vergleichen", "AutoKorrektur", "Benutzerdaten", "Laden und Speichern"];
 
 fn dw(ctx: &egui::Context, w: f32) -> f32 {
@@ -25,6 +28,12 @@ impl OptionsDlg {
         let o = w.opts.clone();
         let track_col = (o.track_color != 0).then_some(o.track_color);
         OptionsDlg { o, page: 0, apply_fonts: false, open_ac: false, track_col }
+    }
+
+    /// Mit dieser Karte öffnen.
+    pub fn at(mut self, page: usize) -> Self {
+        self.page = page.min(PAGES.len() - 1);
+        self
     }
 }
 
@@ -112,13 +121,19 @@ impl Dialog for OptionsDlg {
                 }),
                 8 => widgets::group(ui, "Benutzerdaten", |ui| {
                     let u = &mut o.user;
-                    widgets::row(ui, "Name", |ui| widgets::text(ui, &mut u.name, "Vor- und Nachname"));
+                    widgets::row(ui, "Name", |ui| widgets::text(ui, &mut u.name, "leer = Vorname Nachname"));
+                    widgets::row(ui, "Vorname", |ui| widgets::text(ui, &mut u.first, ""));
+                    widgets::row(ui, "Nachname", |ui| widgets::text(ui, &mut u.last, ""));
+                    widgets::row(ui, "Kürzel", |ui| widgets::text(ui, &mut u.initials, ""));
                     widgets::row(ui, "Firma", |ui| widgets::text(ui, &mut u.company, ""));
+                    widgets::row(ui, "Position", |ui| widgets::text(ui, &mut u.position, ""));
                     widgets::row(ui, "Straße", |ui| widgets::text(ui, &mut u.street, ""));
-                    widgets::row(ui, "PLZ und Ort", |ui| widgets::text(ui, &mut u.city, ""));
+                    widgets::row(ui, "PLZ", |ui| widgets::text(ui, &mut u.zip, ""));
+                    widgets::row(ui, "Ort", |ui| widgets::text(ui, &mut u.city, ""));
+                    widgets::row(ui, "Land", |ui| widgets::text(ui, &mut u.country, ""));
                     widgets::row(ui, "Telefon", |ui| widgets::text(ui, &mut u.phone, ""));
                     widgets::row(ui, "E-Mail", |ui| widgets::text(ui, &mut u.email, ""));
-                    widgets::hint(ui, "Der Name steht bei Kommentaren und Änderungen; die Adresse nutzen Brief-Assistent, Briefumschlag und Visitenkarten als Absender.");
+                    widgets::hint(ui, "Der Name steht bei Kommentaren und Änderungen. Das Feld „Absender“ (Einfügen ▸ Feldbefehl ▸ Weitere Felder ▸ Dokument), Brief-Assistent, Briefumschlag, Visitenkarten und Serienbrief-E-Mails nehmen ihre Angaben von hier. Sie gelten für alle Dokumente auf diesem Gerät.");
                 }),
                 _ => {
                     widgets::group(ui, "Speichern unter", |ui| {

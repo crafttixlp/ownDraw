@@ -51,6 +51,8 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
         Cmd::Feedback => Box::new(help::FeedbackDlg::default()),
         Cmd::CheckUpdate => Box::new(help::UpdateDlg),
         Cmd::Options => Box::new(options::OptionsDlg::new(w)),
+        // Benutzerdaten: dieselbe Karte wie in den Optionen (eine Quelle für Absender, Briefe, Kommentare, Änderungen)
+        Cmd::UserData => Box::new(options::OptionsDlg::new(w).at(options::USER_PAGE)),
         Cmd::About => Box::new(export::AboutDlg),
         Cmd::SaveAs => Box::new(export::ExportDlg::new(w, true)),
         Cmd::Export => Box::new(export::ExportDlg::new(w, false)),

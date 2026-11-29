@@ -4,7 +4,7 @@ use super::super::super::widgets::{self, Done};
 use super::super::super::{Dialog, Edit, Writer};
 use super::{caption, head_label, headings, pick_list, snippet, width};
 use crate::app::Shared;
-use owndraw_core::ownwrite::{edit, notes, Control, ControlKind, Doc, Inline, Pos};
+use owndraw_core::ownwrite::{edit, notes, BtnAction, Control, ControlKind, Doc, Inline, Pos};
 
 /// Zielrahmen eines Hyperlinks.
 const TARGETS: [(&str, &str); 3] = [("", "Standard"), ("_blank", "Neues Fenster (_blank)"), ("_self", "Dasselbe Fenster (_self)")];
@@ -149,7 +149,7 @@ impl LinkDlg {
             // Formular-Schaltfläche, die den Link öffnet
             let label = if text.trim().is_empty() { "Öffnen".to_string() } else { text.trim().to_string() };
             let n = w.d.reading_order().len();
-            let c = Control { kind: ControlKind::Button, name: format!("Schaltfläche{}", n + 1), label, value: String::new(), items: Vec::new(), group: String::new(), w: 0.0, link, ..Control::default() };
+            let c = Control { kind: ControlKind::Button, name: format!("Schaltfläche{}", n + 1), label, value: String::new(), items: Vec::new(), group: String::new(), w: 0.0, action: BtnAction::Link, target: link, ..Control::default() };
             let at = w.cur;
             let attr = w.type_attr();
             let p = edit::insert_inline(&mut w.d, at, Inline::Control(c), &attr);

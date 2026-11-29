@@ -390,8 +390,6 @@ pub struct Writer {
     pub(crate) demo_cmds: Vec<Cmd>,
     pub(crate) demo_side: Option<bool>,
     started: bool,
-    /// Benutzerdaten (Absender-Felder), aus den Einstellungen.
-    pub user: Vec<(String, String)>,
     /// Bearbeitungszeit: noch nicht verbuchte Sekunden und Zeit der letzten Änderung.
     pub(crate) edit_acc: f64,
     pub(crate) edit_last: f64,
@@ -492,7 +490,6 @@ impl Writer {
             started: false,
             zu: Default::default(),
             recent_docs: Vec::new(),
-            user: Vec::new(),
             edit_acc: 0.0,
             edit_last: 0.0,
             ac_seen: None,
@@ -533,7 +530,7 @@ impl Writer {
             show_hidden: self.view.hidden_paras || self.view.marks,
             field_names: self.view.field_names,
             merge_row: self.merge_row,
-            user: self.user.clone(),
+            user: self.opts.user.sender_parts(),
             ..Cx::default()
         }
     }
@@ -765,8 +762,8 @@ impl Writer {
         self.started = true;
         self.opts = opts::Opts::load(sh);
         self.author = ops::author(sh);
-        if !self.opts.user.name.trim().is_empty() {
-            self.author = self.opts.user.name.trim().to_string();
+        if !self.opts.user.full_name().is_empty() {
+            self.author = self.opts.user.full_name();
         }
         self.apply_opts(sh, ctx);
         // Neues leeres Dokument: Grundschriften aus den Optionen übernehmen
@@ -775,7 +772,6 @@ impl Writer {
             self.apply_base_fonts(sh.now);
         }
         self.tip_due = self.opts.tip_start && self.demo_cmds.is_empty() && self.demo_side.is_none() && !self.read_only();
-        self.user = dialogs::insert::user_data(sh);
         self.view.sidebar = self.demo_side.unwrap_or(!narrow(ctx) && ctx.content_rect().width() >= 1100.0);
         for c in std::mem::take(&mut self.demo_cmds) {
             self.run(c, sh, ctx);

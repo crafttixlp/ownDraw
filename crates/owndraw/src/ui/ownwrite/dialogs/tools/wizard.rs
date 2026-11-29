@@ -130,10 +130,13 @@ pub struct LetterWizardDlg {
 impl LetterWizardDlg {
     pub fn new(w: &Writer) -> Self {
         let u = &w.opts.user;
-        let mut o = LetterOpts::new(if u.name.trim().is_empty() { &w.author } else { &u.name });
+        let name = u.full_name();
+        let mut o = LetterOpts::new(if name.is_empty() { &w.author } else { &name });
         o.sender = u.address_lines().join("\n");
         o.logo = u.company.clone();
-        o.place = u.city.split_whitespace().skip(1).collect::<Vec<_>>().join(" ");
+        let mut nu = u.clone();
+        nu.normalize();
+        o.place = nu.city.trim().to_string();
         LetterWizardDlg { o }
     }
 }
@@ -188,7 +191,7 @@ pub struct CardsDlg {
 impl CardsDlg {
     pub fn new(w: &Writer) -> Self {
         let u = &w.opts.user;
-        CardsDlg { name: u.name.clone(), title: String::new(), company: u.company.clone(), street: u.street.clone(), city: u.city.clone(), phone: u.phone.clone(), email: u.email.clone() }
+        CardsDlg { name: u.full_name(), title: u.position.clone(), company: u.company.clone(), street: u.street.clone(), city: u.place_line(), phone: u.phone.clone(), email: u.email.clone() }
     }
 }
 

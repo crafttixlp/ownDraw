@@ -9,7 +9,7 @@ use crate::ui::ownwrite::auswahl::Block;
 use crate::ui::ownwrite::{Cmd, DrawTool, Edit, Writer};
 use egui::{CursorIcon, Event, Pos2, Rect, Sense, Stroke, Vec2};
 use owndraw_core::ownwrite::layout::{Hit, RegionKind};
-use owndraw_core::ownwrite::{edit, fields, frames, nav, notes, table, Anchor, ControlKind, Field, Frame, FrameKind, HAlign, Inline, PlaceholderKind, Pos, RowHeight, VAlignF};
+use owndraw_core::ownwrite::{edit, fields, frames, nav, notes, table, Anchor, BtnAction, ControlKind, Field, Frame, FrameKind, HAlign, Inline, PlaceholderKind, Pos, RowHeight, VAlignF};
 
 /// Öffnet einen Hyperlink: Sprungziele im Dokument („#Textmarke“, „#|Überschrift“, „#p<Kennung>“) oder eine Adresse.
 pub(crate) fn open_link(w: &mut Writer, sh: &mut Shared, url: &str) {
@@ -42,10 +42,6 @@ fn inline_hit(w: &Writer, pos: Pos) -> Option<(Pos, Inline)> {
 fn click_field(w: &mut Writer, sh: &mut Shared, ctx: &egui::Context, pos: Pos, at: Pos2, ro: bool) -> bool {
     let Some((ip, inl)) = inline_hit(w, pos) else { return false };
     match inl {
-        Inline::Control(c) if c.kind == ControlKind::Button && !c.link.trim().is_empty() => {
-            open_link(w, sh, &c.link);
-            true
-        }
         Inline::Field(Field::DropDown { items, .. }) if !ro && !items.is_empty() => {
             ctx.data_mut(|d| d.insert_temp(egui::Id::unique("w-dropdown"), (ip.s, ip.b, ip.o, at.x, at.y)));
             w.set_cur(Pos { o: ip.o + 1, ..ip }, false);
@@ -127,7 +123,7 @@ fn hover_tip(w: &mut Writer, resp: &egui::Response, p: Pos2) {
     } else {
         match w.d.para(h.pos).and_then(|q| q.inline_at(h.pos.o)) {
             Some(Inline::Field(f)) => Some(fields::field_tip(f)),
-            Some(Inline::Control(c)) if c.kind == ControlKind::Button && !c.link.is_empty() => Some(format!("Klick öffnet: {}", c.link)),
+            Some(Inline::Control(c)) if matches!(c.kind, ControlKind::Button | ControlKind::ImageButton) && c.action == BtnAction::Link && !c.target.trim().is_empty() => Some(format!("Klick öffnet: {}", c.target.trim())),
             _ => None,
         }
     };

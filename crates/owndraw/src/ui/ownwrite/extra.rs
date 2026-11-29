@@ -367,7 +367,7 @@ impl Writer {
     /// Macht die Optionen wirksam (Einheit, Autor, Änderungsfarbe, Vergleich, AutoKorrektur …).
     pub fn apply_opts(&mut self, sh: &mut Shared, ctx: &egui::Context) {
         super::widgets::set_unit(ctx, self.opts.unit_of());
-        let name = self.opts.user.name.trim().to_string();
+        let name = self.opts.user.full_name();
         if !name.is_empty() {
             self.author = name.clone();
             sh.settings.extra.insert("writer_author".into(), serde_json::Value::String(name));

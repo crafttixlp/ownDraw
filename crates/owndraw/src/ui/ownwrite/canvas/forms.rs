@@ -62,6 +62,11 @@ pub fn click(w: &mut Writer, sh: &mut Shared, p: Pos2, count: u8, ctx: &egui::Co
         }
         return true;
     }
+    // Schaltfläche mit Hyperlink: öffnet auch beim Lesen und in geschützten Dokumenten
+    if matches!(ctl.kind, ControlKind::Button | ControlKind::ImageButton) && ctl.action == BtnAction::Link {
+        run_action(w, sh, &ctl, pos, ctx);
+        return true;
+    }
     if !w.forms_ok() {
         w.notice = Some(if w.protected() { "Das Dokument ist geschützt. Formularfelder lassen sich in dieser Schutzstufe nicht ausfüllen.".into() } else { "Das Dokument ist schreibgeschützt.".into() });
         return true;
@@ -117,16 +122,11 @@ fn run_action(w: &mut Writer, sh: &mut Shared, ctl: &Control, _pos: Pos, ctx: &e
             sh.toast("Diese Schaltfläche hat keine Aktion. Stelle sie im Entwurfsmodus unter „Eigenschaften“ ein.");
         }
         BtnAction::Link => {
-            let t = ctl.target.trim();
-            if t.is_empty() {
+            // Sprungziele wie bei Hyperlinks: #Textmarke, #|Überschrift, #p<Absatz> oder eine Adresse
+            if ctl.target.trim().is_empty() {
                 sh.toast("Die Schaltfläche hat kein Ziel.");
-            } else if let Some(name) = t.strip_prefix('#') {
-                match owndraw_core::ownwrite::notes::bookmark_range(&w.d, name) {
-                    Some((a, _)) => w.goto(a),
-                    None => sh.toast("Sprungziel nicht gefunden"),
-                }
             } else {
-                sh.platform.open_url(t);
+                super::input::open_link(w, sh, &ctl.target);
             }
         }
         BtnAction::Print => {

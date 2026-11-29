@@ -1,66 +1,13 @@
-//! Benutzerdaten (für Absender-Felder) und automatische Beschriftung neuer Objekte.
+//! Automatische Beschriftung neuer Objekte (die Benutzerdaten stehen in den OwnWrite-Optionen, `opts::User`).
 
 use super::super::super::widgets::{self, Done};
 use super::super::super::{Dialog, Writer};
 use super::{caption, width};
 use crate::app::Shared;
-use owndraw_core::ownwrite::fields::SENDER_PARTS;
 use owndraw_core::ownwrite::{frames, Block, FrameKind};
 use serde_json::{json, Value};
 
-const USER_KEY: &str = "writer_user";
 const AUTOCAP_KEY: &str = "writer_autocaption";
-
-/// Benutzerdaten aus den Einstellungen: (Schlüssel aus [`SENDER_PARTS`], Wert).
-pub fn user_data(sh: &Shared) -> Vec<(String, String)> {
-    let v = sh.settings.extra.get(USER_KEY);
-    SENDER_PARTS.iter().filter_map(|(k, _)| v.and_then(|v| v.get(*k)).and_then(Value::as_str).map(|s| (k.to_string(), s.to_string()))).collect()
-}
-
-/// Dialog „Benutzerdaten“: Name, Anschrift und Kontakt für Absender-Felder.
-pub struct UserDataDlg {
-    vals: Vec<String>,
-}
-
-impl UserDataDlg {
-    pub fn new(w: &Writer) -> UserDataDlg {
-        let vals = SENDER_PARTS.iter().map(|(k, _)| w.user.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone()).unwrap_or_default()).collect();
-        UserDataDlg { vals }
-    }
-}
-
-impl Dialog for UserDataDlg {
-    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
-        let r = widgets::Dlg::new("w-userdata", "Benutzerdaten").width(width(ctx, 480.0)).enter_ok(false).show(ctx, |ui| {
-            widgets::group(ui, "Angaben zur Person", |ui| {
-                // „Name“ ergibt sich aus Vor- und Nachname, wenn er leer bleibt
-                for (i, (k, label)) in SENDER_PARTS.iter().enumerate() {
-                    let hint = if *k == "name" { "leer = Vorname Nachname" } else { "" };
-                    widgets::row(ui, label, |ui| widgets::text(ui, &mut self.vals[i], hint));
-                }
-            });
-            caption(ui, "Diese Angaben zeigen die Felder „Absender“ (Einfügen ▸ Feldbefehl ▸ Weitere Felder ▸ Dokument). Sie gelten für alle Dokumente auf diesem Gerät.");
-        });
-        match r {
-            Done::Ok => {
-                let mut m = serde_json::Map::new();
-                for ((k, _), v) in SENDER_PARTS.iter().zip(&self.vals) {
-                    if !v.trim().is_empty() {
-                        m.insert(k.to_string(), json!(v.trim()));
-                    }
-                }
-                sh.settings.extra.insert(USER_KEY.into(), Value::Object(m));
-                let _ = sh.settings.save(&*sh.platform);
-                w.user = user_data(sh);
-                w.relayout();
-                sh.toast("Benutzerdaten gespeichert");
-                false
-            }
-            Done::Cancel => false,
-            _ => true,
-        }
-    }
-}
 
 // ---------------------------------------------------------------- Automatische Beschriftung
 
@@ -259,12 +206,15 @@ mod tests {
     }
 
     #[test]
-    fn benutzerdaten_lesen() {
+    fn benutzerdaten_aus_frueherer_ablage_fuer_absender() {
         let (_dir, mut app) = app();
         let sh = &mut app.sh;
-        sh.settings.extra.insert(USER_KEY.into(), json!({ "vorname": "Max", "ort": "Bonn", "unbekannt": "x" }));
-        let u = user_data(sh);
+        sh.settings.extra.insert("writer_user".into(), json!({ "vorname": "Max", "ort": "Bonn", "unbekannt": "x" }));
+        let mut w = Writer::open(demo::sample(true), None);
+        w.opts = crate::ui::ownwrite::opts::Opts::load(sh);
+        let u = w.cx().user;
         assert!(u.contains(&("vorname".to_string(), "Max".to_string())) && u.contains(&("ort".to_string(), "Bonn".to_string())));
-        assert_eq!(u.len(), 2);
+        assert!(u.contains(&("name".to_string(), "Max".to_string())), "Name aus Vor- und Nachname");
+        assert_eq!(u.len(), 3);
     }
 }

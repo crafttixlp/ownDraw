@@ -416,9 +416,6 @@ pub struct Control {
     pub img: String,
     /// Vorgabewert (für „Formular zurücksetzen“).
     pub init: String,
-    /// Schaltfläche: Hyperlink, den ein Klick öffnet (leer = keiner).
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub link: String,
 }
 
 /// Eingebettetes Element; steht im Text als ein Zeichen [`OBJ`].

@@ -14,7 +14,7 @@ use super::super::widgets;
 use super::super::{Cmd, Dialog, Writer};
 use crate::app::Shared;
 use crate::style::{c, fs, pal};
-pub use auto::{auto_caption, user_data};
+pub use auto::auto_caption;
 use egui::Ui;
 use owndraw_core::ownwrite::numbering::Numbers;
 use owndraw_core::ownwrite::Inline;
@@ -70,7 +70,6 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
             }
         },
         Cmd::AutoCaption => Some(Box::new(auto::AutoCaptionDlg::new(w, sh))),
-        Cmd::UserData => Some(Box::new(auto::UserDataDlg::new(w))),
         _ => None,
     }
 }

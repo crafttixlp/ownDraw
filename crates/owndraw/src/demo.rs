@@ -401,5 +401,5 @@ pub fn setup(app: &mut App, ctx: &egui::Context, spec: &str) {
 
 /// Beispiel-Textdokument für Screenshots.
 fn writer_sample() -> owndraw_core::doc::Document {
-    crate::ui::writer::demo::sample(std::env::var("OWNDRAW_DEMO").is_ok_and(|d| d.split(',').any(|t| t.trim() == "wfull")))
+    crate::ui::ownwrite::demo::sample(std::env::var("OWNDRAW_DEMO").is_ok_and(|d| d.split(',').any(|t| t.trim() == "wfull")))
 }

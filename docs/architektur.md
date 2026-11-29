@@ -39,19 +39,19 @@ owndraw (Desktop, egui/eframe)  ──►  owndraw-core (keine UI-Abhängigkeit)
   Anwenden, `Sync` (Schatten des Server-Stands + ausstehende eigene Änderungen); fremde Änderungen werden auch in
   die Undo-Schnappschüsse eingearbeitet (`Board::patch_history`). Genutzt von Web-App und Server.
 
-## Office: Textverarbeitung (ab 4.54 neu, Vorbild LibreOffice Writer)
+## Office: OwnWrite (Textverarbeitung, ab 4.54 neu)
 
-Ausführliche Landkarte: [`writer.md`](writer.md).
+Ausführliche Landkarte: [`ownwrite.md`](ownwrite.md).
 
-- **Kern** `owndraw_core::writer`: Modell aus Stories und Blöcken (`Pos { s, b, o }`), echte Formatvorlagen (Absatz,
+- **Kern** `owndraw_core::ownwrite`: Modell aus Stories und Blöcken (`Pos { s, b, o }`), echte Formatvorlagen (Absatz,
   Zeichen, Seite, Liste, Rahmen, Tabelle), Satzmaschine `layout/`, Bearbeiten, Tabellen, Rahmen, Felder, Verzeichnisse,
   Änderungen, Seriendruck, Zeichnen (`render.rs`: PDF, Raster, Vorschaubild) und Dateiformate `io/` (ODT, DOCX, HTML,
   RTF, Markdown, Text). Schriften: „OwnDraw Sans/Serif/Mono …“ (eingebettet, `fonts/`).
 - **Datei:** dieselbe `.owndraw` (ZIP) mit `manifest.json` `"kind": "text"`, `"version": 6` und `text.json`.
-  Dokumente der Versionen 3–5 (Editor 4.51–4.53) wandelt `writer::io::legacy` beim Öffnen um; dafür bleibt der alte
+  Dokumente der Versionen 3–5 (Editor 4.51–4.53) wandelt `ownwrite::io::legacy` beim Öffnen um; dafür bleibt der alte
   Kern `owndraw_core::office` als reines Lesemodell erhalten. Speicherorte, Zuletzt-Liste, Server, Autosave wie Boards.
-- **Oberfläche** `ui/writer/`: `cmd.rs` (alle Befehle `CMDS` und der Menübaum `MENUS`; jeder Befehl braucht einen
-  Eintrag in `tutorial.json` mit `covers: "writer:<Name>"`), `exec.rs` (Ausführen), `ops.rs` (Bearbeiten), `files.rs`
+- **Oberfläche** `ui/ownwrite/`: `cmd.rs` (alle Befehle `CMDS` und der Menübaum `MENUS`; jeder Befehl braucht einen
+  Eintrag in `tutorial.json` mit `covers: "ownwrite:<Name>"`), `exec.rs` (Ausführen), `ops.rs` (Bearbeiten), `files.rs`
   (Öffnen, Export), `menubar`, `toolbar`, `ruler`, `canvas/` (Blatt, Eingabe), `sidebar/` (Eigenschaften, Seite,
   Vorlagen, Galerie, Navigator, Vorlageninspektor), `statusbar`, `dialogs/`.
 - **Admin:** Funktionen `office`, `office_word`, `office_objects`, `office_refs`, `office_review`, `office_mail`,

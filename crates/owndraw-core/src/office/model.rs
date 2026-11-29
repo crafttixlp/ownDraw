@@ -1,4 +1,4 @@
-//! Dokumentmodell der Textverarbeitung: Absätze aus Textläufen mit Zeichenformat, Absatzformat (Vorlage,
+//! Altes Dokumentmodell (vor OwnWrite): Absätze aus Textläufen mit Zeichenformat, Absatzformat (Vorlage,
 //! Ausrichtung, Einzug, Zeilenabstand) und Seite. Positionen zählen Zeichen (`char`), nicht Bytes.
 //!
 //! JSON (`text.json` im `.owndraw`-Container):

@@ -50,7 +50,7 @@ pub const FORMULAS: &str = "formulas";
 pub const LAYERS: &str = "layers";
 /// „Fehler melden“.
 pub const BUGREPORT: &str = "bugreport";
-/// Office: Textverarbeitung (Textdokumente anlegen und öffnen).
+/// Office: OwnWrite (Textdokumente anlegen und öffnen).
 pub const OFFICE: &str = "office";
 /// Office: Word-Dateien öffnen, einfügen und speichern.
 pub const OFFICE_WORD: &str = "office_word";
@@ -94,7 +94,7 @@ pub const ALL: &[Feature] = &[
     feature(FORMULAS, "Formelsammlung", "Fenster „Formelsammlung“ und eigene Formeln am Server."),
     feature(LAYERS, "Ebenen", "Ebenen-Liste im Menü des Editors."),
     feature(BUGREPORT, "Fehler melden", "Menüpunkt „Fehler melden“ in der Web-App."),
-    feature(OFFICE, "Office: Textverarbeitung", "Textdokumente (wie Word) anlegen und öffnen. Gesperrt: Karte „Textdokument“ fehlt, vorhandene öffnen nicht."),
+    feature(OFFICE, "Office: OwnWrite", "Textdokumente mit OwnWrite anlegen und öffnen. Gesperrt: Karte „OwnWrite“ fehlt, vorhandene öffnen nicht."),
     feature(OFFICE_WORD, "Office: Word-Dateien", "Word-Dateien (.docx) öffnen, in Textdokumente einfügen und als Word-Datei speichern."),
     feature(OFFICE_OBJECTS, "Office: Tabellen und Objekte", "Tabellen, Formen, Textfelder, Zeichnungen, Formeln und Diagramme in Textdokumenten einfügen."),
     feature(OFFICE_REFS, "Office: Verweise", "Fußnoten, Zitate, Querverweise, Literatur-, Stichwort- und Abbildungsverzeichnis."),

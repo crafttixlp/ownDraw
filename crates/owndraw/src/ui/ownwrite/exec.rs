@@ -14,7 +14,6 @@ use owndraw_core::ownwrite::table::{self, BorderSet, CellPos};
 use owndraw_core::ownwrite::track::{self, Which};
 use owndraw_core::ownwrite::{index, lists, nav, styleops};
 use owndraw_core::ownwrite::{Align, Anchor, Border, BorderStyle, Break, Caps, CharProps, Control, ControlKind, Field, FrameKind, HAlign, Info, Inline, LineKind, LineSpacing, Owner, ParaProps, Pos, Strike, VAlign, VPos, Wrap, LINE_BREAK};
-use std::sync::OnceLock;
 
 /// Einzugsschritt (1,25 cm) und Abstandsschritt (0,1 cm) in pt.
 const INDENT: f32 = 35.43;
@@ -30,7 +29,7 @@ pub fn locked(c: Cmd) -> bool {
 /// Befehle, die das Dokument nicht ändern (auch bei Schreibschutz möglich).
 fn passive(c: Cmd) -> bool {
     use Cmd::*;
-    matches!(
+    super::extra::passive(c) || matches!(
         c,
         NewDoc | NewFromTemplate | Open | Close | Save | SaveAs | SaveCopy | SaveAsTemplate | Export | ExportPdf | ExportDocx | ExportOdt | Share | PrintPreview | Print | DocProps | Copy | SelectAll | SelMode(_) | Find | GotoPage | TrackShow | TrackNext | TrackPrev | TrackManage | EditMode | ViewNormal | ViewWeb | ViewHideWhitespace | CalcSel | BarStandard | BarFormat | BarTable | BarFrame | BarDraw | BarTrack | BarForm | StatusBar | Rulers | RulerV | TextBounds | TableBounds | ShowImages | ShowComments | Marks | FieldShading | FieldNames | HiddenParas | Sidebar | DeckProps | DeckStyles | DeckGallery | DeckNavigator | DeckPage | DeckInspector | FullScreen | ZoomPage | ZoomWidth | ZoomOptimal | Zoom(_) | ZoomIn | ZoomOut | ZoomDialog | PageView(_) | SaveImage | SelCell | SelRow | SelCol | SelTable | AutoSpell | WordCount | AutoCorrect | MergePreview | Protect | Shortcuts | Palette | Help | WhatsThis | About | Back | NextPage | PrevPage | GotoHeader | GotoFooter | GotoNoteAnchor | FindNext | FindPrev | ManageStyles | Versions | Rename | Spelling
     )
@@ -221,6 +220,9 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
         // Schutz aufheben und Bearbeitungsmodus bleiben erreichbar
         return false;
     }
+    if let Some(b) = super::extra::enabled(w, c) {
+        return b;
+    }
     let tbl = || w.table_ctx().is_some();
     let frm = || w.sel_frame().is_some();
     match c {
@@ -262,6 +264,9 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
 /// Zustand eines Schalters (Haken im Menü, eingerasteter Knopf).
 pub fn checked(w: &Writer, c: Cmd) -> bool {
     use Cmd::*;
+    if let Some(b) = super::extra::checked(w, c) {
+        return b;
+    }
     let v = &w.view;
     match c {
         TrackRecord => w.d.set.track,
@@ -406,20 +411,17 @@ pub fn parse_keys(s: &str) -> Option<KeyboardShortcut> {
     Some(KeyboardShortcut::new(m, k))
 }
 
-fn table_of_keys() -> &'static [(KeyboardShortcut, Cmd)] {
-    static T: OnceLock<Vec<(KeyboardShortcut, Cmd)>> = OnceLock::new();
-    T.get_or_init(|| {
-        let mut v: Vec<(KeyboardShortcut, Cmd)> = CMDS
-            .iter()
-            // Tab, Einfg, Rücktaste und Zwischenablage verarbeitet die Dokumentansicht selbst
-            .filter(|i| !matches!(i.cmd, Cmd::ListDemote | Cmd::ListPromote | Cmd::Overwrite | Cmd::DelWord | Cmd::Cut | Cmd::Copy | Cmd::Paste | Cmd::FormulaBar))
-            .filter_map(|i| parse_keys(i.keys).map(|k| (k, i.cmd)))
-            .collect();
-        // mehr Zusatztasten zuerst, sonst schluckt „Strg+S“ auch „Strg+Umschalt+S“
-        let n = |m: &Modifiers| m.command as u8 + m.shift as u8 + m.alt as u8 + m.ctrl as u8;
-        v.sort_by_key(|(k, _)| std::cmp::Reverse(n(&k.modifiers)));
-        v
-    })
+fn table_of_keys() -> Vec<(KeyboardShortcut, Cmd)> {
+    let mut v: Vec<(KeyboardShortcut, Cmd)> = CMDS
+        .iter()
+        // Tab, Einfg, Rücktaste und Zwischenablage verarbeitet die Dokumentansicht selbst
+        .filter(|i| !matches!(i.cmd, Cmd::ListDemote | Cmd::ListPromote | Cmd::Overwrite | Cmd::DelWord | Cmd::Cut | Cmd::Copy | Cmd::Paste | Cmd::FormulaBar))
+        .filter_map(|i| parse_keys(cmd::keys_of(i)).map(|k| (k, i.cmd)))
+        .collect();
+    // mehr Zusatztasten zuerst, sonst schluckt „Strg+S“ auch „Strg+Umschalt+S“
+    let n = |m: &Modifiers| m.command as u8 + m.shift as u8 + m.alt as u8 + m.ctrl as u8;
+    v.sort_by_key(|(k, _)| std::cmp::Reverse(n(&k.modifiers)));
+    v
 }
 
 /// Tastenkürzel des Bildes auswerten (vor der Dokumentansicht, damit sie die Tasten nicht als Text sieht).
@@ -431,7 +433,8 @@ pub fn shortcuts(w: &mut Writer, ctx: &egui::Context, sh: &mut Shared) {
         if i.events.iter().all(|e| !matches!(e, egui::Event::Key { pressed: true, .. })) {
             return;
         }
-        for (k, c) in table_of_keys() {
+        let table = table_of_keys();
+        for (k, c) in table.iter() {
             if elsewhere {
                 let fkey = k.logical_key.name().starts_with('F') && k.logical_key.name().len() > 1;
                 if !fkey && !matches!(c, Cmd::Find | Cmd::Replace | Cmd::Save | Cmd::Print | Cmd::Palette) {
@@ -447,12 +450,16 @@ pub fn shortcuts(w: &mut Writer, ctx: &egui::Context, sh: &mut Shared) {
         }
     });
     // F2: in einer Tabelle die Formelleiste, sonst Textfeld
-    let hit = match hit {
+    let mut hit = match hit {
         Some(Cmd::TextBox) if w.table_ctx().is_some() => Some(Cmd::FormulaBar),
         // Strg+Plus: bei markiertem Text rechnen, sonst vergrößern
         Some(Cmd::ZoomIn) if w.has_text_sel() && enabled(w, Cmd::CalcSel) => Some(Cmd::CalcSel),
         h => h,
     };
+    // F3: steht vor der Schreibmarke ein AutoText-Kürzel, schreibt F3 es aus (sonst: weitersuchen)
+    if hit == Some(Cmd::FindNext) && w.autotext_ready(sh) {
+        hit = Some(Cmd::AutoTextExpand);
+    }
     if let Some(c) = hit {
         if enabled(w, c) {
             w.run(c, sh, ctx);
@@ -466,6 +473,11 @@ pub fn shortcuts(w: &mut Writer, ctx: &egui::Context, sh: &mut Shared) {
 
 /// Führt einen Befehl aus.
 pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) {
+    if w.whats_this && c != Cmd::WhatsThis {
+        w.whats_this = false;
+        dialogs::tools::explain(w, c);
+        return;
+    }
     if locked(c) {
         sh.toast(crate::locks::HINT);
         return;
@@ -484,7 +496,7 @@ pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) {
         }
         return;
     }
-    if view(w, c, sh, ctx) || files::run(w, c, sh, ctx) {
+    if super::extra::run(w, c, sh, ctx) || view(w, c, sh, ctx) || files::run(w, c, sh, ctx) {
         return;
     }
     if direct(w, c, sh, ctx) {
@@ -655,7 +667,12 @@ fn view(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool {
         Palette => w.palette = Some(String::new()),
         Rename => w.rename = Some(w.name().to_string()),
         Help => sh.reqs.push(Req::OpenTutorial),
-        WhatsThis => sh.toast_for("Zeige mit der Maus auf einen Knopf oder halte ihn gedrückt: Dann erscheint, was er tut.", 4.5),
+        WhatsThis => {
+            w.whats_this = !w.whats_this;
+            if w.whats_this {
+                sh.toast_for("Direkthilfe: Klicke einen Befehl in Menü, Leiste oder Statusleiste an – er wird erklärt, nicht ausgeführt. Umschalt+F1 beendet.", 5.0);
+            }
+        }
         Back | Close => sh.reqs.push(Req::Back),
         _ => return false,
     }
@@ -1005,6 +1022,10 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
             }
             _ => f.rot = if c == FlipH { (360.0 - f.rot).rem_euclid(360.0) } else { (180.0 - f.rot).rem_euclid(360.0) },
         }),
+        ObjAlign(n) if n >= 3 => {
+            let v = [owndraw_core::ownwrite::VAlignF::Top, owndraw_core::ownwrite::VAlignF::Center, owndraw_core::ownwrite::VAlignF::Bottom][(n - 3).clamp(0, 2) as usize];
+            w.edit_frame(now, |f| f.valign = v);
+        }
         ObjAlign(n) => {
             let al = [HAlign::Left, HAlign::Center, HAlign::Right][n.clamp(0, 2) as usize];
             let as_char = w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.anchor == Anchor::AsChar);
@@ -1296,7 +1317,7 @@ mod tests {
                     continue;
                 }
                 let sh = &mut app.sh;
-                if view(&mut w, c, sh, &ctx) || files::run(&mut w, c, sh, &ctx) || direct(&mut w, c, sh, &ctx) {
+                if super::super::extra::run(&mut w, c, sh, &ctx) || view(&mut w, c, sh, &ctx) || files::run(&mut w, c, sh, &ctx) || direct(&mut w, c, sh, &ctx) {
                     any = true;
                 } else if let Some(mut d) = dialogs::open(c, &mut w, sh) {
                     any = true;

@@ -145,6 +145,10 @@ pub fn arrange(sizes: &[(f32, f32)], k: f32, avail_w: f32, mode: i32, gap: f32, 
                 i += 2;
             }
         }
+        m if m >= 10 => {
+            let n = (m - 10).max(1) as usize;
+            rows = (0..px.len()).step_by(n).map(|a| (a..(a + n).min(px.len())).collect()).collect();
+        }
         _ => rows = (0..px.len()).map(|i| vec![i]).collect(),
     }
     let row_w = |r: &Vec<usize>| -> f32 {
@@ -264,7 +268,16 @@ fn show_inner(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Shared
             ctx.request_repaint();
         }
     }
-    let mode = if web { 0 } else { w.view.page_view };
+    // -1 = automatisch (so viele Seiten nebeneinander, wie passen); mit fester Spaltenzahl ab 10 (10 + Spalten)
+    let mode = if web {
+        0
+    } else if w.view.page_view == 1 && w.view.page_cols > 0 {
+        10 + w.view.page_cols.min(8) as i32
+    } else if w.view.page_view < 0 {
+        1
+    } else {
+        w.view.page_view
+    };
     // Leerraum ausblenden: je Seite nur der Bereich von der Textoberkante bis zum Ende des Inhalts
     let crop: Option<Vec<(f32, f32)>> = (w.view.hide_ws && !web && mode == 0).then(|| w.lay().pages.iter().map(page_crop).collect());
     let gap = if crop.is_some() { gap.min(4.0) } else { gap };

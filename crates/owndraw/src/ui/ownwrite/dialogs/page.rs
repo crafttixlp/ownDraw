@@ -79,7 +79,7 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
                 ZoomMode::Manual if (v.zoom - 1.0).abs() < 0.005 => ZKind::Hundred,
                 ZoomMode::Manual => ZKind::Custom,
             };
-            Some(Box::new(ZoomDialog { kind, zoom: v.zoom, page_view: v.page_view }))
+            Some(Box::new(ZoomDialog { kind, zoom: v.zoom, page_view: v.page_view, cols: v.page_cols as i32 }))
         }
         Cmd::GotoPage => {
             let max = w.layout().pages.len().max(1) as i32;
@@ -1516,11 +1516,13 @@ pub struct ZoomDialog {
     kind: ZKind,
     zoom: f32,
     page_view: i32,
+    /// Feste Spaltenzahl bei „Mehrere Seiten“ (0 = so viele, wie passen).
+    cols: i32,
 }
 
 impl Dialog for ZoomDialog {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, _sh: &mut Shared) -> bool {
-        let Self { kind, zoom, page_view } = self;
+        let Self { kind, zoom, page_view, cols } = self;
         let res = widgets::Dlg::new("w-zoom", "Maßstab und Ansichtslayout").width(dlg_w(ctx, 460.0)).show(ctx, |ui| {
             widgets::group(ui, "Maßstab", |ui| {
                 widgets::radio(ui, kind, ZKind::Optimal, "Optimal (Textbreite)");
@@ -1531,18 +1533,13 @@ impl Dialog for ZoomDialog {
                 ui.add_enabled_ui(*kind == ZKind::Custom, |ui| widgets::row(ui, "Wert", |ui| widgets::percent(ui, zoom, 0.2..=6.0)));
             });
             widgets::group(ui, "Ansichtslayout", |ui| {
-                ui.add_enabled_ui(false, |ui| {
-                    let mut v = -1;
-                    widgets::radio(ui, &mut v, -1, "Automatisch");
-                });
+                widgets::radio(ui, page_view, -1, "Automatisch");
                 widgets::radio(ui, page_view, 0, "Einzelne Seite");
                 widgets::radio(ui, page_view, 1, "Mehrere Seiten nebeneinander");
-                ui.add_enabled_ui(false, |ui| {
-                    let mut n = 2;
-                    widgets::row(ui, "Spaltenzahl", |ui| widgets::int(ui, &mut n, 1..=8));
+                ui.add_enabled_ui(*page_view == 1, |ui| {
+                    widgets::row(ui, "Spaltenzahl (0 = automatisch)", |ui| widgets::int(ui, cols, 0..=8));
                 });
                 widgets::radio(ui, page_view, 2, "Buchmodus");
-                widgets::hint(ui, "Automatisches Layout und feste Spaltenzahl gibt es noch nicht.");
             });
         });
         match res {
@@ -1555,6 +1552,7 @@ impl Dialog for ZoomDialog {
                     ZKind::Custom => w.set_zoom(*zoom),
                 }
                 w.view.page_view = *page_view;
+                w.view.page_cols = (*cols).clamp(0, 8) as u32;
                 false
             }
             Done::Cancel => false,

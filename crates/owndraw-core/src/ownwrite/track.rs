@@ -346,12 +346,20 @@ fn lcs<T: PartialEq>(a: &[T], b: &[T]) -> Vec<(usize, usize)> {
     out
 }
 
+static COMPARE_CHARS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Vergleichen zeichenweise (`true`) statt wortweise (Vorgabe) – Einstellung der OwnWrite-Optionen.
+pub fn set_compare_chars(chars: bool) {
+    COMPARE_CHARS.store(chars, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Zerlegt Zeichen in Wörter (zusammenhängende Wortzeichen) und Einzelzeichen.
 fn tokens(cs: &[(char, Attr)]) -> Vec<(usize, usize)> {
     let mut v: Vec<(usize, usize)> = Vec::new();
+    let chars = COMPARE_CHARS.load(std::sync::atomic::Ordering::Relaxed);
     for (i, (c, _)) in cs.iter().enumerate() {
         match v.last_mut() {
-            Some(l) if nav::is_word(*c) && nav::is_word(cs[i - 1].0) && l.1 == i => l.1 = i + 1,
+            Some(l) if !chars && nav::is_word(*c) && nav::is_word(cs[i - 1].0) && l.1 == i => l.1 = i + 1,
             _ => v.push((i, i + 1)),
         }
     }

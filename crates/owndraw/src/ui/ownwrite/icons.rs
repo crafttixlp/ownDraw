@@ -760,6 +760,10 @@ fn draw(g: &G, icon: Icon, bar: Color32) {
             g.cross(8.5, 8.5, 4.5);
             g.text(18.0, 17.5, 10.0, "2");
         }
+        Icon::Shadow => {
+            g.text(15.0, 15.5, 14.0, "S");
+            g.text(11.5, 12.0, 14.0, "S");
+        }
         Icon::FontUp => {
             letter_a(&g, 8.0, 4.5, 20.0, 6.0);
             g.arrow(19.0, 20.0, 19.0, 5.0, 3.0);
@@ -1215,6 +1219,7 @@ pub const ALL: &[Icon] = &[
         Icon::Strike,
         Icon::Sup,
         Icon::Sub,
+        Icon::Shadow,
         Icon::FontUp,
         Icon::FontDown,
         Icon::ParaSpaceUp,

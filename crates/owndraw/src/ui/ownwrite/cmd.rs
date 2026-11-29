@@ -324,6 +324,81 @@ pub enum Cmd {
     FormTabOrder,
     FormReset,
     FormProps,
+    // ---- Ansicht, Hilfe, Leisten, Extras, Vorlagen (Paket 6) ----
+    SpotPara,
+    SpotChar,
+    FoldAll,
+    UnfoldAll,
+    DirectCursor,
+    WordComplete,
+    /// Benutzeroberfläche: 0 Standard, 1 Registerleiste, 2 Kompakt, 3 nur Seitenleiste.
+    Ui(i32),
+    CustomizeBars,
+    BarNav,
+    BarInsert,
+    BarMerge,
+    BarTextObj,
+    BarLists,
+    BarAlign,
+    /// Zum nächsten (`1`) oder vorherigen (`-1`) Element der Art.
+    Nav(NavKind, i32),
+    TipOfDay,
+    License,
+    Feedback,
+    CheckUpdate,
+    Options,
+    AutoTextExpand,
+    AutoCorrectApply,
+    AutoCorrectReview,
+    AccessCheck,
+    Redact,
+    RedactAuto,
+    UpdatePage,
+    UpdateLinks,
+    UpdateCharts,
+    DeckAccess,
+    DeckChanges,
+    DeckDesign,
+    ManageTemplates,
+    LetterWizard,
+    BusinessCards,
+    NewFax,
+    NewAgenda,
+    /// Kopf- (`false`) oder Fußzeile (`true`) bearbeiten / löschen (Kontextmenü).
+    HfEdit(bool),
+    HfDelete(bool),
+    /// Etiketten und Visitenkarten abgleichen: erste Zelle in alle anderen.
+    SyncLabels,
+}
+
+/// Art der Elemente für „Vorherige/Nächste …“ (Navigationsleiste).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NavKind {
+    Heading,
+    Table,
+    Frame,
+    Image,
+    Bookmark,
+    Comment,
+    Field,
+    Footnote,
+}
+
+impl NavKind {
+    pub const ALL: [NavKind; 8] = [NavKind::Heading, NavKind::Table, NavKind::Frame, NavKind::Image, NavKind::Bookmark, NavKind::Comment, NavKind::Field, NavKind::Footnote];
+    /// Nominativ für Texte („Überschrift“).
+    pub fn noun(self) -> &'static str {
+        match self {
+            NavKind::Heading => "Überschrift",
+            NavKind::Table => "Tabelle",
+            NavKind::Frame => "Rahmen",
+            NavKind::Image => "Bild",
+            NavKind::Bookmark => "Textmarke",
+            NavKind::Comment => "Kommentar",
+            NavKind::Field => "Feld",
+            NavKind::Footnote => "Fußnote",
+        }
+    }
 }
 
 /// Icon eines Befehls (gezeichnet in `icons.rs`).
@@ -413,6 +488,7 @@ pub enum Icon {
     Strike,
     Sup,
     Sub,
+    Shadow,
     FontUp,
     FontDown,
     ParaSpaceUp,
@@ -685,7 +761,7 @@ pub const CMDS: &[Info] = &[
     c(Cmd::Overline, "Überstrichen", "Überstrichen", "", Icon::None, "", ""),
     c(Cmd::Sup, "Hochgestellt", "Hochgestellt", "Strg+Umschalt+P", Icon::Sup, "", "exponent"),
     c(Cmd::Sub, "Tiefgestellt", "Tiefgestellt", "Strg+Umschalt+B", Icon::Sub, "", "index"),
-    c(Cmd::Shadow, "Schatten", "Schatten", "", Icon::None, "", ""),
+    c(Cmd::Shadow, "Schatten", "Schatten", "", Icon::Shadow, "", ""),
     c(Cmd::Outline, "Kontur", "Kontur", "", Icon::None, "", "umriss"),
     c(Cmd::FontUp, "Größer", "Schrift größer", "Strg+]", Icon::FontUp, "", "schriftgröße"),
     c(Cmd::FontDown, "Kleiner", "Schrift kleiner", "Strg+[", Icon::FontDown, "", "schriftgröße"),
@@ -909,6 +985,69 @@ pub const CMDS: &[Info] = &[
     c(Cmd::Control(ControlKind::Image), "Bild-Steuerelement", "Bild-Steuerelement", "", Icon::None, f::OFFICE_MAIL, "bildfeld"),
     c(Cmd::Control(ControlKind::File), "Dateiauswahl", "Dateiauswahl", "", Icon::None, f::OFFICE_MAIL, "datei anhang"),
     c(Cmd::Control(ControlKind::Rich), "Rich-Text-Inhaltssteuerelement", "Rich-Text-Inhaltssteuerelement", "", Icon::None, f::OFFICE_MAIL, "mehrzeilig textfeld"),
+    c(Cmd::SpotPara, "Absatzvorlagen hervorheben", "Absatzvorlagen hervorheben", "", Icon::None, "", "spotlight randmarke farbe"),
+    c(Cmd::SpotChar, "Zeichenvorlagen hervorheben", "Zeichenvorlagen hervorheben", "", Icon::None, "", "spotlight randmarke farbe"),
+    c(Cmd::FoldAll, "Alle Kapitel einklappen", "Alle Kapitel einklappen", "", Icon::None, "", "gliederung falten überschriften"),
+    c(Cmd::UnfoldAll, "Alle Kapitel ausklappen", "Alle Kapitel ausklappen", "", Icon::None, "", "gliederung falten überschriften"),
+    c(Cmd::DirectCursor, "Direkt-Cursor", "Direkt-Cursor", "", Icon::None, "", "leerraum klicken tabulator einzug"),
+    c(Cmd::WordComplete, "Wortergänzung", "Wortergänzung", "", Icon::None, "", "vorschlag eingabe"),
+    c(Cmd::Ui(0), "Standard", "Benutzeroberfläche Standard", "", Icon::None, "", "leisten layout"),
+    c(Cmd::Ui(1), "Registerleiste", "Benutzeroberfläche Registerleiste", "", Icon::None, "", "ribbon reiter gruppen"),
+    c(Cmd::Ui(2), "Kompakt", "Benutzeroberfläche Kompakt", "", Icon::None, "", "eine zeile"),
+    c(Cmd::Ui(3), "Nur Seitenleiste", "Benutzeroberfläche Nur Seitenleiste", "", Icon::None, "", "ohne leisten"),
+    c(Cmd::CustomizeBars, "Symbolleisten anpassen…", "Symbolleisten anpassen", "", Icon::None, "", "knöpfe ein ausblenden"),
+    c(Cmd::BarNav, "Navigation", "Symbolleiste Navigation", "", Icon::None, "", "leiste springen"),
+    c(Cmd::BarInsert, "Einfügen", "Symbolleiste Einfügen", "", Icon::None, "", "leiste"),
+    c(Cmd::BarMerge, "Serienbrief", "Symbolleiste Serienbrief", "", Icon::None, "", "leiste seriendruck"),
+    c(Cmd::BarTextObj, "Textobjekt", "Symbolleiste Textobjekt", "", Icon::None, "", "leiste textfeld rahmen"),
+    c(Cmd::BarLists, "Aufzählungen und Nummerierung", "Symbolleiste Aufzählungen und Nummerierung", "", Icon::None, "", "leiste listen"),
+    c(Cmd::BarAlign, "Objekte ausrichten", "Symbolleiste Objekte ausrichten", "", Icon::None, "", "leiste anordnen"),
+    c(Cmd::Nav(NavKind::Heading, 1), "Nächste Überschrift", "Nächste Überschrift", "", Icon::None, "", "springen navigation"),
+    c(Cmd::Nav(NavKind::Heading, -1), "Vorherige Überschrift", "Vorherige Überschrift", "", Icon::None, "", "springen navigation"),
+    c(Cmd::Nav(NavKind::Table, 1), "Nächste Tabelle", "Nächste Tabelle", "", Icon::None, "", "springen navigation"),
+    c(Cmd::Nav(NavKind::Table, -1), "Vorherige Tabelle", "Vorherige Tabelle", "", Icon::None, "", "springen navigation"),
+    c(Cmd::Nav(NavKind::Frame, 1), "Nächster Rahmen", "Nächster Rahmen", "", Icon::None, "", "springen navigation textfeld"),
+    c(Cmd::Nav(NavKind::Frame, -1), "Vorheriger Rahmen", "Vorheriger Rahmen", "", Icon::None, "", "springen navigation textfeld"),
+    c(Cmd::Nav(NavKind::Image, 1), "Nächstes Bild", "Nächstes Bild", "", Icon::None, "", "springen navigation grafik"),
+    c(Cmd::Nav(NavKind::Image, -1), "Vorheriges Bild", "Vorheriges Bild", "", Icon::None, "", "springen navigation grafik"),
+    c(Cmd::Nav(NavKind::Bookmark, 1), "Nächste Textmarke", "Nächste Textmarke", "", Icon::None, "", "springen navigation lesezeichen"),
+    c(Cmd::Nav(NavKind::Bookmark, -1), "Vorherige Textmarke", "Vorherige Textmarke", "", Icon::None, "", "springen navigation lesezeichen"),
+    c(Cmd::Nav(NavKind::Comment, 1), "Nächster Kommentar", "Nächster Kommentar", "", Icon::None, "", "springen navigation"),
+    c(Cmd::Nav(NavKind::Comment, -1), "Vorheriger Kommentar", "Vorheriger Kommentar", "", Icon::None, "", "springen navigation"),
+    c(Cmd::Nav(NavKind::Field, 1), "Nächstes Feld", "Nächstes Feld", "", Icon::None, "", "springen navigation"),
+    c(Cmd::Nav(NavKind::Field, -1), "Vorheriges Feld", "Vorheriges Feld", "", Icon::None, "", "springen navigation"),
+    c(Cmd::Nav(NavKind::Footnote, 1), "Nächste Fußnote", "Nächste Fußnote", "", Icon::None, f::OFFICE_REFS, "springen navigation endnote"),
+    c(Cmd::Nav(NavKind::Footnote, -1), "Vorherige Fußnote", "Vorherige Fußnote", "", Icon::None, f::OFFICE_REFS, "springen navigation endnote"),
+    c(Cmd::TipOfDay, "Tipp des Tages…", "Tipp des Tages", "", Icon::None, "", "hilfe start"),
+    c(Cmd::License, "Lizenzinformationen…", "Lizenzinformationen", "", Icon::None, "", "lizenz rechtliches"),
+    c(Cmd::Feedback, "Feedback senden…", "Feedback senden", "", Icon::None, "", "fehler melden rückmeldung"),
+    c(Cmd::CheckUpdate, "Nach Updates suchen…", "Nach Updates suchen", "", Icon::None, "", "aktualisierung version"),
+    c(Cmd::Options, "OwnWrite-Optionen…", "OwnWrite-Optionen", "Alt+F12", Icon::None, "", "einstellungen voreinstellungen"),
+    c(Cmd::AutoTextExpand, "AutoText ausschreiben", "AutoText ausschreiben", "", Icon::None, "", "kürzel f3 baustein"),
+    c(Cmd::AutoCorrectApply, "AutoKorrektur anwenden", "AutoKorrektur anwenden", "", Icon::None, "", "ersetzungen auswahl dokument"),
+    c(Cmd::AutoCorrectReview, "Anwenden und Änderungen bearbeiten…", "AutoKorrektur anwenden und Änderungen bearbeiten", "", Icon::None, f::OFFICE_REVIEW, "ersetzungen aufzeichnen"),
+    c(Cmd::AccessCheck, "Barrierefreiheitsprüfung…", "Barrierefreiheitsprüfung", "", Icon::None, "", "alternativtext kontrast überschriften"),
+    c(Cmd::Redact, "Schwärzen…", "Schwärzen", "", Icon::None, "", "unkenntlich vertraulich pdf"),
+    c(Cmd::RedactAuto, "Automatisch schwärzen…", "Automatisch schwärzen", "", Icon::None, "", "wortliste regulär vertraulich"),
+    c(Cmd::UpdatePage, "Seitenformatierung", "Seitenformatierung aktualisieren", "", Icon::None, "", "layout neu setzen"),
+    c(Cmd::UpdateLinks, "Verknüpfungen", "Verknüpfungen aktualisieren", "", Icon::None, "", "links"),
+    c(Cmd::UpdateCharts, "Diagramme", "Diagramme aktualisieren", "", Icon::None, f::OFFICE_OBJECTS, "grafiken"),
+    c(Cmd::DeckAccess, "Barrierefreiheit", "Seitenleiste Barrierefreiheit", "", Icon::None, "", "prüfung"),
+    c(Cmd::DeckChanges, "Änderungen", "Seitenleiste Änderungen", "", Icon::None, f::OFFICE_REVIEW, "liste überarbeiten"),
+    c(Cmd::DeckDesign, "Design", "Seitenleiste Design", "", Icon::None, "", "thema farben schriften"),
+    c(Cmd::ManageTemplates, "Dokumentvorlagen verwalten…", "Dokumentvorlagen verwalten", "", Icon::None, "", "dokumentvorlagen umbenennen standard"),
+    c(Cmd::LetterWizard, "Brief-Assistent…", "Brief-Assistent", "", Icon::None, "", "din 5008 geschäftsbrief"),
+    c(Cmd::BusinessCards, "Visitenkarten…", "Visitenkarten", "", Icon::None, f::OFFICE_MAIL, "karten bogen"),
+    c(Cmd::NewFax, "Fax", "Neues Fax", "", Icon::None, "", "mustervorlage"),
+    c(Cmd::NewAgenda, "Agenda", "Neue Agenda", "", Icon::None, "", "tagesordnung mustervorlage protokoll"),
+    c(Cmd::ObjAlign(3), "Objekt oben", "Objekt oben", "", Icon::VTop, f::OFFICE_OBJECTS, ""),
+    c(Cmd::ObjAlign(4), "Objekt mittig", "Objekt mittig", "", Icon::VCenter, f::OFFICE_OBJECTS, ""),
+    c(Cmd::ObjAlign(5), "Objekt unten", "Objekt unten", "", Icon::VBottom, f::OFFICE_OBJECTS, ""),
+    c(Cmd::HfEdit(false), "Kopfzeile bearbeiten", "Kopfzeile bearbeiten", "", Icon::None, "", ""),
+    c(Cmd::HfEdit(true), "Fußzeile bearbeiten", "Fußzeile bearbeiten", "", Icon::None, "", ""),
+    c(Cmd::HfDelete(false), "Kopfzeile löschen", "Kopfzeile löschen", "", Icon::None, "", ""),
+    c(Cmd::HfDelete(true), "Fußzeile löschen", "Fußzeile löschen", "", Icon::None, "", ""),
+    c(Cmd::SyncLabels, "Etiketten abgleichen", "Etiketten abgleichen", "", Icon::None, "", "visitenkarten synchronisieren"),
 ];
 
 /// Eintrag im Menübaum.
@@ -916,6 +1055,24 @@ pub enum M {
     C(Cmd),
     Sub(&'static str, &'static [M]),
     Sep,
+}
+
+static KEY_OVERRIDES: std::sync::RwLock<Vec<(&'static str, &'static str)>> = std::sync::RwLock::new(Vec::new());
+
+/// Setzt die geänderten Tastenkürzel (Befehlsname, Kürzel; leer = entfernt) für alle Anzeigen und die Tastatur.
+pub fn set_key_overrides(v: &[(String, String)]) {
+    let leaked: Vec<(&'static str, &'static str)> = v.iter().filter_map(|(n, k)| CMDS.iter().find(|i| i.name == n).map(|i| (i.name, &*Box::leak(k.clone().into_boxed_str())))).collect();
+    if let Ok(mut g) = KEY_OVERRIDES.write() {
+        *g = leaked;
+    }
+}
+
+/// Tastenkürzel eines Befehls (mit Änderungen des Benutzers).
+pub fn keys_of(i: &Info) -> &'static str {
+    match KEY_OVERRIDES.read() {
+        Ok(g) => g.iter().find(|(n, _)| *n == i.name).map(|(_, k)| *k).unwrap_or(i.keys),
+        Err(_) => i.keys,
+    }
 }
 
 /// Beschreibung zu einem Befehl.
@@ -934,6 +1091,10 @@ pub const MENUS: &[(&str, &[M])] = &[
         M::Sub("Neu", &[
             M::C(Cmd::NewDoc),
             M::C(Cmd::NewFromTemplate),
+            M::C(Cmd::LetterWizard),
+            M::C(Cmd::NewFax),
+            M::C(Cmd::NewAgenda),
+            M::C(Cmd::BusinessCards),
         ]),
         M::C(Cmd::Open),
         M::C(Cmd::Close),
@@ -941,6 +1102,7 @@ pub const MENUS: &[(&str, &[M])] = &[
         M::Sub("Vorlagen", &[
             M::C(Cmd::SaveAsTemplate),
             M::C(Cmd::LoadStylesFile),
+            M::C(Cmd::ManageTemplates),
         ]),
         M::C(Cmd::Versions),
         M::Sep,
@@ -988,6 +1150,26 @@ pub const MENUS: &[(&str, &[M])] = &[
         M::C(Cmd::Find),
         M::C(Cmd::Replace),
         M::C(Cmd::GotoPage),
+        M::Sub("Navigieren", &[
+            M::C(Cmd::NextPage),
+            M::C(Cmd::PrevPage),
+            M::C(Cmd::Nav(NavKind::Heading, 1)),
+            M::C(Cmd::Nav(NavKind::Heading, -1)),
+            M::C(Cmd::Nav(NavKind::Table, 1)),
+            M::C(Cmd::Nav(NavKind::Table, -1)),
+            M::C(Cmd::Nav(NavKind::Frame, 1)),
+            M::C(Cmd::Nav(NavKind::Frame, -1)),
+            M::C(Cmd::Nav(NavKind::Image, 1)),
+            M::C(Cmd::Nav(NavKind::Image, -1)),
+            M::C(Cmd::Nav(NavKind::Bookmark, 1)),
+            M::C(Cmd::Nav(NavKind::Bookmark, -1)),
+            M::C(Cmd::Nav(NavKind::Comment, 1)),
+            M::C(Cmd::Nav(NavKind::Comment, -1)),
+            M::C(Cmd::Nav(NavKind::Field, 1)),
+            M::C(Cmd::Nav(NavKind::Field, -1)),
+            M::C(Cmd::Nav(NavKind::Footnote, 1)),
+            M::C(Cmd::Nav(NavKind::Footnote, -1)),
+        ]),
         M::Sep,
         M::Sub("Änderungen", &[
             M::C(Cmd::TrackRecord),
@@ -1032,6 +1214,20 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::BarDraw),
             M::C(Cmd::BarTrack),
             M::C(Cmd::BarForm),
+            M::C(Cmd::BarNav),
+            M::C(Cmd::BarInsert),
+            M::C(Cmd::BarMerge),
+            M::C(Cmd::BarTextObj),
+            M::C(Cmd::BarLists),
+            M::C(Cmd::BarAlign),
+            M::Sep,
+            M::C(Cmd::CustomizeBars),
+        ]),
+        M::Sub("Benutzeroberfläche", &[
+            M::C(Cmd::Ui(0)),
+            M::C(Cmd::Ui(1)),
+            M::C(Cmd::Ui(2)),
+            M::C(Cmd::Ui(3)),
         ]),
         M::C(Cmd::StatusBar),
         M::Sub("Lineale", &[
@@ -1047,6 +1243,12 @@ pub const MENUS: &[(&str, &[M])] = &[
         M::C(Cmd::FieldShading),
         M::C(Cmd::FieldNames),
         M::C(Cmd::HiddenParas),
+        M::C(Cmd::SpotPara),
+        M::C(Cmd::SpotChar),
+        M::Sub("Gliederung", &[
+            M::C(Cmd::FoldAll),
+            M::C(Cmd::UnfoldAll),
+        ]),
         M::Sep,
         M::C(Cmd::Sidebar),
         M::C(Cmd::DeckProps),
@@ -1055,6 +1257,9 @@ pub const MENUS: &[(&str, &[M])] = &[
         M::C(Cmd::DeckNavigator),
         M::C(Cmd::DeckPage),
         M::C(Cmd::DeckInspector),
+        M::C(Cmd::DeckAccess),
+        M::C(Cmd::DeckChanges),
+        M::C(Cmd::DeckDesign),
         M::Sep,
         M::C(Cmd::FullScreen),
         M::Sub("Maßstab", &[
@@ -1282,6 +1487,9 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::ObjAlign(0)),
             M::C(Cmd::ObjAlign(1)),
             M::C(Cmd::ObjAlign(2)),
+            M::C(Cmd::ObjAlign(3)),
+            M::C(Cmd::ObjAlign(4)),
+            M::C(Cmd::ObjAlign(5)),
         ]),
     ]),
     ("Vorlagen", &[
@@ -1430,8 +1638,20 @@ pub const MENUS: &[(&str, &[M])] = &[
         M::Sub("AutoKorrektur", &[
             M::C(Cmd::AutoCorrect),
             M::C(Cmd::AutoCorrectDialog),
+            M::Sep,
+            M::C(Cmd::AutoCorrectApply),
+            M::C(Cmd::AutoCorrectReview),
         ]),
         M::C(Cmd::AutoText),
+        M::C(Cmd::AutoTextExpand),
+        M::C(Cmd::WordComplete),
+        M::C(Cmd::DirectCursor),
+        M::Sep,
+        M::C(Cmd::AccessCheck),
+        M::Sub("Schwärzen", &[
+            M::C(Cmd::Redact),
+            M::C(Cmd::RedactAuto),
+        ]),
         M::Sep,
         M::C(Cmd::OutlineNumbering),
         M::C(Cmd::LineNumbering),
@@ -1450,16 +1670,26 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::UpdateFields),
             M::C(Cmd::UpdateIndexes),
             M::C(Cmd::UpdateIndex),
+            M::C(Cmd::UpdatePage),
+            M::C(Cmd::UpdateLinks),
+            M::C(Cmd::UpdateCharts),
+            M::C(Cmd::SyncLabels),
         ]),
         M::C(Cmd::Protect),
         M::C(Cmd::SaveVersion),
         M::Sep,
         M::C(Cmd::Shortcuts),
         M::C(Cmd::Palette),
+        M::C(Cmd::Options),
     ]),
     ("Hilfe", &[
         M::C(Cmd::Help),
         M::C(Cmd::WhatsThis),
+        M::C(Cmd::TipOfDay),
+        M::Sep,
+        M::C(Cmd::Feedback),
+        M::C(Cmd::CheckUpdate),
+        M::C(Cmd::License),
         M::C(Cmd::About),
     ]),
 ];

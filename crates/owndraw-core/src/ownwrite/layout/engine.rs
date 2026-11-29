@@ -45,8 +45,20 @@ fn content_bottom(sk: &Sink) -> f32 {
     y
 }
 
+static REV_OVERRIDE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Eine feste Farbe `0xAARRGGBB` für alle Änderungen (Optionen ▸ Änderungen); 0 = Farbe je Autor. Danach den
+/// Zwischenspeicher des Satzes leeren ([`Engine::reset`]).
+pub fn set_rev_color_override(c: u32) {
+    REV_OVERRIDE.store(c, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Farbe der Änderungen eines Autors (feste Palette in der Reihenfolge, in der die Autoren in `doc.revs` auftreten).
 pub fn rev_color(doc: &Doc, rev: u32) -> u32 {
+    let o = REV_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);
+    if o != 0 {
+        return o;
+    }
     const PAL: [u32; 8] = [0xFFC2410C, 0xFF7C3AED, 0xFF0E7490, 0xFFBE185D, 0xFF4D7C0F, 0xFF1D4ED8, 0xFFB45309, 0xFF9F1239];
     let Some(r) = doc.revs.iter().find(|r| r.id == rev) else { return PAL[0] };
     let mut authors: Vec<&str> = Vec::new();
@@ -124,6 +136,10 @@ fn find_target(doc: &Doc, t: &RefTarget) -> Option<Pos> {
 impl Engine {
     pub fn new() -> Engine {
         Engine::default()
+    }
+    /// Verwirft den Zwischenspeicher (nach Änderungen an globalen Darstellungswerten).
+    pub fn reset(&mut self) {
+        self.cache.map.clear();
     }
     /// Setzt das ganze Dokument.
     pub fn layout(&mut self, doc: &Doc, cx: &Cx) -> Layout {

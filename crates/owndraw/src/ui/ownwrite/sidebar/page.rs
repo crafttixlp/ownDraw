@@ -64,6 +64,7 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
     let ro = w.read_only();
     ui.add_enabled_ui(!ro, |ui| {
         format_section(w, ui, sh, &mut p);
+        layout_section(ui, &mut p);
         styles_section(w, ui, sh, &name);
         hf_section(w, ui, sh, &mut p, &name, false, &mut skip);
         hf_section(w, ui, sh, &mut p, &name, true, &mut skip);
@@ -80,6 +81,15 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
 }
 
 // ------------------------------------------------------------------------------------------------ Format
+
+/// Abschnitt „Layout“: für welche Seiten die Vorlage gilt (rechts und links, gespiegelt, nur rechte, nur linke Seiten).
+fn layout_section(ui: &mut Ui, p: &mut PageProps) {
+    section(ui, "p-layout", "Layout", false, false, |ui| {
+        field(ui, "Seitenlayout", |ui| {
+            widgets::combo(ui, "wpg-layout", &mut p.layout, &[(PageLayout::Both, "Rechts und links"), (PageLayout::Mirrored, "Gespiegelt"), (PageLayout::OnlyRight, "Nur rechts"), (PageLayout::OnlyLeft, "Nur links")]);
+        });
+    });
+}
 
 fn format_section(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, p: &mut PageProps) {
     let more = section(ui, "p-format", "Format", true, true, |ui| {

@@ -158,6 +158,9 @@ pub fn apply(w: &mut Writer, tokens: &[&str]) {
                     "navigator" => Deck::Navigator,
                     "page" => Deck::Page,
                     "inspector" => Deck::Inspector,
+                    "access" => Deck::Access,
+                    "changes" => Deck::Changes,
+                    "design" => Deck::Design,
                     _ => Deck::Props,
                 };
                 w.demo_side = Some(true);

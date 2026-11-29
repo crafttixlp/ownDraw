@@ -15,7 +15,7 @@ fn cat_of(name: &str) -> &'static str {
     match name {
         "Brief (DIN 5008)" | "Moderner Brief" | "Bewerbung" => "Briefe",
         "Bericht" | "Hausarbeit" | "Protokoll" => "Berichte",
-        "Lebenslauf" | "Rechnung" | "Einladung" => "Büro und Privat",
+        "Lebenslauf" | "Rechnung" | "Einladung" | "Fax" | "Agenda" => "Büro und Privat",
         _ => "Allgemein",
     }
 }

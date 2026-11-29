@@ -21,10 +21,12 @@ pub mod cmd;
 pub mod demo;
 pub mod dialogs;
 pub mod exec;
+pub mod extra;
 pub mod files;
 pub mod icons;
 pub mod menubar;
 pub mod ops;
+pub mod opts;
 pub mod ruler;
 pub mod sidebar;
 pub mod statusbar;
@@ -71,6 +73,12 @@ pub enum Deck {
     Navigator,
     Page,
     Inspector,
+    /// Barrierefreiheitsprüfung.
+    Access,
+    /// Liste der aufgezeichneten Änderungen.
+    Changes,
+    /// Designs (Farbpalette und Schriften).
+    Design,
 }
 
 /// Symbolleisten.
@@ -85,7 +93,17 @@ pub enum Bar {
     Draw = 4,
     Track = 5,
     Form = 6,
+    /// Vorherige/Nächste nach Art.
+    Nav = 7,
+    Insert = 8,
+    Merge = 9,
+    TextObj = 10,
+    Lists = 11,
+    Align = 12,
 }
+
+/// Anzahl der Leisten.
+pub const BARS: usize = 13;
 
 /// Ansichtseinstellungen (Menü „Ansicht“).
 #[derive(Clone, Debug)]
@@ -98,7 +116,7 @@ pub struct View {
     /// Weblayout: ohne Seiten, Text so breit wie das Fenster.
     pub web: bool,
     /// Eingeschaltete Leisten, Index = [`Bar`].
-    pub bars: [bool; 7],
+    pub bars: [bool; BARS],
     pub statusbar: bool,
     pub rulers: bool,
     pub ruler_v: bool,
@@ -131,11 +149,16 @@ pub struct View {
     pub web_w: f32,
     /// Entwurfsmodus der Formularelemente (an = Steuerelemente auswählen/bearbeiten, aus = ausfüllen).
     pub design: bool,
+    /// Absatz- und Zeichenvorlagen mit farbiger Randmarke hervorheben.
+    pub spot_para: bool,
+    pub spot_char: bool,
+    /// Ansichtslayout „Mehrere Seiten“: Seiten je Reihe (0 = automatisch so viele wie passen).
+    pub page_cols: u32,
 }
 
 impl Default for View {
     fn default() -> View {
-        View { zoom: 1.0, zoom_mode: ZoomMode::Manual, page_view: 0, web: false, bars: [true, true, true, true, false, false, false], statusbar: true, rulers: true, ruler_v: false, text_bounds: true, table_bounds: true, show_images: true, show_comments: true, marks: false, field_shading: true, field_names: false, hidden_paras: false, sidebar: false, deck: Deck::Props, fullscreen: false, preview: false, read_only: false, auto_spell: true, auto_correct: true, show_changes: true, hide_ws: false, web_w: 0.0, design: false }
+        View { zoom: 1.0, zoom_mode: ZoomMode::Manual, page_view: 0, web: false, bars: [true, true, true, true, false, false, false, false, false, false, false, false, false], statusbar: true, rulers: true, ruler_v: false, text_bounds: true, table_bounds: true, show_images: true, show_comments: true, marks: false, field_shading: true, field_names: false, hidden_paras: false, sidebar: false, deck: Deck::Props, fullscreen: false, preview: false, read_only: false, auto_spell: true, auto_correct: true, show_changes: true, spot_para: false, spot_char: false, page_cols: 0, hide_ws: false, web_w: 0.0, design: false }
     }
 }
 
@@ -310,6 +333,20 @@ pub struct Writer {
     pub draw_tool: Option<ops::DrawTool>,
     /// Eigene Ersetzungen der AutoKorrektur (Kürzel, Ersatz); `None` = noch nicht aus den Einstellungen gelesen.
     pub ac_user: Option<Vec<(String, String)>>,
+    /// Persönliche Einstellungen (Optionen, ausgeblendete Knöpfe, Tastenkürzel).
+    pub opts: opts::Opts,
+    /// Eingeklappte Kapitel: Blockindizes der Überschriften im Haupttext (nur Bildschirm).
+    pub folds: Vec<usize>,
+    /// Direkthilfe aktiv: Klick auf ein Bedienelement erklärt es.
+    pub whats_this: bool,
+    /// Schalter der AutoKorrektur (aus den Einstellungen).
+    pub ac: owndraw_core::ownwrite::lang::AcOpts,
+    /// Beim nächsten Bild den Tipp des Tages zeigen.
+    pub tip_due: bool,
+    /// Zeitpunkt der ersten ungespeicherten Änderung (für das Speicherintervall).
+    pub(crate) pending_save: Option<f64>,
+    /// Auftrag „Serienbrief als E-Mail speichern“: (Adressfeld, Betreff, Absender, Datensätze von–bis).
+    pub(crate) mail_job: Option<(String, String, String, Option<(usize, usize)>)>,
     /// Das Blatt soll die Tastatur zurückbekommen (z. B. nach dem Schließen der Suchleiste).
     pub refocus: bool,
     /// Bild, das gerade zugeschnitten wird (Griffe schneiden statt zu skalieren).
@@ -391,6 +428,13 @@ impl Writer {
             merge_row: None,
             draw_tool: None,
             ac_user: None,
+            opts: Default::default(),
+            folds: Vec::new(),
+            whats_this: false,
+            ac: Default::default(),
+            tip_due: false,
+            pending_save: None,
+            mail_job: None,
             refocus: false,
             crop: None,
             last_colors: [0xFFC9211E, 0xFFFFFF00, 0, 0],
@@ -472,6 +516,9 @@ impl Writer {
     }
 
     pub fn flush(&mut self, sh: &mut Shared) {
+        if self.pending_save.take().is_some() {
+            self.autosave.mark_changed(sh.now);
+        }
         if self.autosave.is_dirty() {
             let job = self.job();
             self.autosave.flush(sh.now, || job, &*sh.platform);
@@ -482,6 +529,12 @@ impl Writer {
     }
 
     fn tick(&mut self, sh: &mut Shared) {
+        if let Some(t) = self.pending_save {
+            if sh.now - t >= self.opts.autosave_secs as f64 {
+                self.pending_save = None;
+                self.autosave.mark_changed(sh.now);
+            }
+        }
         if self.autosave.next_due(sh.now).is_some_and(|t| t <= sh.now) {
             let job = self.job();
             self.autosave.tick(sh.now, || job, &*sh.platform);
@@ -500,6 +553,14 @@ impl Writer {
         if self.lay_rev != self.rev {
             let cx = self.screen_cx();
             self.lay = self.engine.layout(&self.d, &cx);
+            let mut cx = self.cx();
+            self.lay = match extra::folded_view(&self.d, &self.folds) {
+                Some(fd) => {
+                    cx.show_hidden = false;
+                    self.engine.layout(&fd, &cx)
+                }
+                None => self.engine.layout(&self.d, &cx),
+            };
             self.lay_rev = self.rev;
         }
         &self.lay
@@ -518,7 +579,11 @@ impl Writer {
     /// Dokument wurde geändert (ohne Auswahlkorrektur): neu setzen und speichern.
     pub(crate) fn touch(&mut self, now: f64) {
         self.rev += 1;
-        self.autosave.mark_changed(now);
+        if self.opts.autosave_secs == 0 {
+            self.autosave.mark_changed(now);
+        } else if self.pending_save.is_none() {
+            self.pending_save = Some(now);
+        }
         if !matches!(self.file(), Some(FileRef::Uri(u)) if u.starts_with("srv:")) {
             crate::platform::note_unsaved(true);
         }
@@ -636,7 +701,18 @@ impl Writer {
             return;
         }
         self.started = true;
+        self.opts = opts::Opts::load(sh);
         self.author = ops::author(sh);
+        if !self.opts.user.name.trim().is_empty() {
+            self.author = self.opts.user.name.trim().to_string();
+        }
+        self.apply_opts(sh, ctx);
+        // Neues leeres Dokument: Grundschriften aus den Optionen übernehmen
+        let fresh = self.d.body().blocks.len() == 1 && self.d.body().para(0).is_some_and(|p| p.text().is_empty());
+        if fresh && !self.read_only() && self.demo_cmds.is_empty() && self.opts.fonts.iter().any(|f| !f.name.trim().is_empty() || f.size > 0.0) {
+            self.apply_base_fonts(sh.now);
+        }
+        self.tip_due = self.opts.tip_start && self.demo_cmds.is_empty() && self.demo_side.is_none() && !self.read_only();
         self.view.sidebar = self.demo_side.unwrap_or(!narrow(ctx) && ctx.content_rect().width() >= 1100.0);
         for c in std::mem::take(&mut self.demo_cmds) {
             self.run(c, sh, ctx);
@@ -655,6 +731,7 @@ impl Writer {
         }
         if self.ac_user.is_none() {
             self.ac_user = Some(dialogs::format::autocorrect_entries(sh));
+            self.ac = dialogs::format::autocorrect_opts(sh);
         }
         if self.dlg.is_none() && self.palette.is_none() && self.rename.is_none() {
             exec::shortcuts(self, &ctx, sh);
@@ -679,10 +756,16 @@ impl Writer {
         let desk = if p.dark { 0xFF1B1C20 } else { 0xFFEEF0F4 };
         egui::CentralPanel::default().frame(egui::Frame::new().fill(crate::style::c(desk))).show(ui, |ui| canvas::show(self, ui, sh));
         menubar::palette(self, &ctx, sh);
+        if std::mem::take(&mut self.tip_due) && self.dlg.is_none() {
+            self.run(Cmd::TipOfDay, sh, &ctx);
+        }
         if let Some(mut d) = self.dlg.take() {
             if d.show(&ctx, self, sh) && self.dlg.is_none() {
                 self.dlg = Some(d);
             }
+        }
+        if self.pending_save.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
         if let Some(t) = self.autosave.next_due(sh.now) {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64((t - sh.now).clamp(0.05, 5.0)));

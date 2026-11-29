@@ -46,6 +46,23 @@ fn plain(f: &Fragment) -> String {
     t.join("\n")
 }
 
+/// Baustein mit diesem Kürzel (eingebaute und eigene), für „AutoText ausschreiben“ (F3).
+pub fn lookup(sh: &Shared, short: &str) -> Option<Fragment> {
+    if short.is_empty() {
+        return None;
+    }
+    if let Some(a) = sh.settings.extra.get(KEY).and_then(|v| v.as_array()) {
+        for e in a {
+            if e.get("short").and_then(|x| x.as_str()) == Some(short) {
+                if let Some(f) = e.get("frag").and_then(|f| serde_json::from_value::<Fragment>(f.clone()).ok()) {
+                    return Some(f);
+                }
+            }
+        }
+    }
+    builtins().into_iter().find(|e| e.short == short).map(|e| e.frag)
+}
+
 /// Dialog „AutoText“.
 pub struct AutoTextDlg {
     items: Vec<Entry>,

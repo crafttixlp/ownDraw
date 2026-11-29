@@ -1,6 +1,7 @@
 //! Seitenleiste: Bereiche Eigenschaften, Formatvorlagen, Galerie, Navigator, Seite, Vorlageninspektor.
 //! Rechts eine schmale Reiterspalte mit Icons, links daneben der Inhalt; am Handy ein Blatt von unten.
 
+pub mod a11y;
 pub mod gallery;
 pub mod inspector;
 pub mod navigator;
@@ -24,13 +25,16 @@ pub struct State {
 }
 
 /// Bereiche in der Reihenfolge der Reiter: Bereich, Icon, Titel, Befehl.
-pub const DECKS: [(Deck, Icon, &str, Cmd); 6] = [
+pub const DECKS: [(Deck, Icon, &str, Cmd); 9] = [
     (Deck::Props, Icon::Props, "Eigenschaften", Cmd::DeckProps),
     (Deck::Styles, Icon::Styles, "Formatvorlagen", Cmd::DeckStyles),
     (Deck::Gallery, Icon::Gallery, "Galerie", Cmd::DeckGallery),
     (Deck::Navigator, Icon::Navigator, "Navigator", Cmd::DeckNavigator),
     (Deck::Page, Icon::PageDeck, "Seite", Cmd::DeckPage),
     (Deck::Inspector, Icon::Search, "Vorlageninspektor", Cmd::DeckInspector),
+    (Deck::Access, Icon::Info, "Barrierefreiheit", Cmd::DeckAccess),
+    (Deck::Changes, Icon::TrackShow, "Änderungen", Cmd::DeckChanges),
+    (Deck::Design, Icon::TableStyle, "Design", Cmd::DeckDesign),
 ];
 
 /// Breite des Inhalts (ohne Reiterspalte).
@@ -64,6 +68,9 @@ fn deck(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
             Deck::Inspector => inspector::show(w, ui, sh),
             Deck::Navigator => navigator::show(w, ui, sh),
             Deck::Gallery => gallery::show(w, ui, sh),
+            Deck::Access => a11y::show_access(w, ui, sh),
+            Deck::Changes => a11y::show_changes(w, ui, sh),
+            Deck::Design => a11y::show_design(w, ui, sh),
         }
         ui.add_space(sp::L);
     });

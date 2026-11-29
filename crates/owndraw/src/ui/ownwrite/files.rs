@@ -126,6 +126,12 @@ pub enum Pick {
     LoadStyles,
     /// Datenquelle für Serienbriefe (CSV).
     MergeData,
+    /// Bild für das Steuerelement `Writer::ctl_pick`.
+    ControlImage,
+    /// Datei für die Dateiauswahl `Writer::ctl_pick`.
+    ControlFile,
+    /// Formulardaten (CSV oder JSON) speichern.
+    FormData,
 }
 
 /// Datei-Befehle. `true` = erledigt.
@@ -365,6 +371,28 @@ pub fn apply_pick(w: &mut Writer, sh: &mut Shared, purpose: PickPurpose, f: File
                 let n = w.apply(now, |d| styleops::load_styles(d, &other, &[StyleKind::Para, StyleKind::Char, StyleKind::Page, StyleKind::List, StyleKind::Frame, StyleKind::Table], true));
                 format!("{n} Formatvorlagen übernommen")
             }),
+            Pick::ControlImage => match w.ctl_pick.take() {
+                Some(pos) => sh.platform.read(&f).map_err(|e| e.to_string()).and_then(|b| {
+                    image::load_from_memory(&b).map_err(|e| format!("Bild konnte nicht geladen werden: {e}"))?;
+                    let ext = ext_of(&f.display_name());
+                    let name = w.doc.images.add(b, if ext.is_empty() { "png" } else { &ext });
+                    w.apply(now, |d| owndraw_core::ownwrite::forms::edit_control(d, pos, |c| c.img = name));
+                    Ok("Bild übernommen".into())
+                }),
+                None => Err("Kein Steuerelement gewählt.".into()),
+            },
+            Pick::ControlFile => match w.ctl_pick.take() {
+                Some(pos) => {
+                    let name = f.display_name();
+                    w.apply(now, |d| owndraw_core::ownwrite::forms::edit_control(d, pos, |c| c.value = name));
+                    Ok("Datei gewählt".into())
+                }
+                None => Err("Kein Steuerelement gewählt.".into()),
+            },
+            Pick::FormData => {
+                let (text, _) = owndraw_core::ownwrite::forms::export(&w.d);
+                write(sh, text.as_bytes()).map(|_| "Formulardaten gespeichert".into())
+            }
             Pick::MergeData => sh.platform.read(&f).map_err(|e| e.to_string()).map(|b| {
                 let data = owndraw_core::ownwrite::MergeData::from_csv(&io::text::decode_text(&b));
                 let (rows, cols) = (data.rows.len(), data.head.len());

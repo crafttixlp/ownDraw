@@ -1154,6 +1154,10 @@ impl<'a> W<'a> {
                 if c.p.protect {
                     cp.push_str(&a("style:cell-protect", "protected"));
                 }
+                if c.p.rot == 90 || c.p.rot == 270 {
+                    cp.push_str(&a("style:rotation-angle", &c.p.rot.to_string()));
+                    cp.push_str(&a("style:rotation-align", "none"));
+                }
                 let cs = self.auto.get("TCell", "table-cell", "", "", &format!("<style:table-cell-properties{cp}/>"));
                 let mut cat = format!(" table:style-name=\"{cs}\"");
                 if c.cs > 1 {
@@ -1165,6 +1169,14 @@ impl<'a> W<'a> {
                 let content = self.story_xml(c.story, "Tabelleninhalt");
                 if !c.p.formula.is_empty() {
                     cat.push_str(&a("table:formula", &format!("ooow:{}", c.p.formula.trim_start_matches('='))));
+                }
+                if let Some(v) = c.p.val.filter(|v| v.is_finite()) {
+                    cat.push_str(&value_attrs(v, &c.p.numfmt));
+                    if !c.p.numfmt.is_standard() {
+                        cat.push_str(&a("od:numfmt", &c.p.numfmt.code));
+                    }
+                    cat.push_str(&a("od:val", &format!("{v}")));
+                } else if !c.p.formula.is_empty() {
                     let txt = self.doc.story(c.story).plain().replace(',', ".");
                     match txt.trim().parse::<f64>() {
                         Ok(v) => cat.push_str(&format!(" office:value-type=\"float\" office:value=\"{v}\"")),
@@ -1172,6 +1184,9 @@ impl<'a> W<'a> {
                     }
                 } else {
                     cat.push_str(" office:value-type=\"string\"");
+                    if !c.p.numfmt.is_standard() {
+                        cat.push_str(&a("od:numfmt", &c.p.numfmt.code));
+                    }
                 }
                 o.push_str(&format!("<table:table-cell{cat}>{content}</table:table-cell>"));
             }
@@ -1388,6 +1403,13 @@ impl<'a> W<'a> {
         }
         if !doc.set.protect.is_empty() {
             extra.insert("protect".into(), serde_json::Value::String(doc.set.protect.clone()));
+            extra.insert("protect_mode".into(), serde_json::Value::from(doc.set.protect_mode));
+        }
+        if doc.set.num_recognize {
+            extra.insert("num_recognize".into(), serde_json::Value::Bool(true));
+        }
+        if doc.set.form != FormSettings::default() {
+            extra.insert("form".into(), serde_json::to_value(&doc.set.form).unwrap_or_default());
         }
         let mut items = format!("<config:config-item config:name=\"RecordChanges\" config:type=\"boolean\">{}</config:config-item>", doc.set.track);
         if !extra.is_empty() {
@@ -1451,4 +1473,28 @@ fn text_xml(s: &str, prev: &mut bool) -> String {
         i += 1;
     }
     o
+}
+
+/// ODF-Wertattribute einer Zelle mit Zahlenwert (Zahl, Prozent, Währung, Datum, Uhrzeit, Wahrheitswert).
+fn value_attrs(v: f64, f: &crate::ownwrite::numfmt::NumFmt) -> String {
+    use crate::ownwrite::numfmt::{ymd_of, NumCat};
+    match f.cat {
+        NumCat::Prozent => format!(" office:value-type=\"percentage\" office:value=\"{v}\""),
+        NumCat::Waehrung => format!(" office:value-type=\"currency\" office:value=\"{v}\" office:currency=\"{}\"", if f.currency == "€" { "EUR".to_string() } else if f.currency == "$" { "USD".to_string() } else { esc(&f.currency) }),
+        NumCat::Datum => {
+            let (y, m, d) = ymd_of(v);
+            let secs = ((v - v.floor()) * 86400.0).round() as i64;
+            if secs > 0 {
+                format!(" office:value-type=\"date\" office:date-value=\"{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}\"", secs / 3600, (secs / 60) % 60, secs % 60)
+            } else {
+                format!(" office:value-type=\"date\" office:date-value=\"{y:04}-{m:02}-{d:02}\"")
+            }
+        }
+        NumCat::Uhrzeit => {
+            let secs = ((v - v.floor()) * 86400.0).round() as i64;
+            format!(" office:value-type=\"time\" office:time-value=\"PT{:02}H{:02}M{:02}S\"", secs / 3600, (secs / 60) % 60, secs % 60)
+        }
+        NumCat::Wahrheitswert => format!(" office:value-type=\"boolean\" office:boolean-value=\"{}\"", v != 0.0),
+        _ => format!(" office:value-type=\"float\" office:value=\"{v}\""),
+    }
 }

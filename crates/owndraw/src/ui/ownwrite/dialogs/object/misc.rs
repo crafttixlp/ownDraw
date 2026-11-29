@@ -7,7 +7,7 @@ use crate::ui::ownwrite::widgets::{self as wd, Done};
 use crate::ui::ownwrite::{Dialog, Writer};
 use egui::{pos2, vec2, Pos2, Sense, Stroke, StrokeKind};
 use owndraw_core::tiny_skia::PathSegment;
-use owndraw_core::ownwrite::{frames, notes, objects, Control, ControlKind, Doc, Field, FrameKind, Inline, Pos, ShapeKind};
+use owndraw_core::ownwrite::{frames, notes, objects, BtnAction, Control, ControlKind, Doc, Field, FrameKind, Inline, Pos, ShapeKind};
 
 // ------------------------------------------------------------------------------------------------ Name und Beschreibung
 
@@ -320,17 +320,7 @@ impl Dialog for GalleryDlg {
 
 // ------------------------------------------------------------------------------------------------ Steuerelement
 
-const KINDS: [(ControlKind, &str); 9] = [
-    (ControlKind::Text, "Textfeld"),
-    (ControlKind::Check, "Markierfeld"),
-    (ControlKind::Radio, "Optionsfeld"),
-    (ControlKind::List, "Listenfeld"),
-    (ControlKind::Combo, "Kombinationsfeld"),
-    (ControlKind::Button, "Schaltfläche"),
-    (ControlKind::Label, "Beschriftungsfeld"),
-    (ControlKind::Date, "Datumsfeld"),
-    (ControlKind::Number, "Numerisches Feld"),
-];
+const KINDS: [(ControlKind, &str); 20] = ControlKind::ALLE;
 
 /// Ändert das Steuerelement an `pos` (das Zeichen muss eins sein).
 fn put_control(d: &mut Doc, pos: Pos, ctl: Control) {
@@ -355,6 +345,8 @@ pub struct ControlDlg {
     orig: Control,
     items_text: String,
     others: Vec<String>,
+    /// Bild wurde im Fenster entfernt.
+    img_removed: bool,
 }
 
 impl ControlDlg {
@@ -374,13 +366,15 @@ impl ControlDlg {
             _ => before()?,
         };
         let others = notes::inlines_in_order(&w.d).into_iter().filter(|(p, _)| *p != pos).filter_map(|(_, i)| if let Inline::Control(c) = i { Some(c.name) } else { None }).collect();
-        Some(ControlDlg { pos, items_text: ctl.items.join("\n"), orig: ctl.clone(), ctl, others })
+        Some(ControlDlg { pos, items_text: ctl.items.join("\n"), orig: ctl.clone(), ctl, others, img_removed: false })
     }
 }
 
 impl Dialog for ControlDlg {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
-        let r = wd::Dlg::new("w-control", "Steuerelement-Eigenschaften").width(dw(ctx, 520.0)).extra(&["Zurücksetzen"]).enter_ok(false).show(ctx, |ui| {
+        let pos = self.pos;
+        let mut pick: Option<crate::ui::ownwrite::files::Pick> = None;
+        let r = wd::Dlg::new("w-control", "Steuerelement-Eigenschaften").width(dw(ctx, 560.0)).extra(&["Zurücksetzen"]).enter_ok(false).show(ctx, |ui| {
             let k = self.ctl.kind;
             wd::group(ui, "Allgemein", |ui| {
                 wd::row(ui, "Art", |ui| {
@@ -392,8 +386,8 @@ impl Dialog for ControlDlg {
                 if !self.ctl.name.is_empty() && self.others.contains(&self.ctl.name) {
                     ui.label(egui::RichText::new("Ein anderes Feld heißt schon so.").size(fs::SMALL).color(c(pal().danger_text)));
                 }
-                if matches!(k, ControlKind::Check | ControlKind::Radio | ControlKind::Button | ControlKind::Label) {
-                    wd::row(ui, "Beschriftung", |ui| {
+                if matches!(k, ControlKind::Check | ControlKind::Radio | ControlKind::Button | ControlKind::Label | ControlKind::Group | ControlKind::ImageButton) {
+                    wd::row(ui, if k == ControlKind::Group { "Titel" } else { "Beschriftung" }, |ui| {
                         wd::text(ui, &mut self.ctl.label, "");
                     });
                 }
@@ -409,6 +403,12 @@ impl Dialog for ControlDlg {
                         ui.label(egui::RichText::new("0 = automatisch").size(fs::SMALL).color(c(pal().dim)));
                     });
                 }
+                if matches!(k, ControlKind::Group | ControlKind::Rich | ControlKind::Image | ControlKind::ImageButton | ControlKind::Scroll | ControlKind::List) {
+                    wd::row(ui, "Höhe", |ui| {
+                        wd::len(ui, &mut self.ctl.h, 0.0..=1000.0);
+                        ui.label(egui::RichText::new("0 = Zeilenhöhe").size(fs::SMALL).color(c(pal().dim)));
+                    });
+                }
             });
             match k {
                 ControlKind::Check | ControlKind::Radio => wd::group(ui, "Vorgabe", |ui| {
@@ -416,15 +416,6 @@ impl Dialog for ControlDlg {
                     if wd::check(ui, &mut on, "Angekreuzt") {
                         self.ctl.value = if on { "1" } else { "0" }.into();
                     }
-                }),
-                ControlKind::Text | ControlKind::Number | ControlKind::Date => wd::group(ui, "Vorgabe", |ui| {
-                    wd::row(ui, "Vorgabewert", |ui| {
-                        wd::text(ui, &mut self.ctl.value, match k {
-                            ControlKind::Number => "z. B. 0",
-                            ControlKind::Date => "z. B. 24.12.2026",
-                            _ => "",
-                        });
-                    });
                 }),
                 ControlKind::List | ControlKind::Combo => wd::group(ui, "Einträge", |ui| {
                     wd::text_multi(ui, &mut self.items_text, "Ein Eintrag pro Zeile", 5);
@@ -437,10 +428,116 @@ impl Dialog for ControlDlg {
                         }
                     });
                 }),
-                ControlKind::Button | ControlKind::Label => {}
+                ControlKind::Button | ControlKind::Label | ControlKind::Group | ControlKind::ImageButton | ControlKind::Image | ControlKind::File => {}
+                _ => wd::group(ui, "Vorgabe", |ui| {
+                    wd::row(ui, "Vorgabewert", |ui| {
+                        wd::text(ui, &mut self.ctl.value, match k {
+                            ControlKind::Number | ControlKind::Spin | ControlKind::Scroll => "z. B. 0",
+                            ControlKind::Date => "z. B. 24.12.2026",
+                            ControlKind::Time => "z. B. 08:30",
+                            ControlKind::Currency => "z. B. 19,90",
+                            _ => "",
+                        });
+                    });
+                }),
             }
-            wd::hint(ui, "Pflichtfeld und Hilfetext kennt der Textsatz noch nicht.");
+            if matches!(k, ControlKind::Time | ControlKind::Currency | ControlKind::Formatted | ControlKind::Pattern | ControlKind::Date) {
+                wd::group(ui, if k == ControlKind::Pattern { "Muster" } else { "Anzeigeformat" }, |ui| {
+                    wd::row(ui, if k == ControlKind::Pattern { "Maske" } else { "Formatcode" }, |ui| {
+                        wd::text(ui, &mut self.ctl.fmt, match k {
+                            ControlKind::Pattern => "z. B. 99999 oder AA-9999",
+                            ControlKind::Time => "hh:mm",
+                            ControlKind::Currency => "#.##0,00 €",
+                            ControlKind::Date => "TT.MM.JJJJ",
+                            _ => "z. B. 0,00 oder 0,0%",
+                        });
+                    });
+                    if k == ControlKind::Pattern {
+                        wd::hint(ui, "9 = Ziffer, A = Buchstabe, * = beliebiges Zeichen, alles andere ist fester Text.");
+                    } else {
+                        wd::hint(ui, "Leer = Standardformat der Art. Zeichen wie bei „Tabelle ▸ Zahlenformat“.");
+                    }
+                });
+            }
+            if matches!(k, ControlKind::Number | ControlKind::Spin | ControlKind::Scroll | ControlKind::Currency) {
+                wd::group(ui, "Grenzen", |ui| {
+                    let (mut lo, mut hi, mut st) = (self.ctl.min as f32, self.ctl.max as f32, self.ctl.step as f32);
+                    wd::row(ui, "Kleinster Wert", |ui| wd::num(ui, &mut lo, -1.0e9..=1.0e9, 1.0, 2, ""));
+                    wd::row(ui, "Größter Wert", |ui| wd::num(ui, &mut hi, -1.0e9..=1.0e9, 1.0, 2, ""));
+                    wd::row(ui, "Schrittweite", |ui| wd::num(ui, &mut st, 0.0..=1.0e6, 0.5, 2, ""));
+                    self.ctl.min = lo as f64;
+                    self.ctl.max = hi as f64;
+                    self.ctl.step = st as f64;
+                    wd::hint(ui, "Kleinster und größter Wert gleich = keine Grenzen. Schrittweite 0 = 1.");
+                });
+            }
+            if matches!(k, ControlKind::Button | ControlKind::ImageButton) {
+                wd::group(ui, "Aktion", |ui| {
+                    wd::row(ui, "Beim Klick", |ui| {
+                        wd::combo(ui, "w-ctl-act", &mut self.ctl.action, &[(BtnAction::None, "Nichts"), (BtnAction::Link, "Hyperlink öffnen"), (BtnAction::Print, "Dokument drucken"), (BtnAction::Pdf, "Als PDF exportieren"), (BtnAction::Reset, "Formular zurücksetzen"), (BtnAction::Submit, "Formular absenden")]);
+                    });
+                    if self.ctl.action == BtnAction::Link {
+                        wd::row(ui, "Ziel", |ui| {
+                            wd::text(ui, &mut self.ctl.target, "https://… oder #Textmarke");
+                        });
+                    }
+                    if self.ctl.action == BtnAction::Submit {
+                        wd::hint(ui, "Ziel und Datenformat stehen unter „Formular ▸ Formular-Eigenschaften“.");
+                    }
+                });
+            }
+            if matches!(k, ControlKind::Image | ControlKind::ImageButton) {
+                wd::group(ui, "Bild", |ui| {
+                    ui.horizontal(|ui| {
+                        if ui.button("Bild wählen…").clicked() {
+                            pick = Some(crate::ui::ownwrite::files::Pick::ControlImage);
+                        }
+                        if !self.ctl.img.is_empty() && ui.button("Bild entfernen").clicked() {
+                            self.ctl.img.clear();
+                            self.img_removed = true;
+                        }
+                    });
+                    wd::hint(ui, if self.ctl.img.is_empty() { "Noch kein Bild gewählt." } else { "Das Bild ist im Dokument gespeichert." });
+                });
+            }
+            wd::group(ui, "Eigenschaften", |ui| {
+                wd::check(ui, &mut self.ctl.required, "Pflichtfeld (muss ausgefüllt werden)");
+                wd::check(ui, &mut self.ctl.readonly, "Schreibgeschützt (nicht ausfüllbar)");
+                let mut print = !self.ctl.noprint;
+                if wd::check(ui, &mut print, "Beim Drucken und im PDF zeigen") {
+                    self.ctl.noprint = !print;
+                }
+                wd::row(ui, "Hilfetext", |ui| {
+                    wd::text(ui, &mut self.ctl.help, "erscheint als Tipp");
+                });
+                wd::row(ui, "Reihenfolge", |ui| {
+                    let mut t = self.ctl.tab as i32;
+                    if wd::int(ui, &mut t, 0..=999).changed() {
+                        self.ctl.tab = t.max(0) as u32;
+                    }
+                    ui.label(egui::RichText::new("0 = nach Textreihenfolge").size(fs::SMALL).color(c(pal().dim)));
+                });
+            });
+            wd::group(ui, "Schrift und Farbe", |ui| {
+                wd::row(ui, "Schrift", |ui| {
+                    wd::text(ui, &mut self.ctl.font, "wie der Text");
+                });
+                wd::row(ui, "Größe", |ui| {
+                    wd::num(ui, &mut self.ctl.size, 0.0..=96.0, 0.5, 1, " pt");
+                    ui.label(egui::RichText::new("0 = wie der Text").size(fs::SMALL).color(c(pal().dim)));
+                });
+                let mut col = if self.ctl.color == 0 { None } else { Some(self.ctl.color) };
+                wd::row(ui, "Farbe", |ui| {
+                    if wd::color_btn(ui, "w-ctl-color", &mut col, "Automatisch") {
+                        self.ctl.color = col.unwrap_or(0);
+                    }
+                });
+            });
         });
+        if let Some(p) = pick {
+            w.ctl_pick = Some(pos);
+            sh.reqs.push(crate::app::Req::PickOpen { purpose: crate::app::PickPurpose::Writer(p), kinds: vec![crate::platform::FileKind::Image] });
+        }
         match r {
             Done::Ok => {
                 let mut ctl = self.ctl.clone();
@@ -451,7 +548,16 @@ impl Dialog for ControlDlg {
                 if ctl.kind == ControlKind::Radio && ctl.group.trim().is_empty() {
                     ctl.group = "Gruppe1".into();
                 }
-                let pos = self.pos;
+                // Ein inzwischen gewähltes Bild (Dateiwahl bei offenem Fenster) nicht überschreiben
+                if ctl.img == self.orig.img && !self.img_removed {
+                    if let Some(Inline::Control(cur)) = w.d.para(pos).and_then(|p| p.inline_at(pos.o)) {
+                        ctl.img = cur.img.clone();
+                    }
+                }
+                // Vorgabewert für „Formular zurücksetzen“
+                if ctl.value != self.orig.value {
+                    ctl.init = ctl.value.clone();
+                }
                 w.apply(sh.now, |d| put_control(d, pos, ctl));
                 false
             }

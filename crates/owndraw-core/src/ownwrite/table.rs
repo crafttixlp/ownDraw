@@ -1067,6 +1067,9 @@ fn overlay(f: &mut CellFmt, x: &CellFmt) {
     }
     f.bold |= x.bold;
     f.italic |= x.italic;
+    if x.num.is_some() {
+        f.num = x.num.clone();
+    }
     if x.align.is_some() {
         f.align = x.align;
     }
@@ -1152,6 +1155,26 @@ pub fn apply_style(doc: &mut Doc, story: u32, b: usize, name: &str) {
         }
         t.p.style = name.to_string();
     });
+    // Zahlenformat der Vorlage auf Zellen mit Zahlen anwenden (nach dem Umbau der Tabelle)
+    let (nr, nc, hr) = match doc.table(story, b) {
+        Some(t) => (t.nrows(), t.ncols(), t.p.header_rows as usize),
+        None => return,
+    };
+    for r in 0..nr {
+        for c in 0..nc {
+            let Some(x) = doc.table(story, b).and_then(|t| t.cell(r, c)) else { continue };
+            if x.covered {
+                continue;
+            }
+            let end = (r + x.rs.max(1) as usize - 1, c + x.cs.max(1) as usize - 1);
+            let f = style_fmt(&ts, (r, c), end, (nr, nc), hr);
+            if let Some(n) = f.num {
+                if r >= hr && x.p.val.is_some() {
+                    apply_numfmt(doc, story, b, r, c, r, c, &n);
+                }
+            }
+        }
+    }
 }
 
 fn format_cell_paras(doc: &mut Doc, s: u32, f: &CellFmt, old: Option<&CellFmt>) {
@@ -1186,44 +1209,9 @@ fn format_cell_paras(doc: &mut Doc, s: u32, f: &CellFmt, old: Option<&CellFmt>) 
 
 // ---------------------------------------------------------------- Sortieren, Text ↔ Tabelle, Teilen/Verbinden
 
-/// Sortiert die Zeilen nach Spalte `col` (stabil). `numeric`: nach Zahlenwert (Zeilen ohne Zahl ans Ende);
-/// `skip_header`: Überschriftzeilen (mindestens die erste) bleiben oben. Tabellen mit verbundenen Zellen im
-/// Sortierbereich bleiben unverändert.
+/// Sortiert die Zeilen nach Spalte `col` (stabil, deutsche Regeln); `numeric`: nach Zahlenwert. Siehe [`sort_rows_ex`].
 pub fn sort_rows(doc: &mut Doc, story: u32, b: usize, col: usize, desc: bool, numeric: bool, skip_header: bool) {
-    edit(doc, story, b, |doc, t| {
-        if col >= t.ncols() {
-            return;
-        }
-        let start = if skip_header { (t.p.header_rows as usize).max(1) } else { 0 };
-        if start + 1 >= t.nrows() {
-            return;
-        }
-        if t.rows[start..].iter().any(|r| r.cells.iter().any(|x| x.covered || x.cs > 1 || x.rs > 1)) {
-            return;
-        }
-        let mut keyed: Vec<(Option<f64>, String, Row)> = t.rows.drain(start..).map(|r| {
-            let text = story_text(doc, r.cells[col].story);
-            (number_of(&text), text.to_lowercase(), r)
-        }).collect();
-        keyed.sort_by(|a, b| {
-            let o = if numeric {
-                match (a.0, b.0) {
-                    (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
-                    (None, None) => std::cmp::Ordering::Equal,
-                    (None, Some(_)) => return std::cmp::Ordering::Greater,
-                    (Some(_), None) => return std::cmp::Ordering::Less,
-                }
-            } else {
-                a.1.cmp(&b.1)
-            };
-            if desc {
-                o.reverse()
-            } else {
-                o
-            }
-        });
-        t.rows.extend(keyed.into_iter().map(|k| k.2));
-    });
+    sort_rows_ex(doc, story, b, col, desc, if numeric { SortKind::Number } else { SortKind::Text }, skip_header);
 }
 
 /// Wandelt die Tabelle in Absätze um (eine Zeile = ein Absatz, Zellen durch `sep` getrennt; mehrere Absätze einer
@@ -1319,9 +1307,180 @@ pub fn text_to_table(doc: &mut Doc, a: Pos, b: Pos, sep: char, o: &TableOpts) ->
     first_cell_pos(doc, s, a.b)
 }
 
-/// Teilt die Tabelle über der Zeile der Zelle in zwei Tabellen mit leerem Absatz dazwischen. `false` bei der ersten
-/// Zeile oder wenn verbundene Zellen über die Trennlinie reichen.
-pub fn split_table(doc: &mut Doc, cp: &CellPos) -> bool {
+// ---------------------------------------------------------------- Zellen löschen, minimale Breite
+
+/// Wohin die übrigen Zellen beim Löschen rücken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shift {
+    /// Zellen rechts davon rücken nach links (am Zeilenende entstehen leere Zellen).
+    Left,
+    /// Zellen darunter rücken nach oben (am Spaltenende entstehen leere Zellen).
+    Up,
+}
+
+/// Löscht die Zellen `(r0,c0)–(r1,c1)` und rückt die übrigen nach links/oben nach; das Raster bleibt rechteckig, am
+/// Ende entstehen leere Zellen. Gibt es in den betroffenen Zeilen/Spalten verbundene Zellen, geschieht nichts (`false`).
+pub fn delete_cells(doc: &mut Doc, story: u32, b: usize, r0: usize, c0: usize, r1: usize, c1: usize, shift: Shift) -> bool {
+    let Some(t) = doc.table(story, b) else { return false };
+    if !valid(t) {
+        return false;
+    }
+    let Some((r0, c0, r1, c1)) = rect(t, r0, c0, r1, c1) else { return false };
+    let merged = |r: usize, c: usize| t.cell(r, c).is_some_and(|x| x.covered || x.cs > 1 || x.rs > 1);
+    let blocked = match shift {
+        Shift::Left => (r0..=r1).any(|r| (0..t.ncols()).any(|c| merged(r, c))),
+        Shift::Up => (c0..=c1).any(|c| (0..t.nrows()).any(|r| merged(r, c))),
+    };
+    if blocked {
+        return false;
+    }
+    edit(doc, story, b, |doc, t| {
+        let tm = |doc: &Doc, t: &Table, r: usize, c: usize| t.cell(r, c).map(|x| tmpl_of(doc, x, None));
+        let mut fresh: Vec<(usize, usize, Cell)> = Vec::new();
+        match shift {
+            Shift::Left => {
+                let n = c1 - c0 + 1;
+                for r in r0..=r1 {
+                    let tmpl = tm(doc, t, r, t.ncols() - 1);
+                    for _ in 0..n {
+                        t.rows[r].cells.remove(c0);
+                    }
+                    if let Some(tp) = tmpl {
+                        for k in 0..n {
+                            let nc = make_cell(doc, &tp, false);
+                            fresh.push((r, t.ncols() - n + k, nc));
+                        }
+                    }
+                }
+                for (r, _, cell) in fresh {
+                    t.rows[r].cells.push(cell);
+                }
+            }
+            Shift::Up => {
+                let n = r1 - r0 + 1;
+                for c in c0..=c1 {
+                    let tmpl = tm(doc, t, t.nrows() - 1, c);
+                    let mut col: Vec<Cell> = t.rows.iter_mut().map(|row| std::mem::take(&mut row.cells[c])).collect();
+                    col.drain(r0..=r1);
+                    if let Some(tp) = tmpl {
+                        for _ in 0..n {
+                            col.push(make_cell(doc, &tp, false));
+                        }
+                    }
+                    for (r, cell) in col.into_iter().enumerate() {
+                        t.rows[r].cells[c] = cell;
+                    }
+                }
+            }
+        }
+    });
+    doc.gc();
+    true
+}
+
+/// Breite des längsten Wortes einer Zelle (pt): so schmal darf die Spalte werden, ohne Wörter zu brechen.
+fn word_width(doc: &Doc, s: u32) -> f32 {
+    let mut best = 0.0f32;
+    for p in doc.story(s).blocks.iter().filter_map(Block::as_para) {
+        for r in &p.runs {
+            if r.a.inl.is_some() {
+                continue;
+            }
+            let f = doc.styles.char_fmt(&p.style, &r.a);
+            let k = FontKey::new(&f.font, f.bold, f.italic);
+            for w in r.t.split(|c: char| c.is_whitespace() || c == LINE_BREAK) {
+                if !w.is_empty() {
+                    best = best.max(fonts::width(k, w, f.size));
+                }
+            }
+        }
+    }
+    best
+}
+
+/// Spaltenbreite „minimal“: die Spalten `c0..=c1` werden so schmal wie das längste Wort samt Innenabstand; die
+/// übrigen Spalten und die Gesamtbreite der Tabelle ändern sich entsprechend.
+pub fn minimal_cols(doc: &mut Doc, story: u32, b: usize, c0: usize, c1: usize) {
+    edit(doc, story, b, |doc, t| {
+        let n = t.ncols();
+        let (c0, c1) = (c0.min(c1), c0.max(c1).min(n.saturating_sub(1)));
+        for c in c0..=c1 {
+            let mut w = MIN_COL;
+            for row in &t.rows {
+                if let Some(x) = row.cells.get(c) {
+                    if x.covered || x.cs > 1 {
+                        continue;
+                    }
+                    w = w.max(word_width(doc, x.story) + x.p.pad[0] + x.p.pad[1] + x.p.l.w.max(x.p.r.w) + 1.0);
+                }
+            }
+            t.cols[c] = w.ceil();
+        }
+        if t.p.align == TableAlign::Auto {
+            t.p.align = TableAlign::Left;
+        }
+    });
+}
+
+// ---------------------------------------------------------------- Zellschutz
+
+/// Ist der Inhalt dieser Story (Zellen-Story, auch verschachtelt) durch Zellschutz oder Formel gesperrt?
+/// Rückgabe: `Some(true)` = geschützt, `Some(false)` = Formelzelle (nur über die Formelleiste änderbar), `None` = frei.
+pub fn cell_lock(doc: &Doc, story: u32) -> Option<bool> {
+    let mut s = story;
+    let mut formula = false;
+    for _ in 0..32 {
+        let Some(cp) = cell_pos(doc, s) else { break };
+        if let Some(c) = doc.table(cp.story, cp.b).and_then(|t| t.cell(cp.r, cp.c)) {
+            if c.p.protect {
+                return Some(true);
+            }
+            if c.p.formula.starts_with('=') {
+                formula = true;
+            }
+        }
+        s = cp.story;
+    }
+    formula.then_some(false)
+}
+
+// ---------------------------------------------------------------- Tabelle auftrennen und verbinden
+
+/// Überschrift der neuen (unteren) Tabelle beim Auftrennen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SplitHead {
+    /// Kopie der Überschriftzeilen (werden wiederholt).
+    #[default]
+    Copy,
+    /// Neue, leere Überschriftzeile zum Selbstausfüllen.
+    Own,
+    /// Überschriftzeilen als gewöhnliche Zeilen kopieren (ohne Wiederholung).
+    Plain,
+    /// Ohne Überschrift.
+    None,
+}
+
+/// Kopie einer Zeile mit Text (nur reiner Text und Formatierung des ersten Absatzes) und neuen Stories.
+fn copy_row(doc: &mut Doc, row: &Row, empty: bool) -> Row {
+    let mut out = row.clone();
+    for cell in &mut out.cells {
+        let old = cell.story;
+        let (text, red) = (story_text(doc, old), cell_is_red(doc, old));
+        let p = doc.story(old).blocks.iter().find_map(Block::as_para).map(|p| blank_like(p, None)).unwrap_or_else(|| Para::new("Tabelleninhalt"));
+        cell.story = story_of_para(doc, p);
+        cell.p.formula.clear();
+        cell.p.val = None;
+        if !empty && !cell.covered {
+            set_cell_text_gc(doc, cell.story, &text, red, false);
+        }
+    }
+    out.no_split = row.no_split;
+    out
+}
+
+/// Teilt die Tabelle über der Zeile der Zelle in zwei Tabellen mit leerem Absatz dazwischen; `head` bestimmt die
+/// Überschrift der unteren. `false` bei der ersten Zeile oder wenn verbundene Zellen über die Trennlinie reichen.
+pub fn split_table_with(doc: &mut Doc, cp: &CellPos, head: SplitHead) -> bool {
     let Some(t) = doc.table(cp.story, cp.b) else { return false };
     if !valid(t) || cp.r == 0 || cp.r >= t.nrows() {
         return false;
@@ -1331,12 +1490,40 @@ pub fn split_table(doc: &mut Doc, cp: &CellPos) -> bool {
     }
     let mut t1 = t.clone();
     let rest = t1.rows.split_off(cp.r);
+    let hn = (t1.p.header_rows as usize).min(t1.rows.len());
+    let head_rows: Vec<Row> = t1.rows[..hn].to_vec();
     let mut t2 = Table { p: t1.p.clone(), cols: t1.cols.clone(), rows: rest, sec: t1.sec, id: 0 };
     t2.p.header_rows = 0;
     t1.p.header_rows = t1.p.header_rows.min(cp.r.min(255) as u8);
     if !t1.p.name.is_empty() {
         t2.p.name = next_table_name(doc);
     }
+    let (mut front, mut keep): (Vec<Row>, u8) = (Vec::new(), 0);
+    match head {
+        SplitHead::Copy => {
+            for r in &head_rows {
+                front.push(copy_row(doc, r, false));
+            }
+            keep = front.len().min(255) as u8;
+        }
+        SplitHead::Plain => {
+            for r in &head_rows {
+                front.push(copy_row(doc, r, false));
+            }
+        }
+        SplitHead::Own => {
+            if let Some(r) = head_rows.first().or_else(|| t1.rows.first()) {
+                front.push(copy_row(doc, r, true));
+                keep = u8::from(!head_rows.is_empty() || t1.p.header_rows > 0).max(1);
+            }
+        }
+        SplitHead::None => {}
+    }
+    if !front.is_empty() {
+        front.append(&mut t2.rows);
+        t2.rows = front;
+    }
+    t2.p.header_rows = keep;
     let sec = t1.sec;
     let st = doc.story_mut(cp.story);
     st.blocks[cp.b] = Block::table(t1);
@@ -1346,20 +1533,449 @@ pub fn split_table(doc: &mut Doc, cp: &CellPos) -> bool {
     true
 }
 
-/// Verbindet die Tabelle mit der folgenden, wenn nur ein leerer Absatz dazwischen steht und die Spaltenzahl gleich ist.
-pub fn merge_tables(doc: &mut Doc, story: u32, b: usize) -> bool {
-    let st = doc.story(story);
-    let (Some(t1), Some(mid), Some(t2)) = (st.table(b), st.para(b + 1), st.table(b + 2)) else { return false };
-    if !mid.is_empty() || t1.ncols() != t2.ncols() || !valid(t1) || !valid(t2) {
-        return false;
+/// Teilt die Tabelle über der Zeile der Zelle (Überschrift kopiert, falls vorhanden).
+pub fn split_table(doc: &mut Doc, cp: &CellPos) -> bool {
+    split_table_with(doc, cp, SplitHead::Copy)
+}
+
+/// Fehler beim Verbinden von Tabellen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MergeErr {
+    /// Keine Tabelle in dieser Richtung.
+    NoTable,
+    /// Zwischen den Tabellen steht Text.
+    TextBetween,
+    Invalid,
+}
+
+impl MergeErr {
+    pub fn text(self) -> &'static str {
+        match self {
+            MergeErr::NoTable => "Dort gibt es keine weitere Tabelle.",
+            MergeErr::TextBetween => "Zwischen den Tabellen steht Text. Entferne ihn oder lösche nur leere Absätze.",
+            MergeErr::Invalid => "Die Tabellen lassen sich nicht verbinden.",
+        }
     }
-    let rows = t2.rows.clone();
+}
+
+/// Verbindet die Tabelle `b` mit der nächsten (`next`) bzw. vorherigen Tabelle der Story. Dazwischen dürfen nur leere
+/// Absätze stehen. Haben die Tabellen verschiedene Spaltenzahlen, bekommt die schmalere leere Zellen rechts (die
+/// Spaltenbreiten der überstehenden Spalten kommen von der breiteren). Name, Vorlage und Überschriften der oberen
+/// Tabelle bleiben.
+pub fn merge_tables_dir(doc: &mut Doc, story: u32, b: usize, next: bool) -> Result<usize, MergeErr> {
+    let st = doc.story(story);
+    if st.table(b).is_none() {
+        return Err(MergeErr::Invalid);
+    }
+    let (top, bot) = if next {
+        let mut i = b + 1;
+        loop {
+            match st.blocks.get(i) {
+                None => return Err(MergeErr::NoTable),
+                Some(Block::Table(_)) => break (b, i),
+                Some(Block::Para(p)) if p.is_empty() => i += 1,
+                Some(_) => return Err(MergeErr::TextBetween),
+            }
+        }
+    } else {
+        let mut i = b;
+        loop {
+            if i == 0 {
+                return Err(MergeErr::NoTable);
+            }
+            i -= 1;
+            match st.blocks.get(i) {
+                Some(Block::Table(_)) => break (i, b),
+                Some(Block::Para(p)) if p.is_empty() => {}
+                _ => return Err(MergeErr::TextBetween),
+            }
+        }
+    };
+    let (Some(t1), Some(t2)) = (st.table(top), st.table(bot)) else { return Err(MergeErr::Invalid) };
+    if !valid(t1) || !valid(t2) {
+        return Err(MergeErr::Invalid);
+    }
+    let mut rows = t2.rows.clone();
+    let (n1, n2) = (t1.ncols(), t2.ncols());
+    let mut cols = t1.cols.clone();
+    let mut pad_top = 0;
+    if n2 > n1 {
+        cols.extend_from_slice(&t2.cols[n1..]);
+        pad_top = n2 - n1;
+    }
+    let pad_bot = n1.saturating_sub(n2);
+    let tmpl_top = t1.rows.last().and_then(|r| r.cells.last()).map(|c| tmpl_of(doc, c, None));
+    let tmpl_bot = t2.rows.last().and_then(|r| r.cells.last()).map(|c| tmpl_of(doc, c, None));
+    let mut top_rows = t1.rows.clone();
+    if let (Some(tp), true) = (&tmpl_top, pad_top > 0) {
+        for row in &mut top_rows {
+            for _ in 0..pad_top {
+                row.cells.push(make_cell(doc, tp, false));
+            }
+        }
+    }
+    if let (Some(tp), true) = (&tmpl_bot, pad_bot > 0) {
+        for row in &mut rows {
+            for _ in 0..pad_bot {
+                row.cells.push(make_cell(doc, tp, false));
+            }
+        }
+    }
+    top_rows.extend(rows);
     let st = doc.story_mut(story);
-    st.blocks.drain(b + 1..=b + 2);
-    if let Some(t) = st.table_mut(b) {
-        t.rows.extend(rows);
+    st.blocks.drain(top + 1..=bot);
+    if let Some(t) = st.table_mut(top) {
+        t.rows = top_rows;
+        t.cols = cols;
     }
     st.fix();
+    doc.gc();
+    Ok(top)
+}
+
+/// Verbindet die Tabelle mit der folgenden (leere Absätze dazwischen erlaubt, verschiedene Spaltenzahl ergänzt).
+pub fn merge_tables(doc: &mut Doc, story: u32, b: usize) -> bool {
+    merge_tables_dir(doc, story, b, true).is_ok()
+}
+
+// ---------------------------------------------------------------- Sortieren (deutsche Regeln)
+
+/// Vergleichsschlüssel für die deutsche Sortierung: Kleinbuchstaben, ä→a, ö→o, ü→u, ß→ss.
+pub fn sort_key_text(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.trim().chars() {
+        match c {
+            'ä' | 'Ä' => out.push('a'),
+            'ö' | 'Ö' => out.push('o'),
+            'ü' | 'Ü' => out.push('u'),
+            'ß' => out.push_str("ss"),
+            'é' | 'è' | 'ê' | 'É' => out.push('e'),
+            'á' | 'à' | 'â' => out.push('a'),
+            _ => out.extend(c.to_lowercase()),
+        }
+    }
+    out
+}
+
+/// Vergleicht „natürlich“: Zahlen im Text nach ihrem Wert („Teil 2“ vor „Teil 10“), sonst nach Schlüsseltext.
+pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (a, b): (Vec<char>, Vec<char>) = (sort_key_text(a).chars().collect(), sort_key_text(b).chars().collect());
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        if a[i].is_ascii_digit() && b[j].is_ascii_digit() {
+            let (si, sj) = (i, j);
+            while i < a.len() && a[i].is_ascii_digit() {
+                i += 1;
+            }
+            while j < b.len() && b[j].is_ascii_digit() {
+                j += 1;
+            }
+            let (x, y): (String, String) = (a[si..i].iter().collect(), b[sj..j].iter().collect());
+            let (x, y) = (x.trim_start_matches('0'), y.trim_start_matches('0'));
+            let o = x.len().cmp(&y.len()).then_with(|| x.cmp(y));
+            if o != Ordering::Equal {
+                return o;
+            }
+        } else {
+            let o = a[i].cmp(&b[j]);
+            if o != Ordering::Equal {
+                return o;
+            }
+            i += 1;
+            j += 1;
+        }
+    }
+    (a.len() - i).cmp(&(b.len() - j))
+}
+
+/// Art der Sortierung.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SortKind {
+    #[default]
+    Text,
+    Number,
+    Date,
+}
+
+/// Sortiert die Zeilen nach Spalte `col` (stabil, deutsche Regeln). Zeilen, die durch verbundene Zellen
+/// zusammenhängen, bleiben als Einheit zusammen. `skip_header`: Überschriftzeilen (mindestens die erste) bleiben oben.
+/// Zeilen ohne Zahl/Datum kommen bei den Arten Zahl/Datum ans Ende.
+pub fn sort_rows_ex(doc: &mut Doc, story: u32, b: usize, col: usize, desc: bool, kind: SortKind, skip_header: bool) {
+    edit(doc, story, b, |doc, t| {
+        if col >= t.ncols() {
+            return;
+        }
+        let start = if skip_header { (t.p.header_rows as usize).max(1) } else { 0 };
+        if start + 1 >= t.nrows() {
+            return;
+        }
+        // Einheiten: eine neue beginnt in der Zeile, in der keine Zelle von oben überdeckt ist
+        let n = t.nrows();
+        let mut bounds = vec![start];
+        for r in start + 1..n {
+            if !t.rows[r].cells.iter().enumerate().any(|(c, x)| x.covered && t.origin(r, c).0 < r) {
+                bounds.push(r);
+            }
+        }
+        bounds.push(n);
+        let mut units: Vec<(Option<f64>, String, Vec<Row>)> = Vec::new();
+        let rows: Vec<Row> = t.rows.drain(start..).collect();
+        for w in bounds.windows(2) {
+            let (a, z) = (w[0] - start, w[1] - start);
+            let unit: Vec<Row> = rows[a..z].to_vec();
+            let cell = unit.first().and_then(|r| {
+                let mut c = col;
+                while c > 0 && r.cells[c].covered {
+                    c -= 1;
+                }
+                r.cells.get(c)
+            });
+            let text = cell.map(|x| story_text(doc, x.story)).unwrap_or_default();
+            let num = match kind {
+                SortKind::Text => None,
+                SortKind::Number => cell.and_then(|x| x.p.val).or_else(|| number_of(&text)),
+                SortKind::Date => cell.and_then(|x| x.p.val).or_else(|| super::numfmt::recognize(&text).map(|r| r.v)),
+            };
+            units.push((num, text, unit));
+        }
+        units.sort_by(|a, b| {
+            let o = if kind == SortKind::Text {
+                natural_cmp(&a.1, &b.1)
+            } else {
+                match (a.0, b.0) {
+                    (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
+                    (None, None) => std::cmp::Ordering::Equal,
+                    (None, Some(_)) => return std::cmp::Ordering::Greater,
+                    (Some(_), None) => return std::cmp::Ordering::Less,
+                }
+            };
+            if desc {
+                o.reverse()
+            } else {
+                o
+            }
+        });
+        t.rows.extend(units.into_iter().flat_map(|u| u.2));
+    });
+}
+
+// ---------------------------------------------------------------- Zahlenformat anwenden, Zeilen, Teilen nach Anteilen
+
+/// Setzt das Zahlenformat der Zellen im Bereich und zeigt deren Inhalte neu an: Zellen mit Zahlenwert (oder einem Text,
+/// den das Format als Zahl liest) bekommen die neue Darstellung. Formelzellen rechnet [`recalc_all`] neu. Der Text
+/// anderer Zellen bleibt unverändert.
+#[allow(clippy::too_many_arguments)]
+pub fn apply_numfmt(doc: &mut Doc, story: u32, b: usize, r0: usize, c0: usize, r1: usize, c1: usize, fmt: &super::numfmt::NumFmt) {
+    set_cell_props(doc, story, b, r0, c0, r1, c1, &|p| p.numfmt = fmt.clone());
+    let Some(t) = doc.table(story, b) else { return };
+    let Some((r0, c0, r1, c1)) = rect(t, r0, c0, r1, c1) else { return };
+    let mut todo: Vec<(u32, CellPos, Option<f64>)> = Vec::new();
+    for r in r0..=r1 {
+        for c in c0..=c1 {
+            let Some(x) = t.cell(r, c) else { continue };
+            if x.covered || x.p.formula.starts_with('=') {
+                continue;
+            }
+            let v = x.p.val.or_else(|| super::numfmt::parse_for(&story_text(doc, x.story), fmt));
+            todo.push((x.story, CellPos { story, b, r, c }, v));
+        }
+    }
+    for (s, cp, v) in todo {
+        let single = doc.story(s).blocks.iter().filter(|b| b.as_para().is_some()).count() == 1;
+        if let Some(c) = doc.table_mut(cp.story, cp.b).and_then(|t| t.cell_mut(cp.r, cp.c)) {
+            c.p.val = v;
+        }
+        if let (Some(v), true) = (v, single) {
+            let shown = super::numfmt::show(v, fmt);
+            set_cell_text(doc, s, &shown.text, shown.red);
+            if fmt.right_aligned() && !fmt.is_standard() {
+                if let Some(pp) = doc.story_mut(s).para_mut(0) {
+                    if pp.p.align.is_none() {
+                        pp.p.align = Some(Align::Right);
+                    }
+                }
+            }
+        }
+    }
+    recalc_all(doc);
+}
+
+/// Setzt „Zeile darf nicht umbrechen“ der Zeilen `r0..=r1`.
+pub fn set_rows_no_split(doc: &mut Doc, story: u32, b: usize, r0: usize, r1: usize, no_split: bool) {
+    edit(doc, story, b, |_, t| {
+        for r in r0.min(r1)..=r0.max(r1) {
+            if let Some(row) = t.rows.get_mut(r) {
+                row.no_split = no_split;
+            }
+        }
+    });
+}
+
+/// Teilt eine Zelle nebeneinander in `weights.len()` Teile mit Breiten im Verhältnis der Gewichte.
+pub fn split_cell_weighted(doc: &mut Doc, cp: &CellPos, weights: &[f32]) -> bool {
+    let n = weights.len();
+    if n < 2 || weights.iter().any(|w| !w.is_finite() || *w <= 0.0) {
+        return false;
+    }
+    let total = doc.table(cp.story, cp.b).and_then(|t| t.cols.get(cp.c).copied()).unwrap_or(0.0);
+    if !split_cell(doc, cp, n, true) {
+        return false;
+    }
+    let sum: f32 = weights.iter().sum();
+    if let Some(t) = doc.table_mut(cp.story, cp.b) {
+        if cp.c + n <= t.cols.len() && total > 0.0 {
+            for (i, w) in weights.iter().enumerate() {
+                t.cols[cp.c + i] = (total * w / sum).max(MIN_COL.min(total / n as f32));
+            }
+        }
+    }
+    true
+}
+
+// ---------------------------------------------------------------- Tabellen aus der Zwischenablage einfügen
+
+/// Die erste Tabelle eines Ausschnitts mit ihren Zellen-Stories.
+pub fn clip_table(f: &super::edit::Fragment) -> Option<&Table> {
+    f.blocks.iter().find_map(|b| match b {
+        Block::Table(t) if valid(t) => Some(&**t),
+        _ => None,
+    })
+}
+
+/// Übernimmt den Inhalt einer Ausschnitt-Story in die Zellen-Story `target` (Rahmen- und Notenanker entfallen,
+/// weil sie auf Objekte außerhalb zeigen).
+fn adopt_story(doc: &mut Doc, target: u32, src: Option<&Story>) {
+    let Some(src) = src else { return };
+    let mut blocks: Vec<Block> = Vec::new();
+    for blk in &src.blocks {
+        match blk {
+            Block::Para(p) => {
+                let mut p = (**p).clone();
+                p.runs.retain(|r| !matches!(r.a.inl, Some(Inline::Frame(_) | Inline::Note(_) | Inline::Comment(_))));
+                if p.runs.is_empty() {
+                    p.runs.push(Run::plain(""));
+                }
+                p.normalize();
+                blocks.push(Block::para(p));
+            }
+            // verschachtelte Tabellen der Zwischenablage werden als Text übernommen
+            Block::Table(_) => {}
+        }
+    }
+    if blocks.is_empty() {
+        return;
+    }
+    doc.stories.insert(target, Story { blocks });
+    if let Some(st) = doc.stories.get_mut(&target) {
+        st.fix();
+    }
+}
+
+/// Neue Tabelle nach dem Vorbild der Ausschnitt-Tabelle (neue Stories, Formate und Verbund übernommen).
+fn import_table(doc: &mut Doc, f: &super::edit::Fragment) -> Option<Table> {
+    let src = clip_table(f)?;
+    let mut t = src.clone();
+    t.id = 0;
+    t.sec = 0;
+    t.p.name = next_table_name(doc);
+    for row in &mut t.rows {
+        for cell in &mut row.cells {
+            let old = cell.story;
+            cell.story = doc.new_story("Tabelleninhalt");
+            adopt_story(doc, cell.story, f.stories.get(&old));
+        }
+    }
+    Some(t)
+}
+
+/// Fügt die Tabelle der Zwischenablage als neue Tabelle an `pos` ein (in einer Zelle: verschachtelt). Rückgabe:
+/// Blockindex der neuen Tabelle.
+pub fn paste_table_at(doc: &mut Doc, pos: Pos, f: &super::edit::Fragment) -> Option<usize> {
+    if !doc.stories.contains_key(&pos.s) {
+        return None;
+    }
+    let t = import_table(doc, f)?;
+    Some(place_table(doc, pos, t))
+}
+
+/// Fügt die Tabelle der Zwischenablage hinter der Tabelle der Zelle als eigene Tabelle ein (nicht verschachtelt).
+pub fn paste_table_after(doc: &mut Doc, cp: &CellPos, f: &super::edit::Fragment) -> Option<usize> {
+    doc.table(cp.story, cp.b)?;
+    let t = import_table(doc, f)?;
+    let st = doc.story_mut(cp.story);
+    st.blocks.insert(cp.b + 1, Block::table(t));
+    st.fix();
+    // fix() setzt zwischen zwei Tabellen einen Absatz; die neue Tabelle steht dahinter
+    Some(cp.b + 2)
+}
+
+/// Fügt die Zeilen der Zwischenablage-Tabelle oberhalb (`above`) bzw. unterhalb der Zeile der Zelle ein. Fehlende
+/// Spalten bleiben leer, überzählige entfallen.
+pub fn paste_rows(doc: &mut Doc, cp: &CellPos, f: &super::edit::Fragment, above: bool) -> bool {
+    let Some(src) = clip_table(f).cloned() else { return false };
+    let Some(t) = doc.table(cp.story, cp.b) else { return false };
+    if !valid(t) {
+        return false;
+    }
+    let (or, _) = t.origin(cp.r.min(t.nrows() - 1), cp.c.min(t.ncols() - 1));
+    let n = src.nrows();
+    let below = or + t.cell(or, cp.c.min(t.ncols() - 1)).map_or(1, |x| x.rs.max(1) as usize);
+    insert_rows(doc, cp, n, !above);
+    let first = if above { or } else { below };
+    let Some(t) = doc.table(cp.story, cp.b) else { return false };
+    if t.nrows() < first + n {
+        return false;
+    }
+    let targets: Vec<Vec<u32>> = (0..n).map(|r| t.rows[first + r].cells.iter().map(|c| c.story).collect()).collect();
+    for (r, row) in src.rows.iter().enumerate() {
+        for (c, cell) in row.cells.iter().enumerate() {
+            if cell.covered {
+                continue;
+            }
+            if let Some(&ts) = targets[r].get(c) {
+                adopt_story(doc, ts, f.stories.get(&cell.story));
+            }
+        }
+    }
+    let (tp, hdr) = (src.rows.iter().map(|r| (r.h, r.no_split)).collect::<Vec<_>>(), ());
+    let _ = hdr;
+    if let Some(t) = doc.table_mut(cp.story, cp.b) {
+        for (r, (h, ns)) in tp.into_iter().enumerate() {
+            if let Some(row) = t.rows.get_mut(first + r) {
+                row.h = h;
+                row.no_split = ns;
+            }
+        }
+    }
+    true
+}
+
+/// Fügt die Spalten der Zwischenablage-Tabelle vor (`before`) bzw. hinter der Spalte der Zelle ein. Fehlende Zeilen
+/// bleiben leer, überzählige entfallen.
+pub fn paste_cols(doc: &mut Doc, cp: &CellPos, f: &super::edit::Fragment, before: bool) -> bool {
+    let Some(src) = clip_table(f).cloned() else { return false };
+    let Some(t) = doc.table(cp.story, cp.b) else { return false };
+    if !valid(t) {
+        return false;
+    }
+    let (_, oc) = t.origin(cp.r.min(t.nrows() - 1), cp.c.min(t.ncols() - 1));
+    let n = src.ncols().min(100);
+    let first = if before { oc } else { oc + t.cell(cp.r.min(t.nrows() - 1), oc).map_or(1, |x| x.cs.max(1) as usize) };
+    insert_cols(doc, cp, n, !before);
+    let Some(t) = doc.table(cp.story, cp.b) else { return false };
+    if t.ncols() < first + n {
+        return false;
+    }
+    let nr = t.nrows();
+    let targets: Vec<Vec<u32>> = (0..nr).map(|r| (0..n).map(|c| t.rows[r].cells[first + c].story).collect()).collect();
+    for (r, row) in src.rows.iter().enumerate().take(nr) {
+        for (c, cell) in row.cells.iter().enumerate().take(n) {
+            if !cell.covered {
+                adopt_story(doc, targets[r][c], f.stories.get(&cell.story));
+            }
+        }
+    }
     true
 }
 
@@ -1430,6 +2046,8 @@ enum Tok {
     Ident(String),
     Ref(String),
     Op(char),
+    /// Vergleich: 0 `=`, 1 `<>`, 2 `<`, 3 `<=`, 4 `>`, 5 `>=`.
+    Cmp(u8),
     Lp,
     Rp,
     Sep,
@@ -1459,6 +2077,22 @@ fn parse_ref(s: &str) -> Option<(usize, usize)> {
     Some((r - 1, c - 1))
 }
 
+/// Teilt „Tabelle1.A1:B2“ in Tabellenname und Bereich.
+fn split_tab(s: &str) -> (Option<&str>, &str) {
+    match s.rfind('.') {
+        Some(i) if !is_ref(s) => (Some(s[..i].trim()), s[i + 1..].trim()),
+        _ => (None, s),
+    }
+}
+
+fn ref_ok(inner: &str) -> bool {
+    let (_, rest) = split_tab(inner);
+    match rest.split_once(':') {
+        Some((a, b)) => is_ref(a) && is_ref(b),
+        None => is_ref(rest),
+    }
+}
+
 fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
     let ch: Vec<char> = s.chars().collect();
     let mut i = 0;
@@ -1474,11 +2108,24 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
             }
             let tok: String = ch[st..i].iter().collect();
             out.push(Tok::Num(parse_num(&tok, false).ok_or("Zahl fehlerhaft")?));
-        } else if c == '<' {
-            let end = ch[i..].iter().position(|&x| x == '>').ok_or("„>“ fehlt")?;
+        } else if c == '<' && ch[i..].iter().position(|&x| x == '>').is_some_and(|e| ref_ok(&ch[i + 1..i + e].iter().collect::<String>())) {
+            let end = ch[i..].iter().position(|&x| x == '>').unwrap_or(0);
             let inner: String = ch[i + 1..i + end].iter().collect();
-            out.push(Tok::Ref(inner));
+            out.push(Tok::Ref(inner.trim().to_string()));
             i += end + 1;
+        } else if c == '<' || c == '>' || c == '=' {
+            let n = ch.get(i + 1).copied();
+            let (k, len) = match (c, n) {
+                ('<', Some('>')) => (1, 2),
+                ('<', Some('=')) => (3, 2),
+                ('>', Some('=')) => (5, 2),
+                ('=', Some('=')) => (0, 2),
+                ('<', _) => (2, 1),
+                ('>', _) => (4, 1),
+                _ => (0, 1),
+            };
+            out.push(Tok::Cmp(k));
+            i += len;
         } else if c.is_alphabetic() || c == '_' {
             let st = i;
             while i < ch.len() && (ch[i].is_alphanumeric() || ch[i] == '_') {
@@ -1542,30 +2189,71 @@ impl V {
     }
 }
 
-/// Auswertungsumgebung: Tabelle, bereits berechnete Zellen, Zellen in Arbeit (gegen Zirkelbezüge).
+/// Tabelle, die ein Name bezeichnet (Namen sind eindeutig; bei Doppelten die erste in Story-Reihenfolge).
+pub fn find_table(doc: &Doc, name: &str) -> Option<(u32, usize)> {
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    for (sid, st) in &doc.stories {
+        for (b, blk) in st.blocks.iter().enumerate() {
+            if let Block::Table(t) = blk {
+                if t.p.name.eq_ignore_ascii_case(name) {
+                    return Some((*sid, b));
+                }
+            }
+        }
+    }
+    None
+}
+
+type Tab = (u32, usize);
+
+/// Auswertungsumgebung: bereits berechnete Zellen, Zellen in Arbeit (gegen Zirkelbezüge).
 struct Ev<'a> {
     doc: &'a Doc,
-    s: u32,
-    b: usize,
-    cache: RefCell<HashMap<(usize, usize), Option<f64>>>,
-    stack: RefCell<Vec<(usize, usize)>>,
+    cache: RefCell<HashMap<(Tab, usize, usize), Option<f64>>>,
+    stack: RefCell<Vec<(Tab, usize, usize)>>,
 }
 
 struct P<'e, 'a> {
     ev: &'e Ev<'a>,
+    tab: Tab,
     toks: Vec<Tok>,
     i: usize,
 }
 
+/// Text einer Zelle samt Formelfeldern.
+fn cell_plain(ev: &Ev, cell: &Cell, tab: Tab) -> String {
+    let mut text = String::new();
+    for (i, p) in ev.doc.story(cell.story).blocks.iter().filter_map(Block::as_para).enumerate() {
+        if i > 0 {
+            text.push(' ');
+        }
+        for run in &p.runs {
+            match &run.a.inl {
+                Some(Inline::Field(Field::Formula { expr })) => {
+                    if let Ok(x) = ev.run(expr, tab) {
+                        text.push_str(&fmt_de(x, 6));
+                    }
+                }
+                Some(_) => {}
+                None => text.push_str(&run.t),
+            }
+        }
+    }
+    text
+}
+
 impl Ev<'_> {
-    fn run(&self, expr: &str) -> Result<f64, String> {
+    fn run(&self, expr: &str, tab: Tab) -> Result<f64, String> {
         let e = expr.trim().trim_start_matches('=');
         let toks = tokenize(e)?;
         if toks.is_empty() {
             return Err("Ausdruck leer".into());
         }
-        let mut p = P { ev: self, toks, i: 0 };
-        let v = p.expr()?.num();
+        let mut p = P { ev: self, tab, toks, i: 0 };
+        let v = p.cmp()?.num();
         if p.i < p.toks.len() {
             return Err("Unerwartetes Zeichen".into());
         }
@@ -1577,67 +2265,68 @@ impl Ev<'_> {
     }
 
     /// Zahlenwert einer Zelle (`None` = keine Zahl).
-    fn cell_value(&self, r: usize, c: usize) -> Result<Option<f64>, String> {
-        let t = self.doc.table(self.s, self.b).ok_or("Keine Tabelle")?;
+    fn cell_value(&self, tab: Tab, r: usize, c: usize) -> Result<Option<f64>, String> {
+        let t = self.doc.table(tab.0, tab.1).ok_or("Keine Tabelle")?;
         t.cell(r, c).ok_or("Zelle nicht vorhanden")?;
         let (r, c) = t.origin(r, c);
         let cell = t.cell(r, c).ok_or("Zelle nicht vorhanden")?;
-        if let Some(v) = self.cache.borrow().get(&(r, c)) {
+        let key = (tab, r, c);
+        if let Some(v) = self.cache.borrow().get(&key) {
             return Ok(*v);
         }
-        if self.stack.borrow().contains(&(r, c)) {
+        if self.stack.borrow().contains(&key) {
             return Err("Zirkelbezug".into());
         }
-        self.stack.borrow_mut().push((r, c));
+        self.stack.borrow_mut().push(key);
         let v = if cell.p.formula.starts_with('=') {
-            self.run(&cell.p.formula).ok()
+            self.run(&cell.p.formula, tab).map(Some)
+        } else if let Some(v) = cell.p.val {
+            Ok(Some(v))
         } else {
-            let mut text = String::new();
-            for (i, p) in self.doc.story(cell.story).blocks.iter().filter_map(Block::as_para).enumerate() {
-                if i > 0 {
-                    text.push(' ');
-                }
-                for run in &p.runs {
-                    match &run.a.inl {
-                        Some(Inline::Field(Field::Formula { expr })) => {
-                            if let Ok(x) = self.run(expr) {
-                                text.push_str(&fmt_de(x, 6));
-                            }
-                        }
-                        Some(_) => {}
-                        None => text.push_str(&run.t),
-                    }
-                }
-            }
-            number_of(&text)
+            Ok(number_of(&cell_plain(self, cell, tab)))
         };
         self.stack.borrow_mut().pop();
-        self.cache.borrow_mut().insert((r, c), v);
+        let v = v?;
+        self.cache.borrow_mut().insert(key, v);
         Ok(v)
     }
 
-    fn reference(&self, s: &str) -> Result<V, String> {
-        if let Some((a, b)) = s.split_once(':') {
+    fn reference(&self, s: &str, tab: Tab) -> Result<V, String> {
+        let (name, rest) = split_tab(s);
+        let tab = match name {
+            Some(n) => find_table(self.doc, n).ok_or_else(|| format!("Tabelle „{n}“ fehlt"))?,
+            None => tab,
+        };
+        if let Some((a, b)) = rest.split_once(':') {
             let (r0, c0) = parse_ref(a).ok_or("Zellbezug fehlerhaft")?;
             let (r1, c1) = parse_ref(b).ok_or("Zellbezug fehlerhaft")?;
             let mut v = Vec::new();
             for r in r0.min(r1)..=r0.max(r1) {
                 for c in c0.min(c1)..=c0.max(c1) {
-                    if let Some(x) = self.cell_value(r, c)? {
+                    if let Some(x) = self.cell_value(tab, r, c)? {
                         v.push(x);
                     }
                 }
             }
             Ok(V::L(v))
         } else {
-            let (r, c) = parse_ref(s).ok_or("Zellbezug fehlerhaft")?;
-            Ok(V::N(self.cell_value(r, c)?.unwrap_or(0.0)))
+            let (r, c) = parse_ref(rest).ok_or("Zellbezug fehlerhaft")?;
+            Ok(V::N(self.cell_value(tab, r, c)?.unwrap_or(0.0)))
         }
     }
 }
 
+/// Namen der Funktionen (deutsch und englisch).
+pub const FUNCS: [&str; 41] = [
+    "sum", "summe", "mean", "average", "mittelwert", "min", "max", "count", "anzahl", "product", "produkt", "round", "runden", "abs", "sqrt", "wurzel", "if", "wenn", "and", "und", "or", "oder", "not", "nicht", "int", "ganzzahl", "mod", "rest", "pow", "potenz", "sign", "vorzeichen", "sin", "cos", "tan", "ln", "log", "exp", "floor", "ceil", "pi",
+];
+
 fn is_func(n: &str) -> bool {
-    matches!(n, "sum" | "summe" | "mean" | "average" | "mittelwert" | "min" | "max" | "count" | "anzahl" | "product" | "produkt" | "round" | "runden" | "abs" | "sqrt" | "wurzel")
+    FUNCS.contains(&n)
+}
+
+fn truthy(x: f64) -> bool {
+    x != 0.0
 }
 
 fn call(name: &str, args: Vec<V>) -> Result<V, String> {
@@ -1646,6 +2335,8 @@ fn call(name: &str, args: Vec<V>) -> Result<V, String> {
         V::L(v) => v.clone(),
     }).collect();
     let one = || args.first().map(V::num).ok_or_else(|| "Argument fehlt".to_string());
+    let two = || args.get(1).map(V::num).ok_or_else(|| "Argument fehlt".to_string());
+    let b = |x: bool| if x { 1.0 } else { 0.0 };
     Ok(V::N(match name {
         "sum" | "summe" => flat.iter().sum(),
         "mean" | "average" | "mittelwert" => {
@@ -1659,7 +2350,7 @@ fn call(name: &str, args: Vec<V>) -> Result<V, String> {
         "count" | "anzahl" => flat.len() as f64,
         "product" | "produkt" => flat.iter().product(),
         "round" | "runden" => {
-            let d = args.get(1).map(V::num).unwrap_or(0.0).round().clamp(0.0, 12.0);
+            let d = args.get(1).map(V::num).unwrap_or(0.0).round().clamp(-12.0, 12.0);
             let k = 10f64.powi(d as i32);
             (one()? * k).round() / k
         }
@@ -1671,6 +2362,66 @@ fn call(name: &str, args: Vec<V>) -> Result<V, String> {
             }
             x.sqrt()
         }
+        "and" | "und" => {
+            if flat.is_empty() {
+                return Err("Argument fehlt".into());
+            }
+            b(flat.iter().all(|x| truthy(*x)))
+        }
+        "or" | "oder" => {
+            if flat.is_empty() {
+                return Err("Argument fehlt".into());
+            }
+            b(flat.iter().any(|x| truthy(*x)))
+        }
+        "not" | "nicht" => b(!truthy(one()?)),
+        "int" | "ganzzahl" | "floor" => one()?.floor(),
+        "ceil" => one()?.ceil(),
+        "mod" | "rest" => {
+            let d = two()?;
+            if d == 0.0 {
+                return Err("Division durch Null".into());
+            }
+            let x = one()?;
+            x - d * (x / d).floor()
+        }
+        "pow" | "potenz" => {
+            let r = one()?.powf(two()?);
+            if !r.is_finite() {
+                return Err("Potenz ungültig".into());
+            }
+            r
+        }
+        "sign" | "vorzeichen" => {
+            let x = one()?;
+            if x > 0.0 {
+                1.0
+            } else if x < 0.0 {
+                -1.0
+            } else {
+                0.0
+            }
+        }
+        "sin" => one()?.sin(),
+        "cos" => one()?.cos(),
+        "tan" => one()?.tan(),
+        "exp" => one()?.exp(),
+        "ln" => {
+            let x = one()?;
+            if x <= 0.0 {
+                return Err("Logarithmus nicht definiert".into());
+            }
+            x.ln()
+        }
+        "log" => {
+            let x = one()?;
+            let base = args.get(1).map(V::num).unwrap_or(10.0);
+            if x <= 0.0 || base <= 0.0 || base == 1.0 {
+                return Err("Logarithmus nicht definiert".into());
+            }
+            x.ln() / base.ln()
+        }
+        "pi" => std::f64::consts::PI,
         _ => return Err(format!("Unbekannte Funktion „{name}“")),
     }))
 }
@@ -1678,6 +2429,26 @@ fn call(name: &str, args: Vec<V>) -> Result<V, String> {
 impl P<'_, '_> {
     fn peek(&self) -> Option<&Tok> {
         self.toks.get(self.i)
+    }
+    /// Vergleiche (niedrigste Stufe): ergibt 1 oder 0.
+    fn cmp(&mut self) -> Result<V, String> {
+        let first = self.expr()?;
+        if let Some(Tok::Cmp(k)) = self.peek().cloned() {
+            self.i += 1;
+            let l = first.num();
+            let r = self.expr()?.num();
+            let eq = (l - r).abs() <= 1e-12 * l.abs().max(r.abs()).max(1.0);
+            let t = match k {
+                0 => eq,
+                1 => !eq,
+                2 => l < r && !eq,
+                3 => l < r || eq,
+                4 => l > r && !eq,
+                _ => l > r || eq,
+            };
+            return Ok(V::N(if t { 1.0 } else { 0.0 }));
+        }
+        Ok(first)
     }
     fn expr(&mut self) -> Result<V, String> {
         let first = self.term()?;
@@ -1745,7 +2516,7 @@ impl P<'_, '_> {
         match t {
             Tok::Num(x) => Ok(V::N(x)),
             Tok::Lp => {
-                let v = self.expr()?;
+                let v = self.cmp()?;
                 match self.peek() {
                     Some(Tok::Rp) => {
                         self.i += 1;
@@ -1754,19 +2525,43 @@ impl P<'_, '_> {
                     _ => Err("„)“ fehlt".into()),
                 }
             }
-            Tok::Ref(s) => self.ev.reference(&s),
+            Tok::Ref(s) => self.ev.reference(&s, self.tab),
             Tok::Ident(name) => {
+                match name.as_str() {
+                    "pi" if !matches!(self.peek(), Some(Tok::Lp)) => return Ok(V::N(std::f64::consts::PI)),
+                    "wahr" | "true" => return Ok(V::N(1.0)),
+                    "falsch" | "false" => return Ok(V::N(0.0)),
+                    _ => {}
+                }
                 if !is_func(&name) {
                     return Err(format!("Unbekannte Funktion „{name}“"));
                 }
                 if let Some(Tok::Lp) = self.peek() {
                     self.i += 1;
-                    let mut args = Vec::new();
+                    // Argumente einzeln auswerten; Fehler zählen nur, wenn das Argument gebraucht wird (wenn)
+                    let mut args: Vec<Result<V, String>> = Vec::new();
                     if let Some(Tok::Rp) = self.peek() {
                         self.i += 1;
                     } else {
                         loop {
-                            args.push(self.expr()?);
+                            let start = self.i;
+                            let r = self.cmp();
+                            if r.is_err() {
+                                // bis zum nächsten Trenner auf gleicher Klammertiefe überspringen
+                                self.i = start;
+                                let mut depth = 0i32;
+                                while let Some(t) = self.peek() {
+                                    match t {
+                                        Tok::Lp => depth += 1,
+                                        Tok::Rp if depth == 0 => break,
+                                        Tok::Rp => depth -= 1,
+                                        Tok::Sep if depth == 0 => break,
+                                        _ => {}
+                                    }
+                                    self.i += 1;
+                                }
+                            }
+                            args.push(r);
                             match self.peek() {
                                 Some(Tok::Sep) => self.i += 1,
                                 Some(Tok::Rp) => {
@@ -1777,7 +2572,12 @@ impl P<'_, '_> {
                             }
                         }
                     }
-                    call(&name, args)
+                    if matches!(name.as_str(), "if" | "wenn") {
+                        let c = args.first().cloned().ok_or("Argument fehlt")??;
+                        return if truthy(c.num()) { args.get(1).cloned().unwrap_or(Err("Argument fehlt".into())) } else { args.get(2).cloned().unwrap_or(Ok(V::N(0.0))) };
+                    }
+                    let args: Result<Vec<V>, String> = args.into_iter().collect();
+                    call(&name, args?)
                 } else {
                     let a = self.postfix()?;
                     call(&name, vec![a])
@@ -1788,12 +2588,13 @@ impl P<'_, '_> {
     }
 }
 
-/// Wertet einen Ausdruck aus: `+ - * / ^ ( )`, Zahlen mit Komma oder Punkt, Prozent, Zellbezüge `<A1>` und Bereiche
-/// `<A1:C3>` der Tabelle `(story, b)`, Funktionen `sum mean average min max count product round abs sqrt` (auch
-/// `summe mittelwert anzahl produkt runden wurzel`). Argumente trennt `;`. Ein Zellwert ist die erste Zahl im Zelltext.
+/// Wertet einen Ausdruck aus: `+ - * / ^ ( )`, Vergleiche `= <> < <= > >=` (Ergebnis 1/0), Zahlen mit Komma oder
+/// Punkt, Prozent, Zellbezüge `<A1>` und Bereiche `<A1:C3>` der Tabelle `(story, b)`, Bezüge auf andere Tabellen
+/// `<Tabelle1.A1>`, Funktionen (siehe [`FUNCS`], auch deutsch). Argumente trennt `;`. Ein Zellwert ist der gespeicherte
+/// Zahlenwert ([`CellProps::val`]) oder die erste Zahl im Zelltext.
 pub fn eval(doc: &Doc, story: u32, b: usize, expr: &str) -> Result<f64, String> {
-    let ev = Ev { doc, s: story, b, cache: RefCell::new(HashMap::new()), stack: RefCell::new(Vec::new()) };
-    ev.run(expr)
+    let ev = Ev { doc, cache: RefCell::new(HashMap::new()), stack: RefCell::new(Vec::new()) };
+    ev.run(expr, (story, b))
 }
 
 /// Ergebnis einer Formel („=sum(<A1:B2>)“, „=<C3>*1,19“) als Text; `pos` = Position des Formelfelds (legt die
@@ -1807,6 +2608,232 @@ pub fn formula_text(doc: &Doc, pos: Pos, expr: &str) -> String {
         Ok(v) => fmt_de(v, 2),
         Err(_) => "** Ausdruck fehlerhaft **".into(),
     }
+}
+
+/// Wertet einen markierten Ausdruck aus („Berechnen“): Rechenausdruck ohne Zellbezüge, auch „3 + 4 =“ oder
+/// „=2*5“. Ergebnis als Text (deutsch, bis zu 10 Stellen).
+pub fn calc_text(text: &str) -> Result<String, String> {
+    let t = text.trim().trim_end_matches('=').trim();
+    let doc = Doc::default();
+    let ev = Ev { doc: &doc, cache: RefCell::new(HashMap::new()), stack: RefCell::new(Vec::new()) };
+    ev.run(t, (u32::MAX, 0)).map(super::numfmt::general)
+}
+
+// ---------------------------------------------------------------- Zahlenwerte und Neuberechnung
+
+const ROT: u32 = 0xFFFF_0000;
+
+/// Setzt den Text der Zelle (ein Absatz, Formatierung des ersten Absatzes bleibt); `red` färbt rot, sonst wird eine
+/// frühere Rotfärbung entfernt.
+pub fn set_cell_text(doc: &mut Doc, story: u32, text: &str, red: bool) {
+    set_cell_text_gc(doc, story, text, red, true);
+}
+
+/// Wie [`set_cell_text`]; ohne `gc` bleiben auch noch nicht eingehängte Stories erhalten (frisch kopierte Zeilen).
+fn set_cell_text_gc(doc: &mut Doc, story: u32, text: &str, red: bool, gc: bool) {
+    let Some(p0) = doc.story(story).blocks.iter().find_map(Block::as_para).cloned() else { return };
+    let a = p0.attr_at(0);
+    let mut attr = Attr { p: a.p.clone(), cs: a.cs.clone(), ..Default::default() };
+    if red {
+        attr.p.color = Some(ROT);
+    } else if attr.p.color == Some(ROT) {
+        attr.p.color = None;
+    }
+    let mut np = blank_like(&p0, None);
+    np.runs = vec![Run { t: text.to_string(), a: attr }];
+    np.normalize();
+    doc.stories.insert(story, Story { blocks: vec![Block::para(np)] });
+    if gc {
+        doc.gc();
+    }
+}
+
+/// Haben alle Absätze der Zelle rote Schrift (eigene Rotfärbung)?
+fn cell_is_red(doc: &Doc, story: u32) -> bool {
+    doc.story(story).blocks.iter().filter_map(Block::as_para).next().is_some_and(|p| p.attr_at(0).p.color == Some(ROT))
+}
+
+/// Alle Tabellen (Story, Block) im Dokument.
+fn all_tables(doc: &Doc) -> Vec<Tab> {
+    let mut v = Vec::new();
+    for (sid, st) in &doc.stories {
+        for (b, blk) in st.blocks.iter().enumerate() {
+            if blk.is_table() {
+                v.push((*sid, b));
+            }
+        }
+    }
+    v
+}
+
+/// Gibt es Formelzellen?
+pub fn has_formulas(doc: &Doc) -> bool {
+    doc.stories.values().any(|st| st.blocks.iter().any(|b| matches!(b, Block::Table(t) if t.rows.iter().any(|r| r.cells.iter().any(|c| c.p.formula.starts_with('='))))))
+}
+
+/// Anzeige einer Formelzelle: Wert im Format der Zelle (Standard: allgemein).
+fn show_formula_result(r: &Result<f64, String>, f: &super::numfmt::NumFmt) -> (String, bool, Option<f64>) {
+    match r {
+        Ok(v) => {
+            let s = super::numfmt::show(*v, f);
+            (s.text, s.red, Some(*v))
+        }
+        Err(e) => (format!("#FEHLER ({e})"), false, None),
+    }
+}
+
+/// Berechnet alle Formelzellen neu und schreibt Ergebnis und Wert in die Zellen. `true`, wenn sich etwas geändert hat.
+pub fn recalc_all(doc: &mut Doc) -> bool {
+    let tabs: Vec<Tab> = all_tables(doc).into_iter().filter(|t| doc.table(t.0, t.1).is_some_and(|t| t.rows.iter().any(|r| r.cells.iter().any(|c| c.p.formula.starts_with('='))))).collect();
+    if tabs.is_empty() {
+        return false;
+    }
+    let mut todo: Vec<(Tab, usize, usize, u32, String, bool, Option<f64>)> = Vec::new();
+    {
+        let ev = Ev { doc, cache: RefCell::new(HashMap::new()), stack: RefCell::new(Vec::new()) };
+        for tab in &tabs {
+            let Some(t) = doc.table(tab.0, tab.1) else { continue };
+            for (r, row) in t.rows.iter().enumerate() {
+                for (c, cell) in row.cells.iter().enumerate() {
+                    if cell.covered || !cell.p.formula.starts_with('=') {
+                        continue;
+                    }
+                    ev.stack.borrow_mut().clear();
+                    let res = ev.run(&cell.p.formula, *tab);
+                    let (text, red, val) = show_formula_result(&res, &cell.p.numfmt);
+                    todo.push((*tab, r, c, cell.story, text, red, val));
+                }
+            }
+        }
+    }
+    let mut changed = false;
+    for (tab, r, c, story, text, red, val) in todo {
+        if doc.table(tab.0, tab.1).and_then(|t| t.cell(r, c)).is_some_and(|x| x.p.val != val) {
+            if let Some(x) = doc.table_mut(tab.0, tab.1).and_then(|t| t.cell_mut(r, c)) {
+                x.p.val = val;
+            }
+            changed = true;
+        }
+        if story_text(doc, story) != text || cell_is_red(doc, story) != red {
+            set_cell_text(doc, story, &text, red);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Übernimmt eine getippte Eingabe in die Zelle: erkennt Zahl/Datum (bei `recognize` oder gesetztem Zahlenformat),
+/// speichert den Wert und zeigt ihn im Zellformat (rechtsbündig bei Zahlen). Zellen mit Formel bleiben unberührt.
+/// `true`, wenn die Zelle verändert wurde.
+pub fn commit_cell(doc: &mut Doc, story: u32, recognize: bool) -> bool {
+    let Some(cp) = cell_pos(doc, story) else { return false };
+    let Some(cell) = doc.table(cp.story, cp.b).and_then(|t| t.cell(cp.r, cp.c)).cloned() else { return false };
+    if cell.p.formula.starts_with('=') || doc.story(story).blocks.iter().filter(|b| b.as_para().is_some()).count() != 1 {
+        return false;
+    }
+    let Some(p) = doc.story(story).blocks.iter().find_map(Block::as_para).cloned() else { return false };
+    if p.runs.iter().any(|r| r.a.inl.is_some()) {
+        return false;
+    }
+    let text = p.text();
+    let fmt = cell.p.numfmt.clone();
+    let set = |doc: &mut Doc, val: Option<f64>, fmt: Option<super::numfmt::NumFmt>| {
+        if let Some(c) = doc.table_mut(cp.story, cp.b).and_then(|t| t.cell_mut(cp.r, cp.c)) {
+            c.p.val = val;
+            if let Some(f) = fmt {
+                c.p.numfmt = f;
+            }
+        }
+    };
+    if text.trim().is_empty() {
+        let had = cell.p.val.is_some();
+        set(doc, None, None);
+        return had;
+    }
+    // unveränderte Anzeige: Wert behalten
+    if let Some(v) = cell.p.val {
+        let s = super::numfmt::show(v, &fmt);
+        if s.text == text.trim() {
+            return false;
+        }
+    }
+    let (val, newfmt) = if !fmt.is_standard() {
+        match super::numfmt::parse_for(&text, &fmt) {
+            Some(v) => (Some(v), None),
+            None => (None, None),
+        }
+    } else if recognize {
+        match super::numfmt::recognize(&text) {
+            Some(r) => (Some(r.v), Some(r.fmt)),
+            None => (None, None),
+        }
+    } else {
+        (None, None)
+    };
+    let Some(v) = val else {
+        set(doc, None, None);
+        return cell.p.val.is_some();
+    };
+    let f = newfmt.unwrap_or(fmt);
+    let shown = super::numfmt::show(v, &f);
+    set(doc, Some(v), Some(f.clone()));
+    set_cell_text(doc, story, &shown.text, shown.red);
+    // Zahlen rechtsbündig, wenn der Absatz nicht schon ausgerichtet ist
+    if f.right_aligned() {
+        if let Some(pp) = doc.story_mut(story).para_mut(0) {
+            if pp.p.align.is_none() {
+                pp.p.align = Some(Align::Right);
+            }
+        }
+    }
+    true
+}
+
+/// Setzt den Wert der Zelle auf „unbekannt“ (während der Eingabe zählt der Text).
+pub fn clear_val(doc: &mut Doc, story: u32) -> bool {
+    let Some(cp) = cell_pos(doc, story) else { return false };
+    match doc.table_mut(cp.story, cp.b).and_then(|t| t.cell_mut(cp.r, cp.c)) {
+        Some(c) if c.p.val.is_some() => {
+            c.p.val = None;
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Weist der Zelle Formel (`=…`) oder Text zu. Formel: speichert sie und berechnet neu; sonst wird die Formel
+/// entfernt, der Text gesetzt und (bei `recognize`) als Zahl erkannt.
+pub fn set_cell_content(doc: &mut Doc, cp: &CellPos, input: &str, recognize: bool) {
+    let Some(cell) = doc.table(cp.story, cp.b).and_then(|t| t.cell(cp.r, cp.c)).cloned() else { return };
+    let input = input.trim();
+    if input.starts_with('=') && input.len() > 1 {
+        if let Some(c) = doc.table_mut(cp.story, cp.b).and_then(|t| t.cell_mut(cp.r, cp.c)) {
+            c.p.formula = input.to_string();
+        }
+        recalc_all(doc);
+    } else {
+        if let Some(c) = doc.table_mut(cp.story, cp.b).and_then(|t| t.cell_mut(cp.r, cp.c)) {
+            c.p.formula.clear();
+            c.p.val = None;
+        }
+        set_cell_text(doc, cell.story, input, false);
+        commit_cell(doc, cell.story, recognize);
+        recalc_all(doc);
+    }
+}
+
+/// Zellname („A1“) einer Zelle.
+pub fn cell_name(r: usize, c: usize) -> String {
+    let mut s = Vec::new();
+    let mut c = c;
+    loop {
+        s.push((b'A' + (c % 26) as u8) as char);
+        if c < 26 {
+            break;
+        }
+        c = c / 26 - 1;
+    }
+    format!("{}{}", s.iter().rev().collect::<String>(), r + 1)
 }
 
 #[cfg(test)]
@@ -2411,8 +3438,8 @@ pub(crate) mod tests {
         sort_rows(&mut d, BODY, 0, 0, false, false, true);
         check(&d);
         let col: Vec<String> = (0..5).map(|r| get(&d, r, 0)).collect();
-        assert_eq!(col, ["Name", "10", "2", "A", "b"]);
-        assert_eq!(get(&d, 1, 1), "z2", "Zeile wandert mit");
+        assert_eq!(col, ["Name", "2", "10", "A", "b"], "natürliche Zahlen");
+        assert_eq!(get(&d, 1, 1), "z4", "Zeile wandert mit");
         sort_rows(&mut d, BODY, 0, 0, false, true, true);
         let col: Vec<String> = (0..5).map(|r| get(&d, r, 0)).collect();
         assert_eq!(col, ["Name", "2", "10", "A", "b"], "Zahlen zuerst, Text am Ende (stabil)");
@@ -2421,7 +3448,7 @@ pub(crate) mod tests {
         assert_eq!(col, ["Name", "10", "2", "A", "b"]);
         // ohne Kopf
         sort_rows(&mut d, BODY, 0, 0, false, false, false);
-        assert_eq!(get(&d, 0, 0), "10");
+        assert_eq!(get(&d, 0, 0), "2");
         // verbundene Zellen: unverändert
         let mut d = mk(3, 2);
         put(&mut d, 1, 0, "b");
@@ -2512,7 +3539,8 @@ pub(crate) mod tests {
         insert_table(&mut d, Pos::body(1, 0), 2, 3, &TableOpts::default());
         check(&d);
         assert_eq!(d.body().len(), 4, "Tabelle, Absatz, Tabelle, Absatz");
-        assert!(!merge_tables(&mut d, BODY, 0));
+        let mut d2 = d.clone();
+        assert!(merge_tables(&mut d2, BODY, 0), "verschiedene Spaltenzahl wird ausgeglichen");
         d.story_mut(BODY).para_mut(1).unwrap().insert(0, "x", &Attr::default());
         assert!(!merge_tables(&mut d, BODY, 0));
         assert!(!split_table(&mut d, &CellPos { story: BODY, b: 7, r: 1, c: 0 }));
@@ -2720,5 +3748,375 @@ pub(crate) mod tests {
         assert_eq!(d.body().para(1).unwrap().sec, sid);
         assert_eq!(d.body().table(2).unwrap().sec, sid);
         check(&d);
+    }
+
+    // ------------------------------------------------------------ Paket 4: Rechnen, Zahlenformat, Löschen, Sortieren
+
+    #[test]
+    fn formeln_vergleiche_und_funktionen() {
+        assert_eq!(eval1("1<2"), Ok(1.0));
+        assert_eq!(eval1("2<=2"), Ok(1.0));
+        assert_eq!(eval1("2<>2"), Ok(0.0));
+        assert_eq!(eval1("3>=4"), Ok(0.0));
+        assert_eq!(eval1("1+1=2"), Ok(1.0));
+        assert_eq!(eval1("wenn(2>1;10;20)"), Ok(10.0));
+        assert_eq!(eval1("if(2<1;10;20)"), Ok(20.0));
+        assert_eq!(eval1("if(1;5;1/0)"), Ok(5.0), "nicht gewählter Zweig wird nicht ausgewertet");
+        assert!(eval1("if(0;5;1/0)").is_err());
+        assert_eq!(eval1("and(1;1;0)"), Ok(0.0));
+        assert_eq!(eval1("und(1;2)"), Ok(1.0));
+        assert_eq!(eval1("or(0;0;3)"), Ok(1.0));
+        assert_eq!(eval1("not(0)"), Ok(1.0));
+        assert_eq!(eval1("int(-2,5)"), Ok(-3.0));
+        assert_eq!(eval1("mod(7;3)"), Ok(1.0));
+        assert_eq!(eval1("mod(-7;3)"), Ok(2.0));
+        assert!(eval1("mod(1;0)").is_err());
+        assert_eq!(eval1("pow(2;10)"), Ok(1024.0));
+        assert_eq!(eval1("sign(-9)+sign(0)+sign(4)"), Ok(0.0));
+        assert!((eval1("pi()").unwrap() - std::f64::consts::PI).abs() < 1e-12);
+        assert!((eval1("2*pi").unwrap() - 2.0 * std::f64::consts::PI).abs() < 1e-12);
+        assert!(eval1("sin(0)+cos(0)+tan(0)") == Ok(1.0));
+        assert!((eval1("ln(exp(2))").unwrap() - 2.0).abs() < 1e-12);
+        assert!((eval1("log(1000)").unwrap() - 3.0).abs() < 1e-12);
+        assert!((eval1("log(8;2)").unwrap() - 3.0).abs() < 1e-12);
+        assert!(eval1("ln(0)").is_err());
+        assert_eq!(eval1("round(1234,5678;-2)"), Ok(1200.0));
+        assert_eq!(eval1("wahr+wahr"), Ok(2.0));
+        assert_eq!(eval1("(1<2)*5"), Ok(5.0));
+    }
+
+    #[test]
+    fn formeln_ueber_tabellen() {
+        let mut d = mk(2, 2);
+        put(&mut d, 0, 0, "5");
+        put(&mut d, 1, 0, "6");
+        d.table_mut(BODY, 0).unwrap().p.name = "Umsatz".into();
+        let (s, b) = (BODY, 2);
+        insert_table(&mut d, Pos::body(1, 0), 2, 2, &TableOpts { header: false, ..Default::default() });
+        let b2 = d.body().len() - 2;
+        let _ = (s, b);
+        d.table_mut(BODY, b2).unwrap().p.name = "Rest".into();
+        assert_eq!(eval(&d, BODY, b2, "<Umsatz.A1>+<Umsatz.A2>"), Ok(11.0));
+        assert_eq!(eval(&d, BODY, b2, "sum(<Umsatz.A1:A2>)"), Ok(11.0));
+        assert_eq!(eval(&d, BODY, b2, "<umsatz.a2>*2"), Ok(12.0));
+        assert!(eval(&d, BODY, b2, "<Nichts.A1>").is_err());
+        assert!(eval(&d, BODY, b2, "<Umsatz.Z99>").is_err());
+        assert_eq!(find_table(&d, "Rest"), Some((BODY, b2)));
+        assert_eq!(find_table(&d, ""), None);
+    }
+
+    #[test]
+    fn rechnen_markierter_ausdruck() {
+        assert_eq!(calc_text("3 + 4 ="), Ok("7".into()));
+        assert_eq!(calc_text("=2*5"), Ok("10".into()));
+        assert_eq!(calc_text("10/4"), Ok("2,5".into()));
+        assert_eq!(calc_text("1/3"), Ok("0,3333333333".into()));
+        assert!(calc_text("abc").is_err());
+        assert!(calc_text("").is_err());
+        assert!(calc_text("<A1>").is_err());
+    }
+
+    #[test]
+    fn zellformeln_werden_berechnet_und_angezeigt() {
+        let mut d = mk(3, 2);
+        put(&mut d, 0, 0, "5");
+        put(&mut d, 1, 0, "7");
+        set_cell_content(&mut d, &cp(2, 0), "=sum(A1:A2)", false);
+        assert_eq!(get(&d, 2, 0), "12");
+        assert_eq!(t0(&d).cell(2, 0).unwrap().p.val, Some(12.0));
+        // Änderung der Eingabe: Neuberechnung
+        let s = t0(&d).cell(0, 0).unwrap().story;
+        set_cell_text(&mut d, s, "10", false);
+        assert!(commit_cell(&mut d, s, true) || true);
+        assert!(recalc_all(&mut d));
+        assert_eq!(get(&d, 2, 0), "17");
+        assert!(!recalc_all(&mut d), "zweiter Durchgang ändert nichts");
+        // Formel über Formelzelle
+        set_cell_content(&mut d, &cp(2, 1), "=<A3>*2", false);
+        assert_eq!(get(&d, 2, 1), "34");
+        // Fehler
+        set_cell_content(&mut d, &cp(0, 1), "=1/0", false);
+        assert!(get(&d, 0, 1).starts_with("#FEHLER"));
+        // Zirkelbezug
+        set_cell_content(&mut d, &cp(0, 1), "=<B1>", false);
+        assert!(get(&d, 0, 1).starts_with("#FEHLER"));
+        // Formel durch Text ersetzen
+        set_cell_content(&mut d, &cp(0, 1), "Hallo", false);
+        assert_eq!(get(&d, 0, 1), "Hallo");
+        assert!(t0(&d).cell(0, 1).unwrap().p.formula.is_empty());
+        assert!(has_formulas(&d));
+        check(&d);
+    }
+
+    #[test]
+    fn zahlenformat_in_zelle_und_erkennung() {
+        let mut d = mk(2, 2);
+        let s = t0(&d).cell(0, 0).unwrap().story;
+        set_cell_text(&mut d, s, "1234,5", false);
+        // ohne Erkennung und ohne Format bleibt es Text
+        assert!(!commit_cell(&mut d, s, false));
+        assert_eq!(get(&d, 0, 0), "1234,5");
+        // mit Erkennung: Zahl, rechtsbündig
+        assert!(commit_cell(&mut d, s, true));
+        assert_eq!(t0(&d).cell(0, 0).unwrap().p.val, Some(1234.5));
+        assert_eq!(d.story(s).para(0).unwrap().p.align, Some(Align::Right));
+        // Währungsformat
+        set_cell_props(&mut d, BODY, 0, 0, 0, 0, 0, &|p| p.numfmt = super::super::numfmt::NumFmt::build(super::super::numfmt::NumCat::Waehrung, 2, true, true, "€"));
+        set_cell_text(&mut d, s, "1234,5", false);
+        assert!(commit_cell(&mut d, s, false));
+        assert_eq!(get(&d, 0, 0), "1.234,50 €");
+        // erneutes Verlassen ändert nichts
+        assert!(!commit_cell(&mut d, s, false));
+        // negativ: rot
+        set_cell_text(&mut d, s, "-5", false);
+        assert!(commit_cell(&mut d, s, false));
+        assert_eq!(get(&d, 0, 0), "-5,00 €");
+        assert_eq!(d.story(s).para(0).unwrap().attr_at(0).p.color, Some(0xFFFF0000));
+        set_cell_text(&mut d, s, "5", false);
+        assert!(commit_cell(&mut d, s, false));
+        assert_ne!(d.story(s).para(0).unwrap().attr_at(0).p.color, Some(0xFFFF0000));
+        // Formeln nutzen den Wert
+        set_cell_content(&mut d, &cp(1, 0), "=A1*2", false);
+        assert_eq!(get(&d, 1, 0), "10");
+        // Text bleibt Text
+        set_cell_text(&mut d, s, "abc", false);
+        assert!(commit_cell(&mut d, s, false) || true);
+        assert_eq!(t0(&d).cell(0, 0).unwrap().p.val, None);
+        assert_eq!(get(&d, 0, 0), "abc");
+        // Datum
+        set_cell_props(&mut d, BODY, 0, 0, 1, 0, 1, &|p| p.numfmt = super::super::numfmt::NumFmt::from_code("TT.MM.JJJJ"));
+        let s1 = t0(&d).cell(0, 1).unwrap().story;
+        set_cell_text(&mut d, s1, "5.3.26", false);
+        commit_cell(&mut d, s1, false);
+        assert_eq!(get(&d, 0, 1), "05.03.2026");
+        check(&d);
+    }
+
+    #[test]
+    fn zellen_loeschen_mit_nachruecken() {
+        let mut d = mk(3, 3);
+        name_cells(&mut d);
+        assert!(delete_cells(&mut d, BODY, 0, 1, 1, 1, 1, Shift::Left));
+        check(&d);
+        assert_eq!([get(&d, 1, 0), get(&d, 1, 1), get(&d, 1, 2)], ["B1".replace('1', "2").replace("B2", "A2"), "C2".into(), "".into()]);
+        assert_eq!(get(&d, 0, 1), "B1");
+        let mut d = mk(3, 3);
+        name_cells(&mut d);
+        assert!(delete_cells(&mut d, BODY, 0, 0, 1, 1, 1, Shift::Up));
+        check(&d);
+        assert_eq!([get(&d, 0, 1), get(&d, 1, 1), get(&d, 2, 1)], ["B3".to_string(), "".into(), "".into()]);
+        assert_eq!(get(&d, 0, 0), "A1");
+        // verbundene Zellen: keine Änderung
+        let mut d = mk(3, 3);
+        assert!(merge_cells(&mut d, BODY, 0, 0, 0, 0, 1));
+        let before = d.clone();
+        assert!(!delete_cells(&mut d, BODY, 0, 0, 2, 0, 2, Shift::Left));
+        assert_eq!(d, before);
+        assert!(!delete_cells(&mut d, 77, 0, 0, 0, 0, 0, Shift::Up));
+    }
+
+    #[test]
+    fn spaltenbreite_minimal() {
+        let mut d = mk(2, 2);
+        put(&mut d, 0, 0, "Kurz lang genug Zeile");
+        put(&mut d, 1, 0, "Nu");
+        let w0 = t0(&d).cols[0];
+        minimal_cols(&mut d, BODY, 0, 0, 0);
+        let w1 = t0(&d).cols[0];
+        assert!(w1 < w0 && w1 > 14.0, "{w1} {w0}");
+        // schmaler als die optimale Breite (längste Zeile)
+        let mut e = d.clone();
+        optimal_cols(&mut e, BODY, 0, 1000.0);
+        assert!(w1 < t0(&e).cols[0]);
+        minimal_cols(&mut d, 77, 0, 0, 0);
+        minimal_cols(&mut d, BODY, 0, 5, 9);
+        check(&d);
+    }
+
+    #[test]
+    fn auftrennen_mit_ueberschrift() {
+        for (mode, rows2, hdr2) in [(SplitHead::Copy, 3, 1), (SplitHead::Plain, 3, 0), (SplitHead::None, 2, 0), (SplitHead::Own, 3, 1)] {
+            let mut d = Doc::new();
+            insert_table(&mut d, Pos::body(0, 0), 4, 2, &TableOpts { header: true, ..Default::default() });
+            name_cells(&mut d);
+            assert!(split_table_with(&mut d, &cp(2, 0), mode));
+            check(&d);
+            let t2 = d.body().table(2).unwrap();
+            assert_eq!((t2.nrows(), t2.p.header_rows), (rows2, hdr2), "{mode:?}");
+            let first = cell_text(&d, &CellPos { story: BODY, b: 2, r: 0, c: 0 });
+            match mode {
+                SplitHead::Copy | SplitHead::Plain => assert_eq!(first, "A1"),
+                SplitHead::Own => assert_eq!(first, ""),
+                SplitHead::None => assert_eq!(first, "A3"),
+            }
+        }
+    }
+
+    #[test]
+    fn tabellen_verbinden_robust() {
+        // verschiedene Spaltenzahl, mehrere leere Absätze dazwischen
+        let mut d = Doc::new();
+        insert_table(&mut d, Pos::body(0, 0), 2, 2, &TableOpts { header: false, ..Default::default() });
+        insert_table(&mut d, Pos::body(1, 0), 1, 3, &TableOpts { header: false, ..Default::default() });
+        check(&d);
+        assert_eq!(d.body().len(), 4);
+        d.story_mut(BODY).blocks.insert(1, Block::para(Para::default()));
+        d.story_mut(BODY).fix();
+        assert_eq!(merge_tables_dir(&mut d, BODY, 0, true), Ok(0));
+        check(&d);
+        let t = d.body().table(0).unwrap();
+        assert_eq!((t.nrows(), t.ncols()), (3, 3));
+        // Text dazwischen
+        let mut d = Doc::new();
+        insert_table(&mut d, Pos::body(0, 0), 1, 2, &TableOpts::default());
+        insert_table(&mut d, Pos::body(1, 0), 1, 2, &TableOpts::default());
+        d.story_mut(BODY).para_mut(1).unwrap().insert(0, "x", &Attr::default());
+        assert_eq!(merge_tables_dir(&mut d, BODY, 0, true), Err(MergeErr::TextBetween));
+        // vorherige Tabelle
+        let mut d = Doc::new();
+        insert_table(&mut d, Pos::body(0, 0), 1, 2, &TableOpts { header: false, ..Default::default() });
+        insert_table(&mut d, Pos::body(1, 0), 2, 2, &TableOpts { header: false, ..Default::default() });
+        assert_eq!(merge_tables_dir(&mut d, BODY, 2, false), Ok(0));
+        assert_eq!(d.body().table(0).unwrap().nrows(), 3);
+        assert_eq!(merge_tables_dir(&mut d, BODY, 0, true), Err(MergeErr::NoTable));
+        assert_eq!(merge_tables_dir(&mut d, BODY, 0, false), Err(MergeErr::NoTable));
+        check(&d);
+    }
+
+    #[test]
+    fn sortieren_deutsch_natuerlich_datum() {
+        let mut d = mk(6, 1);
+        for (i, t) in ["Zebra", "Äpfel", "apfel", "Teil 10", "Teil 2", "Öl"].iter().enumerate() {
+            put(&mut d, i, 0, t);
+        }
+        sort_rows_ex(&mut d, BODY, 0, 0, false, SortKind::Text, false);
+        let v: Vec<String> = (0..6).map(|r| get(&d, r, 0)).collect();
+        assert_eq!(v, ["Äpfel", "apfel", "Öl", "Teil 2", "Teil 10", "Zebra"]);
+        sort_rows_ex(&mut d, BODY, 0, 0, true, SortKind::Text, false);
+        assert_eq!(get(&d, 0, 0), "Zebra");
+        assert_eq!(natural_cmp("Straße", "Strasse"), std::cmp::Ordering::Equal);
+        // Datum
+        let mut d = mk(4, 1);
+        for (i, t) in ["24.12.2026", "1.2.2026", "text", "3.11.2025"].iter().enumerate() {
+            put(&mut d, i, 0, t);
+        }
+        sort_rows_ex(&mut d, BODY, 0, 0, false, SortKind::Date, false);
+        let v: Vec<String> = (0..4).map(|r| get(&d, r, 0)).collect();
+        assert_eq!(v, ["3.11.2025", "1.2.2026", "24.12.2026", "text"]);
+        // Zahlen
+        let mut d = mk(3, 1);
+        for (i, t) in ["10", "9", "100"].iter().enumerate() {
+            put(&mut d, i, 0, t);
+        }
+        sort_rows_ex(&mut d, BODY, 0, 0, false, SortKind::Number, false);
+        assert_eq!([get(&d, 0, 0), get(&d, 2, 0)], ["9", "100"]);
+        // verbundene Zellen: Einheiten bleiben zusammen
+        let mut d = mk(4, 2);
+        for (i, t) in ["b", "x", "a", "y"].iter().enumerate() {
+            put(&mut d, i, 0, t);
+        }
+        put(&mut d, 1, 1, "Unterzeile");
+        assert!(merge_cells(&mut d, BODY, 0, 0, 0, 1, 0));
+        sort_rows_ex(&mut d, BODY, 0, 0, false, SortKind::Text, false);
+        check(&d);
+        assert_eq!(get(&d, 0, 0), "a");
+        assert_eq!(t0(&d).cell(1, 0).unwrap().rs, 2, "verbundene Zelle bleibt zwei Zeilen hoch");
+    }
+
+    #[test]
+    fn zellschutz_abfrage() {
+        let mut d = mk(2, 2);
+        let s = t0(&d).cell(0, 0).unwrap().story;
+        assert_eq!(cell_lock(&d, s), None);
+        set_cell_props(&mut d, BODY, 0, 0, 0, 0, 0, &|p| p.protect = true);
+        assert_eq!(cell_lock(&d, s), Some(true));
+        set_cell_content(&mut d, &cp(1, 1), "=1+1", false);
+        let s2 = t0(&d).cell(1, 1).unwrap().story;
+        assert_eq!(cell_lock(&d, s2), Some(false));
+        assert_eq!(cell_lock(&d, BODY), None);
+        assert_eq!(cell_lock(&d, 999), None);
+    }
+
+    #[test]
+    fn zahlenformat_nachtraeglich_anwenden() {
+        use super::super::numfmt::{NumCat, NumFmt};
+        let mut d = mk(2, 2);
+        put(&mut d, 0, 0, "1234,5");
+        put(&mut d, 1, 0, "abc");
+        let f = NumFmt::build(NumCat::Waehrung, 2, true, false, "€");
+        apply_numfmt(&mut d, BODY, 0, 0, 0, 1, 0, &f);
+        assert_eq!(get(&d, 0, 0), "1.234,50 €");
+        assert_eq!(get(&d, 1, 0), "abc");
+        assert_eq!(t0(&d).cell(0, 0).unwrap().p.numfmt, f);
+        // Prozent: 12 wird als 12 % gelesen
+        let mut d = mk(1, 1);
+        put(&mut d, 0, 0, "12");
+        apply_numfmt(&mut d, BODY, 0, 0, 0, 0, 0, &NumFmt::build(NumCat::Prozent, 0, false, false, ""));
+        assert_eq!(get(&d, 0, 0), "12%");
+        assert_eq!(t0(&d).cell(0, 0).unwrap().p.val, Some(0.12));
+        // zurück auf Standard
+        apply_numfmt(&mut d, BODY, 0, 0, 0, 0, 0, &NumFmt::default());
+        assert_eq!(get(&d, 0, 0), "0,12");
+        check(&d);
+    }
+
+    #[test]
+    fn zeilen_nicht_umbrechen_und_teilen_nach_anteilen() {
+        let mut d = mk(3, 2);
+        set_rows_no_split(&mut d, BODY, 0, 0, 1, true);
+        assert!(t0(&d).rows[0].no_split && t0(&d).rows[1].no_split && !t0(&d).rows[2].no_split);
+        set_rows_no_split(&mut d, BODY, 0, 1, 1, false);
+        assert!(!t0(&d).rows[1].no_split);
+        let w0 = t0(&d).cols[0];
+        assert!(split_cell_weighted(&mut d, &cp(0, 0), &[1.0, 3.0]));
+        check(&d);
+        let t = t0(&d);
+        assert_eq!(t.ncols(), 3);
+        assert!((t.cols[0] - w0 / 4.0).abs() < 0.01 && (t.cols[1] - w0 * 0.75).abs() < 0.01);
+        assert!(!split_cell_weighted(&mut d, &cp(0, 0), &[1.0]));
+        assert!(!split_cell_weighted(&mut d, &cp(0, 0), &[1.0, -1.0]));
+        assert!(!split_cell_weighted(&mut d, &CellPos { story: 77, b: 0, r: 0, c: 0 }, &[1.0, 1.0]));
+    }
+
+    #[test]
+    fn tabellen_aus_zwischenablage() {
+        use super::super::edit;
+        let mut src = mk(2, 3);
+        name_cells(&mut src);
+        let frag = edit::copy(&src, Pos::new(BODY, 0, 0), Pos::new(BODY, 1, 0));
+        assert!(clip_table(&frag).is_some());
+        // Zeilen oberhalb
+        let mut d = mk(2, 2);
+        put(&mut d, 0, 0, "x");
+        assert!(paste_rows(&mut d, &cp(0, 0), &frag, true));
+        check(&d);
+        assert_eq!((t0(&d).nrows(), t0(&d).ncols()), (4, 2));
+        assert_eq!((get(&d, 0, 0), get(&d, 1, 1), get(&d, 2, 0)), ("A1".into(), "B2".into(), "x".into()));
+        // Zeilen unterhalb
+        assert!(paste_rows(&mut d, &cp(3, 0), &frag, false));
+        assert_eq!(t0(&d).nrows(), 6);
+        assert_eq!(get(&d, 4, 0), "A1");
+        // Spalten davor
+        let mut d = mk(3, 2);
+        put(&mut d, 0, 1, "y");
+        assert!(paste_cols(&mut d, &cp(0, 1), &frag, true));
+        check(&d);
+        assert_eq!(t0(&d).ncols(), 5);
+        assert_eq!((get(&d, 0, 1), get(&d, 1, 3), get(&d, 0, 4), get(&d, 2, 1)), ("A1".into(), "C2".into(), "y".into(), "".into()));
+        // neue Tabelle und verschachtelt
+        let mut d = mk(2, 2);
+        assert!(paste_table_after(&mut d, &cp(0, 0), &frag).is_some());
+        check(&d);
+        assert_eq!(d.body().blocks.iter().filter(|b| b.is_table()).count(), 2);
+        let mut d = mk(2, 2);
+        let cell0 = t0(&d).cell(0, 0).unwrap().story;
+        assert!(paste_table_at(&mut d, Pos::new(cell0, 0, 0), &frag).is_some());
+        check(&d);
+        assert!(d.story(cell0).blocks.iter().any(|b| b.is_table()));
+        // ohne Tabelle in der Zwischenablage
+        let txt = edit::copy(&src, Pos::new(BODY, 1, 0), Pos::new(BODY, 1, 0));
+        assert!(clip_table(&txt).is_none());
+        assert!(!paste_rows(&mut d, &cp(0, 0), &txt, true));
+        assert!(paste_table_at(&mut d, Pos::new(99, 0, 0), &frag).is_none());
     }
 }

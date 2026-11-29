@@ -44,9 +44,9 @@ fn to_from(w: &mut Writer, id: u32) -> Option<(f32, f32)> {
 }
 
 /// Schaltet Kästchen/Optionsfeld an `pos` um. `true` = es war eins.
-fn toggle_control(w: &mut Writer, pos: Pos, now: f64) -> bool {
+pub(super) fn toggle_control(w: &mut Writer, pos: Pos, now: f64) -> bool {
     let Some(Inline::Control(ctl)) = w.d.para(pos).and_then(|p| p.inline_at(pos.o)).cloned() else { return false };
-    if !matches!(ctl.kind, ControlKind::Check | ControlKind::Radio) || w.read_only() {
+    if !matches!(ctl.kind, ControlKind::Check | ControlKind::Radio) || !w.forms_ok() {
         return false;
     }
     let on = matches!(ctl.value.trim(), "1" | "true" | "ja");
@@ -263,7 +263,7 @@ fn pointer(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Shared, r
                     match h.frame.filter(|f| !is_text_frame(w, *f)) {
                         Some(fid) => w.select_frame(fid),
                         None => {
-                            if !(h.on_text && toggle_control(w, h.pos, now)) {
+                            if !super::forms::click(w, sh, p, 1, &ctx) {
                                 w.set_cur(h.pos, false);
                             }
                             if w.brush.is_some() {
@@ -399,8 +399,8 @@ fn press(w: &mut Writer, st: &mut State, sh: &mut Shared, ctx: &egui::Context, p
         st.drag = Some(Drag::Text { unit: 0, base: (a, b) });
         return;
     }
-    // Kästchen/Optionsfeld
-    if count == 1 && h.on_text && !mods.shift && toggle_control(w, h.pos, now) {
+    // Formularfelder (Kästchen, Listen, Schaltflächen …) bedienen bzw. im Entwurfsmodus wählen
+    if !mods.shift && super::forms::click(w, sh, p, count, ctx) {
         return;
     }
     let base = match count {

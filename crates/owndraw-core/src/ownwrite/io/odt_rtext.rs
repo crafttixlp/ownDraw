@@ -1114,6 +1114,16 @@ impl<'a> Rd<'a> {
         if let Some(f) = at(c, "formula") {
             p.formula = formula_in(f);
         }
+        if let Some(a) = cp.g("rotation-angle").and_then(|v| v.trim().parse::<f32>().ok()) {
+            let a = (a.rem_euclid(360.0)).round() as u16;
+            if a == 90 || a == 270 {
+                p.rot = a;
+            }
+        }
+        if let Some(code) = at(c, "numfmt") {
+            p.numfmt = crate::ownwrite::numfmt::NumFmt::from_code(code);
+        }
+        p.val = at(c, "val").and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()).or_else(|| odf_value(c, &mut p.numfmt));
         let story = if covered && c.children().all(|x| !x.is_element()) { self.doc.new_story("Tabelleninhalt") } else { self.story_from(c, "Tabelleninhalt") };
         Cell { story, cs: at_u::<u16>(c, "number-columns-spanned").unwrap_or(1).clamp(1, 256), rs: at_u::<u16>(c, "number-rows-spanned").unwrap_or(1).clamp(1, 5000), covered, p }
     }
@@ -1412,5 +1422,69 @@ impl<'a> Rd<'a> {
             String::new()
         };
         (!src.is_empty()).then_some(src)
+    }
+}
+
+/// Zahlenwert und Format aus den ODF-Wertattributen einer Zelle (Dateien anderer Programme).
+fn odf_value(c: N<'_>, f: &mut crate::ownwrite::numfmt::NumFmt) -> Option<f64> {
+    use crate::ownwrite::numfmt::{serial_of, NumCat, NumFmt};
+    let num = |n: &str| at(c, n).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite());
+    match at(c, "value-type")? {
+        "float" => num("value"),
+        "percentage" => {
+            if f.is_standard() {
+                *f = NumFmt::build(NumCat::Prozent, 2, false, false, "");
+            }
+            num("value")
+        }
+        "currency" => {
+            if f.is_standard() {
+                *f = NumFmt::build(NumCat::Waehrung, 2, true, false, "€");
+            }
+            num("value")
+        }
+        "boolean" => {
+            if f.is_standard() {
+                *f = NumFmt::build(NumCat::Wahrheitswert, 0, false, false, "");
+            }
+            Some(if at(c, "boolean-value") == Some("true") { 1.0 } else { 0.0 })
+        }
+        "date" => {
+            let t = at(c, "date-value")?;
+            let (d, tm) = t.split_once('T').unwrap_or((t, ""));
+            let mut it = d.split('-');
+            let (y, m, dd): (i64, u32, u32) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?.parse().ok()?);
+            let mut v = serial_of(y, m, dd)?;
+            if !tm.is_empty() {
+                let mut it = tm.split(':');
+                let (h, mi, s): (f64, f64, f64) = (it.next()?.parse().ok()?, it.next().and_then(|x| x.parse().ok()).unwrap_or(0.0), it.next().and_then(|x| x.parse().ok()).unwrap_or(0.0));
+                v += (h * 3600.0 + mi * 60.0 + s) / 86400.0;
+            }
+            if f.is_standard() {
+                *f = NumFmt::from_code(if tm.is_empty() { "TT.MM.JJJJ" } else { "TT.MM.JJJJ hh:mm" });
+            }
+            Some(v)
+        }
+        "time" => {
+            let t = at(c, "time-value")?.strip_prefix("PT")?;
+            let (mut h, mut m, mut s, mut n) = (0.0f64, 0.0f64, 0.0f64, String::new());
+            for ch in t.chars() {
+                match ch {
+                    'H' => h = n.parse().unwrap_or(0.0),
+                    'M' => m = n.parse().unwrap_or(0.0),
+                    'S' => s = n.replace(',', ".").parse().unwrap_or(0.0),
+                    _ => {
+                        n.push(ch);
+                        continue;
+                    }
+                }
+                n.clear();
+            }
+            if f.is_standard() {
+                *f = NumFmt::from_code("hh:mm:ss");
+            }
+            Some((h * 3600.0 + m * 60.0 + s) / 86400.0)
+        }
+        _ => None,
     }
 }

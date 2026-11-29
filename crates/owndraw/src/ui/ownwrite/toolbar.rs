@@ -1012,6 +1012,70 @@ fn shapes(w: &mut Writer, ui: &mut Ui, sh: &mut Shared) {
 
 // ------------------------------------------------------------------------------------------------ Suchleiste
 
+/// Formelleiste (F2 in einer Tabelle): Zellname und Eingabe. „=“ am Anfang startet eine Formel; Enter übernimmt,
+/// Esc schließt. Beim Wechsel der Zelle zeigt die Leiste deren Inhalt.
+pub fn formula_bar(w: &mut Writer, ui: &mut egui::Ui, _sh: &mut Shared) {
+    let Some(fb) = w.formula_bar.clone() else { return };
+    let Some(cr) = w.cell() else {
+        w.formula_bar = None;
+        return;
+    };
+    let now = ui.input(|i| i.time);
+    let p = pal();
+    let mut fb = fb;
+    if fb.shown != cr.story || fb.cell != (cr.story, cr.b, cr.r, cr.c) && !fb.focus {
+        let cp = table::CellPos { story: cr.story, b: cr.b, r: cr.r, c: cr.c };
+        fb.cell = (cr.story, cr.b, cr.r, cr.c);
+        fb.shown = cr.story;
+        let formula = w.d.table(cr.story, cr.b).and_then(|t| t.cell(cr.r, cr.c)).map(|x| x.p.formula.clone()).unwrap_or_default();
+        fb.text = if formula.is_empty() { table::cell_text(&w.d, &cp) } else { formula };
+    }
+    let name = table::cell_name(cr.r, cr.c);
+    let (mut close, mut ok) = (false, false);
+    let locked = w.read_only();
+    let frame = egui::Frame::new().fill(c(p.card)).inner_margin(Margin::symmetric(8, 4));
+    egui::Panel::top("w-formula").frame(frame).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(name).strong());
+            ui.label("Formel");
+            let width = (ui.available_width() - 90.0).max(120.0);
+            let te = TextEdit::singleline(&mut fb.text).hint_text("Wert oder Formel, zum Beispiel =SUMME(<A1:A4>)").desired_width(width).font(FontId::proportional(fs::BODY)).background_color(c(p.sunken)).margin(Margin::symmetric(8, 5));
+            let r = ui.add_enabled(!locked, te);
+            if std::mem::take(&mut fb.focus) {
+                r.request_focus();
+            }
+            let (enter, esc) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+            if r.lost_focus() && enter {
+                ok = true;
+            }
+            if esc && (r.has_focus() || r.lost_focus()) {
+                close = true;
+            }
+            if ui.button("Übernehmen").clicked() {
+                ok = true;
+            }
+            if ui.button("Schließen").clicked() {
+                close = true;
+            }
+        });
+    });
+    if ok {
+        let cp = table::CellPos { story: cr.story, b: cr.b, r: cr.r, c: cr.c };
+        let rec = w.d.set.num_recognize;
+        let text = fb.text.clone();
+        w.begin(Edit::Other, now);
+        table::set_cell_content(&mut w.d, &cp, &text, rec);
+        w.changed(now);
+        fb.shown = 0;
+    }
+    if close {
+        w.formula_bar = None;
+        w.refocus = true;
+    } else {
+        w.formula_bar = Some(fb);
+    }
+}
+
 /// Suchleiste unten (wenn `w.find.open`): Suchfeld, Treffer, Optionen, „Ersetzen …“.
 pub fn find_bar(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
     if !w.find.open {

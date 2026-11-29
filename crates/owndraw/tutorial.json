@@ -788,6 +788,41 @@
           "text": "Wer die Tastatur mag, kommt schneller voran. Wenn du den Menüpfad nicht kennst, findest du jede Funktion über die Befehlssuche.",
           "how": ["Extras ▸ Befehle suchen (Umschalt+Esc) öffnet die Suche: Wort eintippen, Befehl wählen.", "Extras ▸ Tastenkürzel zeigt alle Kürzel und lässt sie ändern.", "Hilfe ▸ Anleitung & Tipps (F1) öffnet diese Seite.", "Hilfe ▸ Direkthilfe (Umschalt+F1) erklärt, was du anklickst.", "Hilfe ▸ Über OwnWrite zeigt die Programmversion."],
           "covers": ["extra:befehlssuche", "ownwrite:Befehle suchen", "ownwrite:Tastenkürzel", "ownwrite:Anleitung & Tipps", "ownwrite:Direkthilfe", "ownwrite:Über OwnWrite"]
+        },
+        {
+          "id": "tx-tab-rechnen",
+          "title": "Rechnen in der Tabelle: Berechnen, Formelleiste, Zahlenformat",
+          "text": "Markiere in einem Text einen Ausdruck wie 12*(3+4) und OwnWrite rechnet ihn aus. In Tabellenzellen stehen Formeln mit „=“ und Zellbezügen; die Formelleiste zeigt Zellname und Eingabe. Zellen haben ein Zahlenformat (Zahl, Prozent, Währung, Datum, Uhrzeit …). Mit der Zahlenerkennung wird Getipptes wie 12,5 %, 24.12.2026 oder 3,50 € automatisch erkannt und rechtsbündig formatiert.",
+          "how": ["Extras ▸ Berechnen (Strg+Plus) rechnet den markierten Ausdruck aus, legt das Ergebnis in die Zwischenablage und zeigt es in der Statusleiste.", "Tabelle ▸ Formelleiste (F2) öffnet die Leiste über dem Blatt; ein „=“ am Anfang startet eine Formel, zum Beispiel =SUMME(<A1:A4>) oder =WENN(<B2> > 10; \"viel\"; \"wenig\"). Es gibt auch Mittelwert, Runden mit Stellen, ABS, Potenz, Rest, SIN, LN, PI, UND, ODER, NICHT; Bezüge auf andere Tabellen schreibst du als <Tabelle1.A1>.", "Tabelle ▸ Zahlenformat wählt Kategorie, Dezimalstellen, Tausendertrennzeichen, rote Negativzahlen oder einen eigenen Formatcode wie #.##0,00 € oder TT.MM.JJJJ.", "Tabelle ▸ Zahlenerkennung schaltet die automatische Erkennung getippter Zahlen und Daten ein.", "Tabelle ▸ AutoFormat hat den Schalter „Zahlenformat“: Vorlagen wie „Finanzen“ setzen dann das Währungsformat."],
+          "covers": ["ownwrite:Berechnen", "ownwrite:Formelleiste", "ownwrite:Zahlenformat", "ownwrite:Zahlenerkennung"]
+        },
+        {
+          "id": "tx-tab-zellen",
+          "title": "Zellen löschen, Spaltenbreite minimal, Textrichtung",
+          "text": "Beim Löschen von Zellen rücken die übrigen nach links oder oben nach. „Minimal“ macht eine Spalte so schmal wie das längste Wort. Der Text einer Zelle lässt sich um 90° oder 270° drehen, zum Beispiel für schmale Spaltenköpfe.",
+          "how": ["Tabelle ▸ Löschen ▸ Zellen löschen öffnet einen Dialog mit „nach links“ oder „nach oben verschieben“.", "Tabelle ▸ Größe ▸ Spaltenbreite minimal setzt die Breite der markierten Spalten auf das Nötigste.", "Tabelle ▸ Textrichtung ▸ Waagerecht, Um 90° gedreht oder Um 270° gedreht dreht den Text der markierten Zellen.", "Beim Teilen einer Zelle lässt sich „Gleichmäßig teilen“ abwählen und die Breite der Teile als Anteil einstellen.", "Im Dialog „Zeilenhöhe“ verhindert „Zeile darf nicht über Seiten umbrechen“, dass eine Zeile von einem Seitenumbruch zerschnitten wird.", "Tabelle ▸ Tabelle auftrennen fragt, was die untere Tabelle als Überschrift bekommt (Kopie, eigene, ohne Wiederholung, keine); Tabellen verbinden verbindet mit der vorherigen oder nächsten Tabelle, auch bei verschiedener Spaltenzahl."],
+          "covers": ["ownwrite:Zellen löschen", "ownwrite:Spaltenbreite minimal", "ownwrite:Textrichtung waagerecht", "ownwrite:Textrichtung 90°", "ownwrite:Textrichtung 270°"]
+        },
+        {
+          "id": "tx-tab-sortieren",
+          "title": "Tabellen sortieren und Tabellen einfügen",
+          "text": "Sortiert wird nach deutscher Regel (ä wie a, ö wie o, ü wie u, ß wie ss) und „natürlich“: Teil 2 steht vor Teil 10. Zusätzlich gibt es die Art „Datum“; Tabellen mit verbundenen Zellen behalten zusammengehörige Zeilen beisammen. Liegt eine Tabelle in der Zwischenablage, lässt sie sich auf vier Arten einfügen.",
+          "how": ["Tabelle ▸ Sortieren: bis zu drei Schlüssel, Art Text, Zahl oder Datum.", "Bearbeiten ▸ Inhalte einfügen ▸ Als verschachtelte Tabelle legt die Tabelle in die aktuelle Zelle.", "Als Zeilen oberhalb und Als Spalten davor fügen die Zeilen bzw. Spalten der kopierten Tabelle in die vorhandene Tabelle ein; Als neue Tabelle setzt sie hinter die aktuelle Tabelle."],
+          "covers": ["ownwrite:Als verschachtelte Tabelle einfügen", "ownwrite:Als Zeilen oberhalb einfügen", "ownwrite:Als Spalten davor einfügen", "ownwrite:Als neue Tabelle einfügen"]
+        },
+        {
+          "id": "tx-schutz-stufen",
+          "title": "Zellschutz und Dokumentschutz in Stufen",
+          "text": "Geschützte Zellen lassen sich nicht mehr bearbeiten, Formelzellen nur über die Formelleiste; OwnWrite weist darauf hin. Der Dokumentschutz kennt vier Stufen und ein Kennwort.",
+          "how": ["Tabelle ▸ Zellen schützen sperrt die markierten Zellen, Tabelle ▸ Zellschutz aufheben gibt sie wieder frei.", "Extras ▸ Dokument schützen: Nur lesen, Nur Kommentare schreiben, Nur Änderungen aufzeichnen (Aufzeichnung lässt sich nicht ausschalten, Annehmen und Ablehnen ist gesperrt) oder Nur Formulare ausfüllen."],
+          "covers": []
+        },
+        {
+          "id": "tx-formular-ausfuellen",
+          "title": "Formulare ausfüllen und gestalten",
+          "text": "Formularfelder lassen sich direkt im Blatt bedienen: Ein Klick öffnet je nach Art die Eingabe, eine Auswahl oder einen Kalender. Der Entwurfsmodus schaltet zwischen Ausfüllen und Gestalten um. Zu den bisherigen Arten kommen Zeitfeld, Währungsfeld, formatiertes Feld, Musterfeld, Gruppierungsrahmen, Drehfeld, Bildlaufleiste, grafische Schaltfläche, Bild-Steuerelement, Dateiauswahl und Rich-Text-Inhaltssteuerelement.",
+          "how": ["Formular ▸ Entwurfsmodus: aus = Ausfüllen, an = Steuerelemente auswählen (Doppelklick öffnet die Eigenschaften), ausschneiden und verschieben.", "Formular ▸ Weitere Steuerelemente fügt die neuen Arten ein.", "In den Eigenschaften stehen Pflichtfeld, Hilfetext (als Tipp beim Überfahren), schreibgeschützt, druckbar, Schrift und Farbe, Aktivierungsreihenfolge sowie bei Schaltflächen die Aktion: Hyperlink öffnen, Dokument drucken, als PDF exportieren, Formular zurücksetzen oder absenden.", "Formular ▸ Formular-Navigator listet alle Steuerelemente: umbenennen, löschen, hinspringen.", "Formular ▸ Aktivierungsreihenfolge legt fest, in welcher Reihenfolge Tab die Felder durchläuft.", "Formular ▸ Formular zurücksetzen stellt alle Vorgabewerte wieder her.", "Formular ▸ Formular-Eigenschaften: Name, Ziel-URL oder E-Mail zum Absenden, Daten als CSV oder JSON speichern."],
+          "covers": ["ownwrite:Entwurfsmodus", "ownwrite:Formular-Navigator", "ownwrite:Aktivierungsreihenfolge", "ownwrite:Formular zurücksetzen", "ownwrite:Formular-Eigenschaften", "ownwrite:Zeitfeld", "ownwrite:Währungsfeld", "ownwrite:Formatiertes Feld", "ownwrite:Musterfeld", "ownwrite:Gruppierungsrahmen", "ownwrite:Drehfeld", "ownwrite:Bildlaufleiste", "ownwrite:Grafische Schaltfläche", "ownwrite:Bild-Steuerelement", "ownwrite:Dateiauswahl", "ownwrite:Rich-Text-Inhaltssteuerelement"]
         }
       ]
     },

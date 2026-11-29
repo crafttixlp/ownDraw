@@ -28,12 +28,14 @@ pub struct ProtectDlg {
     on: bool,
     pw: String,
     pw2: String,
+    /// Stufe: 0 nur lesen, 1 nur Kommentare, 2 nur Änderungen aufzeichnen, 3 nur Formulare ausfüllen.
+    mode: u8,
 }
 
 impl ProtectDlg {
     /// Merkt, ob das Dokument schon geschützt ist.
     pub fn new(w: &Writer) -> Self {
-        ProtectDlg { on: !w.d.set.protect.is_empty(), pw: String::new(), pw2: String::new() }
+        ProtectDlg { on: !w.d.set.protect.is_empty(), pw: String::new(), pw2: String::new(), mode: 0 }
     }
 }
 
@@ -47,14 +49,16 @@ impl Dialog for ProtectDlg {
                 password(ui, &mut self.pw, "Kennwort");
             } else {
                 widgets::group(ui, "Was ist erlaubt?", |ui| {
-                    let mut mode = 0;
-                    widgets::radio(ui, &mut mode, 0, "Nur lesen – Kopieren und Drucken bleiben möglich");
-                    ui.add_enabled_ui(false, |ui| {
-                        for (i, l) in ["Nur Kommentare schreiben", "Nur Änderungen aufzeichnen", "Nur Formulare ausfüllen"].iter().enumerate() {
-                            widgets::radio(ui, &mut mode, i as i32 + 1, l);
-                        }
+                    widgets::radio(ui, &mut self.mode, 0, "Nur lesen – Kopieren und Drucken bleiben möglich");
+                    widgets::radio(ui, &mut self.mode, 1, "Nur Kommentare schreiben");
+                    widgets::radio(ui, &mut self.mode, 2, "Nur Änderungen aufzeichnen");
+                    widgets::radio(ui, &mut self.mode, 3, "Nur Formulare ausfüllen");
+                    widgets::hint(ui, match self.mode {
+                        1 => "Der Text bleibt gesperrt, Kommentare lassen sich einfügen und bearbeiten.",
+                        2 => "Jede Änderung wird aufgezeichnet und lässt sich nicht ausschalten; Änderungen annehmen oder ablehnen ist gesperrt.",
+                        3 => "Nur Formularfelder (Steuerelemente, Inhaltssteuerelemente) lassen sich ausfüllen, der übrige Text bleibt gesperrt.",
+                        _ => "Das Dokument lässt sich nicht ändern.",
                     });
-                    widgets::hint(ui, "Die anderen Stufen kennt das Dokument noch nicht.");
                 });
                 widgets::group(ui, "Kennwort (freiwillig)", |ui| {
                     password(ui, &mut self.pw, "Kennwort");
@@ -73,7 +77,10 @@ impl Dialog for ProtectDlg {
                 if self.on {
                     let cur = w.d.set.protect.clone();
                     if protect_hash(&self.pw) == cur || (self.pw.is_empty() && cur == "1") {
-                        w.apply(sh.now, |d| d.set.protect.clear());
+                        w.apply(sh.now, |d| {
+                            d.set.protect.clear();
+                            d.set.protect_mode = 0;
+                        });
                         sh.toast("Schutz aufgehoben");
                         false
                     } else {
@@ -83,7 +90,14 @@ impl Dialog for ProtectDlg {
                     }
                 } else {
                     let h = protect_hash(&self.pw);
-                    w.apply(sh.now, |d| d.set.protect = h);
+                    let mode = self.mode;
+                    w.apply(sh.now, |d| {
+                        d.set.protect = h;
+                        d.set.protect_mode = mode;
+                        if mode == 2 {
+                            d.set.track = true;
+                        }
+                    });
                     sh.toast("Dokument geschützt");
                     false
                 }

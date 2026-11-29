@@ -370,7 +370,7 @@ impl Writer {
 
     /// Änderungs-ID, wenn aufgezeichnet wird (sonst 0).
     pub fn rev_id(&mut self) -> u32 {
-        if self.d.set.track {
+        if self.d.set.track || self.protect_mode() == Some(2) {
             track::new_rev(&mut self.d, &self.author, &session::rfc3339_now())
         } else {
             0
@@ -418,7 +418,7 @@ impl Writer {
 
     /// Text tippen (ersetzt die Auswahl; beachtet Überschreiben, AutoKorrektur, Änderungen aufzeichnen).
     pub fn type_text(&mut self, s: &str, now: f64) {
-        if self.read_only() || s.is_empty() {
+        if self.read_only() || self.cell_locked() || s.is_empty() {
             return;
         }
         let single = s.chars().count() == 1;
@@ -462,7 +462,7 @@ impl Writer {
 
     /// Enter: neuer Absatz (Folgevorlage, Listen beenden …).
     pub fn enter(&mut self, now: f64) {
-        if self.read_only() {
+        if self.read_only() || self.cell_locked() {
             return;
         }
         self.begin(Edit::Other, now);
@@ -476,7 +476,7 @@ impl Writer {
 
     /// Rücktaste (`word` = ganzes Wort).
     pub fn backspace(&mut self, word: bool, now: f64) {
-        if self.read_only() {
+        if self.read_only() || self.cell_locked() {
             return;
         }
         self.begin(if self.has_sel() { Edit::Other } else { Edit::Delete }, now);
@@ -502,7 +502,7 @@ impl Writer {
 
     /// Entf (`word` = ganzes Wort).
     pub fn delete_fwd(&mut self, word: bool, now: f64) {
-        if self.read_only() {
+        if self.read_only() || self.cell_locked() {
             return;
         }
         self.begin(if self.has_sel() { Edit::Other } else { Edit::Delete }, now);
@@ -528,7 +528,7 @@ impl Writer {
 
     /// Zeichen-Element (Feld, Textmarke …) an der Schreibmarke einfügen.
     pub fn insert_inline(&mut self, inl: Inline, now: f64) {
-        if self.read_only() {
+        if self.read_only() || self.cell_locked() {
             return;
         }
         self.begin(Edit::Other, now);
@@ -819,7 +819,7 @@ impl Writer {
 
     /// IME-Ereignis (Wortvorschläge der Bildschirmtastatur, asiatische Eingabe).
     pub fn ime(&mut self, ime: &egui::ImeEvent, now: f64) {
-        if self.read_only() {
+        if self.read_only() || self.cell_locked() {
             return;
         }
         match ime {
@@ -928,7 +928,7 @@ impl Writer {
     }
 
     pub fn cut(&mut self, ctx: &egui::Context, now: f64) {
-        if self.read_only() || !self.has_sel() {
+        if self.read_only() || self.cell_locked() || !self.has_sel() {
             return;
         }
         self.copy(ctx);
@@ -963,7 +963,7 @@ impl Writer {
 
     /// Unformatierten Text einfügen.
     pub fn paste_plain(&mut self, s: &str, now: f64) {
-        if self.read_only() {
+        if self.read_only() || self.cell_locked() {
             return;
         }
         let s: String = s.replace("\r\n", "\n").replace('\r', "\n").chars().filter(|c| *c != OBJ).collect();
@@ -982,7 +982,7 @@ impl Writer {
 
     /// Ausschnitt mit Formaten einfügen.
     pub fn paste_fragment(&mut self, f: &Fragment, now: f64) {
-        if self.read_only() {
+        if self.read_only() || self.cell_locked() {
             return;
         }
         self.clear_preedit();

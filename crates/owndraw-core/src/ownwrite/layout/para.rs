@@ -315,11 +315,31 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
                             match ctl.kind {
                                 ControlKind::Check | ControlKind::Radio => lh,
                                 ControlKind::Button => (sty.width(&ctl.label) + 12.0).max(24.0),
+                                ControlKind::ImageButton => 48.0,
                                 ControlKind::Label => sty.width(&ctl.label) + 4.0,
+                                ControlKind::Time => 70.0,
+                                ControlKind::Spin => 60.0,
+                                ControlKind::Currency | ControlKind::Formatted => 90.0,
+                                ControlKind::Scroll => 120.0,
+                                ControlKind::Group | ControlKind::Rich => 200.0,
+                                ControlKind::File => 150.0,
+                                ControlKind::Image => 80.0,
                                 _ => 100.0,
                             }
                         };
-                        Atom::new(K::Control, c, w, st)
+                        let mut a = Atom::new(K::Control, c, w, st);
+                        let h = if ctl.h.is_finite() && ctl.h > 0.0 {
+                            ctl.h.min(2000.0)
+                        } else {
+                            match ctl.kind {
+                                ControlKind::Group => 56.0,
+                                ControlKind::Rich => 48.0,
+                                ControlKind::Image | ControlKind::ImageButton => 48.0,
+                                _ => 0.0,
+                            }
+                        };
+                        a.up = h;
+                        a
                     }
                     _ => Atom::new(K::Zero, c, 0.0, st),
                 };
@@ -799,6 +819,9 @@ pub(super) fn line(pr: &Prep, g: &Geo, start: usize, li: usize, bounds: (f32, f3
         let st = pr.sty(a.st);
         top = top.max(st.asc - st.dy);
         bot = bot.max(st.desc + st.dy);
+        if a.k == K::Control {
+            top = top.max(a.up);
+        }
         has = true;
     }
     if !has {

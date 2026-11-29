@@ -124,11 +124,13 @@ pub struct View {
     pub auto_correct: bool,
     /// Aufgezeichnete Änderungen farbig anzeigen (aus = Endfassung).
     pub show_changes: bool,
+    /// Entwurfsmodus der Formularelemente (an = Steuerelemente auswählen/bearbeiten, aus = ausfüllen).
+    pub design: bool,
 }
 
 impl Default for View {
     fn default() -> View {
-        View { zoom: 1.0, zoom_mode: ZoomMode::Manual, page_view: 0, web: false, bars: [true, true, true, true, false, false, false], statusbar: true, rulers: true, ruler_v: false, text_bounds: true, table_bounds: true, show_images: true, show_comments: true, marks: false, field_shading: true, field_names: false, hidden_paras: false, sidebar: false, deck: Deck::Props, fullscreen: false, preview: false, read_only: false, auto_spell: true, auto_correct: true, show_changes: true }
+        View { zoom: 1.0, zoom_mode: ZoomMode::Manual, page_view: 0, web: false, bars: [true, true, true, true, false, false, false], statusbar: true, rulers: true, ruler_v: false, text_bounds: true, table_bounds: true, show_images: true, show_comments: true, marks: false, field_shading: true, field_names: false, hidden_paras: false, sidebar: false, deck: Deck::Props, fullscreen: false, preview: false, read_only: false, auto_spell: true, auto_correct: true, show_changes: true, design: false }
     }
 }
 
@@ -207,6 +209,34 @@ pub trait Dialog {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool;
 }
 
+/// Formelleiste: Zelle (Story der Tabelle, Block, Zeile, Spalte) und Eingabetext.
+#[derive(Clone, Debug)]
+pub struct FormulaBar {
+    pub cell: (u32, usize, usize, usize),
+    pub text: String,
+    /// Eingabefeld beim nächsten Bild fokussieren.
+    pub focus: bool,
+    /// Story der Zelle, deren Inhalt `text` zeigt (zum Erkennen eines Zellwechsels).
+    pub shown: u32,
+}
+
+/// Offene Eingabe eines Formularfelds im Blatt (Textfeld, Liste, Kalender …).
+#[derive(Clone, Debug)]
+pub struct CtlEdit {
+    /// Steuerelement (Position des Zeichens).
+    pub pos: Pos,
+    /// Eingabetext (Textfelder) bzw. gewählter Eintrag.
+    pub text: String,
+    /// Fläche des Felds auf dem Bildschirm.
+    pub anchor: egui::Rect,
+    /// Eingabefeld beim nächsten Bild fokussieren.
+    pub focus: bool,
+    /// Fehlermeldung der letzten Eingabe.
+    pub err: String,
+    /// Angezeigter Monat im Kalender (Jahr, Monat 1..12).
+    pub cal: (i32, u32),
+}
+
 pub struct Writer {
     /// Datei-Hülle (Name, Bilder, Vorschaubild); der Text liegt in `d`.
     pub doc: Document,
@@ -283,6 +313,18 @@ pub struct Writer {
     pub(crate) paste_plain: bool,
     /// Die Dokumentansicht hat den Tastaturfokus (setzt die Dokumentansicht jedes Bild).
     pub doc_focus: bool,
+    /// Formelleiste (F2 in einer Tabelle).
+    pub formula_bar: Option<FormulaBar>,
+    /// Offene Eingabe eines Formularfelds.
+    pub ctl_edit: Option<CtlEdit>,
+    /// Steuerelement, für das gerade eine Datei/ein Bild gewählt wird.
+    pub ctl_pick: Option<Pos>,
+    /// Stand von `rev`, für den die Formeln zuletzt berechnet wurden.
+    pub(crate) calc_rev: u64,
+    /// Zelle, in der die Schreibmarke zuletzt stand (Story), `rev` beim letzten Prüfen, Eingabe offen?
+    pub(crate) cell_watch: Option<(u32, u64, bool)>,
+    /// Hinweis, den das nächste Bild als Meldung zeigt (gesperrte Zelle, Schutz …).
+    pub notice: Option<String>,
     fmt_cache: std::cell::RefCell<Option<(ops::FmtKey, std::rc::Rc<ops::Fmt>)>>,
     /// Demo: Befehle für das erste Bild, erzwungene Seitenleiste.
     pub(crate) demo_cmds: Vec<Cmd>,
@@ -350,6 +392,12 @@ impl Writer {
             fmt_cache: Default::default(),
             demo_cmds: Vec::new(),
             demo_side: None,
+            formula_bar: None,
+            ctl_edit: None,
+            ctl_pick: None,
+            calc_rev: 0,
+            cell_watch: None,
+            notice: None,
             started: false,
             canvas: Default::default(),
             side: Default::default(),
@@ -457,7 +505,109 @@ impl Writer {
 
     /// Dokument schreibgeschützt (Datei, Bearbeitungsmodus aus, Druckvorschau oder Dokumentschutz)?
     pub fn read_only(&self) -> bool {
-        self.doc.meta.read_only || self.view.read_only || self.view.preview || !self.d.set.protect.is_empty()
+        self.doc.meta.read_only || self.view.read_only || self.view.preview || (self.protected() && self.d.set.protect_mode != 2)
+    }
+
+    /// Ist das Dokument geschützt („Dokument schützen“)?
+    pub fn protected(&self) -> bool {
+        !self.d.set.protect.is_empty()
+    }
+
+    /// Schutzstufe, falls geschützt: 0 nur lesen, 1 nur Kommentare, 2 nur Änderungen aufzeichnen, 3 nur Formulare.
+    pub fn protect_mode(&self) -> Option<u8> {
+        self.protected().then_some(self.d.set.protect_mode.min(3))
+    }
+
+    /// Dürfen Formularfelder ausgefüllt werden (nicht bei Datei-/Ansichtsschreibschutz, Vorschau, „nur lesen“ und
+    /// „nur Kommentare“)?
+    pub fn forms_ok(&self) -> bool {
+        !(self.doc.meta.read_only || self.view.read_only || self.view.preview) && matches!(self.protect_mode(), None | Some(2) | Some(3))
+    }
+
+    /// Prüft Zellschutz und Formelzellen an der Schreibmarke (und im Zellbereich). `true` = gesperrt; setzt dann einen
+    /// Hinweis.
+    pub fn cell_locked(&mut self) -> bool {
+        let mut stories: Vec<u32> = vec![self.cur.s];
+        if self.has_text_sel() {
+            stories.push(self.anchor.s);
+        }
+        if let Some(cs) = self.cells {
+            let (r0, c0, r1, c1) = cs.rect();
+            if let Some(t) = self.d.table(cs.story, cs.b) {
+                for r in r0..=r1 {
+                    for c in c0..=c1 {
+                        if let Some(x) = t.cell(r, c) {
+                            stories.push(x.story);
+                        }
+                    }
+                }
+            }
+        }
+        let lock = stories.iter().filter_map(|s| owndraw_core::ownwrite::table::cell_lock(&self.d, *s)).min_by_key(|l| !*l);
+        match lock {
+            Some(true) => {
+                self.notice = Some("Die Zelle ist geschützt. Hebe den Schutz auf: Tabelle ▸ Zellschutz aufheben.".into());
+                true
+            }
+            Some(false) => {
+                self.notice = Some("Die Zelle enthält eine Formel. Bearbeite sie in der Formelleiste (F2).".into());
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Zellen pflegen: Eingabe beim Verlassen einer Zelle übernehmen (Zahlen erkennen und formatieren), Formeln neu
+    /// berechnen. Läuft einmal je Bild vor dem Zeichnen; ändert das Dokument ohne eigenen Verlaufsschritt.
+    pub(crate) fn tick_tables(&mut self, now: f64) {
+        use owndraw_core::ownwrite::table;
+        let cur_cell = table::cell_pos(&self.d, self.cur.s).map(|_| self.cur.s);
+        let mut changed = false;
+        if let Some((s, rev0, dirty)) = self.cell_watch {
+            let mut dirty = dirty;
+            if self.rev != rev0 && self.d.stories.contains_key(&s) && cur_cell == Some(s) {
+                // während der Eingabe zählt der Text, nicht der alte Wert
+                dirty = true;
+                changed |= table::clear_val(&mut self.d, s);
+            }
+            if cur_cell != Some(s) {
+                if dirty && self.d.stories.contains_key(&s) {
+                    changed |= table::clear_val(&mut self.d, s);
+                    let rec = self.d.set.num_recognize;
+                    changed |= table::commit_cell(&mut self.d, s, rec);
+                }
+                self.cell_watch = None;
+            } else {
+                self.cell_watch = Some((s, self.rev, dirty));
+            }
+        }
+        if self.cell_watch.is_none() {
+            if let Some(s) = cur_cell {
+                self.cell_watch = Some((s, self.rev, false));
+            }
+        }
+        if changed {
+            self.rev += 1;
+        }
+        if self.rev != self.calc_rev || changed {
+            if table::recalc_all(&mut self.d) {
+                self.rev += 1;
+                changed = true;
+            }
+            self.calc_rev = self.rev;
+        }
+        if changed {
+            if let Some((s, _, d)) = self.cell_watch {
+                self.cell_watch = Some((s, self.rev, d));
+            }
+            self.fix_sel();
+            self.touch_quiet(now);
+        }
+    }
+
+    /// Wie `touch`, ohne den Zähler zu erhöhen (wurde schon erhöht): nur Autosave vormerken.
+    fn touch_quiet(&mut self, now: f64) {
+        self.autosave.mark_changed(now);
     }
 
     fn start(&mut self, sh: &mut Shared, ctx: &egui::Context) {
@@ -478,6 +628,10 @@ impl Writer {
         let ctx = ui.ctx().clone();
         self.start(sh, &ctx);
         self.tick(sh);
+        self.tick_tables(sh.now);
+        if let Some(t) = self.notice.take() {
+            sh.toast(&t);
+        }
         if self.ac_user.is_none() {
             self.ac_user = Some(dialogs::format::autocorrect_entries(sh));
         }
@@ -492,6 +646,7 @@ impl Writer {
         if self.view.statusbar && chrome {
             statusbar::show(self, ui, sh);
         }
+        toolbar::formula_bar(self, ui, sh);
         toolbar::find_bar(self, ui, sh);
         if chrome && !self.view.preview {
             sidebar::show(self, ui, sh);

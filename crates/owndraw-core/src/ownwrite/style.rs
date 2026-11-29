@@ -129,6 +129,9 @@ pub struct CellFmt {
     pub l: Option<Border>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub r: Option<Border>,
+    /// Zahlenformat der Zellen dieses Teils (AutoFormat-Schalter „Zahlenformat“).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub num: Option<super::numfmt::NumFmt>,
 }
 
 /// Tabellenvorlage (AutoFormat): Formate für Kopfzeile, Fußzeile, erste/letzte Spalte, gerade/ungerade Zeilen.
@@ -532,7 +535,11 @@ pub fn builtin() -> StyleSheet {
         tstyle("Kasten Liste Rot", 0xFFC9211E, 0xFFFFFFFF, 0xFFF7D1D5, 0xFFC9211E),
         tstyle("Kasten Liste Gelb", 0xFFE8A202, 0xFF000000, 0xFFFFF5CE, 0xFFE8A202),
         tstyle("Einfache Liste schattiert", 0xFFCCCCCC, 0xFF000000, 0xFFEEEEEE, 0xFFB2B2B2),
-        TableStyle { first_col: Some(CellFmt { bold: true, ..Default::default() }), foot: Some(CellFmt { bold: true, t: line(1.0, 0xFF000000), ..Default::default() }), ..tstyle("Finanzen", 0xFFDDDDDD, 0xFF000000, 0, 0xFF808080) },
+        {
+            let mut t = TableStyle { first_col: Some(CellFmt { bold: true, ..Default::default() }), foot: Some(CellFmt { bold: true, t: line(1.0, 0xFF000000), ..Default::default() }), ..tstyle("Finanzen", 0xFFDDDDDD, 0xFF000000, 0, 0xFF808080) };
+            t.body.num = Some(super::numfmt::NumFmt { cat: super::numfmt::NumCat::Waehrung, dec: 2, thousands: true, neg_red: true, ..Default::default() });
+            t
+        },
     ];
     StyleSheet { para, chr, page, list, frame, table }
 }

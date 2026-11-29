@@ -5,6 +5,7 @@
 //! Gezeichnet wird mit denselben Maßen wie im PDF (`owndraw_core::ownwrite::render`): Text Zeichen für Zeichen nach
 //! `fonts::advance`, damit Schreibmarke und Text genau übereinanderliegen.
 
+pub(super) mod forms;
 mod input;
 mod paint;
 
@@ -189,6 +190,7 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
 
 fn show_inner(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Shared) {
     let ctx = ui.ctx().clone();
+    forms::popup(w, &ctx, sh);
     let avail = ui.available_rect_before_wrap();
     let narrow = super::narrow(&ctx);
     // Zwei-Finger-Spreizen / Strg+Mausrad: um den Zeiger zoomen

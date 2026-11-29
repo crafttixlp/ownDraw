@@ -597,12 +597,21 @@ pub struct CellProps {
     pub protect: bool,
     /// Zahlenformat/Formel der Zelle („=sum(<A1:B2>)“); leer = Text.
     pub formula: String,
+    /// Zahlenformat der Zelle (Standard = keines).
+    #[serde(default)]
+    pub numfmt: super::numfmt::NumFmt,
+    /// Zahlenwert der Zelle, wenn der Inhalt als Zahl/Datum erkannt wurde (Anzeige nach `numfmt`).
+    #[serde(default)]
+    pub val: Option<f64>,
+    /// Textrichtung: 0 waagerecht, 90 / 270 gedreht (Grad gegen den Uhrzeigersinn).
+    #[serde(default)]
+    pub rot: u16,
 }
 
 impl Default for CellProps {
     fn default() -> Self {
         let b = Border::solid(0.5, 0xFF000000);
-        CellProps { bg: 0, l: b, r: b, t: b, b, pad: [2.8; 4], valign: VAlign::Top, protect: false, formula: String::new() }
+        CellProps { bg: 0, l: b, r: b, t: b, b, pad: [2.8; 4], valign: VAlign::Top, protect: false, formula: String::new(), numfmt: Default::default(), val: None, rot: 0 }
     }
 }
 

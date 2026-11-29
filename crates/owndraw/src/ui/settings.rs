@@ -848,6 +848,13 @@ fn page_account(ui: &mut Ui, env: &Env, settings: &mut Settings, platform: &dyn 
                         ui.label(acct_date(t));
                     });
                 }
+                row(ui, env, "Abmelden", Some("Meldet dich auf diesem Gerät ab. Boards auf diesem Gerät bleiben, Boards auf dem Server siehst du nach dem Anmelden wieder."), |ui| {
+                    ui.add_enabled_ui(busy.is_none(), |ui| {
+                        if style::outline_btn(ui, "Abmelden", btn).on_hover_text("Nur auf diesem Gerät abmelden").clicked() {
+                            api::logout();
+                        }
+                    });
+                });
                 if me.admin {
                     row(ui, env, "Administrator", Some("Zwei-Faktor-Anmeldung und Wiederherstellungscodes verwaltest du in der Verwaltung."), |ui| {
                         if style::plain_btn(ui, "Verwaltung öffnen", btn).clicked() {
@@ -897,9 +904,6 @@ fn page_account(ui: &mut Ui, env: &Env, settings: &mut Settings, platform: &dyn 
                             api::logout_others();
                         }
                     });
-                    if style::outline_btn(ui, "Hier abmelden", btn).clicked() {
-                        api::logout();
-                    }
                 });
                 err_for(ui, "others");
             });

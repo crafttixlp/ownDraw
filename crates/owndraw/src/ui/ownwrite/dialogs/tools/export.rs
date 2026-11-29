@@ -23,7 +23,7 @@ impl ExportDlg {
     pub fn new(w: &mut Writer, save_as: bool) -> Self {
         let pages = w.layout().pages.len().max(1);
         let page = (w.cur_page() + 1).min(pages) as i32;
-        ExportDlg { save_as, fmt: Some(if save_as { TextFmt::Odt } else { TextFmt::Pdf }), pages, page, has_comments: !w.d.comments.is_empty() }
+        ExportDlg { save_as, fmt: if save_as { match w.opts.save_fmt { 0 => None, 2 => Some(TextFmt::Docx), _ => Some(TextFmt::Odt) } } else { Some(TextFmt::Pdf) }, pages, page, has_comments: !w.d.comments.is_empty() }
     }
 }
 
@@ -167,7 +167,8 @@ impl Dialog for PasteSpecialDlg {
 
 // ---------------------------------------------------------------- Tastenkürzel
 
-/// Dialog „Tastenkürzel“: durchsuchbare Liste, nach Menü gruppiert.
+/// Alter Dialog „Tastenkürzel“ (nur Anzeige); ersetzt durch `shortcuts::ShortcutsDlg`.
+#[allow(dead_code)]
 #[derive(Default)]
 pub struct ShortcutsDlg {
     q: String,

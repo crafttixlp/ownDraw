@@ -788,6 +788,90 @@
           "text": "Wer die Tastatur mag, kommt schneller voran. Wenn du den Menüpfad nicht kennst, findest du jede Funktion über die Befehlssuche.",
           "how": ["Extras ▸ Befehle suchen (Umschalt+Esc) öffnet die Suche: Wort eintippen, Befehl wählen.", "Extras ▸ Tastenkürzel zeigt alle Kürzel und lässt sie ändern.", "Hilfe ▸ Anleitung & Tipps (F1) öffnet diese Seite.", "Hilfe ▸ Direkthilfe (Umschalt+F1) erklärt, was du anklickst.", "Hilfe ▸ Über OwnWrite zeigt die Programmversion."],
           "covers": ["extra:befehlssuche", "ownwrite:Befehle suchen", "ownwrite:Tastenkürzel", "ownwrite:Anleitung & Tipps", "ownwrite:Direkthilfe", "ownwrite:Über OwnWrite"]
+        },
+        {
+          "id": "tx-ansicht-hilfen",
+          "title": "Vorlagen hervorheben, Kapitel einklappen, Ansichtslayout",
+          "text": "Die Ansicht zeigt auf Wunsch am Rand, welche Absatz- und Zeichenvorlage gilt. Kapitel lassen sich über den Pfeil neben der Überschrift einklappen, das betrifft nur den Bildschirm und nicht den Ausdruck.",
+          "how": ["Ansicht ▸ Absatzvorlagen hervorheben und Zeichenvorlagen hervorheben markieren die Vorlagen mit einem farbigen Streifen am Rand.", "Der Pfeil links neben einer Überschrift klappt das Kapitel ein oder aus; Ansicht ▸ Alle Kapitel einklappen und Alle Kapitel ausklappen wirken auf das ganze Dokument.", "Ansicht ▸ Maßstab und Ansichtslayout bietet „Automatisch“ (so viele Seiten nebeneinander, wie passen) und eine feste Spaltenzahl für „Mehrere Seiten“."],
+          "covers": ["ownwrite:Absatzvorlagen hervorheben", "ownwrite:Zeichenvorlagen hervorheben", "ownwrite:Alle Kapitel einklappen", "ownwrite:Alle Kapitel ausklappen"]
+        },
+        {
+          "id": "tx-leisten-anpassen",
+          "title": "Symbolleisten wählen und anpassen",
+          "text": "Zusätzliche Leisten gibt es für Navigation, Einfügen, Serienbrief, Textobjekt, Aufzählungen und Nummerierung sowie zum Ausrichten von Objekten. Du kannst Knöpfe ausblenden und die ganze Oberfläche umstellen.",
+          "how": ["Ansicht ▸ Symbolleisten schaltet jede Leiste einzeln ein oder aus.", "Ansicht ▸ Symbolleisten anpassen blendet einzelne Knöpfe je Leiste aus; die Wahl bleibt gespeichert.", "Ansicht ▸ Benutzeroberfläche wählt Standard, Registerleiste (Reiter mit Gruppen), Kompakt (eine Zeile) oder nur Seitenleiste.", "Die Leiste Objekte ausrichten enthält auch Oben, Mittig und Unten für die senkrechte Ausrichtung; in der Leiste Format gibt es außerdem den Schatten für Rahmen und Objekte."],
+          "covers": ["ownwrite:Schatten", "ownwrite:Benutzeroberfläche Standard", "ownwrite:Benutzeroberfläche Registerleiste", "ownwrite:Benutzeroberfläche Kompakt", "ownwrite:Benutzeroberfläche Nur Seitenleiste", "ownwrite:Symbolleisten anpassen", "ownwrite:Symbolleiste Navigation", "ownwrite:Symbolleiste Einfügen", "ownwrite:Symbolleiste Serienbrief", "ownwrite:Symbolleiste Textobjekt", "ownwrite:Symbolleiste Aufzählungen und Nummerierung", "ownwrite:Symbolleiste Objekte ausrichten", "ownwrite:Objekt oben", "ownwrite:Objekt mittig", "ownwrite:Objekt unten"]
+        },
+        {
+          "id": "tx-navigation",
+          "title": "Nach Elementart springen",
+          "text": "Die Navigationsleiste springt zum vorherigen oder nächsten Element einer Art, ohne dass du den Navigator öffnen musst.",
+          "how": ["Wähle in der Leiste Navigation die Art (Überschrift, Tabelle, Rahmen, Bild, Textmarke, Kommentar, Feld, Fußnote).", "Die Pfeile springen dann zum vorherigen oder nächsten Element dieser Art."],
+          "covers": ["ownwrite:Nächste Überschrift", "ownwrite:Vorherige Überschrift", "ownwrite:Nächste Tabelle", "ownwrite:Vorherige Tabelle", "ownwrite:Nächster Rahmen", "ownwrite:Vorheriger Rahmen", "ownwrite:Nächstes Bild", "ownwrite:Vorheriges Bild", "ownwrite:Nächste Textmarke", "ownwrite:Vorherige Textmarke", "ownwrite:Nächster Kommentar", "ownwrite:Vorheriger Kommentar", "ownwrite:Nächstes Feld", "ownwrite:Vorheriges Feld", "ownwrite:Nächste Fußnote", "ownwrite:Vorherige Fußnote"]
+        },
+        {
+          "id": "tx-hilfe-mehr",
+          "title": "Tipp des Tages, Lizenz, Rückmeldung und Updates",
+          "text": "Im Hilfe-Menü findest du zusätzliche Angebote rund um OwnWrite.",
+          "how": ["Hilfe ▸ Tipp des Tages zeigt Tipps aus dieser Anleitung; beim Start lässt sich der Tipp abschalten.", "Hilfe ▸ Lizenzinformationen zeigt die Lizenz des Programms und der Schriften.", "Hilfe ▸ Feedback senden öffnet die Fehlermeldung mit Programmversion.", "Hilfe ▸ Nach Updates suchen prüft, ob eine neuere Version vorliegt."],
+          "covers": ["ownwrite:Tipp des Tages", "ownwrite:Lizenzinformationen", "ownwrite:Feedback senden", "ownwrite:Nach Updates suchen"]
+        },
+        {
+          "id": "tx-optionen",
+          "title": "OwnWrite-Optionen und Tastenkürzel anpassen",
+          "text": "Alle Voreinstellungen stehen in Extras ▸ OwnWrite-Optionen: Ansicht (Maßeinheit, Hilfslinien, Formatierungszeichen, Direkt-Cursor), Grundschriften, Druckvorgaben, Tabellenvorgaben mit Zahlenerkennung, Farbe der Änderungen, Vergleichen nach Wort oder Zeichen, Benutzerdaten sowie Standardformat und Speicherintervall.",
+          "how": ["Extras ▸ OwnWrite-Optionen öffnet das Fenster mit Reitern.", "Extras ▸ Tastenkürzel zeigt alle Kürzel, nimmt neue durch Tastendruck auf und löst Doppelbelegungen auf.", "Die Grundschriften gelten für neue Dokumente und lassen sich auf das aktuelle anwenden."],
+          "covers": ["ownwrite:OwnWrite-Optionen"]
+        },
+        {
+          "id": "tx-schreibhilfen",
+          "title": "Direkt-Cursor, Wortergänzung, AutoText und AutoKorrektur",
+          "text": "Diese Hilfen beschleunigen das Schreiben. Die Wortergänzung schlägt nach drei Buchstaben ein Wort vor, Enter übernimmt es. Mit F3 wird ein AutoText-Kürzel vor der Schreibmarke ausgeschrieben.",
+          "how": ["Extras ▸ Direkt-Cursor erlaubt es, per Klick in leere Bereiche zu schreiben.", "Extras ▸ Wortergänzung schaltet die Vorschläge beim Tippen ein; Enter nimmt den Vorschlag an.", "Extras ▸ AutoText ausschreiben (F3) ersetzt das Kürzel vor der Schreibmarke durch den Baustein.", "Extras ▸ AutoKorrektur ▸ Anwenden korrigiert das ganze Dokument nachträglich; „Anwenden und Änderungen bearbeiten“ zeigt jede Ersetzung als Änderung zum Annehmen oder Ablehnen.", "Im Dialog AutoKorrektur gibt es Ausnahmen, Schalter (Adressen, Fett mit Sternchen, Ordnungszahlen, Aufzählungen, Linien) und die Anführungszeichen."],
+          "covers": ["ownwrite:Direkt-Cursor", "ownwrite:Wortergänzung", "ownwrite:AutoText ausschreiben", "ownwrite:AutoKorrektur anwenden", "ownwrite:AutoKorrektur anwenden und Änderungen bearbeiten"]
+        },
+        {
+          "id": "tx-barrierefrei",
+          "title": "Barrierefreiheit prüfen",
+          "text": "Die Prüfung findet Stellen, die für Screenreader oder bei schwachem Sehen schwierig sind, und behebt sie auf Wunsch.",
+          "how": ["Extras ▸ Barrierefreiheitsprüfung öffnet eine Liste: fehlender Alternativtext, Überschriftenfolge, leere Absätze als Abstand, Tabellen ohne Kopfzeile, geringer Kontrast, fehlender Titel oder fehlende Sprache, Link-Text gleich Adresse, viele Leerzeichen, direkte Formatierung statt Vorlagen.", "„Gehe zu“ springt zur Stelle, „Beheben“ löst das Problem oder fragt nach dem nötigen Text.", "Die Seitenleiste Barrierefreiheit zeigt dieselbe Liste dauerhaft.", "Die Seitenleiste Änderungen listet alle aufgezeichneten Änderungen; die Seitenleiste Design wählt eine Farbpalette mit zwölf Farben und Schriften für Überschriften und Text und wendet sie auf die Vorlagen an."],
+          "covers": ["ownwrite:Barrierefreiheitsprüfung", "ownwrite:Seitenleiste Barrierefreiheit", "ownwrite:Seitenleiste Änderungen", "ownwrite:Seitenleiste Design"]
+        },
+        {
+          "id": "tx-schwaerzen",
+          "title": "Schwärzen",
+          "text": "Beim Schwärzen entsteht eine Kopie des Dokuments, in der vertrauliche Stellen durch schwarze Blöcke ersetzt sind. Der Text ist danach nicht mehr enthalten, auch nicht im PDF.",
+          "how": ["Markiere den Text und wähle Extras ▸ Schwärzen; die geschwärzte Kopie öffnet sich als neues Dokument und lässt sich als PDF exportieren.", "Extras ▸ Automatisch schwärzen ersetzt alle Treffer einer Wortliste (ein Begriff je Zeile) oder eines regulären Ausdrucks.", "Kommentare, Versionen und Änderungen lassen sich aus der Kopie entfernen."],
+          "covers": ["ownwrite:Schwärzen", "ownwrite:Automatisch schwärzen"]
+        },
+        {
+          "id": "tx-aktualisieren",
+          "title": "Seitenformatierung, Verknüpfungen, Diagramme und Etiketten aktualisieren",
+          "text": "Mit Extras ▸ Aktualisieren stößt du die Neuberechnung einzelner Teile an.",
+          "how": ["Seitenformatierung setzt Umbrüche und Seiten neu.", "Verknüpfungen prüft die Hyperlinks, Diagramme zeichnet sie neu.", "Etiketten abgleichen kopiert die erste Etikett- oder Visitenkartenzelle in alle anderen."],
+          "covers": ["ownwrite:Seitenformatierung aktualisieren", "ownwrite:Verknüpfungen aktualisieren", "ownwrite:Diagramme aktualisieren", "ownwrite:Etiketten abgleichen"]
+        },
+        {
+          "id": "tx-vorlagen-assistenten",
+          "title": "Vorlagen verwalten, Brief-Assistent, Visitenkarten, Fax und Agenda",
+          "text": "Datei ▸ Neu bietet Assistenten und weitere Mustervorlagen. Eigene Vorlagen verwaltest du in einem eigenen Fenster; beim Laden von Vorlagen wählst du aus, welche Arten übernommen werden.",
+          "how": ["Datei ▸ Dokumentvorlagen verwalten benennt Vorlagen um, ändert ihre Kategorie, löscht sie, legt eine als Standard für „Neu“ fest und öffnet sie zum Bearbeiten.", "Datei ▸ Neu ▸ Brief-Assistent fragt Absender, Empfänger, Betreff, Anrede, Gruß, Briefkopf und Fußzeile ab und setzt einen Brief nach DIN 5008.", "Datei ▸ Neu ▸ Visitenkarten erzeugt einen Bogen mit zehn Karten (85 × 55 mm) aus deinen Benutzerdaten.", "Datei ▸ Neu ▸ Fax und Agenda sind weitere Mustervorlagen.", "Im Etiketten-Dialog stehen Bögen von Avery Zweckform, Zweckform und Herma mit ihren Maßen.", "Formatvorlagen laden fragt nach den Arten (Absatz, Zeichen, Rahmen, Seite, Liste, Tabelle) und ob gleichnamige überschrieben werden.", "In der Seitenleiste Formatvorlagen überträgt die Gießkanne eine Vorlage auf jede neue Textauswahl; eine Textauswahl auf die Liste gezogen legt eine neue Vorlage an; der Filter „Automatisch“ zeigt die passenden Vorlagen.", "Die Seitenleiste Seite hat den Abschnitt Layout (rechts und links, gespiegelt, nur rechts, nur links)."],
+          "covers": ["ownwrite:Dokumentvorlagen verwalten", "ownwrite:Brief-Assistent", "ownwrite:Visitenkarten", "ownwrite:Neues Fax", "ownwrite:Neue Agenda"]
+        },
+        {
+          "id": "tx-serienbrief-mail",
+          "title": "Serienbrief als E-Mail, Adressblock und Anrede",
+          "text": "Der Serienbrief-Assistent unterscheidet Brief und E-Mail. Er fügt einen Adressblock aus zugeordneten Feldern ein und bildet die Anrede je nach Geschlecht.",
+          "how": ["Schritt 1: Dokumenttyp Brief oder E-Mail wählen.", "Schritt 2: Adressblock (Muster und Feldzuordnung) und Anrede nach Geschlecht einfügen.", "Schritt 4 bei E-Mail: Adressfeld, Betreff und Absender angeben; die Nachrichten werden als einzelne .eml-Dateien in einem ZIP gespeichert oder einzeln per mailto an das Mailprogramm übergeben. OwnWrite sendet selbst nichts."],
+          "covers": []
+        },
+        {
+          "id": "tx-kopffuss-status",
+          "title": "Kopf- und Fußzeile im Kontextmenü, Statusleiste",
+          "text": "Ein Rechtsklick in der Kopf- oder Fußzeile bietet Löschen, Seitenvorlage und Seitennummer. Die Statusleiste zeigt, ob das Dokument geändert wurde, Position und Größe eines gewählten Objekts und die Sprache als Menü; ein Klick auf die Wörter öffnet die Statistik mit Normseiten (1800 Zeichen).",
+          "how": ["Rechtsklick in Kopf- oder Fußzeile: Kopfzeile bearbeiten oder löschen, Seitenvorlage, Seitennummer einfügen.", "Klick auf die Sprache in der Statusleiste öffnet die Sprachauswahl."],
+          "covers": ["ownwrite:Kopfzeile bearbeiten", "ownwrite:Fußzeile bearbeiten", "ownwrite:Kopfzeile löschen", "ownwrite:Fußzeile löschen"]
         }
       ]
     },

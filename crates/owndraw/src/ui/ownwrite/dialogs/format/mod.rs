@@ -44,7 +44,8 @@ mod autotext;
 mod chars;
 mod lists;
 mod misc;
-pub use misc::autocorrect_entries;
+pub use misc::{autocorrect_entries, autocorrect_opts};
+pub use autotext::lookup as autotext_lookup;
 mod para;
 mod styles;
 

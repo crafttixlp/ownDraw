@@ -113,6 +113,8 @@ pub enum Pick {
     Export(TextFmt),
     /// Alle Serienbriefe als ein PDF.
     MergePdf,
+    /// Serienbriefe als E-Mails (.eml) in einem ZIP.
+    MergeMail,
     /// Text aus Datei an der Schreibmarke einfügen.
     Insert,
     /// Bild einfügen.
@@ -132,7 +134,24 @@ pub enum Pick {
 pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, _ctx: &egui::Context) -> bool {
     let open = |sh: &mut Shared, p: Pick, kinds: Vec<FileKind>| sh.reqs.push(Req::PickOpen { purpose: PickPurpose::Writer(p), kinds });
     match c {
-        Cmd::NewDoc => sh.reqs.push(Req::NewDialog),
+        Cmd::NewDoc => {
+            // Standardvorlage aus „Vorlagen verwalten“ öffnet direkt
+            let name = w.opts.default_template.clone();
+            let doc = if name.is_empty() {
+                None
+            } else if let Some(d) = user_template(sh, &name) {
+                Some(d)
+            } else if owndraw_core::ownwrite::templates::TEMPLATES.iter().any(|(n, _)| *n == name) {
+                let today = crate::session::rfc3339_now();
+                Some(owndraw_core::ownwrite::templates::template(&name, &w.author, today.get(..10).unwrap_or("2026-01-01")))
+            } else {
+                None
+            };
+            match doc {
+                Some(d) => new_from_doc(sh, d, Images::new(), &name),
+                None => sh.reqs.push(Req::NewDialog),
+            }
+        }
         Cmd::Open => sh.reqs.push(Req::PickOpen { purpose: PickPurpose::OpenDoc, kinds: super::open_kinds() }),
         Cmd::Save => {
             w.flush(sh);
@@ -190,6 +209,34 @@ pub fn pick_merge_pdf(w: &Writer, sh: &mut Shared) {
     sh.reqs.push(Req::PickSave { purpose: PickPurpose::Writer(Pick::MergePdf), name: format!("{} (Serienbrief).pdf", crate::app::safe_file_name(w.name())), kind: FileKind::Export(Fmt::Pdf) });
 }
 
+/// Je Datensatz mit Adresse eine .eml-Datei (Name, Inhalt). Der Text ist der Serienbrief dieses Datensatzes als Nur-Text.
+pub fn merge_mails(w: &Writer, to_field: &str, subject: &str, from: &str, range: Option<(usize, usize)>) -> Vec<(String, String)> {
+    use owndraw_core::ownwrite::mailout;
+    let Some(data) = w.d.merge.as_ref() else { return Vec::new() };
+    let Some(ti) = data.head.iter().position(|h| h.eq_ignore_ascii_case(to_field)) else { return Vec::new() };
+    let (a, b) = range.map(|(a, b)| (a.max(1) - 1, b.min(data.rows.len()))).unwrap_or((0, data.rows.len()));
+    let mut out = Vec::new();
+    for i in a..b.max(a) {
+        let to = data.rows.get(i).and_then(|r| r.get(ti)).map(|s| s.trim().to_string()).unwrap_or_default();
+        if to.is_empty() {
+            continue;
+        }
+        let mut d = w.d.clone();
+        if let Some(m) = d.merge.as_mut() {
+            m.rows = vec![m.rows[i].clone()];
+        }
+        let text = mailout::doc_text(&owndraw_core::ownwrite::merge::merge_all(&d));
+        out.push((format!("{:03} {}.eml", i + 1, mailout::safe_name(&to)), mailout::eml(from, &to, subject, &text)));
+    }
+    out
+}
+
+/// Fragt nach dem Speicherort für die E-Mails (ZIP).
+pub fn pick_merge_mail(w: &mut Writer, sh: &mut Shared, job: (String, String, String, Option<(usize, usize)>)) {
+    w.mail_job = Some(job);
+    sh.reqs.push(Req::PickSave { purpose: PickPurpose::Writer(Pick::MergeMail), name: format!("{} (E-Mails).zip", crate::app::safe_file_name(w.name())), kind: FileKind::Any });
+}
+
 /// Fragt nach der Datenquelle (CSV) für Serienbriefe.
 pub fn pick_merge_data(sh: &mut Shared) {
     sh.reqs.push(Req::PickOpen { purpose: PickPurpose::Writer(Pick::MergeData), kinds: vec![FileKind::Any] });
@@ -198,10 +245,24 @@ pub fn pick_merge_data(sh: &mut Shared) {
 /// Druckt das Dokument (`pages` = nur diese Seiten, 0-basiert).
 pub fn print(w: &mut Writer, sh: &mut Shared, pages: Option<&[usize]>) {
     let name = format!("{}.pdf", crate::app::safe_file_name(w.name()));
-    let lay = w.layout().clone();
-    let pdf = match pages {
-        Some(p) => render::pdf_pages(&w.d, &lay, w.name(), &w.doc.images.files, p),
-        None => render::pdf(&w.d, &lay, w.name(), &w.doc.images.files),
+    // Voreinstellungen aus den Optionen: Endfassung (Änderungen angenommen) und nur ungerade oder gerade Seiten
+    let (d, lay) = if w.opts.print_final {
+        let mut d = w.d.clone();
+        track::accept(&mut d, track::Which::All);
+        let lay = owndraw_core::ownwrite::layout::layout(&d, &w.cx());
+        (d, lay)
+    } else {
+        (w.d.clone(), w.layout().clone())
+    };
+    let chosen: Option<Vec<usize>> = match (pages, w.opts.print_pages) {
+        (Some(p), _) => Some(p.to_vec()),
+        (None, 1) => Some((0..lay.pages.len()).step_by(2).collect()),
+        (None, 2) => Some((1..lay.pages.len()).step_by(2).collect()),
+        _ => None,
+    };
+    let pdf = match &chosen {
+        Some(p) => render::pdf_pages(&d, &lay, w.name(), &w.doc.images.files, p),
+        None => render::pdf(&d, &lay, w.name(), &w.doc.images.files),
     };
     match sh.platform.print_pdf(&name, &pdf) {
         Ok(m) => sh.toast(&m),
@@ -323,6 +384,18 @@ pub fn apply_pick(w: &mut Writer, sh: &mut Shared, purpose: PickPurpose, f: File
                 let pdf = render::pdf(&all, &lay, w.name(), &w.doc.images.files);
                 write(sh, &pdf).map(|_| "Serienbriefe gespeichert".into())
             }
+            Pick::MergeMail => match w.mail_job.take() {
+                Some((to_field, subject, from, range)) => {
+                    let mails = merge_mails(w, &to_field, &subject, &from, range);
+                    if mails.is_empty() {
+                        Err("Keine Datensätze mit Adresse.".into())
+                    } else {
+                        let n = mails.len();
+                        write(sh, &owndraw_core::ownwrite::mailout::zip_files(&mails)).map(|_| format!("{n} E-Mails gespeichert"))
+                    }
+                }
+                None => Err("Kein E-Mail-Auftrag.".into()),
+            },
             Pick::Insert => read_any(sh, &f).map(|(d, imgs)| {
                 insert_doc(w, d, imgs, now);
                 "Eingefügt".into()
@@ -362,8 +435,8 @@ pub fn apply_pick(w: &mut Writer, sh: &mut Shared, purpose: PickPurpose, f: File
                 if n == 0 { "Keine Unterschiede gefunden".into() } else { format!("{n} Unterschiede als Änderungen markiert") }
             }),
             Pick::LoadStyles => read_any(sh, &f).map(|(other, _)| {
-                let n = w.apply(now, |d| styleops::load_styles(d, &other, &[StyleKind::Para, StyleKind::Char, StyleKind::Page, StyleKind::List, StyleKind::Frame, StyleKind::Table], true));
-                format!("{n} Formatvorlagen übernommen")
+                w.dlg = Some(Box::new(super::dialogs::tools::LoadStylesDlg::new(other)));
+                "Wähle, welche Vorlagen übernommen werden.".to_string()
             }),
             Pick::MergeData => sh.platform.read(&f).map_err(|e| e.to_string()).map(|b| {
                 let data = owndraw_core::ownwrite::MergeData::from_csv(&io::text::decode_text(&b));

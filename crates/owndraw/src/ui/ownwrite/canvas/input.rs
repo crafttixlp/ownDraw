@@ -136,12 +136,16 @@ pub(super) fn run(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Sh
     }
     w.layout();
     let mut out = paint::pages(w, st, ui, focused, now);
+    if let Some(b) = out.fold_toggle.take() {
+        w.toggle_fold(b);
+    }
     paint::comments(w, ui, &mut out, gap);
     st.cards = std::mem::take(&mut out.cards);
     if out.comment.is_none() {
         out.comment = card_click.map(|c| (c, None));
     }
     ghost(w, st, ui);
+    super::super::extra::paint_completion(w, ui, out.caret);
     if focused {
         if let Some(cr) = out.caret {
             ctx.output_mut(|o| o.ime = Some(egui::output::IMEOutput { purpose: Default::default(), rect: ui.clip_rect(), cursor_rect: cr, should_interrupt_composition: false }));
@@ -406,6 +410,9 @@ fn press(w: &mut Writer, st: &mut State, sh: &mut Shared, ctx: &egui::Context, p
     let base = match count {
         1 => {
             w.set_cur(h.pos, mods.shift);
+            if w.opts.direct_cursor && !mods.shift && !ro && !h.on_text {
+                super::super::extra::direct_cursor(w, pg, x, y, now);
+            }
             (w.cur, w.cur)
         }
         2 => {

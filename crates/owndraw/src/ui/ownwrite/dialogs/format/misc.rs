@@ -117,6 +117,7 @@ const OPTS: &[(&str, &str, bool)] = &[
     ("url", "Internetadressen erkennen und als Link einfügen", true),
     ("bold", "*Fett* und _unterstrichen_ automatisch formatieren", true),
     ("ordinal", "Ordnungszahlen hochstellen (1st, 2nd …)", false),
+    ("replace", "Ersetzungstabelle verwenden (Symbole wie (c) und ->, häufige Tippfehler)", true),
     ("dash", "Gedankenstriche ersetzen (-- zu –)", true),
     ("sentence", "Jeden Satz mit Großbuchstaben beginnen", true),
     ("two_caps", "ZWei GRoßbuchstaben am Wortanfang korrigieren", true),
@@ -158,6 +159,29 @@ impl Ac {
 /// Eigene Ersetzungen der AutoKorrektur aus den Einstellungen (Kürzel, Ersatz).
 pub fn autocorrect_entries(sh: &Shared) -> Vec<(String, String)> {
     Ac::load(sh).entries.into_iter().filter(|(k, _)| !k.is_empty()).collect()
+}
+
+/// Schalter der AutoKorrektur beim Tippen aus den Einstellungen.
+pub fn autocorrect_opts(sh: &Shared) -> owndraw_core::ownwrite::lang::AcOpts {
+    let a = Ac::load(sh);
+    let on = |k: &str| OPTS.iter().position(|(n, _, _)| *n == k).and_then(|i| a.opts.get(i).copied()).unwrap_or(false);
+    let ch = |s: &str, d: char| s.chars().next().unwrap_or(d);
+    owndraw_core::ownwrite::lang::AcOpts {
+        replace: on("replace"),
+        dash: on("dash"),
+        sentence: on("sentence"),
+        two_caps: on("two_caps"),
+        dbl: a.dbl,
+        sgl: a.sgl,
+        quotes: [ch(&a.q[0], '„'), ch(&a.q[1], '“'), ch(&a.q[2], '‚'), ch(&a.q[3], '‘')],
+        abbr: a.abbr,
+        keep_caps: a.caps,
+        url: on("url"),
+        bold: on("bold"),
+        ordinal: on("ordinal"),
+        list: on("list"),
+        rule: on("rule"),
+    }
 }
 
 /// Dialog „AutoKorrektur-Optionen“.
@@ -229,7 +253,7 @@ impl Dialog for AutoCorrectDlg {
                         for ((_, label, _), v) in OPTS.iter().zip(ac.opts.iter_mut()) {
                             widgets::check(ui, v, label);
                         }
-                        widgets::hint(ui, "Die Schalter werden gespeichert. Beim Tippen gilt bisher alles zusammen („AutoKorrektur während der Eingabe“ im Menü Extras).");
+                        widgets::hint(ui, "Die Schalter werden gespeichert und gelten sofort beim Tippen und bei „AutoKorrektur anwenden“ (Menü Extras ▸ AutoKorrektur). „AutoKorrektur während der Eingabe“ schaltet alles zusammen aus.");
                     });
                 }
                 _ => {
@@ -260,7 +284,7 @@ impl Dialog for AutoCorrectDlg {
                         widgets::row(ui, "Anfang", |ui| widgets::text(ui, &mut ac.q[2], "‚").changed());
                         widgets::row(ui, "Ende", |ui| widgets::text(ui, &mut ac.q[3], "‘").changed());
                     });
-                    ui.label(egui::RichText::new("Beim Tippen werden bisher deutsche Anführungszeichen gesetzt.").size(fs::SMALL).color(c(pal().dim)));
+                    ui.label(egui::RichText::new("Die gewählten Anführungszeichen setzt OwnWrite beim Tippen und bei „AutoKorrektur anwenden“.").size(fs::SMALL).color(c(pal().dim)));
                 }
             }
         });
@@ -268,6 +292,7 @@ impl Dialog for AutoCorrectDlg {
             Done::Ok => {
                 self.ac.save(sh);
                 w.ac_user = None;
+                w.ac = autocorrect_opts(sh);
                 false
             }
             Done::Cancel => false,

@@ -24,7 +24,8 @@ Dialoge, Formatvorlagen). Dieses Dokument ist die verbindliche Landkarte für al
 | `layout/` | Satz: `mod.rs` Ausgabetypen, `query.rs` Abfragen (Cursor, Treffer, Auswahl), `engine.rs` Satzmaschine |
 | `edit.rs`, `nav.rs`, `lists.rs`, `find.rs`, `track.rs` | Text bearbeiten, bewegen, Listen, Suchen/Ersetzen, Änderungen |
 | `table.rs`, `frames.rs`, `notes.rs`, `styleops.rs`, `stats.rs` | Tabellen, Rahmen/Bilder, Noten/Kommentare/Textmarken/Bereiche, Vorlagenverwaltung, Statistik |
-| `index.rs`, `merge.rs`, `templates.rs` | Verzeichnisse, Seriendruck, Dokumentvorlagen |
+| `index.rs`, `merge.rs`, `templates.rs` | Verzeichnisse, Seriendruck, Dokumentvorlagen (auch Brief-Assistent, Visitenkarten) |
+| `access.rs`, `redact.rs`, `mailout.rs` | Barrierefreiheitsprüfung, Schwärzen, Serienbrief als E-Mail (.eml, ZIP, mailto) |
 | `render.rs`, `objects.rs` | Seiten zeichnen (Vektor, PDF, Raster, Vorschaubild), Formen/Diagramme/Formeln |
 | `io/` | `legacy.rs` (alte Dokumente), `odt.rs`, `docx.rs`, `html.rs`, `rtf.rs`, `text.rs` |
 
@@ -37,6 +38,7 @@ Dialoge, Formatvorlagen). Dieses Dokument ist die verbindliche Landkarte für al
 | `exec.rs` | Befehle ausführen, Zustand der Menüpunkte (an/aus, angehakt), Tastenkürzel |
 | `ops.rs` | Bearbeiten an der Schreibmarke: Tippen, Auswahl, Rückgängig, AutoKorrektur |
 | `files.rs` | Öffnen, Einfügen, Export (`TextFmt`), Drucken |
+| `extra.rs`, `opts.rs` | Ansicht-, Hilfe- und Extras-Befehle ohne eigenes Fenster (Falten, Navigation, Wortergänzung …) und die gespeicherten OwnWrite-Optionen |
 | `menubar.rs`, `toolbar.rs`, `ruler.rs`, `statusbar.rs` | Menüleiste, Symbolleisten (Standard, Format, Tabelle, Rahmen, Zeichnung, Änderungen, Formular), Lineale, Statusleiste |
 | `canvas/` | Blatt zeichnen (`paint.rs`) und Eingabe mit Maus, Touch, Stift, Tastatur (`input.rs`) |
 | `sidebar/` | Bereiche Eigenschaften, Seite, Formatvorlagen, Galerie, Navigator, Vorlageninspektor |

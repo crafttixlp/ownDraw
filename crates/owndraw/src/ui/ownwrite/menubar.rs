@@ -183,7 +183,7 @@ pub fn item(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared, c: Cmd) -> bool 
     let nar = narrow(ui.ctx());
     let en = exec::enabled(w, c);
     let ck = exec::checked(w, c);
-    let r = row(ui, nar, Row { icon: i.icon, check: ck, label: i.label, keys: i.keys, enabled: en, ..Row::new(i.label) });
+    let r = row(ui, nar, Row { icon: i.icon, check: ck, label: i.label, keys: cmd::keys_of(i), enabled: en, ..Row::new(i.label) });
     if r.clicked() && en {
         w.menu.remember(c);
         ui.close();
@@ -233,7 +233,7 @@ fn tree_width(ui: &egui::Ui, w: &Writer, items: &[M], hide: bool) -> f32 {
         match m {
             M::C(c) if shown(w, *c, hide) => {
                 if let Some(i) = cmd::info(*c) {
-                    let k = if i.keys.is_empty() { 0.0 } else { measure(ui, i.keys, fs::CAPTION) + 24.0 };
+                    let k = if cmd::keys_of(i).is_empty() { 0.0 } else { measure(ui, cmd::keys_of(i), fs::CAPTION) + 24.0 };
                     best = best.max(38.0 + measure(ui, i.label, fs::BODY) + 16.0 + k + 10.0);
                 }
             }
@@ -428,7 +428,7 @@ fn bar_inner(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared, full: bool) {
         if icon_button(ui, Icon::Help, "Anleitung und Tipps (F1)", false, true).clicked() {
             w.run(Cmd::Help, sh, &ctx);
         }
-        let tip = format!("Befehle suchen ({})", cmd::info(Cmd::Palette).map(|i| i.keys).filter(|k| !k.is_empty()).unwrap_or("Strg+Umschalt+P"));
+        let tip = format!("Befehle suchen ({})", cmd::info(Cmd::Palette).map(cmd::keys_of).filter(|k| !k.is_empty()).unwrap_or("Strg+Umschalt+P"));
         if icon_button(ui, Icon::Search, &tip, w.palette.is_some(), true).clicked() {
             w.run(Cmd::Palette, sh, &ctx);
         }
@@ -676,6 +676,16 @@ pub fn context(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
         walk(w, ui, sh, OBJ_CMDS, true, &mut st);
         return;
     }
+    // Kopf- und Fußzeile: bearbeiten, löschen, Seitenvorlage, Seitennummer
+    if let Some(footer) = match w.d.owner(w.cur.s) {
+        owndraw_core::ownwrite::Owner::Header(_) => Some(false),
+        owndraw_core::ownwrite::Owner::Footer(_) => Some(true),
+        _ => None,
+    } {
+        let del = if footer { Cmd::HfDelete(true) } else { Cmd::HfDelete(false) };
+        walk(w, ui, sh, &[M::C(del), M::C(Cmd::PageDialog), M::C(Cmd::PageNumbers)], true, &mut st);
+        st.pend = true;
+    }
     walk(w, ui, sh, TEXT, true, &mut st);
     st.pend = true;
     // Hyperlink: bearbeiten/entfernen oder neu
@@ -872,8 +882,8 @@ pub fn palette(w: &mut Writer, ctx: &egui::Context, sh: &mut Shared) {
                 icons::paint(ui.painter(), ir, info.icon, if en { rgb(p.dim) } else { rgb(p.disabled) });
                 let mut right = rect.right() - 12.0;
                 let dim = if en { rgb(p.dim) } else { rgb(p.disabled) };
-                if !info.keys.is_empty() {
-                    let g = ui.painter().layout_no_wrap(info.keys.to_string(), FontId::proportional(fs::CAPTION), dim);
+                if !cmd::keys_of(info).is_empty() {
+                    let g = ui.painter().layout_no_wrap(cmd::keys_of(info).to_string(), FontId::proportional(fs::CAPTION), dim);
                     right -= g.size().x;
                     ui.painter().galley(Pos2::new(right, rect.center().y - g.size().y / 2.0), g, dim);
                     right -= 12.0;

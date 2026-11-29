@@ -22,6 +22,7 @@ use std::collections::BTreeSet;
 enum Filter {
     #[default]
     Tree,
+    Auto,
     All,
     Used,
     Custom,
@@ -35,6 +36,7 @@ enum Filter {
 }
 
 const FILTERS: &[(Filter, &str)] = &[
+    (Filter::Auto, "Automatisch"),
     (Filter::Tree, "Hierarchisch"),
     (Filter::All, "Alle"),
     (Filter::Used, "Verwendete"),
@@ -76,6 +78,14 @@ pub struct State {
     confirm: Option<(StyleKind, String)>,
     /// Zwischenspeicher „verwendete Vorlagen“: (Dokumentstand, Art, Namen).
     used: Option<(u64, usize, BTreeSet<String>)>,
+    /// Gießkanne: Vorlage, die auf jede neue Textauswahl im Dokument übertragen wird.
+    can: Option<String>,
+    /// Zuletzt behandelte Auswahl der Gießkanne.
+    can_sel: Option<(owndraw_core::ownwrite::Pos, owndraw_core::ownwrite::Pos)>,
+    /// Ort der Liste im Bild (für „Auswahl auf die Liste ziehen“).
+    list_rect: Option<egui::Rect>,
+    /// Die Maustaste wurde mit Textauswahl außerhalb der Liste gedrückt.
+    drag_sel: bool,
 }
 
 /// Zeile der Liste.
@@ -123,6 +133,23 @@ fn active(w: &mut Writer, kind: StyleKind) -> Option<String> {
     }
 }
 
+/// Filter „Automatisch“: zeigt die Vorlagen, die zur Stelle der Schreibmarke passen (Überschriften in Überschriften,
+/// Listenvorlagen in Listen, sonst Textvorlagen); für andere Arten alle sichtbaren.
+fn auto_filter(w: &mut Writer, kind: StyleKind) -> Filter {
+    if kind != StyleKind::Para {
+        return Filter::Tree;
+    }
+    let cat = w.fmt().pstyle.clone().and_then(|n| w.d.styles.para_style(&n).map(|s| s.cat));
+    match cat {
+        Some(StyleCat::Chapter) => Filter::Chapter,
+        Some(StyleCat::List) => Filter::List,
+        Some(StyleCat::Index) => Filter::Index,
+        Some(StyleCat::Special) => Filter::Special,
+        Some(StyleCat::Html) => Filter::Html,
+        _ => Filter::Text,
+    }
+}
+
 /// Zeilen der Liste nach Art, Filter und Suche.
 fn items(w: &Writer, kind: StyleKind, filter: Filter, query: &str, used: &BTreeSet<String>) -> Vec<Item> {
     let q = query.trim().to_lowercase();
@@ -144,7 +171,7 @@ fn items(w: &Writer, kind: StyleKind, filter: Filter, query: &str, used: &BTreeS
             Filter::All => true,
             Filter::Hidden => hidden,
             _ if hidden => false,
-            Filter::Tree => true,
+            Filter::Tree | Filter::Auto => true,
             Filter::Used => used.contains(n),
             Filter::Custom => user,
             Filter::Text => by_cat(StyleCat::Text),
@@ -306,6 +333,11 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
                 sh.toast("Die Vorlage konnte nicht aktualisiert werden.");
             }
         }
+        let can_ok = !ro && matches!(kind, StyleKind::Para | StyleKind::Char);
+        if widgets::icon_btn(ui, Icon::Brush, "Gießkanne: Vorlage anklicken, dann Text im Dokument markieren, um sie zu übertragen", st.can.is_some(), can_ok).clicked() {
+            st.can = if st.can.is_some() { None } else { Some(target.clone()).filter(|t| !t.is_empty()).or(Some(String::new())) };
+            st.can_sel = None;
+        }
         if widgets::icon_btn(ui, Icon::EditMode, "Vorlage bearbeiten", false, !ro && !target.is_empty()).clicked() {
             run = Some((Cmd::EditStyle, (kind, target)));
         }
@@ -323,14 +355,15 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
     } else {
         BTreeSet::new()
     };
-    let list = items(w, kind, st.filter, &st.query, &used);
+    let eff = if st.filter == Filter::Auto { auto_filter(w, kind) } else { st.filter };
+    let list = items(w, kind, eff, &st.query, &used);
     let scroll = st.last_active.as_ref() != Some(&(st.kind, act_name.clone()));
     st.last_active = Some((st.kind, act_name.clone()));
     let height = if narrow(&ctx) { (ctx.content_rect().height() * 0.46 - 190.0).max(110.0) } else { (ctx.content_rect().height() - 330.0).clamp(160.0, 640.0) };
     let ids: Vec<Id> = list.iter().map(|i| ui.make_persistent_id(("w-sty-row", st.kind, &i.name))).collect();
     let mut focused: Option<usize> = None;
     let touch = narrow(&ctx);
-    egui::Frame::new().fill(c(pal().sunken)).stroke(Stroke::new(1.0, c(pal().line))).corner_radius(CornerRadius::same(style::btn_r())).inner_margin(egui::Margin::same(3)).show(ui, |ui| {
+    let list_frame = egui::Frame::new().fill(c(pal().sunken)).stroke(Stroke::new(1.0, c(pal().line))).corner_radius(CornerRadius::same(style::btn_r())).inner_margin(egui::Margin::same(3)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 1.0;
         egui::ScrollArea::vertical().id_salt(("w-sty-list", st.kind)).max_height(height).min_scrolled_height(height).auto_shrink([false, false]).show(ui, |ui| {
@@ -349,7 +382,10 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
                 }
                 if r.clicked() {
                     st.sel = Some(it.name.clone());
-                    if touch {
+                    if st.can.is_some() {
+                        st.can = Some(it.name.clone());
+                        st.can_sel = Some((w.anchor, w.cur));
+                    } else if touch {
                         acts.push(Act::Assign(it.name.clone()));
                     }
                 }
@@ -381,6 +417,37 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
             }
         });
     });
+    // Gießkanne und „Auswahl auf die Liste ziehen“
+    let list_rect = list_frame.response.rect;
+    {
+        let (down, released, pos, origin) = ui.input(|i| (i.pointer.primary_down(), i.pointer.primary_released(), i.pointer.latest_pos(), i.pointer.press_origin()));
+        let over = pos.is_some_and(|p| list_rect.contains(p));
+        if down && origin.is_some_and(|o| !list_rect.contains(o)) && w.has_text_sel() && !ro {
+            st.drag_sel = true;
+        }
+        if st.drag_sel && down && over {
+            ui.painter().rect_stroke(list_rect, CornerRadius::same(style::btn_r()), Stroke::new(2.0, c(pal().accent)), egui::StrokeKind::Inside);
+        }
+        if released {
+            if st.drag_sel && over && w.has_text_sel() && matches!(kind, StyleKind::Para | StyleKind::Char) {
+                run = Some((Cmd::NewStyle, (kind, act_name.clone().unwrap_or_default())));
+            }
+            st.drag_sel = false;
+        }
+        st.list_rect = Some(list_rect);
+    }
+    if let Some(name) = st.can.clone().filter(|n| !n.is_empty()) {
+        let cur_sel = (w.anchor, w.cur);
+        if st.can_sel.is_none() {
+            st.can_sel = Some(cur_sel);
+        } else if st.can_sel != Some(cur_sel) {
+            st.can_sel = Some(cur_sel);
+            if w.has_text_sel() && !ui.input(|i| i.pointer.primary_down()) {
+                assign(w, kind, &name, sh);
+                st.can_sel = Some((w.anchor, w.cur));
+            }
+        }
+    }
     // Pfeiltasten und Enter in der Liste
     if let Some(fi) = focused {
         let (down, up, enter) = ui.input_mut(|i| (i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown), i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp), i.key_pressed(egui::Key::Enter)));

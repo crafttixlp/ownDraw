@@ -39,6 +39,33 @@ pub(super) struct Out {
     pub comment: Option<(u32, Option<Cmd>)>,
     /// Kärtchen der Kommentarspalte (für Klicks im nächsten Bild).
     pub cards: Vec<(u32, Rect)>,
+    /// Pfeil neben einer Überschrift angeklickt: Block der Überschrift (Kapitel ein-/ausklappen).
+    pub fold_toggle: Option<usize>,
+}
+
+/// Farbe einer Vorlage für die Randmarke („Vorlagen hervorheben“): gleicher Name, gleiche Farbe.
+pub(super) fn spot_color(name: &str) -> Color32 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    name.hash(&mut h);
+    let v = h.finish();
+    let hue = (v % 360) as f32 / 360.0;
+    let (r, g, b) = hsv(hue, 0.65, if style::pal().dark { 0.95 } else { 0.8 });
+    Color32::from_rgb(r, g, b)
+}
+
+fn hsv(h: f32, s: f32, v: f32) -> (u8, u8, u8) {
+    let i = (h * 6.0).floor();
+    let f = h * 6.0 - i;
+    let (p, q, t) = (v * (1.0 - s), v * (1.0 - f * s), v * (1.0 - (1.0 - f) * s));
+    let (r, g, b) = match (i as i32).rem_euclid(6) {
+        0 => (v, t, p),
+        1 => (q, v, p),
+        2 => (p, v, t),
+        3 => (p, q, v),
+        4 => (t, p, v),
+        _ => (v, p, q),
+    };
+    ((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8)
 }
 
 /// Abbildung einer Seite auf den Bildschirm.
@@ -602,6 +629,42 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
                             pp.line_segment([m.p(x, l.y), m.p(x, l.y + l.h)], Stroke::new(2.0, cl));
                         }
                     }
+                    // Vorlagen hervorheben, Kapitel falten
+                    if l.root == 0 && (w.view.spot_para || w.view.spot_char || (l.first && l.story == 0)) {
+                        if let Some(para) = w.d.para(Pos::new(l.story, l.b, 0)) {
+                            if w.view.spot_para {
+                                let x = (pg.body.x - 8.0).max(2.0);
+                                pp.rect_filled(Rect::from_min_max(m.p(x, l.y), m.p(x + 3.0, l.y + l.h)), CornerRadius::ZERO, spot_color(&para.style));
+                            }
+                            if w.view.spot_char {
+                                for s in &l.segs {
+                                    if s.len == 0 {
+                                        continue;
+                                    }
+                                    let (ri, _) = para.run_at(s.start);
+                                    if let Some(run) = para.runs.get(ri).filter(|r| !r.a.cs.is_empty()) {
+                                        let cc = spot_color(&run.a.cs);
+                                        let r = Rect::from_min_max(m.p(s.x, l.y + l.h * 0.15), m.p(s.x + s.w, l.y + l.h));
+                                        pp.rect_filled(r, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(cc.r(), cc.g(), cc.b(), 60));
+                                        pp.line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.5, cc));
+                                    }
+                                }
+                            }
+                            if l.first && l.story == 0 && w.d.styles.para_fmt(para).outline_level > 0 {
+                                let folded = w.folds.contains(&l.b);
+                                let ctr = m.p((pg.body.x - 16.0).max(9.0), l.y + l.h * 0.5);
+                                let ar = Rect::from_center_size(ctr, Vec2::splat(16.0));
+                                let resp = ui.interact(ar, egui::Id::new(("w-fold", l.b)), egui::Sense::click());
+                                let cl = if resp.hovered() { c(pal.text) } else { alpha(pal.dim, 170) };
+                                let pts = if folded { vec![ctr + Vec2::new(-2.5, -4.0), ctr + Vec2::new(-2.5, 4.0), ctr + Vec2::new(3.5, 0.0)] } else { vec![ctr + Vec2::new(-4.0, -2.5), ctr + Vec2::new(4.0, -2.5), ctr + Vec2::new(0.0, 3.5)] };
+                                pp.add(Shape::convex_polygon(pts, cl, Stroke::NONE));
+                                if resp.clicked() {
+                                    out.fold_toggle = Some(l.b);
+                                }
+                                resp.on_hover_text(if folded { "Kapitel ausklappen" } else { "Kapitel einklappen" });
+                            }
+                        }
+                    }
                     if w.view.auto_spell && ready {
                         spell_line(w, st, &p, m, l);
                     }
@@ -697,6 +760,20 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
         let ac = c(pal.accent);
         let q = h.quad;
         base.add(Shape::closed_line(q.to_vec(), Stroke::new(1.5, ac)));
+        // Hilfslinien beim Verschieben (Option „Hilfslinien beim Verschieben von Objekten“)
+        if w.opts.guides && matches!(st.drag, Some(super::Drag::Move { moving: true, as_char: false, .. })) {
+            if let Some(pr) = w.lay().frame_box(h.id).and_then(|(pi, _)| w.geo.pages.get(pi)) {
+                let g = Stroke::new(1.0, ac.gamma_multiply(0.6));
+                let (x0, x1) = (q.iter().map(|p| p.x).fold(f32::MAX, f32::min), q.iter().map(|p| p.x).fold(f32::MIN, f32::max));
+                let (y0, y1) = (q.iter().map(|p| p.y).fold(f32::MAX, f32::min), q.iter().map(|p| p.y).fold(f32::MIN, f32::max));
+                for x in [x0, (x0 + x1) / 2.0, x1] {
+                    base.add(Shape::dashed_line(&[Pos2::new(x, pr.min.y), Pos2::new(x, pr.max.y)], g, 4.0, 4.0));
+                }
+                for y in [y0, (y0 + y1) / 2.0, y1] {
+                    base.add(Shape::dashed_line(&[Pos2::new(pr.min.x, y), Pos2::new(pr.max.x, y)], g, 4.0, 4.0));
+                }
+            }
+        }
         if w.crop == Some(h.id) {
             let ink = Color32::BLACK;
             let l = 12.0;
@@ -788,16 +865,16 @@ fn marks(w: &Writer, p: &Painter, m: Map, l: &Line, color: Color32) {
             let (Some(x0), Some(x1)) = (l.xs.get(i - l.start), l.xs.get(i + 1 - l.start)) else { break };
             let (x0, x1) = (m.p(*x0, 0.0).x, m.p(*x1, 0.0).x);
             match ch {
-                ' ' | '\u{a0}' => {
+                ' ' | '\u{a0}' if w.opts.mk_spaces => {
                     p.circle_filled(Pos2::new((x0 + x1) / 2.0, by - size * 0.3), (size * 0.06).max(1.0), color);
                 }
-                '\t' => arrow(p, x0, x1, by - size * 0.3, size, color),
-                LINE_BREAK => line_break(p, x0, by, size, color),
+                '\t' if w.opts.mk_tabs => arrow(p, x0, x1, by - size * 0.3, size, color),
+                LINE_BREAK if w.opts.mk_breaks => line_break(p, x0, by, size, color),
                 _ => {}
             }
         }
     }
-    if l.last {
+    if l.last && w.opts.mk_paras {
         let x = m.p(l.xs.last().copied().unwrap_or(l.x), 0.0).x + 1.0;
         pilcrow(p, x, by, size, color);
     }

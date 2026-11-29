@@ -68,6 +68,11 @@ fn table(ui: &mut egui::Ui, id: &str, k: &Counts) {
         row(ui, "Andere Objekte", s.map(|s| s.objects), k.doc.objects);
         row(ui, "Fußnoten und Endnoten", s.map(|s| s.notes), k.doc.notes);
         row(ui, "Kommentare", s.map(|s| s.comments), k.doc.comments);
+        let np = |n: usize| format!("{:.1}", n as f32 / 1800.0).replace('.', ",");
+        ui.label(RichText::new("Normseiten (1800 Zeichen)").size(fs::BODY).color(c(pal().text)));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(s.map(|s| np(s.chars)).unwrap_or_else(|| "–".into())).size(fs::BODY).color(c(pal().dim))));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(np(k.doc.chars)).size(fs::BODY).strong().color(c(pal().text))));
+        ui.end_row();
     });
 }
 

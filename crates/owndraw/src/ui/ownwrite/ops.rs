@@ -314,6 +314,8 @@ impl Writer {
     /// Nach einer Änderung: Auswahl prüfen, neu setzen, speichern, Schreibmarke zeigen.
     pub fn changed(&mut self, now: f64) {
         self.fix_sel();
+        self.fix_folds();
+        self.fix_numbers();
         self.last.1 = now;
         self.last.2 = self.cur;
         self.reveal = true;
@@ -377,7 +379,7 @@ impl Writer {
         }
     }
 
-    fn place(&mut self, p: Pos) {
+    pub(crate) fn place(&mut self, p: Pos) {
         self.cur = p;
         self.anchor = p;
         self.origin = p;
@@ -429,10 +431,13 @@ impl Writer {
         let mut text = s.to_string();
         if single && !had && self.view.auto_correct && self.preedit.is_none() {
             let ch = s.chars().next().unwrap_or(' ');
+            if self.auto_format(ch, &a, now) {
+                text.clear();
+            }
             let before = self.text_before(48);
             // eigene Ersetzungen gehen vor: das Wort vor der Schreibmarke wird an einer Wortgrenze ersetzt
             let own = (ch.is_whitespace() || ".,;:!?)".contains(ch)).then(|| before.rsplit(char::is_whitespace).next().unwrap_or("")).filter(|t| !t.is_empty()).and_then(|t| self.ac_user.as_ref()?.iter().find(|(k, _)| k == t)).map(|(k, v)| lang::Correction { remove: k.chars().count(), insert: v.clone(), consume_typed: false });
-            if let Some(c) = own.or_else(|| lang::autocorrect(&before, ch)) {
+            if let Some(c) = own.or_else(|| lang::autocorrect_with(&before, ch, &self.ac)) {
                 let mut p0 = self.cur;
                 p0.o = p0.o.saturating_sub(c.remove);
                 let p = edit::delete(&mut self.d, p0, self.cur);
@@ -708,6 +713,10 @@ impl Writer {
     /// Verarbeitet eine Taste in der Dokumentansicht (Bewegen, Löschen, Enter, Tab, Esc). `true` = verbraucht.
     pub fn key(&mut self, key: Key, m: Modifiers, sh: &mut Shared, ctx: &egui::Context) -> bool {
         let now = sh.now;
+        // Wortergänzung: Enter übernimmt den Vorschlag
+        if key == Key::Enter && !m.any() && super::extra::accept_completion(self, now) {
+            return true;
+        }
         let (cmd, shift) = (m.command, m.shift);
         // Objekt ausgewählt: Pfeile schieben, Enter geht in den Text, Esc hebt auf
         if let Some(id) = self.sel_frame() {
@@ -758,7 +767,11 @@ impl Writer {
             Key::End => self.nav(if cmd { Nav::DocEnd } else { Nav::LineEnd }, shift),
             Key::PageUp => self.nav(Nav::PageUp, shift),
             Key::PageDown => self.nav(Nav::PageDown, shift),
-            Key::Enter => self.enter(now),
+            Key::Enter => {
+                if !self.auto_rule(now) {
+                    self.enter(now)
+                }
+            }
             Key::Backspace => self.backspace(cmd, now),
             Key::Delete => self.delete_fwd(cmd, now),
             Key::Tab => self.tab(shift, now),

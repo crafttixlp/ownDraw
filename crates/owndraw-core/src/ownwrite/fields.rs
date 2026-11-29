@@ -3,6 +3,7 @@
 //! [`field_text`] liefert den angezeigten Text eines Felds; [`display_text`] den Anzeigetext eines ganzen Absatzes
 //! (für Verzeichnisse, Navigator und Textexport). Dazu Datumsformate und kleine Werkzeuge zum Ersetzen von Feldern.
 
+use super::cond;
 use super::index::cite_text;
 use super::layout::Cx;
 use super::model::*;
@@ -297,6 +298,16 @@ pub fn field_text(f: &Field, fx: &FieldCx) -> String {
                 Info::Created => m.created.clone(),
                 Info::Modified => m.modified.clone(),
                 Info::FileName => fx.cx.file_name.clone(),
+                Info::EditTime => edit_time(m.edit_secs),
+                Info::Printed => {
+                    if m.printed.is_empty() {
+                        String::new()
+                    } else {
+                        format_date(&m.printed, "TT.MM.JJJJ")
+                    }
+                }
+                Info::Revision => m.revision.to_string(),
+                Info::Template => m.template.clone(),
             }
         }
         Field::Stat(s) => {
@@ -332,36 +343,167 @@ pub fn field_text(f: &Field, fx: &FieldCx) -> String {
             }
         }
         Field::Ref { target, show } => ref_text(target, *show, fx),
-        Field::Seq { .. } => fx.nums.seq(fx.pos).to_string(),
-        Field::SetVar { value, show, .. } => {
+        Field::Seq { .. } => fx.nums.seq_text(fx.pos),
+        Field::SetVar { value, show, fmt, .. } => {
             if *show {
-                value.clone()
+                cond::format_value(value, fmt)
             } else {
                 String::new()
             }
         }
-        Field::GetVar { name } => fx.nums.var_before(name, fx.pos).unwrap_or("").to_string(),
-        Field::Input { hint, text } => {
+        Field::GetVar { name, fmt } => cond::format_value(fx.nums.var_before(name, fx.pos).unwrap_or(""), fmt),
+        Field::Input { hint, text, .. } => {
             if text.is_empty() {
                 hint.clone()
             } else {
                 text.clone()
             }
         }
-        Field::Placeholder { hint } => format!("<{hint}>"),
+        Field::Placeholder { hint, .. } => format!("<{hint}>"),
         Field::Merge { name } => match fx.cx.merge_row.and_then(|r| fx.doc.merge.as_ref()?.value(r, name)) {
             Some(v) => v.to_string(),
             None => format!("«{name}»"),
         },
         Field::Cite { source } => fx.doc.sources.iter().find(|s| s.id == *source).map(cite_text).unwrap_or_else(|| "(Quelle fehlt)".into()),
-        Field::Formula { expr } => table::formula_text(fx.doc, fx.pos, expr),
-        Field::Hidden { text, hidden } => {
-            if *hidden {
+        Field::Formula { expr, fmt } => {
+            if fmt.trim().is_empty() {
+                table::formula_text(fx.doc, fx.pos, expr)
+            } else {
+                let (s, b) = match fx.doc.owner(fx.pos.s) {
+                    Owner::Cell { story, b, .. } => (story, b),
+                    _ => (u32::MAX, 0),
+                };
+                match table::eval(fx.doc, s, b, expr) {
+                    Ok(v) => cond::format_number(v, fmt),
+                    Err(_) => "** Ausdruck fehlerhaft **".into(),
+                }
+            }
+        }
+        Field::Hidden { text, hidden, cond } => {
+            let hide = if cond.trim().is_empty() { *hidden } else { cond_true(fx.doc, fx.nums, fx.cx, fx.pos, cond) };
+            if hide {
                 String::new()
             } else {
                 text.clone()
             }
         }
+        Field::Cond { cond, then, other } => {
+            if cond_true(fx.doc, fx.nums, fx.cx, fx.pos, cond) {
+                then.clone()
+            } else {
+                other.clone()
+            }
+        }
+        Field::HiddenPara { .. } | Field::PageVarSet { .. } | Field::NextRecord { .. } | Field::AnyRecord { .. } => String::new(),
+        Field::DropDown { items, value, .. } => {
+            if value.is_empty() {
+                items.first().cloned().unwrap_or_default()
+            } else {
+                value.clone()
+            }
+        }
+        Field::Combined { text } => text.chars().take(6).collect(),
+        Field::CustomInfo { name } => fx.doc.meta.custom.iter().find(|(k, _)| k.trim().eq_ignore_ascii_case(name.trim())).map(|(_, v)| v.clone()).unwrap_or_default(),
+        Field::Sender { part } => sender(fx.cx, part),
+        Field::User { name } => user_field_text(fx.doc, name),
+        Field::PageVarGet => String::new(),
+        Field::RecordNumber => match (fx.cx.merge_row, fx.doc.merge.as_ref()) {
+            (Some(r), _) => (r + 1).to_string(),
+            (None, Some(_)) => "1".into(),
+            _ => "«Datensatznummer»".into(),
+        },
+        Field::DbName => match fx.doc.merge.as_ref() {
+            Some(m) if !m.name.is_empty() => m.name.clone(),
+            Some(_) => "Datenquelle".into(),
+            None => "«Datenbankname»".into(),
+        },
+    }
+}
+
+/// Bearbeitungszeit als „H:MM“ (Stunden und Minuten).
+pub fn edit_time(secs: u64) -> String {
+    let m = secs / 60;
+    format!("{}:{:02}", m / 60, m % 60)
+}
+
+/// Teile der Benutzerdaten für das Absender-Feld: (Schlüssel, Beschriftung).
+pub const SENDER_PARTS: &[(&str, &str)] = &[
+    ("name", "Name (Vor- und Nachname)"),
+    ("vorname", "Vorname"),
+    ("nachname", "Nachname"),
+    ("kuerzel", "Kürzel"),
+    ("firma", "Firma"),
+    ("position", "Position"),
+    ("strasse", "Straße"),
+    ("plz", "PLZ"),
+    ("ort", "Ort"),
+    ("land", "Land"),
+    ("telefon", "Telefon"),
+    ("email", "E-Mail"),
+];
+
+/// Wert eines Absender-Teils aus den Benutzerdaten; „name“ fällt auf „Vorname Nachname“ zurück.
+pub fn sender(cx: &Cx, part: &str) -> String {
+    let get = |k: &str| cx.user.iter().find(|(x, _)| x.eq_ignore_ascii_case(k)).map(|(_, v)| v.trim().to_string()).filter(|v| !v.is_empty());
+    match get(part) {
+        Some(v) => v,
+        None if part.eq_ignore_ascii_case("name") => [get("vorname"), get("nachname")].into_iter().flatten().collect::<Vec<_>>().join(" "),
+        None => String::new(),
+    }
+}
+
+/// Angezeigter Wert eines Benutzerfelds (Zahlen im gewählten Format); unbekannt = leer.
+pub fn user_field_text(doc: &Doc, name: &str) -> String {
+    match doc.user_fields.iter().find(|u| u.name == name.trim()) {
+        Some(u) if u.num => cond::format_value(&u.value, &u.fmt),
+        Some(u) => u.value.clone(),
+        None => String::new(),
+    }
+}
+
+/// Wert eines Namens in einer Bedingung an `pos`: Seriendruckspalte (im Seriendruck bzw. der Vorschau),
+/// gesetzte Variable/Eingabefeld/Eingabeliste davor, Benutzerfeld, benutzerdefinierte Dokumenteigenschaft.
+pub fn var_value(doc: &Doc, nums: &Numbers, cx: &Cx, pos: Pos, name: &str) -> Option<String> {
+    let name = name.trim();
+    if let (Some(r), Some(m)) = (cx.merge_row, doc.merge.as_ref()) {
+        if let Some(v) = m.value(r, name) {
+            return Some(v.to_string());
+        }
+    }
+    if let Some(v) = nums.var_before(name, pos) {
+        return Some(v.to_string());
+    }
+    if let Some(u) = doc.user_fields.iter().find(|u| u.name == name) {
+        return Some(u.value.clone());
+    }
+    doc.meta.custom.iter().find(|(k, _)| k.trim() == name).map(|(_, v)| v.clone())
+}
+
+/// Ist die Bedingung an `pos` erfüllt ([`cond::test`] mit [`var_value`])?
+pub fn cond_true(doc: &Doc, nums: &Numbers, cx: &Cx, pos: Pos, expr: &str) -> bool {
+    cond::test(expr, &|n| var_value(doc, nums, cx, pos, n))
+}
+
+/// Blendet ein Feld „Versteckter Absatz“ den Absatz aus? (Leere Bedingung = immer.)
+pub fn para_hidden(doc: &Doc, nums: &Numbers, cx: &Cx, s: u32, b: usize) -> bool {
+    let Some(p) = doc.story(s).para(b) else { return false };
+    p.inlines().into_iter().any(|(o, i)| match i {
+        Inline::Field(Field::HiddenPara { cond }) => cond.trim().is_empty() || cond_true(doc, nums, cx, Pos::new(s, b, o), cond),
+        _ => false,
+    })
+}
+
+/// Ist der Bereich ausgeblendet (Schalter „Ausblenden“ bzw. erfüllte Bedingung)?
+pub fn section_hidden(doc: &Doc, nums: &Numbers, cx: &Cx, sec: &Section, pos: Pos) -> bool {
+    sec.hidden || (!sec.cond.trim().is_empty() && cond_true(doc, nums, cx, pos, &sec.cond))
+}
+
+/// Ist die Textmarke ausgeblendet (Eigenschaft „Ausblenden“ bzw. erfüllte Bedingung)?
+pub fn bookmark_hidden(doc: &Doc, nums: &Numbers, cx: &Cx, name: &str, pos: Pos) -> bool {
+    match doc.bookmark_props.get(name) {
+        Some(bp) if bp.cond.trim().is_empty() => bp.hidden,
+        Some(bp) => cond_true(doc, nums, cx, pos, &bp.cond),
+        None => false,
     }
 }
 
@@ -419,7 +561,15 @@ fn ref_text(t: &RefTarget, show: RefShow, fx: &FieldCx) -> String {
     match show {
         RefShow::Number => match fx.nums.number(pos.s, pos.b) {
             Some(n) => n.to_string(),
-            None => first_seq(doc, pos.s, pos.b).map(|o| fx.nums.seq(Pos::new(pos.s, pos.b, o)).to_string()).unwrap_or_default(),
+            None => first_seq(doc, pos.s, pos.b).map(|o| fx.nums.seq_text(Pos::new(pos.s, pos.b, o))).unwrap_or_default(),
+        },
+        RefShow::NumberNoContext => match fx.nums.number_own(pos.s, pos.b) {
+            Some(n) => n.to_string(),
+            None => first_seq(doc, pos.s, pos.b).map(|o| fx.nums.seq_own(Pos::new(pos.s, pos.b, o))).unwrap_or_default(),
+        },
+        RefShow::NumberFull => match fx.nums.number_full(pos.s, pos.b) {
+            Some(n) => n.to_string(),
+            None => first_seq(doc, pos.s, pos.b).map(|o| fx.nums.seq_text(Pos::new(pos.s, pos.b, o))).unwrap_or_default(),
         },
         RefShow::Text => match t {
             RefTarget::Bookmark(n) => bookmark_text(fx, n, pos),
@@ -456,7 +606,74 @@ pub fn field_name(f: &Field) -> &'static str {
         Field::Cite { .. } => "Literaturverweis",
         Field::Formula { .. } => "Formel",
         Field::Hidden { .. } => "Versteckter Text",
+        Field::Cond { .. } => "Bedingter Text",
+        Field::HiddenPara { .. } => "Versteckter Absatz",
+        Field::DropDown { .. } => "Eingabeliste",
+        Field::Combined { .. } => "Kombinierte Zeichen",
+        Field::CustomInfo { .. } => "Benutzerdefiniert",
+        Field::Sender { .. } => "Absender",
+        Field::User { .. } => "Benutzerfeld",
+        Field::PageVarSet { .. } => "Seitenvariable setzen",
+        Field::PageVarGet => "Seitenvariable anzeigen",
+        Field::RecordNumber => "Datensatznummer",
+        Field::NextRecord { .. } => "Nächster Datensatz",
+        Field::AnyRecord { .. } => "Beliebiger Datensatz",
+        Field::DbName => "Datenbankname",
     }
+}
+
+/// Ausführlicher Name für den Hinweis beim Überfahren („Datum (TT.MM.JJJJ)“, „Querverweis“, „Variable anzeigen: Kunde“).
+pub fn field_tip(f: &Field) -> String {
+    let n = field_name(f);
+    let extra = match f {
+        Field::Date { fmt, .. } | Field::Time { fmt, .. } if !fmt.is_empty() => fmt.clone(),
+        Field::Seq { cat } => cat.clone(),
+        Field::SetVar { name, .. } | Field::GetVar { name, .. } | Field::User { name } | Field::CustomInfo { name } | Field::Merge { name } => name.clone(),
+        Field::DropDown { name, .. } if !name.is_empty() => name.clone(),
+        Field::Input { hint, .. } | Field::Placeholder { hint, .. } if !hint.is_empty() => hint.clone(),
+        Field::Formula { expr, .. } => expr.clone(),
+        Field::Cond { cond, .. } | Field::HiddenPara { cond } | Field::NextRecord { cond } => cond.clone(),
+        Field::Hidden { cond, .. } => cond.clone(),
+        Field::Sender { part } => SENDER_PARTS.iter().find(|(k, _)| k == part).map(|(_, l)| l.to_string()).unwrap_or_else(|| part.clone()),
+        _ => String::new(),
+    };
+    if extra.trim().is_empty() {
+        n.to_string()
+    } else {
+        format!("{n}: {}", extra.trim())
+    }
+}
+
+/// Ergebnis der neueren Feldarten ohne Umbruch (für Text- und Fremdformat-Export): Dokumentinfo, Bedingter Text,
+/// Eingabeliste, Kombinierte Zeichen, Benutzerfeld usw.; `None` für alle übrigen Feldarten.
+pub fn static_text(doc: &Doc, f: &Field) -> Option<String> {
+    let m = &doc.meta;
+    let var = |n: &str| -> Option<String> {
+        let n = n.trim();
+        if let Some(u) = doc.user_fields.iter().find(|u| u.name == n) {
+            return Some(u.value.clone());
+        }
+        m.custom.iter().find(|(k, _)| k.trim() == n).map(|(_, v)| v.clone())
+    };
+    Some(match f {
+        Field::Info(Info::EditTime) => edit_time(m.edit_secs),
+        Field::Info(Info::Printed) => if m.printed.is_empty() { String::new() } else { format_date(&m.printed, "TT.MM.JJJJ") },
+        Field::Info(Info::Revision) => m.revision.to_string(),
+        Field::Info(Info::Template) => m.template.clone(),
+        Field::Cond { cond, then, other } => if cond::test(cond, &var) { then.clone() } else { other.clone() },
+        Field::Hidden { text, hidden, cond } => {
+            let hide = if cond.trim().is_empty() { *hidden } else { cond::test(cond, &var) };
+            if hide { String::new() } else { text.clone() }
+        }
+        Field::DropDown { items, value, .. } => if value.is_empty() { items.first().cloned().unwrap_or_default() } else { value.clone() },
+        Field::Combined { text } => text.chars().take(6).collect(),
+        Field::CustomInfo { name } => m.custom.iter().find(|(k, _)| k.trim().eq_ignore_ascii_case(name.trim())).map(|(_, v)| v.clone()).unwrap_or_default(),
+        Field::User { name } => user_field_text(doc, name),
+        Field::RecordNumber => "1".into(),
+        Field::DbName => doc.merge.as_ref().map(|d| d.name.clone()).unwrap_or_default(),
+        Field::HiddenPara { .. } | Field::PageVarSet { .. } | Field::PageVarGet | Field::NextRecord { .. } | Field::AnyRecord { .. } | Field::Sender { .. } => String::new(),
+        _ => return None,
+    })
 }
 
 // ---------------------------------------------------------------- Felder bearbeiten
@@ -617,32 +834,32 @@ mod tests {
         d.story_mut(h).para_mut(0).unwrap().insert_inline(0, Inline::Field(Field::Chapter { level: 1, show: ChapterShow::Name }), &Attr::default());
         let _ = eval(&d, Pos::new(h, 0, 0), &cx);
         // Variablen
-        let _ = put(&mut d, 3, 0, Field::SetVar { name: "k".into(), value: "Wert".into(), show: false });
-        let a = put(&mut d, 3, 1, Field::GetVar { name: "k".into() });
+        let _ = put(&mut d, 3, 0, Field::SetVar { name: "k".into(), value: "Wert".into(), show: false, fmt: String::new() });
+        let a = put(&mut d, 3, 1, Field::GetVar { name: "k".into(), fmt: String::new() });
         assert_eq!(eval(&d, a, &cx), "Wert");
-        let a = put(&mut d, 2, 0, Field::GetVar { name: "k".into() });
+        let a = put(&mut d, 2, 0, Field::GetVar { name: "k".into(), fmt: String::new() });
         assert_eq!(eval(&d, a, &cx), "");
-        let a = put(&mut d, 3, 2, Field::SetVar { name: "k".into(), value: "sichtbar".into(), show: true });
+        let a = put(&mut d, 3, 2, Field::SetVar { name: "k".into(), value: "sichtbar".into(), show: true, fmt: String::new() });
         assert_eq!(eval(&d, a, &cx), "sichtbar");
         // Eingabe, Platzhalter, Hidden
-        let a = put(&mut d, 3, 0, Field::Input { hint: "Hinweis".into(), text: String::new() });
+        let a = put(&mut d, 3, 0, Field::Input { hint: "Hinweis".into(), text: String::new(), var: String::new() });
         assert_eq!(eval(&d, a, &cx), "Hinweis");
-        let a = put(&mut d, 3, 0, Field::Input { hint: "Hinweis".into(), text: "Eingabe".into() });
+        let a = put(&mut d, 3, 0, Field::Input { hint: "Hinweis".into(), text: "Eingabe".into(), var: String::new() });
         assert_eq!(eval(&d, a, &cx), "Eingabe");
-        let a = put(&mut d, 3, 0, Field::Placeholder { hint: "Name".into() });
+        let a = put(&mut d, 3, 0, Field::Placeholder { hint: "Name".into(), kind: Default::default() });
         assert_eq!(eval(&d, a, &cx), "<Name>");
-        let a = put(&mut d, 3, 0, Field::Hidden { text: "geheim".into(), hidden: true });
+        let a = put(&mut d, 3, 0, Field::Hidden { text: "geheim".into(), hidden: true, cond: String::new() });
         assert_eq!(eval(&d, a, &cx), "");
-        let a = put(&mut d, 3, 0, Field::Hidden { text: "offen".into(), hidden: false });
+        let a = put(&mut d, 3, 0, Field::Hidden { text: "offen".into(), hidden: false, cond: String::new() });
         assert_eq!(eval(&d, a, &cx), "offen");
-        let a = put(&mut d, 3, 0, Field::Formula { expr: "=1+2".into() });
+        let a = put(&mut d, 3, 0, Field::Formula { expr: "=1+2".into(), fmt: String::new() });
         assert_eq!(eval(&d, a, &cx), table::formula_text(&d, a, "=1+2"));
     }
 
     #[test]
     fn felder_seriendruck_und_zitat() {
         let mut d = doc_with(vec![Para::with_text("Standard", "")]);
-        d.merge = Some(MergeData { head: vec!["Name".into(), "Ort".into()], rows: vec![vec!["Anna".into(), "Köln".into()], vec!["Bob".into(), "Bonn".into()]] });
+        d.merge = Some(MergeData { head: vec!["Name".into(), "Ort".into()], rows: vec![vec!["Anna".into(), "Köln".into()], vec!["Bob".into(), "Bonn".into()]], ..Default::default() });
         d.sources.push(Source { id: 3, key: "Mül20".into(), author: "Anna Müller".into(), year: "2020".into(), title: "T".into(), ..Default::default() });
         d.sources.push(Source { id: 4, author: "Kern, Eva".into(), year: "2021".into(), title: "U".into(), ..Default::default() });
         let mut cx = cxt();
@@ -738,8 +955,8 @@ mod tests {
         p.insert_inline(5, Inline::Note(id), &Attr::default());
         p.insert_inline(6, Inline::Field(Field::PageNumber { offset: 0 }), &Attr::default());
         p.insert_inline(7, Inline::Bookmark("u".into()), &Attr::default());
-        p.insert_inline(8, Inline::IndexMark { entry: "e".into(), key: String::new(), index: String::new(), level: 0 }, &Attr::default());
-        p.insert_inline(9, Inline::Field(Field::SetVar { name: "v".into(), value: "1".into(), show: false }), &Attr::default());
+        p.insert_inline(8, Inline::IndexMark { entry: "e".into(), key: String::new(), index: String::new(), level: 0, key2: String::new(), main: false }, &Attr::default());
+        p.insert_inline(9, Inline::Field(Field::SetVar { name: "v".into(), value: "1".into(), show: false, fmt: String::new() }), &Attr::default());
         p.insert(10, " Ende", &Attr::default());
         let nums = Numbers::new(&d);
         assert_eq!(display_text(&d, &nums, BODY, 0), "Vorn 1? Ende");
@@ -756,9 +973,9 @@ mod tests {
     fn felder_ersetzen_und_auflisten() {
         let mut d = doc_with(vec![Para::with_text("Standard", "ab")]);
         let a = put(&mut d, 0, 1, Field::PageCount);
-        let b = put(&mut d, 0, 3, Field::Placeholder { hint: "h".into() });
+        let b = put(&mut d, 0, 3, Field::Placeholder { hint: "h".into(), kind: Default::default() });
         let all = fields_in_order(&d);
-        assert_eq!(all, vec![(a, Field::PageCount), (b, Field::Placeholder { hint: "h".into() })]);
+        assert_eq!(all, vec![(a, Field::PageCount), (b, Field::Placeholder { hint: "h".into(), kind: Default::default() })]);
         assert!(set_field(&mut d, a, Field::PageNumber { offset: 2 }));
         assert!(!set_field(&mut d, Pos::body(0, 0), Field::PageCount));
         assert!(!set_field(&mut d, Pos::body(5, 0), Field::PageCount));
@@ -769,5 +986,78 @@ mod tests {
         assert_eq!(d.para(Pos::body(0, 0)).unwrap().text(), "a7bAnna");
         assert!(fields_in_order(&d).is_empty());
         assert_eq!(field_name(&Field::Merge { name: "x".into() }), "Seriendruckfeld");
+    }
+
+    #[test]
+    fn neue_felder_bedingung_liste_benutzerfeld_absender() {
+        let mut d = doc_with(vec![Para::with_text("Standard", ""), Para::with_text("Standard", "")]);
+        d.user_fields.push(UserField { name: "Menge".into(), value: "5".into(), num: true, fmt: "0,00".into() });
+        d.meta.custom.push(("Projekt".into(), "Neubau".into()));
+        d.meta.revision = 4;
+        d.meta.edit_secs = 3725;
+        d.meta.template = "Brief".into();
+        let mut cx = cxt();
+        cx.user = vec![("vorname".into(), "Max".into()), ("nachname".into(), "Muster".into()), ("ort".into(), "Bonn".into())];
+        let a = put(&mut d, 0, 0, Field::Cond { cond: "Menge > 3".into(), then: "viel".into(), other: "wenig".into() });
+        assert_eq!(eval(&d, a, &cx), "viel");
+        let a = put(&mut d, 0, 0, Field::Cond { cond: "Menge > 30".into(), then: "viel".into(), other: "wenig".into() });
+        assert_eq!(eval(&d, a, &cx), "wenig");
+        let a = put(&mut d, 0, 0, Field::Hidden { text: "x".into(), hidden: false, cond: "Menge == 5".into() });
+        assert_eq!(eval(&d, a, &cx), "");
+        let a = put(&mut d, 0, 0, Field::Hidden { text: "x".into(), hidden: true, cond: "Menge == 6".into() });
+        assert_eq!(eval(&d, a, &cx), "x");
+        let a = put(&mut d, 0, 0, Field::DropDown { name: "Wahl".into(), items: vec!["rot".into(), "grün".into()], value: String::new() });
+        assert_eq!(eval(&d, a, &cx), "rot");
+        let a = put(&mut d, 0, 0, Field::Combined { text: "abcdefgh".into() });
+        assert_eq!(eval(&d, a, &cx), "abcdef");
+        let a = put(&mut d, 0, 0, Field::CustomInfo { name: "projekt".into() });
+        assert_eq!(eval(&d, a, &cx), "Neubau");
+        let a = put(&mut d, 0, 0, Field::User { name: "Menge".into() });
+        assert_eq!(eval(&d, a, &cx), "5,00");
+        let a = put(&mut d, 0, 0, Field::Sender { part: "name".into() });
+        assert_eq!(eval(&d, a, &cx), "Max Muster");
+        let a = put(&mut d, 0, 0, Field::Sender { part: "ort".into() });
+        assert_eq!(eval(&d, a, &cx), "Bonn");
+        let a = put(&mut d, 0, 0, Field::Info(Info::Revision));
+        assert_eq!(eval(&d, a, &cx), "4");
+        let a = put(&mut d, 0, 0, Field::Info(Info::EditTime));
+        assert_eq!(eval(&d, a, &cx), "1:02");
+        let a = put(&mut d, 0, 0, Field::Info(Info::Template));
+        assert_eq!(eval(&d, a, &cx), "Brief");
+        // Eingabeliste und Eingabefeld setzen Variablen, die Bedingungen danach lesen
+        let _ = put(&mut d, 1, 0, Field::DropDown { name: "Farbe".into(), items: vec!["rot".into(), "blau".into()], value: "blau".into() });
+        let a = put(&mut d, 1, 1, Field::GetVar { name: "Farbe".into(), fmt: String::new() });
+        assert_eq!(eval(&d, a, &cx), "blau");
+        let _ = put(&mut d, 1, 2, Field::Input { hint: "Betrag".into(), text: "1234,5".into(), var: "Betrag".into() });
+        let a = put(&mut d, 1, 3, Field::GetVar { name: "Betrag".into(), fmt: "#.##0,00 €".into() });
+        assert_eq!(eval(&d, a, &cx), "1.234,50 €");
+        let a = put(&mut d, 1, 4, Field::Cond { cond: "Farbe == \"blau\" AND Betrag > 1000".into(), then: "ja".into(), other: "nein".into() });
+        assert_eq!(eval(&d, a, &cx), "ja");
+        let _ = put(&mut d, 1, 5, Field::SetVar { name: "n".into(), value: "0,5".into(), show: true, fmt: "0%".into() });
+        let a = Pos::body(1, 5);
+        assert_eq!(eval(&d, a, &cx), "50%");
+        // Versteckter Absatz
+        let nums = Numbers::new(&d);
+        assert!(!para_hidden(&d, &nums, &cx, BODY, 0));
+        put(&mut d, 0, 0, Field::HiddenPara { cond: "Menge >= 5".into() });
+        let nums = Numbers::new(&d);
+        assert!(para_hidden(&d, &nums, &cx, BODY, 0));
+        // Export-Text ohne Umbruch
+        assert_eq!(static_text(&d, &Field::User { name: "Menge".into() }).as_deref(), Some("5,00"));
+        assert_eq!(static_text(&d, &Field::PageCount), None);
+        assert!(field_tip(&Field::Sender { part: "ort".into() }).contains("Ort"));
+    }
+
+    #[test]
+    fn querverweis_nummernformen() {
+        let mut d = doc_with(vec![Para::with_text("Überschrift 1", "Eins"), Para::with_text("Überschrift 2", "Zwei"), Para::with_text("Standard", "")]);
+        d.set.outline_list = LIST_OUTLINE.into();
+        d.para_mut(Pos::body(1, 0)).unwrap().id = 8;
+        let cx = cxt();
+        let r = |s: RefShow| Field::Ref { target: RefTarget::Para(8), show: s };
+        let a = put(&mut d, 2, 0, r(RefShow::NumberFull));
+        assert_eq!(eval(&d, a, &cx), "1.1");
+        let a = put(&mut d, 2, 0, r(RefShow::NumberNoContext));
+        assert_eq!(eval(&d, a, &cx), "1");
     }
 }

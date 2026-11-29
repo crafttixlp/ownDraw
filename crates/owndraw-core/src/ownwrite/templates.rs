@@ -42,7 +42,7 @@ fn fld(f: Field) -> Run {
     Run::inline(Inline::Field(f), Attr::default())
 }
 fn ph(hint: &str) -> Run {
-    fld(Field::Placeholder { hint: hint.into() })
+    fld(Field::Placeholder { hint: hint.into(), kind: Default::default() })
 }
 fn date_run(today: &str, fmt: &str) -> Run {
     fld(Field::Date { fixed: Some(today.into()), fmt: fmt.into() })
@@ -558,7 +558,7 @@ fn rechnung(author: &str, today: &str) -> Doc {
         false,
     );
     // Spalten: Pos., Beschreibung, Menge, Einzelpreis, Betrag; Zeile 0 = Kopf, 1–2 Positionen, 3–5 Summen
-    let f = |e: &str| vec![al(pr("Tabelleninhalt", vec![fld(Field::Formula { expr: e.into() })]), Align::Right)];
+    let f = |e: &str| vec![al(pr("Tabelleninhalt", vec![fld(Field::Formula { expr: e.into(), fmt: String::new() })]), Align::Right)];
     let items = mk_table(
         &mut d,
         &[w * 0.08, w * 0.42, w * 0.12, w * 0.19, w * 0.19],

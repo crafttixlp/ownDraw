@@ -423,14 +423,65 @@ pub fn rename_bookmark(doc: &mut Doc, old: &str, new: &str) -> bool {
             }
         }
     });
+    if let Some(bp) = doc.bookmark_props.remove(old) {
+        doc.bookmark_props.insert(new.to_string(), bp);
+    }
     true
+}
+
+/// Setzt „Ausblenden“ und die Bedingung einer Textmarke (beides leer/aus = Eigenschaften entfernen).
+pub fn set_bookmark_props(doc: &mut Doc, name: &str, hidden: bool, cond: &str) {
+    if !hidden && cond.trim().is_empty() {
+        doc.bookmark_props.remove(name);
+    } else {
+        doc.bookmark_props.insert(name.to_string(), BookmarkProps { hidden, cond: cond.trim().to_string() });
+    }
+}
+
+/// Ziel eines Dokument-Links: „#Textmarke“, „#|Überschrift“ (Text einer Überschrift im Haupttext) oder „#p<Kennung>“
+/// (Absatz mit [`Para::id`], z. B. aus Verzeichnissen). `None` bei äußeren Links oder unbekanntem Ziel.
+pub fn resolve_link(doc: &Doc, link: &str) -> Option<Pos> {
+    let t = link.strip_prefix('#')?;
+    if let Some(h) = t.strip_prefix('|') {
+        let want = h.trim();
+        for (b, blk) in doc.body().blocks.iter().enumerate() {
+            let Some(p) = blk.as_para() else { continue };
+            if doc.styles.para_fmt(p).outline_level == 0 {
+                continue;
+            }
+            let txt: String = p.runs.iter().filter(|r| r.a.inl.is_none() && r.a.del == 0).map(|r| r.t.as_str()).collect::<String>().replace(LINE_BREAK, " ");
+            if txt.trim() == want {
+                return Some(Pos::body(b, 0));
+            }
+        }
+        return None;
+    }
+    if let Some(id) = t.strip_prefix('p').and_then(|n| n.parse::<u32>().ok()) {
+        if id != 0 {
+            for (s, st) in &doc.stories {
+                if let Some(b) = st.blocks.iter().position(|blk| blk.as_para().is_some_and(|p| p.id == id)) {
+                    return Some(Pos::new(*s, b, 0));
+                }
+            }
+        }
+        if !has_bookmark(doc, t) {
+            return None;
+        }
+    }
+    bookmark_range(doc, t).map(|(a, _)| a)
 }
 
 // ---------------------------------------------------------------- Verzeichniseinträge
 
 /// Fügt einen Verzeichniseintrag (unsichtbar) bei `pos` ein; Rückgabe: Position dahinter.
 pub fn insert_index_mark(doc: &mut Doc, pos: Pos, entry: &str, key: &str, index: &str, level: u8) -> Pos {
-    match put_inline(doc, pos, Inline::IndexMark { entry: entry.into(), key: key.into(), index: index.into(), level }) {
+    insert_index_mark_ex(doc, pos, entry, key, "", false, index, level)
+}
+
+/// Wie [`insert_index_mark`], zusätzlich mit 2. Schlüssel und „Haupteintrag“ (Stichwortverzeichnis).
+#[allow(clippy::too_many_arguments)]
+pub fn insert_index_mark_ex(doc: &mut Doc, pos: Pos, entry: &str, key: &str, key2: &str, main: bool, index: &str, level: u8) -> Pos {
+    match put_inline(doc, pos, Inline::IndexMark { entry: entry.into(), key: key.into(), index: index.into(), level, key2: key2.trim().into(), main }) {
         Some(p) => Pos::new(p.s, p.b, p.o + 1),
         None => doc.clamp(pos),
     }
@@ -438,7 +489,7 @@ pub fn insert_index_mark(doc: &mut Doc, pos: Pos, entry: &str, key: &str, index:
 
 /// Alle Verzeichniseinträge: (Position, Eintrag, Schlüssel, Verzeichnis, Ebene) in Lesereihenfolge.
 pub fn index_marks(doc: &Doc) -> Vec<(Pos, String, String, String, u8)> {
-    inlines_in_order(doc).into_iter().filter_map(|(p, i)| if let Inline::IndexMark { entry, key, index, level } = i { Some((p, entry, key, index, level)) } else { None }).collect()
+    inlines_in_order(doc).into_iter().filter_map(|(p, i)| if let Inline::IndexMark { entry, key, index, level, .. } = i { Some((p, entry, key, index, level)) } else { None }).collect()
 }
 
 // ---------------------------------------------------------------- Bereiche
@@ -531,6 +582,80 @@ pub fn section_at(doc: &Doc, pos: Pos) -> Option<u32> {
         }
     }
     None
+}
+
+/// Geschützter Bereich (Schalter „Schützen“ bzw. geschütztes Verzeichnis), den die Auswahl `a..b` berührt.
+/// Steht die Auswahl in einer Zelle, Note oder einem Rahmen, zählt der Bereich des umgebenden Absatzes.
+pub fn protected_at(doc: &Doc, a: Pos, b: Pos) -> Option<u32> {
+    let prot = |id: u32| doc.sections.get(&id).is_some_and(|s| s.protect || s.index.as_ref().is_some_and(|d| d.protect));
+    let (a, b) = if a.s == b.s { ordered(a, b) } else { (a, a) };
+    let n = doc.story(a.s).blocks.len();
+    for blk in a.b..=b.b.min(n.saturating_sub(1)) {
+        let mut pos = Pos::new(a.s, blk, 0);
+        // nach außen: von der Zelle zur Tabelle, von Note/Rahmen zum Anker
+        for _ in 0..16 {
+            if let Some(id) = section_at(doc, pos).filter(|id| prot(*id)) {
+                return Some(id);
+            }
+            pos = match doc.owner(pos.s) {
+                Owner::Note(id) => match note_anchor(doc, id) {
+                    Some(p) => p,
+                    None => break,
+                },
+                Owner::Frame(id) => match find_inline(doc, &|i| matches!(i, Inline::Frame(x) if *x == id)) {
+                    Some(p) => p,
+                    None => break,
+                },
+                _ => break,
+            };
+        }
+    }
+    None
+}
+
+/// Hat eine Änderung von `before` nach `after` einen geschützten Bereich verändert (seine Blöcke, oder die Story der
+/// Schreibmarke `cur`, wenn sie in einem geschützten Bereich, dessen Tabellenzelle, Note oder Rahmen stand)? Liefert den Bereich.
+pub fn protected_changed(before: &Doc, after: &Doc, cur: Pos) -> Option<u32> {
+    let prot: Vec<u32> = before.sections.iter().filter(|(_, s)| s.protect || s.index.as_ref().is_some_and(|d| d.protect)).map(|(id, _)| *id).collect();
+    if prot.is_empty() {
+        return None;
+    }
+    for id in &prot {
+        for (sid, st) in &before.stories {
+            let a: Vec<&Block> = st.blocks.iter().filter(|b| b.sec() == *id).collect();
+            let b: Vec<&Block> = after.stories.get(sid).map(|t| t.blocks.iter().filter(|b| b.sec() == *id).collect()).unwrap_or_default();
+            if a != b {
+                return Some(*id);
+            }
+        }
+    }
+    if before.stories.contains_key(&cur.s) && cur.s != BODY {
+        if let Some(id) = protected_at(before, cur, cur) {
+            if before.stories.get(&cur.s).map(|s| &s.blocks) != after.stories.get(&cur.s).map(|s| &s.blocks) {
+                return Some(id);
+            }
+        }
+    }
+    None
+}
+
+/// Ersetzt den Inhalt des Bereichs durch den Haupttext von `src` (Bereichsverknüpfung „Aktualisieren“): Zellen,
+/// Rahmen und Noten werden mit neuen Kennungen übernommen. `false`, wenn es den Bereich nicht gibt.
+pub fn replace_section_content(doc: &mut Doc, id: u32, src: &Doc) -> bool {
+    let Some((s, a, b)) = section_range(doc, id) else { return false };
+    let mut blocks = super::merge::copy_body(doc, src);
+    for blk in &mut blocks {
+        set_sec(blk, id);
+    }
+    if blocks.is_empty() {
+        blocks.push(Block::para(Para { sec: id, ..Para::default() }));
+    }
+    let st = doc.story_mut(s);
+    let b = b.min(st.blocks.len().saturating_sub(1));
+    st.blocks.splice(a..=b, blocks);
+    st.fix();
+    doc.gc();
+    true
 }
 
 /// Story sowie erster und letzter Block eines Bereichs.
@@ -927,5 +1052,77 @@ mod tests {
         assert!(comment_range(&d, b).is_some());
         assert_eq!(delete_comments_by(&mut d, "Niemand"), 0);
         check(&d);
+    }
+
+    #[test]
+    fn linkziele_aufloesen() {
+        let mut d = doc_with(&["Vorn", "Kapitel Zwei", "Text"]);
+        d.story_mut(BODY).para_mut(1).unwrap().style = "Überschrift 1".into();
+        d.story_mut(BODY).para_mut(2).unwrap().id = 42;
+        assert!(insert_bookmark(&mut d, Pos::body(2, 1), Pos::body(2, 3), "marke"));
+        assert_eq!(resolve_link(&d, "#|Kapitel Zwei"), Some(Pos::body(1, 0)));
+        assert_eq!(resolve_link(&d, "#| Kapitel Zwei "), Some(Pos::body(1, 0)));
+        assert_eq!(resolve_link(&d, "#|Fehlt"), None);
+        assert_eq!(resolve_link(&d, "#p42"), Some(Pos::body(2, 0)));
+        assert_eq!(resolve_link(&d, "#p999"), None);
+        assert_eq!(resolve_link(&d, "#marke").map(|p| p.b), Some(2));
+        assert_eq!(resolve_link(&d, "https://x.de"), None);
+        assert_eq!(resolve_link(&d, "#"), None);
+        // Eigenschaften wandern beim Umbenennen mit
+        set_bookmark_props(&mut d, "marke", true, "");
+        assert!(rename_bookmark(&mut d, "marke", "neu"));
+        assert!(d.bookmark_props.get("neu").is_some_and(|p| p.hidden) && !d.bookmark_props.contains_key("marke"));
+        set_bookmark_props(&mut d, "neu", false, "");
+        assert!(d.bookmark_props.is_empty());
+    }
+
+    #[test]
+    fn geschuetzte_bereiche_und_verknuepfung() {
+        let mut d = doc_with(&["frei", "geschützt", "frei"]);
+        d.story_mut(BODY).para_mut(1).unwrap().sec = 7;
+        d.sections.insert(7, Section { name: "B".into(), protect: true, ..Default::default() });
+        assert_eq!(protected_at(&d, Pos::body(0, 0), Pos::body(0, 2)), None);
+        assert_eq!(protected_at(&d, Pos::body(1, 1), Pos::body(1, 1)), Some(7));
+        assert_eq!(protected_at(&d, Pos::body(2, 0), Pos::body(0, 0)), Some(7));
+        assert_eq!(protected_at(&d, Pos::body(99, 0), Pos::body(99, 0)), None);
+        // Fußnote in einem geschützten Bereich ist ebenfalls geschützt
+        let (id, _) = insert_note(&mut d, Pos::body(1, 2), false, "");
+        let ns = d.notes[&id].story;
+        assert_eq!(protected_at(&d, Pos::new(ns, 0, 0), Pos::new(ns, 0, 0)), Some(7));
+        d.sections.get_mut(&7).unwrap().protect = false;
+        assert_eq!(protected_at(&d, Pos::body(1, 1), Pos::body(1, 1)), None);
+        // Inhalt aus einer anderen Datei übernehmen
+        let src = doc_with(&["Neu 1", "Neu 2"]);
+        assert!(replace_section_content(&mut d, 7, &src));
+        let t: Vec<String> = (0..d.body().len()).map(|b| txt(&d, b)).collect();
+        assert_eq!(t, ["frei", "Neu 1", "Neu 2", "frei"]);
+        assert!(d.body().blocks[1].sec() == 7 && d.body().blocks[2].sec() == 7 && d.body().blocks[3].sec() == 0);
+        assert!(!replace_section_content(&mut d, 999, &src));
+        assert!(replace_section_content(&mut d, 7, &Doc::new()));
+        assert_eq!(d.body().blocks.iter().filter(|b| b.sec() == 7).count(), 1);
+    }
+
+    #[test]
+    fn aenderung_im_geschuetzten_bereich_erkennen() {
+        let mut d = doc_with(&["frei", "geschützt", "frei"]);
+        d.story_mut(BODY).para_mut(1).unwrap().sec = 7;
+        d.sections.insert(7, Section { name: "B".into(), protect: true, ..Default::default() });
+        let mut a = d.clone();
+        a.story_mut(BODY).para_mut(0).unwrap().insert(0, "x", &Attr::default());
+        assert_eq!(protected_changed(&d, &a, Pos::body(0, 0)), None);
+        let mut b = d.clone();
+        b.story_mut(BODY).para_mut(1).unwrap().insert(0, "x", &Attr::default());
+        assert_eq!(protected_changed(&d, &b, Pos::body(1, 0)), Some(7));
+        let mut c = d.clone();
+        c.story_mut(BODY).blocks.remove(1);
+        assert_eq!(protected_changed(&d, &c, Pos::body(0, 0)), Some(7));
+        // Fußnote im geschützten Bereich
+        let (id, _) = insert_note(&mut d, Pos::body(1, 2), false, "");
+        let ns = d.notes[&id].story;
+        let mut e = d.clone();
+        e.story_mut(ns).para_mut(0).unwrap().insert(0, "x", &Attr::default());
+        assert_eq!(protected_changed(&d, &e, Pos::new(ns, 0, 0)), Some(7));
+        d.sections.get_mut(&7).unwrap().protect = false;
+        assert_eq!(protected_changed(&d, &b, Pos::body(1, 0)), None);
     }
 }

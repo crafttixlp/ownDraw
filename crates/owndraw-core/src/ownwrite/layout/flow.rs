@@ -754,12 +754,16 @@ impl<'a> Pass<'a> {
                     e += 1;
                 }
                 if let Some(sd) = doc.sections.get(&sec) {
-                    if !sd.hidden || self.cx.show_hidden {
+                    if !crate::ownwrite::fields::section_hidden(doc, self.nums, self.cx, sd, Pos::new(s, b, 0)) || self.cx.show_hidden {
                         self.place_section(fl, s, b, e, sec, sd);
                     }
                     b = e;
                     continue;
                 }
+            }
+            if !self.cx.show_hidden && st.blocks[b].as_para().is_some_and(|p| p.runs.iter().any(|r| matches!(r.a.inl, Some(Inline::Field(Field::HiddenPara { .. }))))) && crate::ownwrite::fields::para_hidden(doc, self.nums, self.cx, s, b) {
+                b += 1;
+                continue;
             }
             let keep = match &st.blocks[b] {
                 Block::Para(p) => self.place_para(fl, s, b, p),
@@ -785,12 +789,29 @@ impl<'a> Pass<'a> {
         fl.x = fl.base_x + fl.sec_ind.0;
         fl.w = (fl.base_w - fl.sec_ind.0 - fl.sec_ind.1).max(20.0);
         fl.sec_bg = if sd.bg != 0 { Some((sd.bg, fl.y, fl.sink.back.len())) } else { None };
+        let collect = sd.foot_end || sd.end_end;
+        if collect {
+            self.collect.push((sec, sd.foot_end, sd.end_end, Vec::new()));
+        }
         if sd.cols.n > 1 {
             self.section_cols(fl, s, b, e, sd);
         } else {
             self.place_blocks(fl, s, b, e);
         }
         self.end_deco(fl);
+        // gesammelte Noten am Ende des Bereichs (Fußnoten vor Endnoten, je in Reihenfolge der Anker)
+        if collect {
+            if let Some((_, _, _, ids)) = self.collect.pop() {
+                let (mut foot, end): (Vec<u32>, Vec<u32>) = ids.into_iter().partition(|id| self.doc.notes.get(id).is_some_and(|n| !n.end));
+                foot.extend(end);
+                if !foot.is_empty() {
+                    let sep = Rect::new(fl.x, fl.y + 4.0, fl.w * 0.25, 0.0);
+                    fl.sink.main.push(Item::Stroke { x0: sep.x, y0: sep.y, x1: sep.x + sep.w, y1: sep.y, w: 0.5, color: 0xFF000000, style: BorderStyle::Solid });
+                    fl.y += 8.0;
+                    self.place_note_list(fl, &foot);
+                }
+            }
+        }
         if let Some((c, y0, idx)) = fl.sec_bg.take() {
             if fl.y > y0 + 0.01 {
                 let i = idx.min(fl.sink.back.len());
@@ -994,7 +1015,7 @@ impl<'a> Pass<'a> {
         let st = doc.story(s);
         let Some(blk) = st.blocks.get(b) else { return 0.0 };
         if let Some(sd) = doc.sections.get(&blk.sec()) {
-            if sd.hidden && !self.cx.show_hidden {
+            if !self.cx.show_hidden && crate::ownwrite::fields::section_hidden(doc, self.nums, self.cx, sd, Pos::new(s, b, 0)) {
                 return 0.0;
             }
         }

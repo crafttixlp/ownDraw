@@ -535,15 +535,23 @@ impl W<'_> {
                 Some(n) => format!(r#"<w:bookmarkEnd w:id="{n}"/>"#),
                 None => String::new(),
             },
-            Inline::IndexMark { entry, key, index, level } => {
+            Inline::IndexMark { entry, key, key2, main, index, level } => {
                 let instr = if index == "toc" {
                     format!("TC \"{}\" \\l {}", entry.replace('"', "'"), (*level).max(1))
                 } else {
-                    let e = if key.is_empty() { entry.replace('"', "'") } else { format!("{}:{}", key.replace(['"', ':'], "'"), entry.replace('"', "'")) };
+                    let mut e = String::new();
+                    for k in [key, key2] {
+                        if !k.is_empty() {
+                            e.push_str(&k.replace(['"', ':'], "'"));
+                            e.push(':');
+                        }
+                    }
+                    e.push_str(&entry.replace('"', "'"));
+                    let b = if *main { " \\b" } else { "" };
                     if index.is_empty() {
-                        format!("XE \"{e}\"")
+                        format!("XE \"{e}\"{b}")
                     } else {
-                        format!("XE \"{e}\" \\f \"{}\"", index.replace('"', "'"))
+                        format!("XE \"{e}\"{b} \\f \"{}\"", index.replace('"', "'"))
                     }
                 };
                 format!(
@@ -603,6 +611,7 @@ impl W<'_> {
                 Info::Created => m.created.clone(),
                 Info::Modified => m.modified.clone(),
                 Info::FileName => String::new(),
+                _ => crate::ownwrite::fields::static_text(self.doc, f).unwrap_or_default(),
             },
             Field::Stat(_) => "1".into(),
             Field::Chapter { .. } => String::new(),
@@ -620,11 +629,11 @@ impl W<'_> {
             Field::SetVar { value, show, .. } => if *show { value.clone() } else { String::new() },
             Field::GetVar { .. } => String::new(),
             Field::Input { text, .. } => text.clone(),
-            Field::Placeholder { hint } => hint.clone(),
+            Field::Placeholder { hint, .. } => hint.clone(),
             Field::Merge { name } => format!("«{name}»"),
             Field::Cite { source } => self.doc.sources.iter().find(|s| s.id == *source).map(|s| format!("({})", s.key)).unwrap_or_default(),
             Field::Formula { .. } => String::new(),
-            Field::Hidden { text, hidden } => if *hidden { String::new() } else { text.clone() },
+            f => crate::ownwrite::fields::static_text(self.doc, f).unwrap_or_default(),
         }
     }
 
@@ -658,6 +667,10 @@ impl W<'_> {
                     Info::Created => "CREATEDATE \\@ \"dd.MM.yyyy\"",
                     Info::Modified => "SAVEDATE \\@ \"dd.MM.yyyy\"",
                     Info::FileName => "FILENAME",
+                    Info::EditTime => "EDITTIME",
+                    Info::Printed => "PRINTDATE \\@ \"dd.MM.yyyy\"",
+                    Info::Revision => "REVNUM",
+                    Info::Template => "TEMPLATE",
                 };
                 fld(rpr, k, &res)
             }
@@ -685,36 +698,48 @@ impl W<'_> {
                 let instr = match (target, show) {
                     (_, RefShow::Page) => format!("PAGEREF {bm} \\h"),
                     (RefTarget::Note(_), _) => format!("NOTEREF {bm} \\h"),
-                    (_, RefShow::Number) => format!("REF {bm} \\n \\h"),
+                    (_, RefShow::Number) => format!("REF {bm} \\r \\h"),
+                    (_, RefShow::NumberNoContext) => format!("REF {bm} \\n \\h"),
+                    (_, RefShow::NumberFull) => format!("REF {bm} \\w \\h"),
                     (_, RefShow::AboveBelow) => format!("REF {bm} \\p"),
                     _ => format!("REF {bm} \\h"),
                 };
                 fld(rpr, &instr, &res)
             }
             Field::Seq { cat } => fld(rpr, &format!("SEQ {} \\* ARABIC", quote_arg(cat)), &res),
-            Field::SetVar { name, value, show } => {
+            Field::SetVar { name, value, show, .. } => {
                 let mut o = fld(rpr, &format!("SET {} \"{}\"", bookmark_name(name), value.replace('"', "'")), "");
                 if *show {
                     o.push_str(&text_xml(value, rpr, false));
                 }
                 o
             }
-            Field::GetVar { name } => fld(rpr, &format!("REF {}", bookmark_name(name)), &res),
-            Field::Input { hint, text } => fld(rpr, &format!("FILLIN \"{}\" \\d \"{}\"", hint.replace('"', "'"), text.replace('"', "'")), &res),
-            Field::Placeholder { hint } => fld(rpr, "MACROBUTTON NoMacro", hint),
+            Field::GetVar { name, .. } => fld(rpr, &format!("REF {}", bookmark_name(name)), &res),
+            Field::Input { hint, text, .. } => fld(rpr, &format!("FILLIN \"{}\" \\d \"{}\"", hint.replace('"', "'"), text.replace('"', "'")), &res),
+            Field::Placeholder { hint, .. } => fld(rpr, "MACROBUTTON NoMacro", hint),
             Field::Merge { name } => fld(rpr, &format!("MERGEFIELD {}", quote_arg(name)), &res),
             Field::Cite { source } => {
                 let key = self.doc.sources.iter().find(|s| s.id == *source).map(|s| s.key.clone()).unwrap_or_default();
                 fld(rpr, &format!("CITATION {} \\l 1031", quote_arg(&key)), &res)
             }
-            Field::Formula { expr } => fld(rpr, &format!("= {}", formula_to_word(expr)), &res),
-            Field::Hidden { text, hidden } => {
-                if *hidden {
+            Field::Formula { expr, .. } => fld(rpr, &format!("= {}", formula_to_word(expr)), &res),
+            Field::Hidden { text, .. } => {
+                if res.is_empty() {
                     text_xml(text, "<w:rPr><w:vanish/></w:rPr>", false)
                 } else {
                     text_xml(text, rpr, false)
                 }
             }
+            Field::Cond { cond, then, other } => {
+                fld(rpr, &format!("IF {} \"{}\" \"{}\"", cond.replace('"', "'"), then.replace('"', "'"), other.replace('"', "'")), &res)
+            }
+            Field::CustomInfo { name } => fld(rpr, &format!("DOCPROPERTY {}", quote_arg(name)), &res),
+            Field::User { name } => fld(rpr, &format!("DOCVARIABLE {}", quote_arg(name)), &res),
+            Field::RecordNumber => fld(rpr, "MERGEREC", &res),
+            Field::NextRecord { cond } if cond.trim().is_empty() => fld(rpr, "NEXT", ""),
+            Field::NextRecord { cond } => fld(rpr, &format!("NEXTIF {}", cond.replace('"', "'")), ""),
+            Field::AnyRecord { .. } | Field::HiddenPara { .. } | Field::PageVarSet { .. } => String::new(),
+            _ => text_xml(&res, rpr, false),
         }
     }
 

@@ -88,11 +88,13 @@ pub struct Cx {
     pub web: Option<f32>,
     /// Für Druck und PDF: Rahmen mit „Nicht drucken“ werden gesetzt (Platz, Umlauf), aber nicht gezeichnet.
     pub print: bool,
+    /// Benutzerdaten der App für das Absender-Feld: (Schlüssel wie „name“, „email“, „firma“ …, Wert).
+    pub user: Vec<(String, String)>,
 }
 
 impl Default for Cx {
     fn default() -> Self {
-        Cx { today: "2026-01-01".into(), now: "12:00:00".into(), file_name: String::new(), show_changes: true, show_hidden: false, field_names: false, merge_row: None, web: None, print: false }
+        Cx { today: "2026-01-01".into(), now: "12:00:00".into(), file_name: String::new(), show_changes: true, show_hidden: false, field_names: false, merge_row: None, web: None, print: false, user: Vec::new() }
     }
 }
 

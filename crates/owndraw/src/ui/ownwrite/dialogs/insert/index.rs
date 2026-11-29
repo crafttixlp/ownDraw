@@ -6,15 +6,27 @@ use super::{caption, width};
 use crate::app::Shared;
 use crate::style::{c, fs, pal};
 use egui::{pos2, Align2};
+use owndraw_core::ownwrite::index::{default_structure, parse_structure, structure_for, structure_text, Token};
 use owndraw_core::ownwrite::{index, notes, Block, Doc, IndexDef, IndexKind, Inline, Layout, Pos, OBJ};
 
-const KINDS: [(IndexKind, &str); 6] = [
+const KINDS: [(IndexKind, &str); 7] = [
     (IndexKind::Toc, "Inhaltsverzeichnis"),
     (IndexKind::Alphabetical, "Stichwortverzeichnis"),
     (IndexKind::Figures, "Abbildungsverzeichnis"),
     (IndexKind::Tables, "Tabellenverzeichnis"),
     (IndexKind::Bibliography, "Literaturverzeichnis"),
     (IndexKind::User, "Benutzerdefiniert"),
+    (IndexKind::Objects, "Objektverzeichnis"),
+];
+
+/// Bausteine für den Eintragsaufbau: (Baustein, Knopf, Erklärung).
+const TOKENS: [(&str, &str, &str); 6] = [
+    ("E#", "E#", "Kapitelnummer"),
+    ("E", "E", "Eintrag"),
+    ("T.", "T", "Tabulator mit Füllzeichen"),
+    ("#", "#", "Seitenzahl"),
+    ("LS", "LS", "Hyperlink Anfang"),
+    ("LE", "LE", "Hyperlink Ende"),
 ];
 
 fn kind_title(k: IndexKind) -> &'static str {
@@ -35,18 +47,24 @@ pub struct IndexDlg {
     add_level: i32,
     preview: Vec<String>,
     key: Option<(IndexDef, i32)>,
+    /// Hintergrundfarbe des Verzeichnisbereichs (0 = keine).
+    bg: u32,
+    /// Ebene, deren Eintragsaufbau bearbeitet wird (1..=10).
+    st_level: i32,
+    /// Fester Text für den nächsten Baustein.
+    st_text: String,
 }
 
 impl IndexDlg {
     /// Bearbeitet das Verzeichnis an der Schreibmarke, sonst neues.
     pub fn new(w: &mut Writer) -> IndexDlg {
         let sec = index::index_at(&w.d, w.cur);
-        let (def, cols) = match sec.and_then(|s| w.d.sections.get(&s)) {
-            Some(s) => (s.index.clone().unwrap_or_default(), s.cols.n.max(1) as i32),
-            None => (IndexDef::default(), 1),
+        let (def, cols, bg) = match sec.and_then(|s| w.d.sections.get(&s)) {
+            Some(s) => (s.index.clone().unwrap_or_default(), s.cols.n.max(1) as i32, s.bg),
+            None => (IndexDef::default(), 1, 0),
         };
         let lay = w.layout().clone();
-        IndexDlg { orig: def.clone(), def, sec, cols, orig_cols: cols, pos: w.cur, lay, tab: 0, add_style: String::new(), add_level: 1, preview: Vec::new(), key: None }
+        IndexDlg { orig: def.clone(), def, sec, cols, orig_cols: cols, pos: w.cur, lay, tab: 0, add_style: String::new(), add_level: 1, preview: Vec::new(), key: None, bg, st_level: 1, st_text: String::new() }
     }
 
     /// Erzeugt den Text des Verzeichnisses in einer Kopie des Dokuments.
@@ -78,10 +96,24 @@ impl IndexDlg {
     fn leveled(&self) -> bool {
         matches!(self.def.kind, IndexKind::Toc | IndexKind::User)
     }
+
+    /// Zahl der Ebenen, deren Aufbau sich einstellen lässt.
+    fn struct_levels(&self) -> i32 {
+        match self.def.kind {
+            IndexKind::Toc | IndexKind::User => self.def.levels.clamp(1, 10) as i32,
+            IndexKind::Alphabetical => 3,
+            _ => 1,
+        }
+    }
 }
 
 impl Dialog for IndexDlg {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        // Konkordanzdatei aus „Datei laden …“
+        if let Some((name, text)) = w.concord_in.take() {
+            self.def.concordance = text;
+            self.def.concordance_name = name;
+        }
         let cur_key = (self.def.clone(), self.cols);
         if self.key.as_ref() != Some(&cur_key) {
             self.preview = self.build(&w.d);
@@ -91,7 +123,7 @@ impl Dialog for IndexDlg {
         let narrow = super::super::super::narrow(ctx);
         let title = if self.sec.is_some() { "Verzeichnis bearbeiten" } else { "Verzeichnis einfügen" };
         let r = widgets::Dlg::new("w-index", title).width(width(ctx, 600.0)).ok(if self.sec.is_some() { "Übernehmen" } else { "Einfügen" }).extra(&["Zurücksetzen"]).show(ctx, |ui| {
-            widgets::tabs(ui, &mut self.tab, &["Verzeichnis", "Erzeugen aus", "Einträge"]);
+            widgets::tabs(ui, &mut self.tab, &["Verzeichnis", "Erzeugen aus", "Einträge", "Hintergrund"]);
             match self.tab {
                 0 => {
                     widgets::group(ui, "Verzeichnis", |ui| {
@@ -149,6 +181,29 @@ impl Dialog for IndexDlg {
                         }
                         IndexKind::Alphabetical => {
                             widgets::hint(ui, "Das Stichwortverzeichnis entsteht aus deinen Verzeichniseinträgen (Einfügen > Verzeichniseintrag).");
+                            widgets::check(ui, &mut self.def.case_sensitive, "Groß- und Kleinschreibung unterscheiden");
+                            widgets::check(ui, &mut self.def.main_bold, "Seitenzahl von Haupteinträgen fett");
+                            ui.add_space(4.0);
+                            caption(ui, "Konkordanzdatei: je Zeile „Suchbegriff;Eintrag;1. Schlüssel;2. Schlüssel;Groß/Klein (0/1);Ganze Wörter (0/1)“. Beim Aktualisieren werden alle Fundstellen markiert.");
+                            ui.horizontal_wrapped(|ui| {
+                                if crate::style::outline_btn(ui, "Datei laden …", 28.0).clicked() {
+                                    sh.reqs.push(crate::app::Req::PickOpen { purpose: crate::app::PickPurpose::Writer(super::super::super::files::Pick::Concordance), kinds: vec![crate::platform::FileKind::Any] });
+                                }
+                                if !self.def.concordance.is_empty() && crate::style::plain_btn(ui, "Leeren", 28.0).clicked() {
+                                    self.def.concordance.clear();
+                                    self.def.concordance_name.clear();
+                                }
+                                if !self.def.concordance_name.is_empty() {
+                                    caption(ui, &self.def.concordance_name);
+                                }
+                            });
+                            widgets::text_multi(ui, &mut self.def.concordance, "Haus;Haus;Gebäude;;0;1", 4);
+                        }
+                        IndexKind::Objects => {
+                            widgets::check(ui, &mut self.def.objects[0], "Formeln");
+                            widgets::check(ui, &mut self.def.objects[1], "Diagramme");
+                            widgets::check(ui, &mut self.def.objects[2], "Zeichnungen und Formen");
+                            widgets::hint(ui, "Aufgeführt werden die Objekte mit ihrem Namen (Kontextmenü ▸ Name und Beschreibung).");
                         }
                         IndexKind::Figures | IndexKind::Tables => {
                             let items: Vec<String> = ["Abbildung", "Tabelle", "Text", "Zeichnung"].iter().map(|s| s.to_string()).collect();
@@ -163,10 +218,65 @@ impl Dialog for IndexDlg {
                         IndexKind::Bibliography => widgets::hint(ui, "Das Literaturverzeichnis zeigt alle Quellen aus der Literaturdatenbank (Einfügen > Literaturdatenbank)."),
                     });
                 }
+                3 => {
+                    widgets::group(ui, "Hintergrund", |ui| {
+                        widgets::row(ui, "Farbe", |ui| {
+                            let mut o = if self.bg == 0 { None } else { Some(self.bg) };
+                            if widgets::color_btn(ui, "w-index-bg", &mut o, "Keine Füllung") {
+                                self.bg = o.unwrap_or(0);
+                            }
+                        });
+                        caption(ui, "Füllt den ganzen Verzeichnisbereich hinter dem Text.");
+                    });
+                }
                 _ => {
+                    if self.def.kind != IndexKind::Bibliography {
+                        widgets::group(ui, "Struktur je Ebene", |ui| {
+                            let n = self.struct_levels();
+                            if n > 1 {
+                                widgets::row(ui, "Ebene", |ui| widgets::int(ui, &mut self.st_level, 1..=n));
+                            }
+                            let lv = self.st_level.clamp(1, n) as u8;
+                            let i = (lv - 1) as usize;
+                            let mut cur = structure_text(&structure_for(&self.def, lv));
+                            let before = cur.clone();
+                            widgets::text(ui, &mut cur, "LS E# E T. # LE");
+                            ui.horizontal_wrapped(|ui| {
+                                for (tok, btn, tip) in TOKENS {
+                                    if ui.button(btn).on_hover_text(tip).clicked() {
+                                        cur = format!("{} {tok}", cur.trim()).trim().to_string();
+                                    }
+                                }
+                            });
+                            ui.horizontal_wrapped(|ui| {
+                                widgets::text(ui, &mut self.st_text, "fester Text");
+                                if ui.add_enabled_ui(!self.st_text.is_empty(), |ui| ui.button("Text anfügen")).inner.clicked() {
+                                    cur = format!("{} \"{}\"", cur.trim(), self.st_text.replace('"', "'")).trim().to_string();
+                                    self.st_text.clear();
+                                }
+                                if crate::style::plain_btn(ui, "Standard", 28.0).clicked() {
+                                    cur = structure_text(&default_structure(&self.def));
+                                }
+                            });
+                            if cur != before {
+                                if self.def.structure.len() <= i {
+                                    self.def.structure.resize(i + 1, String::new());
+                                }
+                                let norm = structure_text(&parse_structure(&cur));
+                                self.def.structure[i] = if norm == structure_text(&default_structure(&self.def)) { String::new() } else { cur };
+                                while self.def.structure.last().is_some_and(|s| s.is_empty()) {
+                                    self.def.structure.pop();
+                                }
+                            }
+                            caption(ui, "E# Kapitelnummer, E Eintrag, T Tabulator (T. mit Punkten, T- mit Strichen), # Seitenzahl, LS/LE Anfang und Ende des Hyperlinks, Text in Anführungszeichen.");
+                            if structure_for(&self.def, lv).iter().filter(|t| matches!(t, Token::LinkStart)).count() != structure_for(&self.def, lv).iter().filter(|t| matches!(t, Token::LinkEnd)).count() {
+                                widgets::hint(ui, "LS und LE gehören zusammen; ein fehlendes LE reicht den Link bis zum Ende.");
+                            }
+                        });
+                    }
                     widgets::group(ui, "Aufbau der Einträge", |ui| {
                         if matches!(self.def.kind, IndexKind::Bibliography | IndexKind::Alphabetical) {
-                            widgets::hint(ui, "Diese Art hat einen festen Aufbau.");
+                            widgets::hint(ui, if self.def.kind == IndexKind::Bibliography { "Diese Art hat einen festen Aufbau." } else { "Die Seitenzahlen folgen dem Eintrag; Haupteinträge sind fett, wenn eingestellt." });
                         } else {
                             widgets::check(ui, &mut self.def.page_numbers, "Seitenzahl");
                             ui.add_enabled_ui(self.def.page_numbers, |ui| {
@@ -177,7 +287,7 @@ impl Dialog for IndexDlg {
                             });
                             widgets::check(ui, &mut self.def.links, "Einträge als Link (Klick springt zur Stelle)");
                         }
-                        widgets::hint(ui, "Aufbau und Aussehen je Ebene kommen von den Verzeichnisvorlagen („Verzeichnis 1“ bis „Verzeichnis 10“ in den Formatvorlagen).");
+                        widgets::hint(ui, "Das Aussehen je Ebene kommt von den Verzeichnisvorlagen („Verzeichnis 1“ bis „Verzeichnis 10“ in den Formatvorlagen).");
                     });
                 }
             }
@@ -198,14 +308,16 @@ impl Dialog for IndexDlg {
         });
         match r {
             Done::Ok => {
-                let (def, cols, lay) = (self.def.clone(), self.cols.clamp(1, 6) as u8, self.lay.clone());
+                let (def, cols, lay, bg) = (self.def.clone(), self.cols.clamp(1, 6) as u8, self.lay.clone(), self.bg);
                 let pos = self.pos;
+                w.prot_ok = true;
                 let id = match self.sec {
                     Some(id) => {
                         w.apply(sh.now, |d| {
                             if let Some(s) = d.sections.get_mut(&id) {
                                 s.protect = def.protect;
                                 s.cols.n = cols;
+                                s.bg = bg;
                                 s.index = Some(def);
                             }
                             index::update_index(d, id, &lay);
@@ -216,6 +328,7 @@ impl Dialog for IndexDlg {
                         let id = index::insert_index(d, pos, def, &lay);
                         if let Some(s) = d.sections.get_mut(&id) {
                             s.cols.n = cols;
+                            s.bg = bg;
                         }
                         id
                     }),
@@ -230,6 +343,9 @@ impl Dialog for IndexDlg {
             Done::Extra(_) => {
                 self.def = self.orig.clone();
                 self.cols = self.orig_cols;
+                if let Some(s) = self.sec.and_then(|id| w.d.sections.get(&id)) {
+                    self.bg = s.bg;
+                }
                 true
             }
             Done::Cancel => false,
@@ -263,6 +379,7 @@ pub struct IndexMarkDlg {
     target: usize,
     entry: String,
     key: String,
+    key2: String,
     level: i32,
     main: bool,
     all: bool,
@@ -277,14 +394,15 @@ impl IndexMarkDlg {
                 targets.push((d.name.clone(), d.name.clone()));
             }
         }
-        let mut d = IndexMarkDlg { edit, pos: w.cur, targets, target: 0, entry: String::new(), key: String::new(), level: 1, main: false, all: false };
+        let mut d = IndexMarkDlg { edit, pos: w.cur, targets, target: 0, entry: String::new(), key: String::new(), key2: String::new(), level: 1, main: false, all: false };
         if edit {
-            if let Some((p, Inline::IndexMark { entry, key, index, level })) = w.inline_near() {
+            if let Some((p, Inline::IndexMark { entry, key, index, level, key2, main })) = w.inline_near() {
                 d.pos = p;
                 d.entry = entry.clone();
                 d.key = key.clone();
+                d.key2 = key2.clone();
                 d.level = (*level as i32).max(1);
-                d.main = *level > 0;
+                d.main = *main || (index.is_empty() && *level > 0);
                 d.target = match d.targets.iter().position(|(k, _)| k == index) {
                     Some(i) => i,
                     None => {
@@ -321,7 +439,8 @@ impl Dialog for IndexMarkDlg {
                     widgets::row(ui, "Eintrag", |ui| widgets::text(ui, &mut self.entry, "Text im Verzeichnis"));
                     if alpha {
                         widgets::row(ui, "1. Schlüssel", |ui| widgets::text(ui, &mut self.key, "Oberbegriff (freiwillig)"));
-                        widgets::check(ui, &mut self.main, "Haupteintrag");
+                        ui.add_enabled_ui(!self.key.trim().is_empty(), |ui| widgets::row(ui, "2. Schlüssel", |ui| widgets::text(ui, &mut self.key2, "Unterbegriff (freiwillig)")));
+                        widgets::check(ui, &mut self.main, "Haupteintrag (Seitenzahl fett)");
                     }
                     if toc {
                         widgets::row(ui, "Ebene", |ui| widgets::int(ui, &mut self.level, 1..=10));
@@ -337,11 +456,13 @@ impl Dialog for IndexMarkDlg {
         match r {
             Done::Ok => {
                 let index_id = self.targets.get(self.target).map(|(k, _)| k.clone()).unwrap_or_default();
-                let level = if toc { self.level.clamp(1, 10) as u8 } else if alpha && self.main { 1 } else { 0 };
+                let level = if toc { self.level.clamp(1, 10) as u8 } else { 0 };
                 let (entry, key) = (self.entry.trim().to_string(), if alpha { self.key.trim().to_string() } else { String::new() });
+                let key2 = if alpha && !key.is_empty() { self.key2.trim().to_string() } else { String::new() };
+                let main = alpha && self.main;
                 if self.edit {
                     let pos = self.pos;
-                    w.apply(sh.now, |d| replace_inline(d, pos, Inline::IndexMark { entry, key, index: index_id, level }));
+                    w.apply(sh.now, |d| replace_inline(d, pos, Inline::IndexMark { entry, key, index: index_id, level, key2, main }));
                     return false;
                 }
                 let at = if w.has_text_sel() { w.sel().1 } else { w.cur };
@@ -366,12 +487,12 @@ impl Dialog for IndexMarkDlg {
                             }
                         }
                         for p in hits.into_iter().rev() {
-                            notes::insert_index_mark(d, p, &entry, &key, &index_id, level);
+                            notes::insert_index_mark_ex(d, p, &entry, &key, &key2, main, &index_id, level);
                             n += 1;
                         }
                     }
                     if n == 0 {
-                        notes::insert_index_mark(d, at, &entry, &key, &index_id, level);
+                        notes::insert_index_mark_ex(d, at, &entry, &key, &key2, main, &index_id, level);
                         n = 1;
                     }
                     n

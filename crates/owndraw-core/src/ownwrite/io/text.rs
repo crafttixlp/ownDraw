@@ -281,6 +281,7 @@ impl Fx {
                 Info::Created => doc.meta.created.clone(),
                 Info::Modified => doc.meta.modified.clone(),
                 Info::FileName => String::new(),
+                _ => crate::ownwrite::fields::static_text(doc, f).unwrap_or_default(),
             },
             Field::Stat(s) => {
                 let paras: Vec<&Para> = doc.body().blocks.iter().filter_map(Block::as_para).collect();
@@ -299,7 +300,7 @@ impl Fx {
                 *n += 1;
                 n.to_string()
             }
-            Field::SetVar { name, value, show } => {
+            Field::SetVar { name, value, show, .. } => {
                 self.vars.insert(name.clone(), value.clone());
                 if *show {
                     value.clone()
@@ -307,25 +308,19 @@ impl Fx {
                     String::new()
                 }
             }
-            Field::GetVar { name } => self.vars.get(name).cloned().unwrap_or_default(),
-            Field::Input { hint, text } => {
+            Field::GetVar { name, .. } => self.vars.get(name).cloned().unwrap_or_default(),
+            Field::Input { hint, text, .. } => {
                 if text.is_empty() {
                     hint.clone()
                 } else {
                     text.clone()
                 }
             }
-            Field::Placeholder { hint } => hint.clone(),
+            Field::Placeholder { hint, .. } => hint.clone(),
             Field::Merge { name } => format!("<{name}>"),
             Field::Cite { source } => doc.sources.iter().find(|s| s.id == *source).map(|s| s.key.clone()).unwrap_or_default(),
-            Field::Formula { expr } => expr.clone(),
-            Field::Hidden { text, hidden } => {
-                if *hidden {
-                    String::new()
-                } else {
-                    text.clone()
-                }
-            }
+            Field::Formula { expr, .. } => expr.clone(),
+            f => crate::ownwrite::fields::static_text(doc, f).unwrap_or_default(),
         }
     }
 }

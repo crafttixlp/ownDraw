@@ -404,6 +404,10 @@ pub enum Cmd {
     Lrm,
     Rlm,
     UnicodeToggle,
+    EditCite,
+    ViewBookmarks,
+    AutoCaption,
+    UserData,
 }
 
 /// Art der Elemente für „Vorherige/Nächste …“ (Navigationsleiste).
@@ -1134,6 +1138,10 @@ pub const CMDS: &[Info] = &[
     c(Cmd::Lrm, "Links-nach-rechts-Marke", "Links-nach-rechts-Marke", "", Icon::None, "", "lrm schreibrichtung"),
     c(Cmd::Rlm, "Rechts-nach-links-Marke", "Rechts-nach-links-Marke", "", Icon::None, "", "rlm schreibrichtung"),
     c(Cmd::UnicodeToggle, "Unicode-Zeichen umwandeln", "Unicode umwandeln", "Alt+X", Icon::None, "", "hex code zeichen"),
+    c(Cmd::EditCite, "Literaturverweis bearbeiten…", "Literaturverweis bearbeiten", "", Icon::None, f::OFFICE_REFS, "zitat quelle ändern"),
+    c(Cmd::ViewBookmarks, "Textmarken", "Textmarken anzeigen", "", Icon::None, "", "lesezeichen fähnchen klammern"),
+    c(Cmd::AutoCaption, "Automatische Beschriftung…", "Automatische Beschriftung", "", Icon::None, f::OFFICE_OBJECTS, "autobeschriftung bildunterschrift tabelle"),
+    c(Cmd::UserData, "Benutzerdaten…", "Benutzerdaten", "", Icon::None, "", "absender name anschrift firma"),
 ];
 
 /// Eintrag im Menübaum.
@@ -1356,6 +1364,7 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::FoldAll),
             M::C(Cmd::UnfoldAll),
         ]),
+        M::C(Cmd::ViewBookmarks),
         M::Sep,
         M::C(Cmd::Sidebar),
         M::C(Cmd::DeckProps),
@@ -1436,6 +1445,7 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::FrameDraw),
         ]),
         M::C(Cmd::Caption),
+        M::C(Cmd::AutoCaption),
         M::Sep,
         M::C(Cmd::Link),
         M::C(Cmd::Bookmark),
@@ -1467,6 +1477,7 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::Index),
             M::C(Cmd::IndexMark),
             M::C(Cmd::Cite),
+            M::C(Cmd::EditCite),
         ]),
         M::C(Cmd::PageNumbers),
         M::Sub("Feldbefehl", &[
@@ -1809,6 +1820,7 @@ pub const MENUS: &[(&str, &[M])] = &[
         M::C(Cmd::Shortcuts),
         M::C(Cmd::Palette),
         M::C(Cmd::Options),
+        M::C(Cmd::UserData),
     ]),
     ("Hilfe", &[
         M::C(Cmd::Help),

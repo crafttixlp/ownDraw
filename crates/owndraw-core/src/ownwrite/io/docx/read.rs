@@ -1226,7 +1226,7 @@ impl<'a> R<'a> {
                     .collect::<Vec<_>>()
                     .join("; ");
                 let id = self.doc.id();
-                self.doc.sources.push(Source { id, key: t("Tag"), kind: t("SourceType"), author, title: t("Title"), year: t("Year"), publisher: t("Publisher"), place: t("City"), pages: t("Pages"), url: t("URL") });
+                self.doc.sources.push(Source { id, key: t("Tag"), kind: t("SourceType"), author, title: t("Title"), year: t("Year"), publisher: t("Publisher"), place: t("City"), pages: t("Pages"), url: t("URL"), ..Source::default()});
             }
         }
     }
@@ -1799,7 +1799,7 @@ impl<'a> R<'a> {
         let value_text: String = content.descendants().filter(|d| d.is_element() && matches!(d.tag_name().name(), "t" | "delText")).filter_map(|d| d.text()).collect();
         let attr = content.descendants().find(|d| d.is_element() && d.tag_name().name() == "r").map(|r| self.attr_of(r)).unwrap_or_default();
         if ch(pr, "showingPlcHdr").is_some() && kind != ControlKind::Check {
-            self.push_inline(pb, Inline::Field(Field::Placeholder { hint: value_text }), &attr);
+            self.push_inline(pb, Inline::Field(Field::Placeholder { hint: value_text, kind: PlaceholderKind::Text }), &attr);
             return;
         }
         let mut ctl = Control { kind, name: cv(pr, "tag").unwrap_or("").to_string(), label: cv(pr, "alias").unwrap_or("").to_string(), value: value_text, ..Default::default() };
@@ -2164,7 +2164,7 @@ impl<'a> R<'a> {
         if p.runs.iter().enumerate().any(|(i, x)| i != idx && !x.t.replace(OBJ, "").trim().is_empty()) {
             return;
         }
-        let Some(Inline::Field(Field::Formula { expr })) = p.runs[idx].a.inl.clone() else { return };
+        let Some(Inline::Field(Field::Formula { expr, .. })) = p.runs[idx].a.inl.clone() else { return };
         let letters = |mut i: usize| -> String {
             let mut s = String::new();
             loop {

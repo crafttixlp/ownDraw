@@ -13,7 +13,7 @@ use owndraw_core::ownwrite::pdfout::PdfExport;
 use owndraw_core::ownwrite::printing::{self, CommentPrint, Plan};
 use owndraw_core::ownwrite::{abstracts, layout};
 use owndraw_core::ownwrite::styleops::{self, StyleKind};
-use owndraw_core::ownwrite::{nav, render, track, Doc, FrameKind, Pos, BODY};
+use owndraw_core::ownwrite::{nav, notes, render, track, Doc, FrameKind, Pos, BODY};
 
 /// Dateiformate von OwnWrite (neben dem eigenen `.owndraw`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -200,6 +200,10 @@ pub enum Pick {
     MergeDoc,
     /// HTML-Dokument aus Kapiteln (ZIP), Gliederungsebene der Dateiteilung.
     HtmlDocs(u8),
+    /// Datei, mit der der Bereich verknüpft wird.
+    SectionLink(u32),
+    /// Konkordanzdatei für den Verzeichnisdialog.
+    Concordance,
 }
 
 /// Zuletzt gewählte Einstellungen für Export und Druck.
@@ -378,7 +382,12 @@ pub fn print_job(w: &mut Writer, sh: &mut Shared, job: &PrintJob) {
     let name = format!("{}.pdf", crate::app::safe_file_name(w.name()));
     let pdf = print_pdf_bytes(w, job);
     match sh.platform.print_pdf(&name, &pdf) {
-        Ok(m) => sh.toast(&m),
+        Ok(m) => {
+            // „Gedruckt am“ für das Dokumentinfo-Feld merken
+            w.d.meta.printed = session::rfc3339_now().chars().take(10).collect();
+            w.touch(sh.now);
+            sh.toast(&m)
+        }
         Err(e) => sh.toast_for(&e, 4.0),
     }
 }
@@ -601,6 +610,27 @@ fn read_any(sh: &Shared, f: &FileRef) -> Result<(Doc, Images), String> {
     import_bytes(&bytes, &ext)
 }
 
+/// Verknüpfung eines Bereichs als Text: Pfad oder Adresse der Datei.
+fn link_of(f: &FileRef) -> String {
+    match f {
+        FileRef::Path(p) => p.to_string_lossy().into_owned(),
+        FileRef::Uri(u) => u.clone(),
+    }
+}
+
+/// Liest die mit dem Bereich verknüpfte Datei neu ein („Aktualisieren“). Bilder der Datei werden nicht übernommen.
+pub fn update_section_link(w: &mut Writer, sh: &mut Shared, id: u32) -> Result<(), String> {
+    let link = w.d.sections.get(&id).map(|s| s.link.trim().to_string()).unwrap_or_default();
+    if link.is_empty() {
+        return Err("Der Bereich ist mit keiner Datei verknüpft.".into());
+    }
+    let f = if link.contains("://") || link.starts_with("content:") || link.starts_with("srv:") { FileRef::Uri(link) } else { FileRef::Path(link.into()) };
+    let (src, _) = read_any(sh, &f).map_err(|e| format!("{e} – auf diesem Gerät lässt sich die Datei nur über „Datei wählen …“ neu verknüpfen."))?;
+    w.prot_ok = true;
+    w.apply(sh.now, |d| notes::replace_section_content(d, id, &src));
+    Ok(())
+}
+
 /// Ergebnis eines System-Dialogs.
 pub fn apply_pick(w: &mut Writer, sh: &mut Shared, purpose: PickPurpose, f: FileRef) {
     let now = sh.now;
@@ -712,6 +742,23 @@ pub fn apply_pick(w: &mut Writer, sh: &mut Shared, purpose: PickPurpose, f: File
                 if n == 0 { "Das andere Dokument bringt keine Änderungen mit".into() } else { format!("{n} Änderungen übernommen – unter „Änderungen verwalten“ annehmen oder ablehnen") }
             }),
             Pick::HtmlDocs(level) => web::export_html_chapters(&w.d, &w.doc.images.files, level).and_then(|b| write(sh, &b).map_err(|e| e.to_string())).map(|_| "HTML-Dokument gespeichert".into()),
+            Pick::SectionLink(id) => read_any(sh, &f).map(|(src, _)| {
+                let link = link_of(&f);
+                w.prot_ok = true;
+                w.apply(now, |d| {
+                    notes::replace_section_content(d, id, &src);
+                    if let Some(sec) = d.sections.get_mut(&id) {
+                        sec.link = link;
+                    }
+                });
+                "Bereich mit der Datei verknüpft".into()
+            }),
+            Pick::Concordance => sh.platform.read(&f).map_err(|e| e.to_string()).map(|b| {
+                let text = io::text::decode_text(&b);
+                let n = owndraw_core::ownwrite::index::parse_concordance(&text).len();
+                w.concord_in = Some((f.display_name(), text));
+                format!("Konkordanzdatei geladen: {n} Begriffe")
+            }),
             Pick::MergeData => sh.platform.read(&f).map_err(|e| e.to_string()).map(|b| {
                 let data = owndraw_core::ownwrite::MergeData::from_csv(&io::text::decode_text(&b));
                 let (rows, cols) = (data.rows.len(), data.head.len());

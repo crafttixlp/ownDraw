@@ -7,6 +7,7 @@
 pub mod access;
 pub mod mailout;
 pub mod abstracts;
+pub mod cond;
 pub mod edit;
 pub mod fields;
 pub mod find;

@@ -31,7 +31,7 @@ fn passive(c: Cmd) -> bool {
     use Cmd::*;
     super::extra::passive(c) || matches!(
         c,
-        NewDoc | NewFromTemplate | Open | Close | Save | SaveAs | SaveCopy | SaveAsTemplate | Export | ExportPdf | ExportDocx | ExportOdt | Share | PrintPreview | Print | DocProps | Copy | SelectAll | SelMode(_) | Find | GotoPage | TrackShow | TrackNext | TrackPrev | TrackManage | EditMode | ViewNormal | ViewWeb | BarStandard | BarFormat | BarTable | BarFrame | BarDraw | BarTrack | BarForm | StatusBar | Rulers | RulerV | TextBounds | TableBounds | ShowImages | ShowComments | Marks | FieldShading | FieldNames | HiddenParas | Sidebar | DeckProps | DeckStyles | DeckGallery | DeckNavigator | DeckPage | DeckInspector | FullScreen | ZoomPage | ZoomWidth | ZoomOptimal | Zoom(_) | ZoomIn | ZoomOut | ZoomDialog | PageView(_) | SaveImage | SelCell | SelRow | SelCol | SelTable | AutoSpell | WordCount | AutoCorrect | MergePreview | Protect | Shortcuts | Palette | Help | WhatsThis | About | Back | NextPage | PrevPage | GotoHeader | GotoFooter | GotoNoteAnchor | FindNext | FindPrev | ManageStyles | Versions | Rename | Spelling | Reload | OpenRecent(_) | PreviewBrowser | SendMail | OutlineClip | AutoAbstract | HtmlDocs | ViewHideWhitespace | CalcSel
+        NewDoc | NewFromTemplate | Open | Close | Save | SaveAs | SaveCopy | SaveAsTemplate | Export | ExportPdf | ExportDocx | ExportOdt | Share | PrintPreview | Print | DocProps | Copy | SelectAll | SelMode(_) | Find | GotoPage | TrackShow | TrackNext | TrackPrev | TrackManage | EditMode | ViewNormal | ViewWeb | BarStandard | BarFormat | BarTable | BarFrame | BarDraw | BarTrack | BarForm | StatusBar | Rulers | RulerV | TextBounds | TableBounds | ShowImages | ShowComments | Marks | FieldShading | FieldNames | HiddenParas | Sidebar | DeckProps | DeckStyles | DeckGallery | DeckNavigator | DeckPage | DeckInspector | FullScreen | ZoomPage | ZoomWidth | ZoomOptimal | Zoom(_) | ZoomIn | ZoomOut | ZoomDialog | PageView(_) | SaveImage | SelCell | SelRow | SelCol | SelTable | AutoSpell | WordCount | AutoCorrect | MergePreview | Protect | Shortcuts | Palette | Help | WhatsThis | About | Back | NextPage | PrevPage | GotoHeader | GotoFooter | GotoNoteAnchor | FindNext | FindPrev | ManageStyles | Versions | Rename | Spelling | Reload | OpenRecent(_) | PreviewBrowser | SendMail | OutlineClip | AutoAbstract | HtmlDocs | ViewHideWhitespace | CalcSel | ViewBookmarks | UserData
     )
 }
 
@@ -247,6 +247,7 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
         Caption => frm() || tbl(),
         EditLink | RemoveLink => edit::link_at(&w.d, w.cur).is_some(),
         EditField => matches!(w.inline_near(), Some((_, Inline::Field(_)))),
+        EditCite => matches!(w.inline_near(), Some((_, Inline::Field(Field::Cite { .. })))),
         EditNote | GotoNoteAnchor => w.cur_note().is_some(),
         EditIndexMark => matches!(w.inline_near(), Some((_, Inline::IndexMark { .. }))),
         ControlProps => matches!(w.inline_near(), Some((_, Inline::Control(_)))),
@@ -304,6 +305,7 @@ pub fn checked(w: &Writer, c: Cmd) -> bool {
         FieldShading => v.field_shading,
         FieldNames => v.field_names,
         HiddenParas => v.hidden_paras,
+        ViewBookmarks => v.bookmarks,
         Sidebar => v.sidebar,
         DeckProps => v.sidebar && v.deck == Deck::Props,
         DeckStyles | ManageStyles => v.sidebar && v.deck == Deck::Styles,
@@ -645,6 +647,7 @@ fn view(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool {
             tog(&mut w.view.hidden_paras);
             w.relayout();
         }
+        ViewBookmarks => tog(&mut w.view.bookmarks),
         Sidebar => tog(&mut w.view.sidebar),
         DeckProps => w.toggle_deck(Deck::Props),
         DeckStyles => w.toggle_deck(Deck::Styles),
@@ -938,8 +941,8 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
         FieldTitle => w.insert_field(Field::Info(Info::Title), now),
         FieldAuthor => w.insert_field(Field::Info(Info::Author), now),
         FieldSubject => w.insert_field(Field::Info(Info::Subject), now),
-        FieldInput => w.insert_field(Field::Input { hint: "Eingabe".into(), text: String::new() }, now),
-        FieldPlaceholder => w.insert_field(Field::Placeholder { hint: "Text".into() }, now),
+        FieldInput => w.insert_field(Field::Input { hint: "Eingabe".into(), text: String::new(), var: String::new() }, now),
+        FieldPlaceholder => w.insert_field(Field::Placeholder { hint: "Text".into(), kind: Default::default() }, now),
         Header | Footer => {
             let footer = c == Footer;
             let style = w.cur_page_style();
@@ -1364,6 +1367,7 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
             if c != UpdateFields {
                 let lay = w.layout().clone();
                 let cur = w.cur;
+                w.prot_ok = true;
                 let n = w.apply(now, |d| match c {
                     UpdateIndex => index::index_at(d, cur).map(|s| index::update_index(d, s, &lay) as usize).unwrap_or(0),
                     _ => index::update_all(d, &lay),

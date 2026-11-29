@@ -176,7 +176,7 @@ pub fn prepare_doc(doc: &Doc, placeholders: bool) -> Doc {
             &mut |p| {
                 for r in &mut p.runs {
                     if matches!(r.a.inl, Some(Inline::Field(Field::Placeholder { .. }))) {
-                        r.a.inl = Some(Inline::Field(Field::Hidden { text: String::new(), hidden: true }));
+                        r.a.inl = Some(Inline::Field(Field::Hidden { text: String::new(), hidden: true, cond: String::new() }));
                     }
                 }
             },
@@ -279,7 +279,7 @@ mod tests {
     fn platzhalter_nicht_drucken() {
         let mut d = Doc::default();
         let at = Pos::body(0, 0);
-        edit::insert_inline(&mut d, at, Inline::Field(Field::Placeholder { hint: "Name".into() }), &Attr::default());
+        edit::insert_inline(&mut d, at, Inline::Field(Field::Placeholder { hint: "Name".into(), kind: Default::default() }), &Attr::default());
         let kept = prepare_doc(&d, true);
         assert!(matches!(kept.body().para(0).unwrap().runs.iter().find_map(|r| r.a.inl.clone()), Some(Inline::Field(Field::Placeholder { .. }))));
         let gone = prepare_doc(&d, false);

@@ -9,7 +9,132 @@ use crate::ui::ownwrite::auswahl::Block;
 use crate::ui::ownwrite::{Cmd, DrawTool, Edit, Writer};
 use egui::{CursorIcon, Event, Pos2, Rect, Sense, Stroke, Vec2};
 use owndraw_core::ownwrite::layout::{Hit, RegionKind};
-use owndraw_core::ownwrite::{edit, frames, nav, notes, table, Anchor, ControlKind, Frame, FrameKind, HAlign, Inline, Pos, RowHeight, VAlignF};
+use owndraw_core::ownwrite::{edit, fields, frames, nav, notes, table, Anchor, ControlKind, Field, Frame, FrameKind, HAlign, Inline, PlaceholderKind, Pos, RowHeight, VAlignF};
+
+/// Öffnet einen Hyperlink: Sprungziele im Dokument („#Textmarke“, „#|Überschrift“, „#p<Kennung>“) oder eine Adresse.
+pub(crate) fn open_link(w: &mut Writer, sh: &mut Shared, url: &str) {
+    let url = url.trim();
+    if url.is_empty() {
+        return;
+    }
+    if url.starts_with('#') {
+        match notes::resolve_link(&w.d, url) {
+            Some(p) => w.goto(p),
+            None => sh.toast("Sprungziel nicht gefunden"),
+        }
+    } else {
+        sh.platform.open_url(url);
+    }
+}
+
+/// Eingebettetes Element unter dem Zeiger (an der Trefferstelle oder direkt davor).
+fn inline_hit(w: &Writer, pos: Pos) -> Option<(Pos, Inline)> {
+    let p = w.d.para(pos)?;
+    if let Some(i) = p.inline_at(pos.o) {
+        return Some((pos, i.clone()));
+    }
+    let q = Pos { o: pos.o.checked_sub(1)?, ..pos };
+    p.inline_at(q.o).map(|i| (q, i.clone()))
+}
+
+/// Klick auf ein Feld mit eigener Wirkung: Eingabeliste (Auswahl öffnet sich), Platzhalter (wählt aus bzw. fügt ein),
+/// Schaltfläche mit Link (öffnet ihn). `true` = erledigt.
+fn click_field(w: &mut Writer, sh: &mut Shared, ctx: &egui::Context, pos: Pos, at: Pos2, ro: bool) -> bool {
+    let Some((ip, inl)) = inline_hit(w, pos) else { return false };
+    match inl {
+        Inline::Control(c) if c.kind == ControlKind::Button && !c.link.trim().is_empty() => {
+            open_link(w, sh, &c.link);
+            true
+        }
+        Inline::Field(Field::DropDown { items, .. }) if !ro && !items.is_empty() => {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("w-dropdown"), (ip.s, ip.b, ip.o, at.x, at.y)));
+            w.set_cur(Pos { o: ip.o + 1, ..ip }, false);
+            true
+        }
+        Inline::Field(Field::Placeholder { kind, .. }) if !ro => {
+            if kind == PlaceholderKind::Text {
+                // überschreiben: Platzhalter auswählen
+                w.select(ip, Pos { o: ip.o + 1, ..ip });
+            } else {
+                w.apply(sh.now, |d| edit::delete(d, ip, Pos { o: ip.o + 1, ..ip }));
+                w.set_cur(ip, false);
+                let cmd = match kind {
+                    PlaceholderKind::Table => Cmd::Table,
+                    PlaceholderKind::Image => Cmd::Image,
+                    PlaceholderKind::Frame => Cmd::Frame,
+                    _ => Cmd::Chart,
+                };
+                w.run(cmd, sh, ctx);
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Auswahlliste einer angeklickten Eingabeliste.
+fn dropdown_popup(w: &mut Writer, ui: &egui::Ui, sh: &mut Shared) {
+    let key = egui::Id::unique("w-dropdown");
+    let Some((s, b, o, x, y)) = ui.ctx().data(|d| d.get_temp::<(u32, usize, usize, f32, f32)>(key)) else { return };
+    let pos = Pos::new(s, b, o);
+    let Some((items, value)) = w.d.para(pos).and_then(|p| p.inline_at(o)).and_then(|i| if let Inline::Field(Field::DropDown { items, value, .. }) = i { Some((items.clone(), value.clone())) } else { None }) else {
+        ui.ctx().data_mut(|d| d.remove::<(u32, usize, usize, f32, f32)>(key));
+        return;
+    };
+    let mut pick = None;
+    let mut close = false;
+    let area = egui::Area::new(key.with("area")).order(egui::Order::Foreground).fixed_pos(egui::pos2(x, y + 6.0)).show(ui.ctx(), |ui| {
+        egui::Frame::popup(ui.style()).show(ui, |ui| {
+            ui.set_min_width(140.0);
+            for it in &items {
+                if ui.selectable_label(*it == value, it).clicked() {
+                    pick = Some(it.clone());
+                }
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                close = true;
+            }
+        });
+    });
+    let outside = ui.input(|i| i.pointer.any_pressed()) && !area.response.hovered() && !area.response.contains_pointer();
+    let picked = pick.is_some();
+    if let Some(v) = pick {
+        if let Some(Inline::Field(Field::DropDown { name, items, .. })) = w.d.para(pos).and_then(|p| p.inline_at(o)).cloned() {
+            w.apply(sh.now, |d| fields::set_field(d, pos, Field::DropDown { name, items, value: v }));
+        }
+        close = true;
+    }
+    if close || (outside && !picked && ui.ctx().data(|d| d.get_temp::<f64>(key.with("t"))).is_some_and(|t| sh.now - t > 0.2)) {
+        ui.ctx().data_mut(|d| {
+            d.remove::<(u32, usize, usize, f32, f32)>(key);
+            d.remove::<f64>(key.with("t"));
+        });
+    } else if ui.ctx().data(|d| d.get_temp::<f64>(key.with("t"))).is_none() {
+        let now = sh.now;
+        ui.ctx().data_mut(|d| d.insert_temp(key.with("t"), now));
+    }
+}
+
+/// Hinweis beim Überfahren: Ziel eines Links, Art eines Felds.
+fn hover_tip(w: &mut Writer, resp: &egui::Response, p: Pos2) {
+    let Some((_, _, _, h)) = hit_at(w, p) else { return };
+    let tip = if let Some(fid) = h.frame.filter(|f| !is_text_frame(w, *f)) {
+        w.d.frames.get(&fid).map(|f| f.link.trim().to_string()).filter(|l| !l.is_empty()).map(|l| format!("Strg+Klick öffnet: {l}"))
+    } else if !h.on_text {
+        None
+    } else if let Some((_, _, url)) = edit::link_at(&w.d, h.pos) {
+        Some(format!("Strg+Klick öffnet: {url}"))
+    } else {
+        match w.d.para(h.pos).and_then(|q| q.inline_at(h.pos.o)) {
+            Some(Inline::Field(f)) => Some(fields::field_tip(f)),
+            Some(Inline::Control(c)) if c.kind == ControlKind::Button && !c.link.is_empty() => Some(format!("Klick öffnet: {}", c.link)),
+            _ => None,
+        }
+    };
+    if let Some(t) = tip {
+        let _ = resp.clone().on_hover_text_at_pointer(t);
+    }
+}
 
 /// Treffer unter einem Bildschirmpunkt: (Seite, x, y in pt, Treffer).
 fn hit_at(w: &mut Writer, p: Pos2) -> Option<(usize, f32, f32, Hit)> {
@@ -137,6 +262,7 @@ pub(super) fn run(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Sh
         }
     }
     pointer(w, st, ui, sh, &resp, id, ro);
+    dropdown_popup(w, ui, sh);
     let focused = !blocked && ui.memory(|m| m.has_focus(id));
     w.doc_focus = focused;
     if focused {
@@ -276,7 +402,8 @@ fn pointer(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Shared, r
                     match h.frame.filter(|f| !is_text_frame(w, *f)) {
                         Some(fid) => w.select_frame(fid),
                         None => {
-                            if !super::forms::click(w, sh, p, 1, &ctx) {
+                            let ro = w.read_only();
+                            if !(h.on_text && click_field(w, sh, &ctx, h.pos, p, ro)) && !super::forms::click(w, sh, p, 1, &ctx) {
                                 w.set_cur(h.pos, false);
                             }
                             if w.brush.is_some() {
@@ -322,6 +449,11 @@ fn pointer(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Shared, r
     if let Some(cu) = cursor {
         ctx.set_cursor_icon(cu);
     } else if resp.hovered() && !st.touch {
+        if let Some(p) = resp.hover_pos() {
+            if w.draw_tool.is_none() && ui.input(|i| i.pointer.velocity().length() < 30.0) {
+                hover_tip(w, resp, p);
+            }
+        }
         if w.draw_tool.is_some() && !ro {
             ctx.set_cursor_icon(CursorIcon::Crosshair);
         } else if let Some(p) = resp.hover_pos() {
@@ -331,8 +463,9 @@ fn pointer(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Shared, r
                 Some(e) if e.col.is_some() => CursorIcon::ResizeColumn,
                 Some(_) => CursorIcon::ResizeRow,
                 None => match hit_at(w, p) {
+                    Some((_, _, _, h)) if (mods.command || ro) && h.frame.is_some_and(|f| !is_text_frame(w, f) && w.d.frames.get(&f).is_some_and(|x| !x.link.trim().is_empty())) => CursorIcon::PointingHand,
                     Some((_, _, _, h)) if h.frame.is_some_and(|f| !is_text_frame(w, f)) => CursorIcon::Default,
-                    Some((_, _, _, h)) if mods.command && h.on_text && edit::link_at(&w.d, h.pos).is_some() => CursorIcon::PointingHand,
+                    Some((_, _, _, h)) if (mods.command || ro) && h.on_text && edit::link_at(&w.d, h.pos).is_some() => CursorIcon::PointingHand,
                     Some((_, _, _, h)) if h.region.is_none() && !h.on_text => CursorIcon::Default,
                     _ => CursorIcon::Text,
                 },
@@ -377,6 +510,12 @@ fn press(w: &mut Writer, st: &mut State, sh: &mut Shared, ctx: &egui::Context, p
             let d = (x - r.x).abs().min((x - r.right()).abs()).min((y - r.y).abs()).min((y - r.bottom()).abs());
             d < 5.0 / k
         });
+        // Objekt mit Hyperlink: Strg+Klick (bzw. Klick beim Lesen) öffnet ihn
+        let flink = w.d.frames.get(&fid).map(|f| f.link.trim().to_string()).unwrap_or_default();
+        if !flink.is_empty() && !text && count == 1 && (mods.command || ro) {
+            open_link(w, sh, &flink);
+            return;
+        }
         if !text || near_edge || mods.alt {
             if mods.shift && !ro && w.sel_frame().is_some_and(|c| c != fid) {
                 // Umschalt+Klick: Objekt zur Auswahl hinzufügen oder daraus nehmen
@@ -400,19 +539,16 @@ fn press(w: &mut Writer, st: &mut State, sh: &mut Shared, ctx: &egui::Context, p
     if matches!(h.region, Some(RegionKind::Header | RegionKind::Footer)) && h.pos.s != w.cur.s && count < 2 && !h.on_text {
         return;
     }
-    // Strg+Klick auf Link
-    if mods.command && h.on_text {
+    // Strg+Klick auf Link (beim Lesen ein einfacher Klick)
+    if (mods.command || ro) && h.on_text && count == 1 {
         if let Some((_, _, url)) = edit::link_at(&w.d, h.pos) {
-            if let Some(name) = url.strip_prefix('#') {
-                match notes::bookmark_range(&w.d, name) {
-                    Some((a, _)) => w.goto(a),
-                    None => sh.toast("Sprungziel nicht gefunden"),
-                }
-            } else {
-                sh.platform.open_url(&url);
-            }
+            open_link(w, sh, &url);
             return;
         }
+    }
+    // Eingabeliste, Platzhalter, Schaltfläche mit Link
+    if count == 1 && h.on_text && !mods.shift && click_field(w, sh, ctx, h.pos, p, ro) {
+        return;
     }
     // Linker Seitenrand: ganze Zeile
     let left = w.lay().pages.get(pg).map(|pp| pp.body.x).unwrap_or(0.0);
@@ -874,5 +1010,88 @@ fn keys(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use owndraw_core::ownwrite::{Para, Section, Story, BODY};
+
+    fn app() -> (tempfile::TempDir, crate::app::App) {
+        let dir = tempfile::tempdir().unwrap();
+        let app = crate::app::App::new(Box::new(crate::platform::stub::StubPlatform::with_base(dir.path().to_path_buf())), crate::settings::Settings::default(), None);
+        (dir, app)
+    }
+
+    fn writer(paras: &[(&str, &str)]) -> Writer {
+        let mut w = Writer::open(crate::ui::ownwrite::demo::sample(false), None);
+        w.d.stories.insert(BODY, Story::from_paras(paras.iter().map(|(s, t)| Para::with_text(s, t)).collect()));
+        w.set_cur(Pos::body(0, 0), false);
+        w
+    }
+
+    #[test]
+    fn link_spruenge_auf_ueberschrift_kennung_und_textmarke() {
+        let (_dir, mut app) = app();
+        let sh = &mut app.sh;
+        let mut w = writer(&[("Standard", "Vorn"), ("Überschrift 1", "Ziel"), ("Standard", "Text hier")]);
+        w.d.story_mut(BODY).para_mut(2).unwrap().id = 77;
+        notes::insert_bookmark(&mut w.d, Pos::body(2, 0), Pos::body(2, 4), "marke");
+        open_link(&mut w, sh, "#|Ziel");
+        assert_eq!(w.cur.b, 1);
+        w.set_cur(Pos::body(0, 0), false);
+        open_link(&mut w, sh, "#p77");
+        assert_eq!(w.cur.b, 2);
+        w.set_cur(Pos::body(0, 0), false);
+        open_link(&mut w, sh, "#marke");
+        assert_eq!(w.cur.b, 2);
+        w.set_cur(Pos::body(0, 0), false);
+        open_link(&mut w, sh, "#fehlt");
+        assert_eq!(w.cur.b, 0);
+    }
+
+    #[test]
+    fn klick_auf_platzhalter_und_eingabeliste() {
+        let (_dir, mut app) = app();
+        let sh = &mut app.sh;
+        let ctx = egui::Context::default();
+        let mut w = writer(&[("Standard", "Name: ")]);
+        w.set_cur(Pos::body(0, 6), false);
+        w.insert_field(Field::Placeholder { hint: "Name".into(), kind: PlaceholderKind::Text }, 1.0);
+        assert!(click_field(&mut w, sh, &ctx, Pos::body(0, 6), Pos2::ZERO, false));
+        assert_eq!(w.sel(), (Pos::body(0, 6), Pos::body(0, 7)));
+        // Tippen ersetzt den Platzhalter
+        w.type_text("Eva", 2.0);
+        assert_eq!(w.d.para(Pos::body(0, 0)).unwrap().text(), "Name: Eva");
+        // Eingabeliste merkt sich die Stelle für die Auswahl
+        w.set_cur(Pos::body(0, 0), false);
+        w.insert_field(Field::DropDown { name: String::new(), items: vec!["a".into(), "b".into()], value: String::new() }, 3.0);
+        assert!(click_field(&mut w, sh, &ctx, Pos::body(0, 0), Pos2::ZERO, false));
+        assert!(ctx.data(|d| d.get_temp::<(u32, usize, usize, f32, f32)>(egui::Id::unique("w-dropdown"))).is_some());
+        // beim Lesen keine Auswahl
+        assert!(!click_field(&mut w, sh, &ctx, Pos::body(0, 0), Pos2::ZERO, true));
+    }
+
+    #[test]
+    fn geschuetzter_bereich_nimmt_aenderung_zurueck() {
+        let mut w = writer(&[("Standard", "frei"), ("Standard", "geschützt"), ("Standard", "frei")]);
+        w.d.story_mut(BODY).para_mut(1).unwrap().sec = 9;
+        w.d.sections.insert(9, Section { name: "Vertrag".into(), protect: true, ..Default::default() });
+        w.set_cur(Pos::body(1, 3), false);
+        w.type_text("x", 1.0);
+        assert_eq!(w.d.para(Pos::body(1, 0)).unwrap().text(), "geschützt");
+        assert!(w.prot_hint.take().is_some_and(|m| m.contains("Vertrag")));
+        // außerhalb geht es
+        w.set_cur(Pos::body(0, 4), false);
+        w.type_text("!", 2.0);
+        assert_eq!(w.d.para(Pos::body(0, 0)).unwrap().text().to_lowercase(), "frei!");
+        // Rückgängig nach einer Änderung im Bereich, die erlaubt war (Verzeichnis aktualisieren)
+        w.prot_ok = true;
+        let p = Pos::body(1, 0);
+        w.apply(3.0, |d| d.para_mut(p).unwrap().insert(0, "A", &Default::default()));
+        assert!(w.d.para(p).unwrap().text().starts_with('A'));
+        w.undo(4.0);
+        assert_eq!(w.d.para(p).unwrap().text(), "geschützt");
     }
 }

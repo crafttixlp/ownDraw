@@ -71,6 +71,7 @@ struct W<'a> {
     seq_refs: HashMap<u32, String>,
     bm_ends: HashSet<String>,
     vars: BTreeSet<String>,
+    users: BTreeSet<String>,
     names: HashSet<String>,
     cur_pid: u32,
     list_seen: HashSet<String>,
@@ -106,6 +107,7 @@ fn build(doc: &Doc, imgs: &Images) -> Parts {
         seq_refs: HashMap::new(),
         bm_ends: HashSet::new(),
         vars: BTreeSet::new(),
+        users: BTreeSet::new(),
         names: HashSet::new(),
         cur_pid: 0,
         list_seen: HashSet::new(),
@@ -250,6 +252,18 @@ impl<'a> W<'a> {
             }
             decls.push_str("</text:variable-decls>");
         }
+        if !self.users.is_empty() || !self.doc.user_fields.is_empty() {
+            decls.push_str("<text:user-field-decls>");
+            for u in &self.doc.user_fields {
+                if u.num {
+                    let v = crate::ownwrite::cond::parse_num(&u.value).unwrap_or(0.0);
+                    decls.push_str(&format!("<text:user-field-decl office:value-type=\"float\" office:value=\"{v}\" text:name=\"{}\"/>", esc(&u.name)));
+                } else {
+                    decls.push_str(&format!("<text:user-field-decl office:value-type=\"string\" office:string-value=\"{}\" text:name=\"{}\"/>", esc(&u.value), esc(&u.name)));
+                }
+            }
+            decls.push_str("</text:user-field-decls>");
+        }
         if !self.seq.is_empty() {
             decls.push_str("<text:sequence-decls>");
             for c in self.seq.keys() {
@@ -326,7 +340,14 @@ impl<'a> W<'a> {
             if s.protect {
                 at.push_str(" text:protected=\"true\"");
             }
-            return format!("<text:section{at}>{inner}</text:section>");
+            if !s.password.is_empty() {
+                at.push_str(&format!(" text:protection-key=\"{}\"", esc(&s.password)));
+            }
+            if !s.cond.trim().is_empty() && !s.hidden {
+                at.push_str(&format!(" text:display=\"condition\" text:condition=\"ooow:{}\"", esc(s.cond.trim())));
+            }
+            let src = if s.link.is_empty() { String::new() } else { format!("<text:section-source xlink:href=\"{}\" xlink:type=\"simple\"/>", esc(&s.link)) };
+            return format!("<text:section{at}>{src}{inner}</text:section>");
         };
         // Verzeichnis: Titelabsatz in `text:index-title`
         let title_idx = match blocks.first() {
@@ -344,6 +365,7 @@ impl<'a> W<'a> {
             IndexKind::Toc => ("text:table-of-content", "text:table-of-content-source"),
             IndexKind::Alphabetical => ("text:alphabetical-index", "text:alphabetical-index-source"),
             IndexKind::Figures => ("text:illustration-index", "text:illustration-index-source"),
+            IndexKind::Objects => ("text:object-index", "text:object-index-source"),
             IndexKind::Tables => ("text:table-index", "text:table-index-source"),
             IndexKind::User => ("text:user-index", "text:user-index-source"),
             IndexKind::Bibliography => ("text:bibliography", "text:bibliography-source"),
@@ -357,6 +379,7 @@ impl<'a> W<'a> {
             IndexKind::Toc => ("Contents Heading", "text:table-of-content-entry-template", "Contents ", "Contents"),
             IndexKind::Alphabetical => ("Index Heading", "text:alphabetical-index-entry-template", "Index ", "Index"),
             IndexKind::Figures => ("Illustration Index Heading", "text:illustration-index-entry-template", "Illustration Index ", "Illustration Index"),
+            IndexKind::Objects => ("Object index heading", "text:object-index-entry-template", "Object index ", "Object index"),
             IndexKind::Tables => ("Table Index Heading", "text:table-index-entry-template", "Table Index ", "Table Index"),
             IndexKind::User => ("User Index Heading", "text:user-index-entry-template", "User Index ", "User Index"),
             IndexKind::Bibliography => ("Bibliography Heading", "text:bibliography-entry-template", "Bibliography ", "Bibliography"),
@@ -367,7 +390,18 @@ impl<'a> W<'a> {
             IndexKind::Toc => {
                 at.push_str(&format!(" text:outline-level=\"{}\" text:use-outline-level=\"{}\" text:use-index-marks=\"{}\" text:use-index-source-styles=\"{}\"", d.levels.clamp(1, 10), d.from_outline, d.from_marks, !d.from_styles.is_empty()));
             }
-            IndexKind::Alphabetical => at.push_str(" text:alphabetical-separators=\"true\""),
+            IndexKind::Alphabetical => {
+                at.push_str(" text:alphabetical-separators=\"true\"");
+                if d.case_sensitive {
+                    at.push_str(" text:ignore-case=\"false\"");
+                }
+                if d.main_bold {
+                    at.push_str(" text:main-entry-style-name=\"Main_20_index_20_entry\"");
+                }
+            }
+            IndexKind::Objects => {
+                at.push_str(&format!(" text:use-math-objects=\"{}\" text:use-chart-objects=\"{}\" text:use-draw-objects=\"{}\" text:use-spreadsheet-objects=\"false\" text:use-other-objects=\"false\"", d.objects[0], d.objects[1], d.objects[2]));
+            }
             IndexKind::Figures | IndexKind::Tables => {
                 let cat = if d.cat.is_empty() { if d.kind == IndexKind::Figures { "Illustration" } else { "Table" } } else { d.cat.as_str() };
                 at.push_str(&format!(" text:use-caption=\"true\" text:caption-sequence-name=\"{}\" text:caption-sequence-format=\"caption\"", esc(cat)));
@@ -378,17 +412,20 @@ impl<'a> W<'a> {
         let mut o = format!("<{tag}{at}>");
         o.push_str(&format!("<text:index-title-template text:style-name=\"{}\">{}</text:index-title-template>", odf_name(Fam::Para, &format!("{}", de_name_for(head))), esc(&d.title)));
         let leader = if d.leader == ' ' { " ".to_string() } else { d.leader.to_string() };
+        let _ = &leader;
         let tpl = |lvl: String, style: String| -> String {
+            use crate::ownwrite::index::{structure_for, Token};
             let mut t = format!("<{entry}{} text:style-name=\"{style}\">", if lvl.is_empty() { String::new() } else { format!(" text:outline-level=\"{lvl}\"") });
-            if d.links {
-                t.push_str("<text:index-entry-link-start/>");
-            }
-            t.push_str("<text:index-entry-text/>");
-            if d.page_numbers {
-                t.push_str(&format!("<text:index-entry-tab-stop style:type=\"right\" style:leader-char=\"{}\"/><text:index-entry-page-number/>", esc(&leader)));
-            }
-            if d.links {
-                t.push_str("<text:index-entry-link-end/>");
+            for tok in structure_for(d, lvl.parse().unwrap_or(1)) {
+                match tok {
+                    Token::LinkStart => t.push_str("<text:index-entry-link-start/>"),
+                    Token::LinkEnd => t.push_str("<text:index-entry-link-end/>"),
+                    Token::Chapter => t.push_str("<text:index-entry-chapter/>"),
+                    Token::Entry => t.push_str("<text:index-entry-text/>"),
+                    Token::Page => t.push_str("<text:index-entry-page-number/>"),
+                    Token::Tab(fill) => t.push_str(&format!("<text:index-entry-tab-stop style:type=\"right\" style:leader-char=\"{}\"/>", esc(&fill.unwrap_or(' ').to_string()))),
+                    Token::Text(s) => t.push_str(&format!("<text:index-entry-span>{}</text:index-entry-span>", esc(&s))),
+                }
             }
             t.push_str(&format!("</{entry}>"));
             t
@@ -698,13 +735,19 @@ impl<'a> W<'a> {
                 }
             }
             Inline::BookmarkEnd(n) => format!("<text:bookmark-end text:name=\"{}\"/>", esc(n)),
-            Inline::IndexMark { entry, key, index, level } => {
+            Inline::IndexMark { entry, key, index, level, key2, main } => {
                 if index == "toc" {
                     format!("<text:toc-mark text:string-value=\"{}\" text:outline-level=\"{}\"/>", esc(entry), (*level).max(1))
                 } else if !index.is_empty() {
                     format!("<text:user-index-mark text:string-value=\"{}\" text:index-name=\"{}\" text:outline-level=\"{}\"/>", esc(entry), esc(index), (*level).max(1))
                 } else {
-                    let k = if key.is_empty() { String::new() } else { format!(" text:key1=\"{}\"", esc(key)) };
+                    let mut k = if key.is_empty() { String::new() } else { format!(" text:key1=\"{}\"", esc(key)) };
+                    if !key2.is_empty() {
+                        k.push_str(&format!(" text:key2=\"{}\"", esc(key2)));
+                    }
+                    if *main {
+                        k.push_str(" text:main-entry=\"true\"");
+                    }
                     format!("<text:alphabetical-index-mark text:string-value=\"{}\"{k}/>", esc(entry))
                 }
             }
@@ -758,6 +801,10 @@ impl<'a> W<'a> {
                 Info::Created => simple("creation-date", &meta.created.chars().take(10).collect::<String>()),
                 Info::Modified => simple("modification-date", &meta.modified.chars().take(10).collect::<String>()),
                 Info::FileName => "<text:file-name text:display=\"name-and-extension\"/>".into(),
+                Info::EditTime => format!("<text:editing-duration>{}</text:editing-duration>", esc(&crate::ownwrite::fields::edit_time(meta.edit_secs))),
+                Info::Printed => simple("print-date", &meta.printed.chars().take(10).collect::<String>()),
+                Info::Revision => simple("editing-cycles", &meta.revision.to_string()),
+                Info::Template => format!("<text:template-name text:display=\"title\">{}</text:template-name>", esc(&meta.template)),
             },
             Field::Stat(s) => match s {
                 Stat::Pages => "<text:page-count>1</text:page-count>".into(),
@@ -783,6 +830,8 @@ impl<'a> W<'a> {
                     RefShow::Label => "category-and-value",
                     RefShow::Caption => "caption",
                     RefShow::AboveBelow => "direction",
+                    RefShow::NumberNoContext => "number-no-superior",
+                    RefShow::NumberFull => "number-all-superior",
                 };
                 match target {
                     RefTarget::Bookmark(n) => format!("<text:bookmark-ref text:reference-format=\"{}\" text:ref-name=\"{}\"></text:bookmark-ref>", if matches!(show, RefShow::Number) { "number" } else if matches!(show, RefShow::Label | RefShow::Caption) { "text" } else { fmt }, esc(n)),
@@ -806,21 +855,52 @@ impl<'a> W<'a> {
                 let rn = if self.cur_pid != 0 && self.seq_refs.get(&self.cur_pid) == Some(cat) && self.ref_paras.contains(&self.cur_pid) { format!(" text:ref-name=\"ref{}{}\"", esc(&enc_name(cat)), self.cur_pid) } else { String::new() };
                 format!("<text:sequence text:name=\"{0}\" text:formula=\"{0}+1\" style:num-format=\"1\"{rn}>{n}</text:sequence>", esc(cat))
             }
-            Field::SetVar { name, value, show } => {
+            Field::SetVar { name, value, show, .. } => {
                 self.vars.insert(name.clone());
                 format!("<text:variable-set text:name=\"{}\" text:display=\"{}\" office:value-type=\"string\" office:string-value=\"{}\">{}</text:variable-set>", esc(name), if *show { "value" } else { "none" }, esc(value), if *show { esc(value) } else { String::new() })
             }
-            Field::GetVar { name } => {
+            Field::GetVar { name, .. } => {
                 self.vars.insert(name.clone());
                 format!("<text:variable-get text:name=\"{}\" text:display=\"value\" office:value-type=\"string\"></text:variable-get>", esc(name))
             }
-            Field::Input { hint, text } => format!("<text:text-input text:description=\"{}\">{}</text:text-input>", esc(hint), esc(text)),
-            Field::Placeholder { hint } => format!("<text:placeholder text:placeholder-type=\"text\" text:description=\"{0}\">&lt;{0}&gt;</text:placeholder>", esc(hint)),
+            Field::Input { hint, text, var } if !var.trim().is_empty() => {
+                self.vars.insert(var.trim().to_string());
+                format!("<text:variable-input text:name=\"{}\" text:description=\"{}\" office:value-type=\"string\">{}</text:variable-input>", esc(var.trim()), esc(hint), esc(text))
+            }
+            Field::Input { hint, text, .. } => format!("<text:text-input text:description=\"{}\">{}</text:text-input>", esc(hint), esc(text)),
+            Field::Placeholder { hint, kind } => {
+                let t = match kind {
+                    PlaceholderKind::Text => "text",
+                    PlaceholderKind::Table => "table",
+                    PlaceholderKind::Image => "image",
+                    PlaceholderKind::Frame => "text-box",
+                    PlaceholderKind::Object => "object",
+                };
+                format!("<text:placeholder text:placeholder-type=\"{t}\" text:description=\"{0}\">&lt;{0}&gt;</text:placeholder>", esc(hint))
+            }
             Field::Merge { name } => format!("<text:database-display text:table-name=\"\" text:table-type=\"table\" text:database-name=\"\" text:column-name=\"{0}\">&lt;{0}&gt;</text:database-display>", esc(name)),
             Field::Cite { source } => match self.doc.sources.iter().find(|s| s.id == *source) {
                 Some(s) => {
                     let mut at = format!(" text:bibliography-type=\"{}\" text:identifier=\"{}\"", esc(if s.kind.is_empty() { "book" } else { &s.kind }), esc(&s.key));
-                    for (k, v) in [("author", &s.author), ("title", &s.title), ("year", &s.year), ("publisher", &s.publisher), ("address", &s.place), ("pages", &s.pages), ("url", &s.url)] {
+                    for (k, v) in [
+                        ("author", &s.author),
+                        ("title", &s.title),
+                        ("year", &s.year),
+                        ("publisher", &s.publisher),
+                        ("address", &s.place),
+                        ("pages", &s.pages),
+                        ("url", &s.url),
+                        ("editor", &s.editor),
+                        ("edition", &s.edition),
+                        ("isbn", &s.isbn),
+                        ("series", &s.series),
+                        ("volume", &s.volume),
+                        ("month", &s.month),
+                        ("journal", &s.journal),
+                        ("institution", &s.institution),
+                        ("note", &s.note),
+                        ("custom1", &s.doi),
+                    ] {
                         if !v.is_empty() {
                             at.push_str(&format!(" text:{k}=\"{}\"", esc(v)));
                         }
@@ -829,8 +909,48 @@ impl<'a> W<'a> {
                 }
                 None => String::new(),
             },
-            Field::Formula { expr } => format!("<text:expression text:formula=\"ooow:{}\" office:value-type=\"float\" office:value=\"0\" text:display=\"formula\">{}</text:expression>", esc(expr.trim_start_matches('=')), esc(expr)),
-            Field::Hidden { text, hidden } => format!("<text:hidden-text text:condition=\"\" text:string-value=\"{}\" text:is-hidden=\"{hidden}\">{}</text:hidden-text>", esc(text), if *hidden { String::new() } else { esc(text) }),
+            Field::Formula { expr, .. } => format!("<text:expression text:formula=\"ooow:{}\" office:value-type=\"float\" office:value=\"0\" text:display=\"formula\">{}</text:expression>", esc(expr.trim_start_matches('=')), esc(expr)),
+            Field::Hidden { text, hidden, cond } => {
+                let c = if cond.trim().is_empty() { String::new() } else { format!("ooow:{}", cond.trim()) };
+                format!("<text:hidden-text text:condition=\"{}\" text:string-value=\"{}\" text:is-hidden=\"{hidden}\">{}</text:hidden-text>", esc(&c), esc(text), if *hidden { String::new() } else { esc(text) })
+            }
+            Field::Cond { cond, then, other } => format!("<text:conditional-text text:condition=\"ooow:{}\" text:string-value-if-true=\"{}\" text:string-value-if-false=\"{}\" text:current-value=\"true\">{}</text:conditional-text>", esc(cond.trim()), esc(then), esc(other), esc(then)),
+            Field::HiddenPara { cond } => format!("<text:hidden-paragraph text:condition=\"ooow:{}\" text:is-hidden=\"true\"/>", esc(if cond.trim().is_empty() { "TRUE" } else { cond.trim() })),
+            Field::DropDown { name, items, value } => {
+                let labels: String = items.iter().map(|i| format!("<text:label text:value=\"{}\"{}/>", esc(i), if i == value { " text:current-selected=\"true\"" } else { "" })).collect();
+                format!("<text:drop-down text:name=\"{}\">{labels}{}</text:drop-down>", esc(name), esc(value))
+            }
+            Field::Combined { text } => esc(&text.chars().take(6).collect::<String>()),
+            Field::CustomInfo { name } => {
+                let v = meta.custom.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()).unwrap_or_default();
+                format!("<text:user-defined text:name=\"{}\">{}</text:user-defined>", esc(name), esc(&v))
+            }
+            Field::Sender { part } => {
+                let tag = match part.as_str() {
+                    "nachname" => "sender-lastname",
+                    "kuerzel" => "sender-initials",
+                    "firma" => "sender-company",
+                    "position" => "sender-position",
+                    "strasse" => "sender-street",
+                    "plz" => "sender-postal-code",
+                    "ort" => "sender-city",
+                    "land" => "sender-country",
+                    "telefon" => "sender-phone-work",
+                    "email" => "sender-email",
+                    _ => "sender-firstname",
+                };
+                format!("<text:{tag} text:fixed=\"false\"></text:{tag}>")
+            }
+            Field::User { name } => {
+                self.users.insert(name.clone());
+                format!("<text:user-field-get text:name=\"{}\">{}</text:user-field-get>", esc(name), esc(&crate::ownwrite::fields::user_field_text(self.doc, name)))
+            }
+            Field::PageVarSet { on, offset } => format!("<text:page-variable-set text:active=\"{on}\" text:page-adjust=\"{offset}\"/>"),
+            Field::PageVarGet => "<text:page-variable-get style:num-format=\"1\"></text:page-variable-get>".into(),
+            Field::RecordNumber => "<text:database-row-number text:table-name=\"\" text:database-name=\"\" style:num-format=\"1\" text:value=\"1\">1</text:database-row-number>".into(),
+            Field::NextRecord { cond } => format!("<text:database-next text:table-name=\"\" text:database-name=\"\" text:condition=\"{}\"/>", esc(&if cond.trim().is_empty() { String::new() } else { format!("ooow:{}", cond.trim()) })),
+            Field::AnyRecord { cond, num } => format!("<text:database-row-select text:table-name=\"\" text:database-name=\"\" text:condition=\"{}\" text:row-number=\"{num}\"/>", esc(&if cond.trim().is_empty() { String::new() } else { format!("ooow:{}", cond.trim()) })),
+            Field::DbName => format!("<text:database-name text:table-name=\"\" text:database-name=\"{0}\">{0}</text:database-name>", esc(self.doc.merge.as_ref().map(|m| m.name.as_str()).unwrap_or(""))),
         }
     }
 

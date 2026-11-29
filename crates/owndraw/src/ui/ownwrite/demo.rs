@@ -96,7 +96,7 @@ fn sample_full(d: &mut Doc) {
             for (c, txt) in row.iter().enumerate() {
                 if let Some(cp) = nav::cell_start(d, &nav::CellRef { story: t.story, b: t.b, r, c }) {
                     if r == 3 && c == 2 {
-                        edit::insert_inline(d, cp, Inline::Field(Field::Formula { expr: "sum(<C2:C3>)".into() }), &a);
+                        edit::insert_inline(d, cp, Inline::Field(Field::Formula { expr: "sum(<C2:C3>)".into(), fmt: String::new() }), &a);
                     } else {
                         edit::insert_text(d, cp, txt, &a);
                     }

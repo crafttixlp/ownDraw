@@ -858,15 +858,11 @@ impl<'a> Rd<'a> {
 
     /// Letzte Arbeiten: Verweise, Vorlagen, erste Seitenvorlage, Zusatzdaten.
     fn finish(mut self) -> (Doc, Images) {
-        // Benutzerfelder als unsichtbare Variablen an den Anfang
-        if !self.user_fields.is_empty() {
-            let uf = std::mem::take(&mut self.user_fields);
-            if let Some(p) = self.doc.story_mut(BODY).para_mut(0) {
-                let mut at_ = 0;
-                for (name, value) in uf {
-                    p.insert_inline(at_, Inline::Field(Field::SetVar { name, value, show: false }), &Attr::default());
-                    at_ += 1;
-                }
+        // Benutzerfelder
+        for (name, value) in std::mem::take(&mut self.user_fields) {
+            if !self.doc.user_fields.iter().any(|u| u.name == name) {
+                let num = crate::ownwrite::cond::parse_num(&value).is_some();
+                self.doc.user_fields.push(UserField { name, value, num, fmt: String::new() });
             }
         }
         // Seitenvorlagenwechsel: erster Absatz bestimmt die erste Seite, sonst Umbruch ergänzen

@@ -156,11 +156,13 @@ pub struct View {
     pub spot_char: bool,
     /// Ansichtslayout „Mehrere Seiten“: Seiten je Reihe (0 = automatisch so viele wie passen).
     pub page_cols: u32,
+    /// Textmarken als Fähnchen bzw. Klammern zeigen.
+    pub bookmarks: bool,
 }
 
 impl Default for View {
     fn default() -> View {
-        View { zoom: 1.0, zoom_mode: ZoomMode::Manual, page_view: 0, web: false, bars: [true, true, true, true, false, false, false, false, false, false, false, false, false], statusbar: true, rulers: true, ruler_v: false, text_bounds: true, table_bounds: true, show_images: true, show_comments: true, marks: false, field_shading: true, field_names: false, hidden_paras: false, sidebar: false, deck: Deck::Props, fullscreen: false, preview: false, read_only: false, auto_spell: true, auto_correct: true, show_changes: true, spot_para: false, spot_char: false, page_cols: 0, hide_ws: false, web_w: 0.0, design: false }
+        View { zoom: 1.0, zoom_mode: ZoomMode::Manual, page_view: 0, web: false, bars: [true, true, true, true, false, false, false, false, false, false, false, false, false], statusbar: true, rulers: true, ruler_v: false, text_bounds: true, table_bounds: true, show_images: true, show_comments: true, marks: false, field_shading: true, field_names: false, hidden_paras: false, sidebar: false, deck: Deck::Props, fullscreen: false, preview: false, read_only: false, auto_spell: true, auto_correct: true, show_changes: true, spot_para: false, spot_char: false, page_cols: 0, hide_ws: false, web_w: 0.0, design: false, bookmarks: false }
     }
 }
 
@@ -388,6 +390,21 @@ pub struct Writer {
     pub(crate) demo_cmds: Vec<Cmd>,
     pub(crate) demo_side: Option<bool>,
     started: bool,
+    /// Benutzerdaten (Absender-Felder), aus den Einstellungen.
+    pub user: Vec<(String, String)>,
+    /// Bearbeitungszeit: noch nicht verbuchte Sekunden und Zeit der letzten Änderung.
+    pub(crate) edit_acc: f64,
+    pub(crate) edit_last: f64,
+    /// Höchste Rahmen-/Tabellenkennung, die die automatische Beschriftung schon gesehen hat (`None` = noch nicht gestartet).
+    pub(crate) ac_seen: Option<u32>,
+    /// Die nächste Änderung darf geschützte Bereiche ändern (Verzeichnis aktualisieren, Bereichsverknüpfung).
+    pub(crate) prot_ok: bool,
+    /// `begin` wurde seit dem letzten `changed` aufgerufen (nur dann wird auf geschützte Bereiche geprüft).
+    pub(crate) began: bool,
+    /// Hinweis, dass eine Änderung in einem geschützten Bereich zurückgenommen wurde.
+    pub(crate) prot_hint: Option<String>,
+    /// Gelesene Konkordanzdatei (Name, Inhalt) für den offenen Verzeichnisdialog.
+    pub(crate) concord_in: Option<(String, String)>,
 
     /// Zusatzzustand: Mehrfachauswahl, Blockauswahl, Name des laufenden Befehls.
     pub zu: auswahl::Zusatz,
@@ -475,6 +492,14 @@ impl Writer {
             started: false,
             zu: Default::default(),
             recent_docs: Vec::new(),
+            user: Vec::new(),
+            edit_acc: 0.0,
+            edit_last: 0.0,
+            ac_seen: None,
+            prot_ok: false,
+            began: false,
+            prot_hint: None,
+            concord_in: None,
             canvas: Default::default(),
             side: Default::default(),
             menu: Default::default(),
@@ -508,6 +533,7 @@ impl Writer {
             show_hidden: self.view.hidden_paras || self.view.marks,
             field_names: self.view.field_names,
             merge_row: self.merge_row,
+            user: self.user.clone(),
             ..Cx::default()
         }
     }
@@ -529,6 +555,11 @@ impl Writer {
 
     fn job(&mut self) -> crate::autosave::Job {
         self.doc.meta.modified = session::rfc3339_now();
+        // Bearbeitungszeit und Versionsnummer beim Speichern fortschreiben
+        let secs = self.edit_acc.floor().max(0.0);
+        self.edit_acc -= secs;
+        self.d.meta.edit_secs = self.d.meta.edit_secs.saturating_add(secs as u64);
+        self.d.meta.revision = self.d.meta.revision.saturating_add(1);
         let mut d = self.doc.clone();
         let td = self.d.clone();
         let cx = self.cx();
@@ -604,6 +635,12 @@ impl Writer {
     /// Dokument wurde geändert (ohne Auswahlkorrektur): neu setzen und speichern.
     pub(crate) fn touch(&mut self, now: f64) {
         self.rev += 1;
+        // Pausen über 5 Minuten zählen nicht zur Bearbeitungszeit
+        let gap = now - self.edit_last;
+        if self.edit_last > 0.0 && gap > 0.0 && gap < 300.0 {
+            self.edit_acc += gap;
+        }
+        self.edit_last = now;
         if self.opts.autosave_secs == 0 {
             self.autosave.mark_changed(now);
         } else if self.pending_save.is_none() {
@@ -738,6 +775,7 @@ impl Writer {
             self.apply_base_fonts(sh.now);
         }
         self.tip_due = self.opts.tip_start && self.demo_cmds.is_empty() && self.demo_side.is_none() && !self.read_only();
+        self.user = dialogs::insert::user_data(sh);
         self.view.sidebar = self.demo_side.unwrap_or(!narrow(ctx) && ctx.content_rect().width() >= 1100.0);
         for c in std::mem::take(&mut self.demo_cmds) {
             self.run(c, sh, ctx);
@@ -791,6 +829,10 @@ impl Writer {
         }
         if self.pending_save.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
+        dialogs::insert::auto_caption(self, sh);
+        if let Some(m) = self.prot_hint.take() {
+            sh.toast_for(&m, 3.5);
         }
         if let Some(t) = self.autosave.next_due(sh.now) {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64((t - sh.now).clamp(0.05, 5.0)));

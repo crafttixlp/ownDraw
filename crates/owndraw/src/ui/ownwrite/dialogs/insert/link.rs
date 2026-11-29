@@ -4,7 +4,10 @@ use super::super::super::widgets::{self, Done};
 use super::super::super::{Dialog, Edit, Writer};
 use super::{caption, head_label, headings, pick_list, snippet, width};
 use crate::app::Shared;
-use owndraw_core::ownwrite::{edit, notes, Pos};
+use owndraw_core::ownwrite::{edit, notes, Control, ControlKind, Doc, Inline, Pos};
+
+/// Zielrahmen eines Hyperlinks.
+const TARGETS: [(&str, &str); 3] = [("", "Standard"), ("_blank", "Neues Fenster (_blank)"), ("_self", "Dasselbe Fenster (_self)")];
 
 /// Prozent-Kodierung für den Betreff in „mailto:“.
 fn enc(s: &str) -> String {
@@ -38,6 +41,18 @@ fn dec(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Linkziel für „Neues Dokument“: Dateiname mit Endung „.owndraw“ (leer bleibt leer).
+fn new_doc_name(name: &str) -> String {
+    let n = name.trim();
+    if n.is_empty() {
+        String::new()
+    } else if n.contains('.') {
+        n.to_string()
+    } else {
+        format!("{}.owndraw", crate::app::safe_file_name(n))
+    }
+}
+
 /// Dialog „Hyperlink“ (neu oder bearbeiten).
 pub struct LinkDlg {
     tab: usize,
@@ -55,6 +70,13 @@ pub struct LinkDlg {
     existing: bool,
     /// Text darf geändert werden (nur innerhalb eines Absatzes).
     text_ok: bool,
+    /// Karte „Neues Dokument“: Dateiname, gleich anlegen.
+    new_name: String,
+    new_now: bool,
+    /// Zielrahmen (Index in [`TARGETS`]).
+    target: usize,
+    /// Als Schaltfläche statt als Text einfügen.
+    button: bool,
 }
 
 impl LinkDlg {
@@ -64,10 +86,12 @@ impl LinkDlg {
         for h in headings(w) {
             items.push((head_label(&h), format!("#|{}", h.text)));
         }
-        let mut d = LinkDlg { tab: 0, url: String::new(), mail: String::new(), subject: String::new(), filter: String::new(), items, sel: None, text: String::new(), orig_text: String::new(), range: None, existing: false, text_ok: true };
+        let mut d = LinkDlg { tab: 0, url: String::new(), mail: String::new(), subject: String::new(), filter: String::new(), items, sel: None, text: String::new(), orig_text: String::new(), range: None, existing: false, text_ok: true, new_name: String::new(), new_now: true, target: 0, button: false };
         if let Some((a, b, url)) = edit::link_at(&w.d, w.cur) {
             d.range = Some((a, b));
             d.existing = true;
+            let t = edit::attr_at(&w.d, Pos::new(a.s, a.b, a.o + 1)).link_target;
+            d.target = TARGETS.iter().position(|(k, _)| *k == t).unwrap_or(0);
             d.text = edit::text_of(&w.d, a, b);
             if let Some(m) = url.strip_prefix("mailto:") {
                 d.tab = 1;
@@ -111,24 +135,42 @@ impl LinkDlg {
                     format!("mailto:{m}?subject={}", enc(self.subject.trim()))
                 }
             }
-            _ => self.sel.and_then(|i| self.items.get(i)).map(|(_, l)| l.clone()).unwrap_or_default(),
+            2 => self.sel.and_then(|i| self.items.get(i)).map(|(_, l)| l.clone()).unwrap_or_default(),
+            _ => new_doc_name(&self.new_name),
         }
     }
 
     fn apply(&self, w: &mut Writer, now: f64) {
         let link = self.link();
+        let target = TARGETS[self.target.min(TARGETS.len() - 1)].0;
         w.begin(Edit::Other, now);
         let text = self.text.clone();
+        if self.button && self.range.is_none() {
+            // Formular-Schaltfläche, die den Link öffnet
+            let label = if text.trim().is_empty() { "Öffnen".to_string() } else { text.trim().to_string() };
+            let n = w.d.reading_order().len();
+            let c = Control { kind: ControlKind::Button, name: format!("Schaltfläche{}", n + 1), label, value: String::new(), items: Vec::new(), group: String::new(), w: 0.0, link, ..Control::default() };
+            let at = w.cur;
+            let attr = w.type_attr();
+            let p = edit::insert_inline(&mut w.d, at, Inline::Control(c), &attr);
+            w.set_cur(p, false);
+            w.changed(now);
+            return;
+        }
+        let set = |d: &mut Doc, a: Pos, b: Pos| {
+            edit::set_link(d, a, b, &link);
+            edit::set_link_target(d, a, b, if link.is_empty() { "" } else { target });
+        };
         match self.range {
             Some((a, b)) if !self.text_ok || text == self.orig_text || text.is_empty() => {
-                edit::set_link(&mut w.d, a, b, &link);
+                set(&mut w.d, a, b);
             }
             Some((a, b)) => {
                 let (a, b) = owndraw_core::ownwrite::ordered(a, b);
                 let attr = edit::attr_at(&w.d, a);
                 edit::delete(&mut w.d, a, b);
                 let end = edit::insert_text(&mut w.d, a, &text, &attr);
-                edit::set_link(&mut w.d, a, end, &link);
+                set(&mut w.d, a, end);
                 w.set_cur(end, false);
             }
             None => {
@@ -136,7 +178,7 @@ impl LinkDlg {
                 let at = w.cur;
                 let attr = w.type_attr();
                 let end = edit::insert_text(&mut w.d, at, &shown, &attr);
-                edit::set_link(&mut w.d, at, end, &link);
+                set(&mut w.d, at, end);
                 w.set_cur(end, false);
             }
         }
@@ -150,7 +192,7 @@ impl Dialog for LinkDlg {
         let ok = !self.link().is_empty();
         let title = if self.existing { "Hyperlink bearbeiten" } else { "Hyperlink" };
         let r = widgets::Dlg::new("w-link", title).width(width(ctx, 560.0)).extra(extra).ok_enabled(ok).show(ctx, |ui| {
-            widgets::tabs(ui, &mut self.tab, &["Internet", "E-Mail", "Dokument"]);
+            widgets::tabs(ui, &mut self.tab, &["Internet", "E-Mail", "Dokument", "Neues Dokument"]);
             match self.tab {
                 0 => {
                     widgets::group(ui, "Ziel", |ui| {
@@ -164,13 +206,30 @@ impl Dialog for LinkDlg {
                         widgets::row(ui, "Betreff", |ui| widgets::text(ui, &mut self.subject, "Betreff (freiwillig)"));
                     });
                 }
-                _ => {
+                2 => {
                     widgets::group(ui, "Sprungmarke (Überschriften und Textmarken)", |ui| {
                         let labels: Vec<String> = self.items.iter().map(|(l, _)| l.clone()).collect();
                         pick_list(ui, "w-link-targets", &labels, &mut self.sel, &mut self.filter, 190.0);
                     });
                 }
+                _ => {
+                    widgets::group(ui, "Neues Dokument", |ui| {
+                        widgets::row(ui, "Dateiname", |ui| widgets::text(ui, &mut self.new_name, "z. B. Anhang"));
+                        widgets::radio(ui, &mut self.new_now, true, "Jetzt bearbeiten (legt das Dokument gleich an)");
+                        widgets::radio(ui, &mut self.new_now, false, "Später bearbeiten (nur den Link setzen)");
+                        caption(ui, "Der Link zeigt auf die neue Datei im selben Ordner.");
+                    });
+                }
             }
+            widgets::group(ui, "Weitere Einstellungen", |ui| {
+                widgets::row(ui, "Zielrahmen", |ui| {
+                    let items: Vec<(usize, &str)> = TARGETS.iter().enumerate().map(|(i, (_, l))| (i, *l)).collect();
+                    widgets::combo(ui, "w-link-target", &mut self.target, &items);
+                });
+                if self.range.is_none() {
+                    widgets::row(ui, "Form", |ui| widgets::seg(ui, &mut self.button, &[(false, "Text"), (true, "Schaltfläche")]));
+                }
+            });
             widgets::group(ui, "Anzeige im Text", |ui| {
                 ui.add_enabled_ui(self.text_ok, |ui| {
                     widgets::row(ui, "Text", |ui| widgets::text(ui, &mut self.text, "Leer = Ziel als Text"));
@@ -183,6 +242,10 @@ impl Dialog for LinkDlg {
         match r {
             Done::Ok => {
                 self.apply(w, sh.now);
+                if self.tab == 3 && self.new_now {
+                    let name = self.new_name.trim().trim_end_matches(".owndraw").to_string();
+                    super::super::super::files::new_from_doc(sh, Doc::new(), Default::default(), if name.is_empty() { "Neues Dokument" } else { &name });
+                }
                 false
             }
             Done::Extra(_) => {
@@ -211,12 +274,15 @@ pub struct BookmarkDlg {
     marks: Vec<Mark>,
     sel: Option<usize>,
     filter: String,
+    /// Ausblenden (mit Bedingung) für die gewählte bzw. neue Textmarke.
+    hide: bool,
+    cond: String,
 }
 
 impl BookmarkDlg {
     /// Liest die vorhandenen Textmarken.
     pub fn new(w: &mut Writer) -> BookmarkDlg {
-        let mut d = BookmarkDlg { name: String::new(), marks: Vec::new(), sel: None, filter: String::new() };
+        let mut d = BookmarkDlg { name: String::new(), marks: Vec::new(), sel: None, filter: String::new(), hide: false, cond: String::new() };
         d.reload(w);
         d
     }
@@ -248,6 +314,7 @@ impl Dialog for BookmarkDlg {
         let labels: Vec<String> = self.marks.iter().map(|m| if m.text.is_empty() { format!("{}   ·   Seite {}", m.name, m.page) } else { format!("{}   ·   {}   ·   Seite {}", m.name, m.text, m.page) }).collect();
         let mut sel = self.sel;
         let before = sel;
+        let mut set_props = false;
         let r = widgets::Dlg::new("w-bookmark", "Textmarke").width(width(ctx, 540.0)).ok("Einfügen").cancel("Schließen").extra(&["Gehe zu", "Umbenennen", "Löschen"]).ok_enabled(ok).show(ctx, |ui| {
             widgets::group(ui, "Name", |ui| {
                 caption(ui, "Name der neuen Textmarke (oder neuer Name zum Umbenennen)");
@@ -259,17 +326,43 @@ impl Dialog for BookmarkDlg {
             widgets::group(ui, "Vorhandene Textmarken", |ui| {
                 pick_list(ui, "w-bookmark-list", &labels, &mut sel, &mut self.filter, 200.0);
             });
+            widgets::group(ui, "Ausblenden", |ui| {
+                widgets::check(ui, &mut self.hide, "Text der Textmarke ausblenden");
+                widgets::row(ui, "Bedingung", |ui| widgets::text(ui, &mut self.cond, "leer = immer, z. B. Version == 2"));
+                caption(ui, "Mit Bedingung ist der Text nur ausgeblendet, solange sie erfüllt ist (Namen: Variablen, Benutzerfelder, Seriendruckspalten).");
+                if cur.is_some() && ui.button("Für gewählte Textmarke übernehmen").clicked() {
+                    set_props = true;
+                }
+            });
         });
         self.sel = sel;
         if sel != before {
             if let Some(m) = sel.and_then(|i| self.marks.get(i)) {
                 self.name = m.name.clone();
+                let bp = w.d.bookmark_props.get(&m.name).cloned().unwrap_or_default();
+                self.hide = bp.hidden || !bp.cond.is_empty();
+                self.cond = bp.cond;
             }
+        }
+        if set_props {
+            if let Some(n) = &cur {
+                let (h, c) = (self.hide, if self.hide { self.cond.trim().to_string() } else { String::new() });
+                w.apply(sh.now, |d| notes::set_bookmark_props(d, n, h && c.is_empty(), &c));
+                sh.toast("Übernommen");
+            }
+            return true;
         }
         match r {
             Done::Ok => {
                 let (a, b) = w.sel();
-                if !w.apply(sh.now, |d| notes::insert_bookmark(d, a, b, &name)) {
+                let (h, c) = (self.hide, if self.hide { self.cond.trim().to_string() } else { String::new() });
+                if !w.apply(sh.now, |d| {
+                    let ok = notes::insert_bookmark(d, a, b, &name);
+                    if ok && h {
+                        notes::set_bookmark_props(d, &name, c.is_empty(), &c);
+                    }
+                    ok
+                }) {
                     sh.toast("Die Textmarke konnte nicht angelegt werden.");
                     return true;
                 }

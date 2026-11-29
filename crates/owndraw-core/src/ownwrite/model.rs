@@ -85,6 +85,10 @@ pub enum RefShow {
     Caption,
     /// „oben“/„unten“.
     AboveBelow,
+    /// Nur die eigene Nummer ohne übergeordnete Ebenen („1“ statt „2.1“).
+    NumberNoContext,
+    /// Nummer mit allen übergeordneten Ebenen („2.1.3“).
+    NumberFull,
 }
 
 /// Ziel eines Querverweises.
@@ -122,6 +126,11 @@ pub enum Info {
     Created,
     Modified,
     FileName,
+    /// Bearbeitungszeit (Summe), gedruckt am, Versionsnummer, Name der Dokumentvorlage.
+    EditTime,
+    Printed,
+    Revision,
+    Template,
 }
 
 /// Was das Kapitel-Feld zeigt.
@@ -154,21 +163,107 @@ pub enum Field {
     Ref { target: RefTarget, show: RefShow },
     /// Nummernkreis (Beschriftungen): Kategorie „Abbildung“, „Tabelle“, „Text“, „Zeichnung“ …
     Seq { cat: String },
-    /// Benutzerfeld: Variable setzen (unsichtbar, wenn `show` false) bzw. anzeigen.
-    SetVar { name: String, value: String, show: bool },
-    GetVar { name: String },
-    /// Eingabefeld.
-    Input { hint: String, text: String },
-    /// Platzhalter („<Hier klicken>“).
-    Placeholder { hint: String },
+    /// Benutzerfeld: Variable setzen (unsichtbar, wenn `show` false) bzw. anzeigen; `fmt` = Zahlenformat
+    /// ([`super::cond::NUM_FORMATS`], leer = Standard).
+    SetVar {
+        name: String,
+        value: String,
+        show: bool,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        fmt: String,
+    },
+    GetVar {
+        name: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        fmt: String,
+    },
+    /// Eingabefeld; `var` nicht leer = setzt diese Variable auf den eingegebenen Text.
+    Input {
+        hint: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        var: String,
+    },
+    /// Platzhalter („<Hier klicken>“); ein Klick wählt ihn aus bzw. fügt Tabelle, Bild, Rahmen oder Objekt ein.
+    Placeholder {
+        hint: String,
+        #[serde(default, skip_serializing_if = "PlaceholderKind::is_text")]
+        kind: PlaceholderKind,
+    },
     /// Seriendruckfeld (Spaltenname der Datenquelle).
     Merge { name: String },
     /// Literaturverweis auf [`Source::id`].
     Cite { source: u32 },
-    /// Formel („=sum(<A1:B2>)“, „=3*4“), in Tabellen mit Zellbezügen.
-    Formula { expr: String },
-    /// Bedingter/versteckter Text: zeigt `text`, wenn `hidden` false.
-    Hidden { text: String, hidden: bool },
+    /// Formel („=sum(<A1:B2>)“, „=3*4“), in Tabellen mit Zellbezügen; `fmt` = Zahlenformat.
+    Formula {
+        expr: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        fmt: String,
+    },
+    /// Versteckter Text: zeigt `text`, wenn `hidden` false. Ist `cond` gesetzt, entscheidet die Bedingung
+    /// ([`super::cond`]): erfüllt = verborgen.
+    Hidden {
+        text: String,
+        hidden: bool,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        cond: String,
+    },
+    /// Bedingter Text: `then`, wenn die Bedingung erfüllt ist, sonst `other`.
+    Cond { cond: String, then: String, other: String },
+    /// Versteckter Absatz: der ganze Absatz entfällt, wenn die Bedingung erfüllt ist (leer = immer);
+    /// Ansicht ▸ „Ausgeblendete Absätze“ zeigt ihn trotzdem.
+    HiddenPara { cond: String },
+    /// Eingabeliste: Auswahl aus `items` (Klick im Blatt öffnet die Auswahl).
+    DropDown { name: String, items: Vec<String>, value: String },
+    /// Kombinierte Zeichen: bis zu 6 Zeichen zweizeilig in der Breite eines Zeichens.
+    Combined { text: String },
+    /// Benutzerdefinierte Dokumenteigenschaft ([`Meta::custom`]).
+    CustomInfo { name: String },
+    /// Absender aus den Benutzerdaten der App: `part` = „name“, „vorname“, „nachname“, „firma“, „strasse“, „plz“,
+    /// „ort“, „land“, „telefon“, „email“, „position“, „kuerzel“.
+    Sender { part: String },
+    /// Benutzerfeld ([`Doc::user_fields`]).
+    User { name: String },
+    /// Seitenvariable setzen (unsichtbar): ab hier zählt die Seitenvariable mit Versatz `offset`; `on` false = aus.
+    PageVarSet { on: bool, offset: i32 },
+    /// Seitenvariable anzeigen: Seiten seit dem letzten „Seitenvariable setzen“ plus dessen Versatz.
+    PageVarGet,
+    /// Seriendruck: Nummer des aktuellen Datensatzes.
+    RecordNumber,
+    /// Seriendruck: ab hier den nächsten Datensatz verwenden (wenn die Bedingung leer oder erfüllt ist).
+    NextRecord { cond: String },
+    /// Seriendruck: ab hier Datensatz `num` (ab 1) verwenden, wenn die Bedingung leer oder erfüllt ist.
+    AnyRecord { cond: String, num: u32 },
+    /// Name der Datenquelle des Seriendrucks.
+    DbName,
+}
+
+/// Art eines Platzhalters: was ein Klick darauf einfügt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlaceholderKind {
+    #[default]
+    Text,
+    Table,
+    Image,
+    Frame,
+    Object,
+}
+
+impl PlaceholderKind {
+    pub const ALL: [PlaceholderKind; 5] = [PlaceholderKind::Text, PlaceholderKind::Table, PlaceholderKind::Image, PlaceholderKind::Frame, PlaceholderKind::Object];
+    pub fn is_text(&self) -> bool {
+        *self == PlaceholderKind::Text
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            PlaceholderKind::Text => "Text",
+            PlaceholderKind::Table => "Tabelle",
+            PlaceholderKind::Image => "Bild",
+            PlaceholderKind::Frame => "Rahmen",
+            PlaceholderKind::Object => "Objekt",
+        }
+    }
 }
 
 /// Art eines Formular-Steuerelements.
@@ -185,6 +280,95 @@ pub enum ControlKind {
     Label,
     Date,
     Number,
+    /// Zeitfeld (Uhrzeit).
+    Time,
+    /// Währungsfeld.
+    Currency,
+    /// Formatiertes Feld (Zahlenformat nach Formatcode).
+    Formatted,
+    /// Musterfeld (Eingabemaske).
+    Pattern,
+    /// Gruppierungsrahmen mit Titel.
+    Group,
+    /// Drehfeld (Zahl mit Auf-/Ab-Pfeilen).
+    Spin,
+    /// Bildlaufleiste (Schieberegler).
+    Scroll,
+    /// Grafische Schaltfläche (Schaltfläche mit Bild).
+    ImageButton,
+    /// Bild-Steuerelement.
+    Image,
+    /// Dateiauswahl.
+    File,
+    /// Rich-Text-Inhaltssteuerelement (mehrzeilig).
+    Rich,
+}
+
+impl ControlKind {
+    /// Alle Arten mit deutscher Bezeichnung.
+    pub const ALLE: [(ControlKind, &'static str); 20] = [
+        (ControlKind::Text, "Textfeld"),
+        (ControlKind::Check, "Markierfeld"),
+        (ControlKind::Radio, "Optionsfeld"),
+        (ControlKind::List, "Listenfeld"),
+        (ControlKind::Combo, "Kombinationsfeld"),
+        (ControlKind::Button, "Schaltfläche"),
+        (ControlKind::Label, "Beschriftungsfeld"),
+        (ControlKind::Date, "Datumsfeld"),
+        (ControlKind::Number, "Numerisches Feld"),
+        (ControlKind::Time, "Zeitfeld"),
+        (ControlKind::Currency, "Währungsfeld"),
+        (ControlKind::Formatted, "Formatiertes Feld"),
+        (ControlKind::Pattern, "Musterfeld"),
+        (ControlKind::Group, "Gruppierungsrahmen"),
+        (ControlKind::Spin, "Drehfeld"),
+        (ControlKind::Scroll, "Bildlaufleiste"),
+        (ControlKind::ImageButton, "Grafische Schaltfläche"),
+        (ControlKind::Image, "Bild-Steuerelement"),
+        (ControlKind::File, "Dateiauswahl"),
+        (ControlKind::Rich, "Rich-Text-Inhaltssteuerelement"),
+    ];
+
+    /// Bezeichnung der Art.
+    pub fn name(self) -> &'static str {
+        ControlKind::ALLE.iter().find(|(k, _)| *k == self).map(|(_, n)| *n).unwrap_or("Steuerelement")
+    }
+
+    /// Nimmt der Benutzer Text/Zahlen in einem Eingabefeld auf (Klick öffnet die Eingabe)?
+    pub fn is_input(self) -> bool {
+        matches!(self, ControlKind::Text | ControlKind::Number | ControlKind::Time | ControlKind::Currency | ControlKind::Formatted | ControlKind::Pattern | ControlKind::Rich | ControlKind::Date | ControlKind::Combo)
+    }
+}
+
+/// Aktion einer Schaltfläche.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BtnAction {
+    #[default]
+    None,
+    /// Hyperlink (`Control::target`) öffnen.
+    Link,
+    /// Dokument drucken.
+    Print,
+    /// Als PDF exportieren.
+    Pdf,
+    /// Formular zurücksetzen.
+    Reset,
+    /// Formular absenden (siehe [`FormSettings`]).
+    Submit,
+}
+
+/// Formular-Eigenschaften des Dokuments.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FormSettings {
+    pub name: String,
+    /// Ziel-URL zum Absenden (leer = keine).
+    pub url: String,
+    /// E-Mail-Adresse zum Absenden (leer = keine).
+    pub mail: String,
+    /// Datenformat beim Exportieren/Absenden: 0 CSV, 1 JSON.
+    pub fmt: u8,
 }
 
 /// Formular-Steuerelement im Text.
@@ -201,6 +385,37 @@ pub struct Control {
     pub group: String,
     /// Breite in pt (0 = automatisch).
     pub w: f32,
+    /// Höhe in pt (0 = Zeilenhöhe; sinnvoll bei Gruppierungsrahmen, Bild, Rich-Text).
+    pub h: f32,
+    /// Pflichtfeld: muss ausgefüllt werden.
+    pub required: bool,
+    /// Hilfetext (Tooltip).
+    pub help: String,
+    /// Schreibgeschützt: nicht ausfüllbar.
+    pub readonly: bool,
+    /// Nicht drucken (und nicht in PDF/Papier zeigen).
+    pub noprint: bool,
+    /// Schrift (leer = Textschrift der Umgebung), Größe in pt (0 = wie Text), Farbe (0 = automatisch).
+    pub font: String,
+    pub size: f32,
+    pub color: u32,
+    /// Position in der Aktivierungsreihenfolge (0 = nach Textreihenfolge).
+    pub tab: u32,
+    /// Aktion der Schaltfläche.
+    pub action: BtnAction,
+    /// Ziel der Aktion (URL).
+    pub target: String,
+    /// Formatcode (Zahlenformat bei Zeit-/Währungs-/Formatiertem Feld, Maske beim Musterfeld: `9` Ziffer, `A` Buchstabe,
+    /// `*` beliebig, alles andere fester Text).
+    pub fmt: String,
+    /// Grenzen und Schrittweite (Drehfeld, Bildlaufleiste, Zahlenfeld; `min == max` = unbegrenzt).
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+    /// Bild (Schlüssel in den Bildern der Datei) für Bild-Steuerelement und grafische Schaltfläche.
+    pub img: String,
+    /// Vorgabewert (für „Formular zurücksetzen“).
+    pub init: String,
 }
 
 /// Eingebettetes Element; steht im Text als ein Zeichen [`OBJ`].
@@ -216,7 +431,17 @@ pub enum Inline {
     Bookmark(String),
     BookmarkEnd(String),
     /// Verzeichniseintrag (unsichtbar): `index` = „“ (Stichwort), „toc“ oder Name eines Benutzerverzeichnisses.
-    IndexMark { entry: String, key: String, index: String, level: u8 },
+    /// `key2` = zweiter Schlüssel, `main` = Haupteintrag (Seitenzahl fett) – beides nur im Stichwortverzeichnis.
+    IndexMark {
+        entry: String,
+        key: String,
+        index: String,
+        level: u8,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        key2: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        main: bool,
+    },
     /// Kommentar ohne markierten Bereich → [`Doc::comments`].
     Comment(u32),
     Control(Control),
@@ -225,7 +450,8 @@ pub enum Inline {
 impl Inline {
     /// Ohne Breite und nur bei „Formatierungszeichen“ sichtbar.
     pub fn invisible(&self) -> bool {
-        matches!(self, Inline::Bookmark(_) | Inline::BookmarkEnd(_) | Inline::IndexMark { .. } | Inline::Comment(_)) || matches!(self, Inline::Field(Field::SetVar { show: false, .. }))
+        matches!(self, Inline::Bookmark(_) | Inline::BookmarkEnd(_) | Inline::IndexMark { .. } | Inline::Comment(_))
+            || matches!(self, Inline::Field(Field::SetVar { show: false, .. } | Field::HiddenPara { .. } | Field::NextRecord { .. } | Field::AnyRecord { .. }))
     }
 }
 
@@ -242,6 +468,9 @@ pub struct Attr {
     /// Hyperlink-Ziel (leer = keiner): URL, „#Textmarke“ oder „#|Überschrift“.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub link: String,
+    /// Zielrahmen des Hyperlinks („_blank“ = neues Fenster, „_self“ = dasselbe; leer = Standard).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub link_target: String,
     /// Kommentar-ID des markierten Bereichs (0 = keiner).
     #[serde(skip_serializing_if = "is_zero")]
     pub cmt: u32,
@@ -260,7 +489,10 @@ pub struct Attr {
 impl Attr {
     /// Attribute für neu getippten Text an dieser Stelle (ohne Element).
     pub fn for_typing(&self) -> Attr {
-        Attr { inl: None, ..self.clone() }
+        let mut a = Attr { inl: None, ..self.clone() };
+        // „Leeren“ gehört nur zum Zeilenumbruch selbst
+        a.p.break_clear = None;
+        a
     }
 }
 
@@ -322,11 +554,15 @@ pub struct Para {
     /// Kennung für Querverweise (0 = keine).
     #[serde(skip_serializing_if = "is_zero")]
     pub id: u32,
+    /// Listeninstanz (0 = die Liste ist der zusammenhängende Lauf gleicher Listenvorlage). Absätze mit gleicher
+    /// Nummer ≠ 0 und gleicher Vorlage zählen gemeinsam weiter, auch wenn andere Absätze dazwischen stehen.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub list_id: u32,
 }
 
 impl Default for Para {
     fn default() -> Self {
-        Para { style: "Standard".into(), p: ParaProps::default(), runs: vec![Run::default()], level: 0, restart: 0, no_num: false, sec: 0, id: 0 }
+        Para { style: "Standard".into(), p: ParaProps::default(), runs: vec![Run::default()], level: 0, restart: 0, no_num: false, sec: 0, id: 0, list_id: 0 }
     }
 }
 
@@ -771,6 +1007,91 @@ pub struct Image {
     pub nat_h: f32,
     pub flip_h: bool,
     pub flip_v: bool,
+    /// Farbkorrektur, Bildmodus und Filter (nicht zerstörend: die Bilddatei bleibt unverändert).
+    #[serde(skip_serializing_if = "ImageFx::is_plain")]
+    pub fx: ImageFx,
+}
+
+/// Bildmodus.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageMode {
+    #[default]
+    Standard,
+    /// Graustufen.
+    Gray,
+    /// Schwarzweiß (Schwellwert).
+    BlackWhite,
+    /// Wasserzeichen (heller, kontrastarm).
+    Watermark,
+}
+
+/// Bildfilter (werden der Reihe nach angewendet).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageFilter {
+    Invert,
+    Blur,
+    Sharpen,
+    /// Rauschen entfernen (Medianfilter).
+    Denoise,
+    Mosaic,
+    Relief,
+    PopArt,
+    /// Altern (Sepia, Körnung).
+    Aging,
+    /// Holzschnitt (zweifarbig, hart).
+    Woodcut,
+    /// Poster (wenige Farbstufen).
+    Poster,
+}
+
+impl ImageFilter {
+    pub const ALL: [ImageFilter; 10] = [ImageFilter::Invert, ImageFilter::Blur, ImageFilter::Sharpen, ImageFilter::Denoise, ImageFilter::Mosaic, ImageFilter::Relief, ImageFilter::PopArt, ImageFilter::Aging, ImageFilter::Woodcut, ImageFilter::Poster];
+    pub fn label(self) -> &'static str {
+        match self {
+            ImageFilter::Invert => "Invertieren",
+            ImageFilter::Blur => "Weichzeichnen",
+            ImageFilter::Sharpen => "Schärfen",
+            ImageFilter::Denoise => "Rauschen entfernen",
+            ImageFilter::Mosaic => "Mosaik",
+            ImageFilter::Relief => "Relief",
+            ImageFilter::PopArt => "Pop-Art",
+            ImageFilter::Aging => "Altern",
+            ImageFilter::Woodcut => "Holzschnitt",
+            ImageFilter::Poster => "Poster",
+        }
+    }
+}
+
+/// Bildeinstellungen: Helligkeit, Kontrast, Gamma, Farbanteile, Modus, Filter.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ImageFx {
+    /// Helligkeit und Kontrast in % (−100..=100).
+    pub brightness: f32,
+    pub contrast: f32,
+    /// Gamma (0,1..=5; 1 = unverändert).
+    pub gamma: f32,
+    /// Rot-, Grün-, Blauanteil in % (−100..=100).
+    pub red: f32,
+    pub green: f32,
+    pub blue: f32,
+    pub mode: ImageMode,
+    pub filters: Vec<ImageFilter>,
+}
+
+impl Default for ImageFx {
+    fn default() -> Self {
+        ImageFx { brightness: 0.0, contrast: 0.0, gamma: 1.0, red: 0.0, green: 0.0, blue: 0.0, mode: ImageMode::Standard, filters: Vec::new() }
+    }
+}
+
+impl ImageFx {
+    /// Keine Änderung am Bild.
+    pub fn is_plain(&self) -> bool {
+        *self == ImageFx::default()
+    }
 }
 
 /// Form.
@@ -925,6 +1246,71 @@ pub struct Frame {
     pub protect: [bool; 3],
     /// Stapelreihenfolge (größer = weiter vorn).
     pub z: i32,
+    /// Gruppe (0 = keine): Rahmen mit gleicher Nummer werden gemeinsam verschoben und in der Größe geändert.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub group: u32,
+    /// Nicht drucken (im PDF, beim Drucken und Rastern weglassen; am Bildschirm sichtbar).
+    #[serde(skip_serializing_if = "is_false")]
+    pub no_print: bool,
+    /// Umlauf nur um den ersten Absatz (danach läuft der Text unter dem Rahmen weiter).
+    #[serde(skip_serializing_if = "is_false")]
+    pub wrap_first: bool,
+    /// Senkrechte Ausrichtung des Inhalts (Textrahmen, Formen mit Text); `None` = Textrahmen oben, Formen mittig.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_valign: Option<VAlign>,
+    /// Linienart und Pfeilenden bei Formen (Linien, Pfeile).
+    #[serde(skip_serializing_if = "StrokeStyle::is_solid")]
+    pub line: StrokeStyle,
+    #[serde(skip_serializing_if = "Arrow::is_none")]
+    pub arrow_start: Arrow,
+    #[serde(skip_serializing_if = "Arrow::is_none")]
+    pub arrow_end: Arrow,
+}
+
+/// Linienart einer Form.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StrokeStyle {
+    #[default]
+    Solid,
+    Dashed,
+    Dotted,
+}
+
+impl StrokeStyle {
+    pub fn is_solid(&self) -> bool {
+        *self == StrokeStyle::Solid
+    }
+}
+
+/// Linienende (Pfeilspitze).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Arrow {
+    #[default]
+    None,
+    /// Gefüllte Spitze.
+    Arrow,
+    /// Offene Spitze.
+    Open,
+    Circle,
+    Diamond,
+}
+
+impl Arrow {
+    pub fn is_none(&self) -> bool {
+        *self == Arrow::None
+    }
+    pub const ALL: [Arrow; 5] = [Arrow::None, Arrow::Arrow, Arrow::Open, Arrow::Circle, Arrow::Diamond];
+    pub fn label(self) -> &'static str {
+        match self {
+            Arrow::None => "Ohne",
+            Arrow::Arrow => "Pfeil",
+            Arrow::Open => "Offener Pfeil",
+            Arrow::Circle => "Kreis",
+            Arrow::Diamond => "Raute",
+        }
+    }
 }
 
 impl Default for Frame {
@@ -956,6 +1342,13 @@ impl Default for Frame {
             link: String::new(),
             protect: [false; 3],
             z: 0,
+            group: 0,
+            no_print: false,
+            wrap_first: false,
+            content_valign: None,
+            line: StrokeStyle::Solid,
+            arrow_start: Arrow::None,
+            arrow_end: Arrow::None,
         }
     }
 }
@@ -1009,6 +1402,8 @@ pub enum IndexKind {
     /// Benutzerverzeichnis.
     User,
     Bibliography,
+    /// Objektverzeichnis (Formeln, Diagramme, Zeichnungen).
+    Objects,
 }
 
 /// Einstellungen eines Verzeichnisses (Dialog „Verzeichnis“).
@@ -1035,11 +1430,25 @@ pub struct IndexDef {
     pub protect: bool,
     /// Name des Benutzerverzeichnisses.
     pub name: String,
+    /// Objektverzeichnis: Formeln, Diagramme, Zeichnungen (Formen, Freihand, Schriftgrafik) aufnehmen.
+    pub objects: [bool; 3],
+    /// Stichwortverzeichnis: Groß-/Kleinschreibung unterscheiden; Seitenzahl von Haupteinträgen fett.
+    pub case_sensitive: bool,
+    pub main_bold: bool,
+    /// Stichwortverzeichnis: Inhalt der Konkordanzdatei (Zeilen „Suchbegriff;Eintrag;1. Schlüssel;2. Schlüssel;
+    /// Groß/Klein;Nur ganze Wörter“ – die letzten beiden 0/1); markiert beim Aktualisieren automatisch.
+    pub concordance: String,
+    /// Name der Konkordanzdatei (nur zur Anzeige).
+    pub concordance_name: String,
+    /// Aufbau der Einträge je Ebene (Index 0 = Ebene 1): Bausteine mit Leerzeichen getrennt –
+    /// „E#“ Kapitelnummer, „E“ Eintragstext, „T“ Tabulator (optional mit Füllzeichen: „T.“, „T-“, „T_“, „T “),
+    /// „#“ Seitenzahl, „LS“/„LE“ Hyperlink Anfang/Ende, sonstiger Text in Anführungszeichen. Leer = Standard.
+    pub structure: Vec<String>,
 }
 
 impl Default for IndexDef {
     fn default() -> Self {
-        IndexDef { kind: IndexKind::Toc, title: "Inhaltsverzeichnis".into(), levels: 10, from_outline: true, from_marks: true, from_styles: Vec::new(), cat: String::new(), page_numbers: true, leader: '.', links: true, protect: true, name: String::new() }
+        IndexDef { kind: IndexKind::Toc, title: "Inhaltsverzeichnis".into(), levels: 10, from_outline: true, from_marks: true, from_styles: Vec::new(), cat: String::new(), page_numbers: true, leader: '.', links: true, protect: true, name: String::new(), objects: [true; 3], case_sensitive: false, main_bold: true, concordance: String::new(), concordance_name: String::new(), structure: Vec::new() }
     }
 }
 
@@ -1058,6 +1467,20 @@ pub struct Section {
     /// Verzeichnis, dessen erzeugte Absätze in diesem Bereich stehen.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub index: Option<IndexDef>,
+    /// Kennwort-Hash für den Schutz (leer = ohne Kennwort; gleiches Verfahren wie beim Dokumentschutz).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub password: String,
+    /// Ausblenden, wenn diese Bedingung erfüllt ist ([`super::cond`]; leer = nur `hidden` zählt).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub cond: String,
+    /// Verknüpfung: Inhalt kommt aus dieser Datei (Pfad bzw. Name); „Aktualisieren“ lädt ihn neu.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub link: String,
+    /// Fußnoten bzw. Endnoten am Ende des Bereichs sammeln (statt am Seitenende bzw. Dokumentende).
+    #[serde(skip_serializing_if = "is_false")]
+    pub foot_end: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub end_end: bool,
 }
 
 /// Antwort auf einen Kommentar.
@@ -1107,6 +1530,16 @@ pub struct Source {
     pub place: String,
     pub pages: String,
     pub url: String,
+    pub editor: String,
+    pub edition: String,
+    pub isbn: String,
+    pub series: String,
+    pub volume: String,
+    pub month: String,
+    pub journal: String,
+    pub institution: String,
+    pub note: String,
+    pub doi: String,
 }
 
 /// Gespeicherte Version des Dokuments.
@@ -1124,6 +1557,9 @@ pub struct Version {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MergeData {
+    /// Name der Datenquelle (Dateiname ohne Endung).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
     pub head: Vec<String>,
     pub rows: Vec<Vec<String>>,
 }
@@ -1141,6 +1577,48 @@ pub struct Meta {
     pub modified: String,
     /// Benutzerdefinierte Eigenschaften.
     pub custom: Vec<(String, String)>,
+    /// Bearbeitungszeit in Sekunden (wächst beim Speichern), zuletzt gedruckt (ISO-Zeit), Versionsnummer
+    /// (zählt beim Speichern hoch), Name der Dokumentvorlage.
+    pub edit_secs: u64,
+    pub printed: String,
+    pub revision: u32,
+    pub template: String,
+}
+
+/// Benutzerfeld (Feldbefehle ▸ Variablen ▸ Benutzerfeld): dokumentweit ein Wert je Name.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UserField {
+    pub name: String,
+    pub value: String,
+    /// Wert ist eine Zahl (dann mit `fmt` formatiert und in Bedingungen als Zahl verglichen).
+    pub num: bool,
+    pub fmt: String,
+}
+
+/// Eigenschaften einer Textmarke: ausblenden (mit Bedingung).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BookmarkProps {
+    pub hidden: bool,
+    /// Bedingung; leer = `hidden` gilt.
+    pub cond: String,
+}
+
+/// Nummernkreis-Einstellung einer Beschriftungskategorie: Zählweise, Kapitelnummer davor (Ebene 0 = keine) und Trenner.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SeqDecl {
+    pub cat: String,
+    pub num: NumKind,
+    pub chapter: u8,
+    pub sep: String,
+}
+
+impl Default for SeqDecl {
+    fn default() -> Self {
+        SeqDecl { cat: String::new(), num: NumKind::Arabic, chapter: 0, sep: ".".into() }
+    }
 }
 
 /// Wasserzeichen (Format ▸ Wasserzeichen).
@@ -1188,6 +1666,12 @@ pub struct Settings {
     pub track: bool,
     /// Passwort-Hash für „Dokument schützen“ (leer = offen).
     pub protect: String,
+    /// Schutzstufe: 0 nur lesen, 1 nur Kommentare, 2 nur Änderungen aufzeichnen, 3 nur Formulare ausfüllen.
+    pub protect_mode: u8,
+    /// Getippte Zahlen, Prozent-, Währungs- und Datumsangaben in Tabellenzellen erkennen.
+    pub num_recognize: bool,
+    /// Formular-Eigenschaften.
+    pub form: FormSettings,
     pub watermark: Watermark,
     pub footnotes: NoteSettings,
     pub endnotes: NoteSettings,
@@ -1200,6 +1684,51 @@ pub struct Settings {
     pub first_page_style: String,
     /// Kapitelnummerierung: Name der Listenvorlage für Überschriften (leer = keine Nummern).
     pub outline_list: String,
+    /// Weitere Einstellungen der Zeilennummerierung (Position, Format, Trenner …).
+    pub line_num: LineNumOpts,
+    /// Zählweise der Beschriftungskategorien (Nummernkreise); fehlt eine Kategorie, zählt sie 1, 2, 3.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub seq: Vec<SeqDecl>,
+}
+
+/// Lage der Zeilennummern.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LineNumPos {
+    #[default]
+    Left,
+    Right,
+    /// Innen (linke Seiten rechts, rechte Seiten links) / außen.
+    Inner,
+    Outer,
+}
+
+/// Einstellungen der Zeilennummerierung (an/aus und Abstand der Zählung stehen in [`Settings`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LineNumOpts {
+    pub pos: LineNumPos,
+    /// Abstand zwischen Nummer und Text (pt).
+    pub dist: f32,
+    /// Zahlformat.
+    pub num: NumKind,
+    /// Zeichenvorlage der Nummern (leer oder unbekannt = Grundschrift).
+    pub char_style: String,
+    /// Trenner: Text und alle wie viele Zeilen (0 = kein Trenner).
+    pub sep: String,
+    pub sep_every: u8,
+    /// Leere Absätze mitzählen.
+    pub count_empty: bool,
+    /// Zeilen in Textrahmen nummerieren (je Rahmen ab 1).
+    pub count_frames: bool,
+    /// Auf jeder Seite neu beginnen.
+    pub restart_page: bool,
+}
+
+impl Default for LineNumOpts {
+    fn default() -> Self {
+        LineNumOpts { pos: LineNumPos::Left, dist: 14.15, num: NumKind::Arabic, char_style: "Zeilennummerierung".into(), sep: String::new(), sep_every: 3, count_empty: true, count_frames: false, restart_page: false }
+    }
 }
 
 impl Default for Settings {
@@ -1208,6 +1737,9 @@ impl Default for Settings {
             lang: "de-DE".into(),
             track: false,
             protect: String::new(),
+            protect_mode: 0,
+            num_recognize: false,
+            form: FormSettings::default(),
             watermark: Watermark::default(),
             footnotes: NoteSettings { num: NumKind::Arabic, start: 1, per_page: false, prefix: String::new(), suffix: String::new(), para_style: "Fußnote".into(), anchor_style: "Fußnotenanker".into(), label_style: "Fußnotenzeichen".into() },
             endnotes: NoteSettings { num: NumKind::RomanLower, start: 1, per_page: false, prefix: String::new(), suffix: String::new(), para_style: "Endnote".into(), anchor_style: "Endnotenanker".into(), label_style: "Endnotenzeichen".into() },
@@ -1216,6 +1748,8 @@ impl Default for Settings {
             line_numbers_every: 5,
             first_page_style: "Standard".into(),
             outline_list: String::new(),
+            line_num: LineNumOpts::default(),
+            seq: Vec::new(),
         }
     }
 }
@@ -1264,6 +1798,12 @@ pub struct Doc {
     pub merge: Option<MergeData>,
     pub meta: Meta,
     pub set: Settings,
+    /// Benutzerfelder.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub user_fields: Vec<UserField>,
+    /// Eigenschaften der Textmarken (Name: ausblenden/Bedingung).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub bookmark_props: BTreeMap<String, BookmarkProps>,
     /// Zuletzt vergebene ID (Stories, Rahmen, Noten, Bereiche, Kommentare, Änderungen, Absätze teilen sich den Zähler).
     pub next_id: u32,
 }
@@ -1272,7 +1812,7 @@ impl Default for Doc {
     fn default() -> Self {
         let mut stories = BTreeMap::new();
         stories.insert(BODY, Story::default());
-        Doc { v: DOC_VERSION, styles: StyleSheet::default(), stories, frames: BTreeMap::new(), notes: BTreeMap::new(), sections: BTreeMap::new(), comments: Vec::new(), revs: Vec::new(), sources: Vec::new(), versions: Vec::new(), merge: None, meta: Meta::default(), set: Settings::default(), next_id: 0 }
+        Doc { v: DOC_VERSION, styles: StyleSheet::default(), stories, frames: BTreeMap::new(), notes: BTreeMap::new(), sections: BTreeMap::new(), comments: Vec::new(), revs: Vec::new(), sources: Vec::new(), versions: Vec::new(), merge: None, meta: Meta::default(), set: Settings::default(), user_fields: Vec::new(), bookmark_props: BTreeMap::new(), next_id: 0 }
     }
 }
 

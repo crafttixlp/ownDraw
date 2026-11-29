@@ -2,7 +2,7 @@
 
 use super::*;
 use owndraw_core::ownwrite::io::Images;
-use owndraw_core::ownwrite::merge;
+use owndraw_core::ownwrite::{mailout, merge};
 use owndraw_core::ownwrite::{Block, Doc, Field, LineSpacing, MergeData, Para, RowHeight, Story, BODY};
 use std::sync::Arc;
 
@@ -126,13 +126,44 @@ pub struct MergeRunDlg {
     all: bool,
     from: i32,
     to: i32,
+    /// Dokumenttyp: false Brief, true E-Mail.
+    email: bool,
+    /// Muster des Adressblocks (0 bis 2) und Zuordnung der Rollen zu Feldern.
+    addr_kind: usize,
+    roles: [String; 7],
+    gender: String,
+    sal: mailout::Salutation,
+    mail_to: String,
+    subject: String,
+    from_addr: String,
+    rec: i32,
+}
+
+/// Rollen des Adressblocks in der Reihenfolge von `mailout::address_pattern`.
+const ROLES: [&str; 7] = ["Anrede", "Vorname", "Nachname", "Firma", "Straße", "PLZ", "Ort"];
+
+/// Findet zu einer Rolle das passende Feld der Datenquelle (gleicher Name oder gängige Schreibweise).
+fn guess_field(head: &[String], role: &str) -> String {
+    let alt: &[&str] = match role {
+        "Anrede" => &["anrede", "geschlecht", "titel"],
+        "Vorname" => &["vorname", "firstname", "first name"],
+        "Nachname" => &["nachname", "name", "familienname", "lastname", "last name"],
+        "Firma" => &["firma", "unternehmen", "company"],
+        "Straße" => &["straße", "strasse", "anschrift", "street"],
+        "PLZ" => &["plz", "postleitzahl", "zip"],
+        _ => &["ort", "stadt", "city"],
+    };
+    head.iter().find(|h| alt.iter().any(|a| h.trim().eq_ignore_ascii_case(a))).cloned().unwrap_or_default()
 }
 
 impl MergeRunDlg {
     /// Beginnt bei der Datenquelle (oder bei den Feldern, wenn schon eine da ist).
     pub fn new(w: &Writer) -> Self {
         let n = w.d.merge.as_ref().map(|m| m.rows.len()).unwrap_or(0) as i32;
-        MergeRunDlg { tab: if n > 0 { 1 } else { 0 }, all: true, from: 1, to: n.max(1) }
+        let head: Vec<String> = w.d.merge.as_ref().map(|m| m.head.clone()).unwrap_or_default();
+        let roles: [String; 7] = std::array::from_fn(|i| guess_field(&head, ROLES[i]));
+        let mail_to = head.iter().find(|h| h.to_lowercase().contains("mail")).cloned().unwrap_or_default();
+        MergeRunDlg { tab: if n > 0 { 1 } else { 0 }, all: true, from: 1, to: n.max(1), email: false, addr_kind: 0, roles, gender: guess_field(&head, "Anrede"), sal: mailout::Salutation::default(), mail_to, subject: w.d.meta.subject.clone(), from_addr: w.opts.user.email.clone(), rec: 1 }
     }
 }
 
@@ -147,7 +178,12 @@ impl Dialog for MergeRunDlg {
         let done = widgets::Dlg::new("w-mergerun", "Serienbrief").width(600.0).ok("").cancel("Schließen").show(ctx, |ui| {
             widgets::tabs(ui, &mut self.tab, &["1 Datenquelle", "2 Felder", "3 Vorschau", "4 Ausgabe"]);
             match self.tab {
-                0 => widgets::group(ui, "Datenquelle", |ui| {
+                0 => {
+                    widgets::group(ui, "Dokumenttyp", |ui| {
+                        widgets::radio(ui, &mut self.email, false, "Serienbrief (Papier oder PDF)");
+                        widgets::radio(ui, &mut self.email, true, "E-Mail (einzelne Nachrichten)");
+                    });
+                    widgets::group(ui, "Datenquelle", |ui| {
                     if head.is_empty() {
                         widgets::hint(ui, "Es gibt noch keine Daten. Lade eine CSV-Datei oder tippe die Tabelle selbst ein.");
                     } else {
@@ -162,8 +198,10 @@ impl Dialog for MergeRunDlg {
                             files::pick_merge_data(sh);
                         }
                     });
-                }),
-                1 => widgets::group(ui, "Felder einfügen", |ui| {
+                    });
+                }
+                1 => {
+                widgets::group(ui, "Felder einfügen", |ui| {
                     if head.is_empty() {
                         widgets::hint(ui, "Zuerst brauchst du eine Datenquelle (Schritt 1).");
                     } else {
@@ -181,7 +219,48 @@ impl Dialog for MergeRunDlg {
                     if !unknown.is_empty() {
                         ui.label(RichText::new(format!("Im Dokument, aber nicht in den Daten: {}", unknown.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "))).size(fs::SMALL).color(c(pal().danger_text)));
                     }
-                }),
+                });
+                if !head.is_empty() {
+                    let mut items: Vec<String> = vec![String::new()];
+                    items.extend(head.iter().cloned());
+                    widgets::group(ui, "Adressblock", |ui| {
+                        widgets::row(ui, "Muster", |ui| widgets::combo(ui, "mr-addr", &mut self.addr_kind, &[(0usize, "Firma, Anrede, Name, Straße, Ort"), (1, "Anrede und Name, Firma, Straße, Ort"), (2, "Name, Straße, Ort")]));
+                        for (i, role) in ROLES.iter().enumerate() {
+                            widgets::row(ui, role, |ui| widgets::combo_str(ui, &format!("mr-role-{i}"), &mut self.roles[i], &items, 180.0));
+                        }
+                        if btn(ui, "Adressblock einfügen", false, true) {
+                            let lines = mailout::address_pattern(self.addr_kind, &self.roles);
+                            for (k, line) in lines.iter().enumerate() {
+                                if k > 0 {
+                                    w.enter(now);
+                                }
+                                for (j, f) in line.iter().enumerate() {
+                                    if j > 0 {
+                                        w.type_text(" ", now);
+                                    }
+                                    w.insert_field(Field::Merge { name: f.clone() }, now);
+                                }
+                            }
+                        }
+                    });
+                    widgets::group(ui, "Anrede nach Geschlecht", |ui| {
+                        widgets::row(ui, "Feld mit Geschlecht", |ui| widgets::combo_str(ui, "mr-gender", &mut self.gender, &items, 180.0));
+                        field(ui, "Weiblich", &mut self.sal.female, "");
+                        field(ui, "Männlich", &mut self.sal.male, "");
+                        field(ui, "Sonst", &mut self.sal.neutral, "");
+                        dim(ui, "{Vorname} und {Nachname} werden durch die Felder des Datensatzes ersetzt.");
+                        if btn(ui, "Anrede einfügen", false, !self.roles[1].is_empty() && !self.roles[2].is_empty()) {
+                            let (g, f, l, sal) = (self.gender.clone(), self.roles[1].clone(), self.roles[2].clone(), self.sal.clone());
+                            let ok = w.apply(now, |d| d.merge.as_mut().is_some_and(|m| mailout::add_salutation(m, "Briefanrede", &g, &f, &l, &sal)));
+                            if ok {
+                                w.insert_field(Field::Merge { name: "Briefanrede".into() }, now);
+                            } else {
+                                sh.toast("Vor- und Nachname müssen Feldern der Datenquelle zugeordnet sein.");
+                            }
+                        }
+                    });
+                }
+                }
                 2 => widgets::group(ui, "Vorschau", |ui| {
                     let mut on = w.merge_row.is_some();
                     ui.add_enabled_ui(rows > 0, |ui| {
@@ -222,6 +301,29 @@ impl Dialog for MergeRunDlg {
                             widgets::int(ui, &mut self.to, 1..=rows.max(1) as i32);
                         });
                     });
+                    if self.email {
+                        let mut items: Vec<String> = vec![String::new()];
+                        items.extend(head.iter().cloned());
+                        widgets::group(ui, "E-Mail", |ui| {
+                            widgets::row(ui, "Adressfeld", |ui| widgets::combo_str(ui, "mr-to", &mut self.mail_to, &items, 200.0));
+                            field(ui, "Betreff", &mut self.subject, "");
+                            field(ui, "Absender", &mut self.from_addr, "name@example.org");
+                            let on = rows > 0 && !self.mail_to.is_empty();
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.x = sp::S;
+                                if btn(ui, "Einzelne E-Mails als ZIP speichern …", true, on) {
+                                    out = Some(3);
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                widgets::int(ui, &mut self.rec, 1..=rows.max(1) as i32);
+                                if btn(ui, "Datensatz im Mailprogramm öffnen", false, on) {
+                                    out = Some(4);
+                                }
+                            });
+                            widgets::hint(ui, "OwnWrite versendet nichts selbst: Die E-Mails werden als .eml-Dateien gespeichert (Doppelklick öffnet sie im Mailprogramm) oder einzeln an das Mailprogramm übergeben.");
+                        });
+                    }
                     widgets::group(ui, "Ausgabe", |ui| {
                         let on = rows > 0;
                         ui.horizontal_wrapped(|ui| {
@@ -249,13 +351,32 @@ impl Dialog for MergeRunDlg {
         let range = (!self.all).then(|| (self.from.max(1) as usize, self.to.max(1) as usize));
         match out {
             Some(0) => files::pick_merge_pdf(w, sh),
+            Some(3) => {
+                files::pick_merge_mail(w, sh, (self.mail_to.clone(), self.subject.clone(), self.from_addr.clone(), range));
+                return false;
+            }
+            Some(4) => {
+                let n = self.rec.max(1) as usize;
+                let mails = files::merge_mails(w, &self.mail_to, &self.subject, &self.from_addr, Some((n, n)));
+                let to = w.d.merge.as_ref().and_then(|m| Some((m.head.iter().position(|h| h.eq_ignore_ascii_case(&self.mail_to))?, m.rows.get(n - 1)?.clone()))).and_then(|(i, r)| r.get(i).cloned()).unwrap_or_default();
+                if mails.is_empty() {
+                    sh.toast("Dieser Datensatz hat keine Adresse.");
+                } else {
+                    let mut d = w.d.clone();
+                    if let Some(m) = d.merge.as_mut() {
+                        m.rows = vec![m.rows[n - 1].clone()];
+                    }
+                    let text = mailout::doc_text(&merge::merge_all(&d));
+                    sh.platform.open_url(&mailout::mailto(&to, &self.subject, &text));
+                }
+            }
             Some(1) => {
                 files::new_from_doc(sh, merged(w, range), w.doc.images.files.clone(), &format!("{} (Serienbrief)", w.name()));
                 return false;
             }
             Some(2) => {
                 let all = merged(w, range);
-                let lay = owndraw_core::ownwrite::layout::layout(&all, &w.cx());
+                let lay = owndraw_core::ownwrite::layout::layout(&all, &owndraw_core::ownwrite::Cx { print: true, ..w.cx() });
                 let pdf = owndraw_core::ownwrite::render::pdf(&all, &lay, w.name(), &w.doc.images.files);
                 match sh.platform.print_pdf(&format!("{}.pdf", crate::app::safe_file_name(w.name())), &pdf) {
                     Ok(m) => sh.toast(&m),
@@ -438,6 +559,13 @@ const SHEETS: &[Sheet] = &[
     Sheet("2 × 8 (99,1 × 33,9 mm)", 2, 8, 99.1, 33.9, 4.6, 12.9, 0.0, 0.0),
     Sheet("2 × 4 (99,1 × 67,7 mm)", 2, 4, 99.1, 67.7, 4.6, 13.1, 0.0, 0.0),
     Sheet("4 × 11 (48,5 × 25,4 mm)", 4, 11, 48.5, 25.4, 8.0, 8.8, 0.0, 0.0),
+    // Maße gängiger Markenbögen (nur die Abmessungen, ohne Markenzeichen)
+    Sheet("Avery Zweckform 3474 (70 × 36 mm)", 3, 8, 70.0, 36.0, 0.0, 4.5, 0.0, 0.0),
+    Sheet("Avery Zweckform L7160 (63,5 × 38,1 mm)", 3, 7, 63.5, 38.1, 7.2, 15.1, 2.5, 0.0),
+    Sheet("Avery Zweckform L7163 (99,1 × 38,1 mm)", 2, 7, 99.1, 38.1, 4.7, 15.1, 2.5, 0.0),
+    Sheet("Zweckform 3422 (70 × 35 mm)", 3, 8, 70.0, 35.0, 0.0, 8.5, 0.0, 0.0),
+    Sheet("Herma 4201 (70 × 37 mm)", 3, 8, 70.0, 37.0, 0.0, 0.5, 0.0, 0.0),
+    Sheet("Herma 4200 (70 × 42,3 mm)", 3, 7, 70.0, 42.3, 0.0, 0.5, 0.0, 0.0),
 ];
 
 /// Dialog „Etiketten“.
@@ -547,6 +675,7 @@ impl Dialog for LabelsDlg {
                     });
                 }
             });
+            widgets::hint(ui, "Die Bögen von Avery Zweckform, Zweckform und Herma sind mit ihren Abmessungen eingetragen. Prüfe sie bei Abweichungen am Bogen und passe sie unter „Benutzerdefiniert“ an.");
             widgets::group(ui, "Was drucken?", |ui| {
                 widgets::radio(ui, &mut self.single, false, "Ganze Seite mit demselben Etikett");
                 widgets::radio(ui, &mut self.single, true, "Nur ein einzelnes Etikett (für angebrochene Bögen)");

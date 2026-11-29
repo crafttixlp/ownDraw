@@ -140,7 +140,11 @@ fn counts(w: &Writer, ctx: &egui::Context, id: Id) -> (stats::Stats, Option<stat
 fn place(w: &Writer) -> String {
     if let Some(id) = w.sel_frame() {
         let n = w.d.frames.get(&id).map(|f| f.name.clone()).unwrap_or_default();
-        return if n.is_empty() { "Objekt".into() } else { n };
+        let n = if n.is_empty() { "Objekt".to_string() } else { n };
+        return match object_geometry(w, id) {
+            Some(g) => format!("{n}  {g}"),
+            None => n,
+        };
     }
     match w.d.owner(w.cur.s) {
         Owner::Cell { story, b, r, c } => table_where(&w.d.story(story).blocks, b, r, c),
@@ -153,6 +157,18 @@ fn place(w: &Writer) -> String {
         }
         _ => owndraw_core::ownwrite::notes::section_at(&w.d, w.cur).and_then(|s| w.d.sections.get(&s)).map(|s| s.name.clone()).unwrap_or_default(),
     }
+}
+
+/// Länge in pt als „x,xx cm“.
+pub fn cm_txt(pt: f32) -> String {
+    format!("{:.2} cm", pt / 28.3465).replace('.', ",")
+}
+
+/// Position und Größe des ausgewählten Objekts auf der Seite: „x 3,00 cm  y 4,50 cm  8,00 × 5,00 cm“.
+fn object_geometry(w: &Writer, id: u32) -> Option<String> {
+    let (_, fb) = w.lay().frame_box(id)?;
+    let r = fb.r;
+    Some(format!("x {}  y {}  {} × {}", cm_txt(r.x), cm_txt(r.y), cm_txt(r.w), cm_txt(r.h)))
 }
 
 /// Ein anklickbares Textfeld der Leiste mit feiner Trennlinie dahinter.
@@ -235,7 +251,7 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
     };
     let lang = w.fmt().ch.lang.clone().filter(|l| !l.is_empty()).unwrap_or_else(|| w.d.set.lang.clone());
     let lang_txt = lang_name(&lang);
-    let mode_txt = ["Standard", "Erweitern", "Ergänzen"][w.sel_mode.clamp(0, 2) as usize];
+    let mode_txt = ["Standard", "Erweitern", "Ergänzen", "Block"][w.sel_mode.clamp(0, 3) as usize];
     let place_txt = place(w);
     let track = exec::checked(w, Cmd::TrackRecord);
     let zoom_pct = (w.view.zoom * 100.0).round();
@@ -243,6 +259,8 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
     let err = w.autosave.error().map(|s| s.to_string());
     let mut run: Option<Cmd> = None;
     let mut zoom_to: Option<f32> = None;
+    let mut lang_pick: Option<String> = None;
+    let modified = w.autosave.is_dirty();
 
     egui::Panel::bottom("w-status").exact_size(H).frame(egui::Frame::new().fill(c(p.card))).show(ui, |ui| {
         let full = ui.max_rect();
@@ -261,9 +279,10 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
                     (page_txt.clone(), "Gehe zu Seite", Cmd::GotoPage, false),
                     (words_txt.clone(), "Wörter und Zeichen zählen", Cmd::WordCount, false),
                     (style.clone(), "Seitenvorlage und Seitenformat ändern", Cmd::PageDialog, false),
+                    (if modified { "Geändert" } else { "Gespeichert" }.to_string(), "Dokument geändert: Klick speichert jetzt", Cmd::Save, modified),
                     (lang_txt.clone(), "Sprache der Auswahl ändern", Cmd::LangSelection, false),
                     (if w.overwrite { "Über" } else { "Einfg" }.to_string(), "Einfügemodus: Klick wechselt zwischen Einfügen und Überschreiben", Cmd::Overwrite, w.overwrite),
-                    (mode_txt.to_string(), "Auswahlmodus: Klick schaltet weiter (Standard, Erweitern, Ergänzen)", Cmd::SelMode((w.sel_mode + 1).rem_euclid(3)), w.sel_mode != 0),
+                    (mode_txt.to_string(), "Auswahlmodus: Klick schaltet weiter (Standard, Erweitern, Ergänzen, Block)", Cmd::SelMode((w.sel_mode + 1).rem_euclid(4)), w.sel_mode != 0),
                 ]
             };
             for (t, tip, cmd, act) in &items {
@@ -271,7 +290,32 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
                 if ui.cursor().left() + g.size().x + 2.0 * sp::S > limit {
                     break;
                 }
-                if field(ui, t, tip, *act).clicked() {
+                let resp = field(ui, t, tip, *act);
+                if *cmd == Cmd::LangSelection {
+                    // Sprache als Menü: Klick öffnet die Liste
+                    egui::Popup::menu(&resp).show(|ui| {
+                        ui.set_min_width(220.0);
+                        for (code, name) in crate::ui::ownwrite::dialogs::format::LANGS.iter().take(12) {
+                            if ui.selectable_label(*code == lang, *name).clicked() {
+                                lang_pick = Some(code.to_string());
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                        if ui.button("Weitere Sprachen…").clicked() {
+                            run = Some(Cmd::LangSelection);
+                            ui.close();
+                        }
+                        if ui.button("Für Absatz…").clicked() {
+                            run = Some(Cmd::LangPara);
+                            ui.close();
+                        }
+                        if ui.button("Für gesamten Text…").clicked() {
+                            run = Some(Cmd::LangAll);
+                            ui.close();
+                        }
+                    });
+                } else if resp.clicked() {
                     run = Some(*cmd);
                 }
             }
@@ -322,6 +366,9 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
     });
     if let Some(z) = zoom_to {
         w.set_zoom(z / 100.0);
+    }
+    if let Some(code) = lang_pick {
+        w.set_char(&owndraw_core::ownwrite::CharProps { lang: Some(code), ..Default::default() }, sh.now);
     }
     if let Some(cmd) = run {
         w.run(cmd, sh, &ctx);

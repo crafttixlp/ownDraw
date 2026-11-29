@@ -6,7 +6,9 @@
 //! sonst bearbeiten sie das ausgewählte.
 
 mod chart;
+mod compress;
 mod draw;
+mod form;
 mod formula;
 mod misc;
 mod props;
@@ -70,6 +72,13 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
                 None
             }
         },
+        Cmd::ImageCompress => match w.sel_image() {
+            Some(id) => Some(Box::new(compress::CompressDlg::new(w, id))),
+            None => {
+                sh.toast("Wähle zuerst ein Bild aus.");
+                None
+            }
+        },
         Cmd::FrameProps => match w.sel_frame() {
             Some(id) => Some(Box::new(props::FramePropsDlg::edit(w, id))),
             None => {
@@ -111,6 +120,9 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
                 None => None,
             }
         }
+        Cmd::FormNavigator => Some(Box::new(form::NavigatorDlg::new(w))),
+        Cmd::FormTabOrder => Some(Box::new(form::TabOrderDlg::new(w))),
+        Cmd::FormProps => Some(Box::new(form::FormPropsDlg::new(w))),
         Cmd::ControlProps => match misc::ControlDlg::new(w) {
             Some(d) => Some(Box::new(d)),
             None => {

@@ -5,43 +5,99 @@ use crate::app::Shared;
 use crate::style::{self, c, fs, pal};
 use crate::ui::ownwrite::widgets::{self, Done};
 use crate::ui::ownwrite::{Cmd, Dialog, Writer};
-use owndraw_core::ownwrite::{edit, nav, CharProps};
+use owndraw_core::ownwrite::styleops::{self, StyleKind};
+use owndraw_core::ownwrite::{edit, nav, CharProps, LineNumOpts, LineNumPos, NumKind};
 use serde_json::{json, Value};
 
 /// Dialog „Zeilennummerierung“.
 pub struct LineNumDlg {
     on: bool,
     every: i32,
+    o: LineNumOpts,
+    sep_every: i32,
+    styles: Vec<String>,
 }
 
 impl LineNumDlg {
     /// Öffnet den Dialog mit den Einstellungen des Dokuments.
     pub fn new(w: &Writer) -> Self {
-        LineNumDlg { on: w.d.set.line_numbers, every: w.d.set.line_numbers_every.max(1) as i32 }
+        let o = w.d.set.line_num.clone();
+        let mut styles = vec![String::new()];
+        styles.extend(styleops::names(&w.d, StyleKind::Char));
+        LineNumDlg { on: w.d.set.line_numbers, every: w.d.set.line_numbers_every.max(1) as i32, sep_every: o.sep_every as i32, o, styles }
+    }
+}
+
+/// Zahlformate der Zeilennummern.
+const LN_NUMS: [(u8, &str); 5] = [(0, "1, 2, 3"), (1, "A, B, C"), (2, "a, b, c"), (3, "I, II, III"), (4, "i, ii, iii")];
+
+fn ln_num_idx(k: &NumKind) -> u8 {
+    match k {
+        NumKind::AlphaUpper => 1,
+        NumKind::AlphaLower => 2,
+        NumKind::RomanUpper => 3,
+        NumKind::RomanLower => 4,
+        _ => 0,
+    }
+}
+
+fn ln_num_from(i: u8) -> NumKind {
+    match i {
+        1 => NumKind::AlphaUpper,
+        2 => NumKind::AlphaLower,
+        3 => NumKind::RomanUpper,
+        4 => NumKind::RomanLower,
+        _ => NumKind::Arabic,
     }
 }
 
 impl Dialog for LineNumDlg {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
-        let r = widgets::Dlg::new("w-linenum", "Zeilennummerierung").width(dw(ctx, 480.0)).show(ctx, |ui| {
-            widgets::group(ui, "Zeilen nummerieren", |ui| {
-                widgets::check(ui, &mut self.on, "Zeilennummern anzeigen");
-                ui.add_enabled_ui(self.on, |ui| {
-                    widgets::row(ui, "Jede … Zeile", |ui| widgets::int(ui, &mut self.every, 1..=99).changed());
+        let r = widgets::Dlg::new("w-linenum", "Zeilennummerierung").width(dw(ctx, 520.0)).show(ctx, |ui| {
+            widgets::check(ui, &mut self.on, "Nummerierung einschalten");
+            ui.add_enabled_ui(self.on, |ui| {
+                widgets::group(ui, "Ansicht", |ui| {
+                    widgets::row(ui, "Zeichenvorlage", |ui| {
+                        let mut cur = self.o.char_style.clone();
+                        if widgets::combo_str(ui, "w-ln-cs", &mut cur, &self.styles, 220.0) {
+                            self.o.char_style = cur;
+                        }
+                    });
+                    widgets::row(ui, "Format", |ui| {
+                        let mut i = ln_num_idx(&self.o.num);
+                        if widgets::combo(ui, "w-ln-num", &mut i, &LN_NUMS) {
+                            self.o.num = ln_num_from(i);
+                        }
+                    });
+                    widgets::row(ui, "Position", |ui| widgets::combo(ui, "w-ln-pos", &mut self.o.pos, &[(LineNumPos::Left, "Links"), (LineNumPos::Right, "Rechts"), (LineNumPos::Inner, "Innen"), (LineNumPos::Outer, "Außen")]));
+                    widgets::row(ui, "Abstand", |ui| widgets::len(ui, &mut self.o.dist, 0.0..=300.0));
+                    widgets::row(ui, "Intervall", |ui| widgets::int(ui, &mut self.every, 1..=99).changed());
                 });
-            });
-            widgets::group(ui, "Weitere Optionen", |ui| {
-                for t in ["Zeichenvorlage und Zahlenformat", "Position (links, rechts, innen, außen) und Abstand", "Trenner (Text nach jeder n-ten Zeile)", "Leerzeilen und Zeilen in Textrahmen mitzählen", "Auf jeder Seite neu beginnen"] {
-                    super::unavailable(ui, t);
-                }
+                widgets::group(ui, "Trenner", |ui| {
+                    widgets::row(ui, "Text", |ui| widgets::text(ui, &mut self.o.sep, "z. B. ·"));
+                    widgets::row(ui, "Alle … Zeilen", |ui| widgets::int(ui, &mut self.sep_every, 0..=99).changed());
+                    widgets::hint(ui, "Der Trenner steht in Zeilen ohne Nummer; 0 = kein Trenner.");
+                });
+                widgets::group(ui, "Zählen", |ui| {
+                    widgets::check(ui, &mut self.o.count_empty, "Leerzeilen");
+                    widgets::check(ui, &mut self.o.count_frames, "Zeilen in Textrahmen");
+                    widgets::check(ui, &mut self.o.restart_page, "Auf jeder Seite neu beginnen");
+                    widgets::hint(ui, "Einzelne Absätze nimmt der Absatzdialog (Karte „Gliederung und Liste“) aus der Zählung heraus oder lässt sie neu beginnen.");
+                });
             });
         });
         match r {
             Done::Ok => {
                 let (on, every) = (self.on, self.every.clamp(1, 99) as u8);
+                let mut o = self.o.clone();
+                o.sep_every = self.sep_every.clamp(0, 99) as u8;
+                if !o.dist.is_finite() {
+                    o.dist = LineNumOpts::default().dist;
+                }
                 w.apply(sh.now, |d| {
                     d.set.line_numbers = on;
                     d.set.line_numbers_every = every;
+                    d.set.line_num = o;
                 });
                 false
             }
@@ -117,6 +173,7 @@ const OPTS: &[(&str, &str, bool)] = &[
     ("url", "Internetadressen erkennen und als Link einfügen", true),
     ("bold", "*Fett* und _unterstrichen_ automatisch formatieren", true),
     ("ordinal", "Ordnungszahlen hochstellen (1st, 2nd …)", false),
+    ("replace", "Ersetzungstabelle verwenden (Symbole wie (c) und ->, häufige Tippfehler)", true),
     ("dash", "Gedankenstriche ersetzen (-- zu –)", true),
     ("sentence", "Jeden Satz mit Großbuchstaben beginnen", true),
     ("two_caps", "ZWei GRoßbuchstaben am Wortanfang korrigieren", true),
@@ -158,6 +215,29 @@ impl Ac {
 /// Eigene Ersetzungen der AutoKorrektur aus den Einstellungen (Kürzel, Ersatz).
 pub fn autocorrect_entries(sh: &Shared) -> Vec<(String, String)> {
     Ac::load(sh).entries.into_iter().filter(|(k, _)| !k.is_empty()).collect()
+}
+
+/// Schalter der AutoKorrektur beim Tippen aus den Einstellungen.
+pub fn autocorrect_opts(sh: &Shared) -> owndraw_core::ownwrite::lang::AcOpts {
+    let a = Ac::load(sh);
+    let on = |k: &str| OPTS.iter().position(|(n, _, _)| *n == k).and_then(|i| a.opts.get(i).copied()).unwrap_or(false);
+    let ch = |s: &str, d: char| s.chars().next().unwrap_or(d);
+    owndraw_core::ownwrite::lang::AcOpts {
+        replace: on("replace"),
+        dash: on("dash"),
+        sentence: on("sentence"),
+        two_caps: on("two_caps"),
+        dbl: a.dbl,
+        sgl: a.sgl,
+        quotes: [ch(&a.q[0], '„'), ch(&a.q[1], '“'), ch(&a.q[2], '‚'), ch(&a.q[3], '‘')],
+        abbr: a.abbr,
+        keep_caps: a.caps,
+        url: on("url"),
+        bold: on("bold"),
+        ordinal: on("ordinal"),
+        list: on("list"),
+        rule: on("rule"),
+    }
 }
 
 /// Dialog „AutoKorrektur-Optionen“.
@@ -229,7 +309,7 @@ impl Dialog for AutoCorrectDlg {
                         for ((_, label, _), v) in OPTS.iter().zip(ac.opts.iter_mut()) {
                             widgets::check(ui, v, label);
                         }
-                        widgets::hint(ui, "Die Schalter werden gespeichert. Beim Tippen gilt bisher alles zusammen („AutoKorrektur während der Eingabe“ im Menü Extras).");
+                        widgets::hint(ui, "Die Schalter werden gespeichert und gelten sofort beim Tippen und bei „AutoKorrektur anwenden“ (Menü Extras ▸ AutoKorrektur). „AutoKorrektur während der Eingabe“ schaltet alles zusammen aus.");
                     });
                 }
                 _ => {
@@ -260,7 +340,7 @@ impl Dialog for AutoCorrectDlg {
                         widgets::row(ui, "Anfang", |ui| widgets::text(ui, &mut ac.q[2], "‚").changed());
                         widgets::row(ui, "Ende", |ui| widgets::text(ui, &mut ac.q[3], "‘").changed());
                     });
-                    ui.label(egui::RichText::new("Beim Tippen werden bisher deutsche Anführungszeichen gesetzt.").size(fs::SMALL).color(c(pal().dim)));
+                    ui.label(egui::RichText::new("Die gewählten Anführungszeichen setzt OwnWrite beim Tippen und bei „AutoKorrektur anwenden“.").size(fs::SMALL).color(c(pal().dim)));
                 }
             }
         });
@@ -268,6 +348,7 @@ impl Dialog for AutoCorrectDlg {
             Done::Ok => {
                 self.ac.save(sh);
                 w.ac_user = None;
+                w.ac = autocorrect_opts(sh);
                 false
             }
             Done::Cancel => false,

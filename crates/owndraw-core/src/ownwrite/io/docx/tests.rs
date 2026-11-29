@@ -99,7 +99,7 @@ fn rich_doc() -> (Doc, Images) {
 
     // Bild und Textfeld
     let img_id = doc.id();
-    doc.frames.insert(img_id, Frame { kind: FrameKind::Image(Image { file: "img/test.png".into(), crop: [0.0; 4], nat_w: 6.0, nat_h: 4.5, flip_h: false, flip_v: false }), w: 120.0, h: 90.0, anchor: Anchor::Para, wrap: Wrap::Parallel, halign: HAlign::Right, alt: "Ein rotes Bild".into(), ..Default::default() });
+    doc.frames.insert(img_id, Frame { kind: FrameKind::Image(Image { file: "img/test.png".into(), crop: [0.0; 4], nat_w: 6.0, nat_h: 4.5, flip_h: false, flip_v: false, ..Default::default() }), w: 120.0, h: 90.0, anchor: Anchor::Para, wrap: Wrap::Parallel, halign: HAlign::Right, alt: "Ein rotes Bild".into(), ..Default::default() });
     let tb_story = story_with(&mut doc, "Text im Kasten");
     let tb_id = doc.id();
     doc.frames.insert(tb_id, Frame { kind: FrameKind::Text { story: tb_story, cols: Columns::default() }, w: 150.0, h: 60.0, anchor: Anchor::Para, wrap: Wrap::Parallel, halign: HAlign::From, x: 20.0, bg: 0xFFFFFF99, ..Default::default() });
@@ -476,4 +476,75 @@ fn von_hand_probe_schreiben() {
     let (doc, imgs) = rich_doc();
     let path = std::env::var("DOCX_OUT").unwrap_or_else(|_| "probe.docx".into());
     std::fs::write(path, export(&doc, &imgs).unwrap()).unwrap();
+}
+
+#[test]
+fn word_zeilennummern_raster_und_umbruch_leeren() {
+    let mut d = Doc::new();
+    let mut p = Para::with_text("Standard", "Erste");
+    p.p.line_count = Some(false);
+    p.p.snap_grid = Some(false);
+    let a = Attr { p: CharProps { break_clear: Some(BreakClear::All), ..Default::default() }, ..Default::default() };
+    p.insert(5, &LINE_BREAK.to_string(), &a);
+    p.insert(6, "Zweite", &Attr::default());
+    d.stories.insert(BODY, Story::from_paras(vec![p]));
+    d.set.line_numbers = true;
+    d.set.line_numbers_every = 2;
+    d.set.line_num.dist = 18.0;
+    d.set.line_num.restart_page = true;
+    d.styles.page_style_mut("Standard").unwrap().p.grid.mode = GridMode::Lines;
+    d.styles.page_style_mut("Standard").unwrap().p.grid.lines = 40;
+    let bytes = export(&d, &Default::default()).expect("Export");
+    let (r, _) = import(&bytes).expect("Import");
+    assert!(r.set.line_numbers);
+    assert_eq!(r.set.line_numbers_every, 2);
+    assert!((r.set.line_num.dist - 18.0).abs() < 0.1);
+    assert!(r.set.line_num.restart_page);
+    let para = r.body().blocks.iter().find_map(|b| match b {
+        Block::Para(p) if p.text().contains("Erste") => Some(p.clone()),
+        _ => None,
+    }).unwrap();
+    let f = r.styles.para_fmt(&para);
+    assert!(!f.line_count && !f.snap_grid);
+    assert!(para.runs.iter().any(|run| run.t.contains(LINE_BREAK) && run.a.p.break_clear == Some(BreakClear::All)), "{:?}", para.runs);
+    let g = &r.styles.page_or_default("Standard").p.grid;
+    assert_eq!(g.mode, GridMode::Lines);
+    assert!((g.lines as i32 - 40).abs() <= 1, "{}", g.lines);
+}
+
+#[test]
+fn zeicheneffekte_relief_betonung_blinken_rand_rundreise() {
+    let mut doc = Doc::new();
+    let mut a = Attr::default();
+    a.p.relief = Some(Relief::Engraved);
+    a.p.emphasis = Some(Emphasis::Circle);
+    a.p.emphasis_below = Some(false);
+    a.p.blink = Some(true);
+    a.p.char_border = Some(Border::solid(1.0, 0xFF112233));
+    a.p.char_border_pad = Some(2.0);
+    let mut p = Para::with_text("Standard", "Effekt");
+    p.runs[0].a = a;
+    doc.story_mut(BODY).blocks = vec![Block::para(p)];
+    let bytes = export(&doc, &Images::new()).unwrap();
+    let (back, _) = import(&bytes).unwrap();
+    let rc = &back.story(BODY).para(0).unwrap().runs[0].a.p;
+    assert_eq!(rc.relief, Some(Relief::Engraved));
+    assert_eq!((rc.emphasis, rc.emphasis_below), (Some(Emphasis::Circle), Some(false)));
+    assert_eq!(rc.blink, Some(true));
+    assert_eq!(rc.char_border.map(|b| b.color), Some(0xFF112233));
+    assert_eq!(rc.char_border_pad, Some(2.0));
+}
+
+#[test]
+fn dotx_hat_vorlagen_typ_und_laesst_sich_lesen() {
+    let mut d = Doc::default();
+    d.story_mut(BODY).blocks = vec![Block::para(Para::with_text("Standard", "Muster"))];
+    let b = export_template(&d, &Default::default()).unwrap();
+    let mut z = zip::ZipArchive::new(Cursor::new(&b[..])).unwrap();
+    let mut ct = String::new();
+    z.by_name("[Content_Types].xml").unwrap().read_to_string(&mut ct).unwrap();
+    assert!(ct.contains("wordprocessingml.template.main+xml"));
+    assert!(!ct.contains("wordprocessingml.document.main+xml"));
+    let (r, _) = import(&b).unwrap();
+    assert_eq!(r.body().para(0).unwrap().text(), "Muster");
 }

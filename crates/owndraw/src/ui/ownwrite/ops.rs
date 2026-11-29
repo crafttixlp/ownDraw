@@ -26,6 +26,8 @@ pub struct Snap {
     anchor: Pos,
     cells: Option<CellSel>,
     frame: Option<u32>,
+    /// Beschreibung des Schritts (für die Rückgängig-Liste).
+    desc: String,
 }
 
 /// Ausgewählter Zellbereich: von der Ankerzelle (`ar`, `ac`) bis zur Zelle der Schreibmarke (`r`, `c`).
@@ -115,7 +117,7 @@ impl Writer {
 
     /// Irgendetwas ausgewählt (Text, Zellen oder Objekt)?
     pub fn has_sel(&self) -> bool {
-        self.cells.is_some() || self.frame.is_some() || self.anchor != self.cur
+        self.cells.is_some() || self.frame.is_some() || self.anchor != self.cur || !self.zu.extra.is_empty()
     }
 
     /// Ausgewähltes Objekt (Bild, Rahmen, Form …).
@@ -134,6 +136,10 @@ impl Writer {
             self.origin = p;
         }
         self.frame = Some(id);
+        self.frame_extra.clear();
+        if self.d.frames.get(&id).is_none_or(|f| f.group != self.group_open) {
+            self.group_open = 0;
+        }
         self.cells = None;
         self.pend = None;
     }
@@ -142,6 +148,8 @@ impl Writer {
     pub fn set_cur(&mut self, p: Pos, extend: bool) {
         let p = nav::fix_pos(&self.d, self.d.clamp(p));
         self.frame = None;
+        self.frame_extra.clear();
+        self.group_open = 0;
         self.pend = None;
         self.goal_x = None;
         if !extend {
@@ -149,6 +157,10 @@ impl Writer {
             self.anchor = p;
             self.origin = p;
             self.cells = None;
+            if self.sel_mode != 2 {
+                self.zu.extra.clear();
+                self.zu.block = None;
+            }
             return;
         }
         let o = self.origin;
@@ -261,6 +273,9 @@ impl Writer {
                 _ => Vec::new(),
             };
         }
+        if !self.zu.extra.is_empty() {
+            return self.multi_ranges();
+        }
         vec![self.sel()]
     }
 
@@ -295,25 +310,90 @@ impl Writer {
     // ------------------------------------------------------------ Verlauf
 
     fn snap(&self) -> Snap {
-        Snap { d: self.d.clone(), cur: self.cur, anchor: self.anchor, cells: self.cells, frame: self.frame }
+        Snap { d: self.d.clone(), cur: self.cur, anchor: self.anchor, cells: self.cells, frame: self.frame, desc: String::new() }
+    }
+
+    /// Beschreibung einer Änderung: Name des laufenden Befehls, sonst nach Art.
+    fn describe(&self, kind: Edit) -> String {
+        if !self.zu.label.is_empty() {
+            return self.zu.label.clone();
+        }
+        match kind {
+            Edit::Type => "Eingeben",
+            Edit::Delete => "Löschen",
+            Edit::Other => "Änderung",
+        }
+        .to_string()
+    }
+
+    /// Beschreibungen der Rückgängig-Schritte, der jüngste zuerst.
+    pub fn undo_steps(&self) -> Vec<String> {
+        self.undo.iter().rev().map(|s| s.desc.clone()).collect()
+    }
+
+    /// Beschreibungen der Wiederherstellen-Schritte, der nächste zuerst.
+    pub fn redo_steps(&self) -> Vec<String> {
+        self.redo.iter().rev().map(|s| s.desc.clone()).collect()
+    }
+
+    /// Macht `n` Schritte auf einmal rückgängig.
+    pub fn undo_n(&mut self, n: usize, now: f64) {
+        for _ in 0..n.min(self.undo.len()) {
+            self.step(false, now);
+        }
+    }
+
+    /// Stellt `n` Schritte auf einmal wieder her.
+    pub fn redo_n(&mut self, n: usize, now: f64) {
+        for _ in 0..n.min(self.redo.len()) {
+            self.step(true, now);
+        }
     }
 
     /// Vor einer Änderung: Stand für Rückgängig sichern. Tippen/Löschen kurz hintereinander zählt als ein Schritt.
     pub fn begin(&mut self, kind: Edit, now: f64) {
         let merge = kind != Edit::Other && self.last.0 == kind && now - self.last.1 < 2.0 && self.last.2 == self.cur && !self.undo.is_empty() && self.redo.is_empty();
         if !merge {
-            self.undo.push(self.snap());
+            let mut sn = self.snap();
+            sn.desc = self.describe(kind);
+            self.undo.push(sn);
             if self.undo.len() > 300 {
                 self.undo.remove(0);
             }
         }
         self.redo.clear();
         self.last = (kind, now, self.cur);
+        self.began = true;
     }
 
     /// Nach einer Änderung: Auswahl prüfen, neu setzen, speichern, Schreibmarke zeigen.
     pub fn changed(&mut self, now: f64) {
+        // Geschützte Bereiche: Änderung zurücknehmen (außer beim Aktualisieren von Verzeichnissen und Verknüpfungen)
+        let began = std::mem::take(&mut self.began);
+        if !std::mem::take(&mut self.prot_ok) && began {
+            let viol = self.undo.last().and_then(|s| owndraw_core::ownwrite::notes::protected_changed(&s.d, &self.d, s.cur));
+            if let Some(id) = viol {
+                if let Some(s) = self.undo.pop() {
+                    self.d = s.d;
+                    self.cur = s.cur;
+                    self.anchor = s.anchor;
+                    self.origin = s.anchor;
+                    self.cells = s.cells;
+                    self.frame = s.frame;
+                    self.last = (Edit::Other, now, self.cur);
+                    let name = self.d.sections.get(&id).map(|x| x.name.clone()).unwrap_or_default();
+                    self.prot_hint = Some(format!("Der Bereich „{name}“ ist geschützt und kann nicht geändert werden (Format ▸ Bereiche …)."));
+                    self.fix_sel();
+                    self.touch(now);
+                    return;
+                }
+            }
+        }
         self.fix_sel();
+        self.fix_folds();
+        self.fix_numbers();
+        self.multi_fix();
+        self.find.mark_all = false;
         self.last.1 = now;
         self.last.2 = self.cur;
         self.reveal = true;
@@ -345,9 +425,10 @@ impl Writer {
     }
 
     fn step(&mut self, redo: bool, now: f64) {
-        let cur = self.snap();
+        let mut cur = self.snap();
         let (from, to) = if redo { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
         let Some(s) = from.pop() else { return };
+        cur.desc = s.desc.clone();
         to.push(cur);
         self.d = s.d;
         self.cur = s.cur;
@@ -358,6 +439,10 @@ impl Writer {
         self.pend = None;
         self.preedit = None;
         self.last = (Edit::Other, now, self.cur);
+        self.prot_ok = true;
+        if self.ac_seen.is_some() {
+            self.ac_seen = Some(u32::MAX);
+        }
         self.changed(now);
     }
 
@@ -370,14 +455,16 @@ impl Writer {
 
     /// Änderungs-ID, wenn aufgezeichnet wird (sonst 0).
     pub fn rev_id(&mut self) -> u32 {
-        if self.d.set.track {
+        if self.d.set.track || self.protect_mode() == Some(2) {
             track::new_rev(&mut self.d, &self.author, &session::rfc3339_now())
         } else {
             0
         }
     }
 
-    fn place(&mut self, p: Pos) {
+    pub(crate) fn place(&mut self, p: Pos) {
+        self.zu.extra.clear();
+        self.zu.block = None;
         self.cur = p;
         self.anchor = p;
         self.origin = p;
@@ -397,6 +484,9 @@ impl Writer {
             let (r0, c0, r1, c1) = cs.rect();
             table::clear_cells(&mut self.d, cs.story, cs.b, r0, c0, r1, c1);
             return true;
+        }
+        if !self.zu.extra.is_empty() {
+            return self.delete_multi();
         }
         let (a, b) = self.sel();
         if a == b {
@@ -418,7 +508,7 @@ impl Writer {
 
     /// Text tippen (ersetzt die Auswahl; beachtet Überschreiben, AutoKorrektur, Änderungen aufzeichnen).
     pub fn type_text(&mut self, s: &str, now: f64) {
-        if self.read_only() || s.is_empty() {
+        if self.read_only() || self.cell_locked() || s.is_empty() {
             return;
         }
         let single = s.chars().count() == 1;
@@ -429,10 +519,13 @@ impl Writer {
         let mut text = s.to_string();
         if single && !had && self.view.auto_correct && self.preedit.is_none() {
             let ch = s.chars().next().unwrap_or(' ');
+            if self.auto_format(ch, &a, now) {
+                text.clear();
+            }
             let before = self.text_before(48);
             // eigene Ersetzungen gehen vor: das Wort vor der Schreibmarke wird an einer Wortgrenze ersetzt
             let own = (ch.is_whitespace() || ".,;:!?)".contains(ch)).then(|| before.rsplit(char::is_whitespace).next().unwrap_or("")).filter(|t| !t.is_empty()).and_then(|t| self.ac_user.as_ref()?.iter().find(|(k, _)| k == t)).map(|(k, v)| lang::Correction { remove: k.chars().count(), insert: v.clone(), consume_typed: false });
-            if let Some(c) = own.or_else(|| lang::autocorrect(&before, ch)) {
+            if let Some(c) = own.or_else(|| lang::autocorrect_with(&before, ch, &self.ac)) {
                 let mut p0 = self.cur;
                 p0.o = p0.o.saturating_sub(c.remove);
                 let p = edit::delete(&mut self.d, p0, self.cur);
@@ -462,7 +555,7 @@ impl Writer {
 
     /// Enter: neuer Absatz (Folgevorlage, Listen beenden …).
     pub fn enter(&mut self, now: f64) {
-        if self.read_only() {
+        if self.read_only() || self.cell_locked() {
             return;
         }
         self.begin(Edit::Other, now);
@@ -476,7 +569,7 @@ impl Writer {
 
     /// Rücktaste (`word` = ganzes Wort).
     pub fn backspace(&mut self, word: bool, now: f64) {
-        if self.read_only() {
+        if self.read_only() || self.cell_locked() {
             return;
         }
         self.begin(if self.has_sel() { Edit::Other } else { Edit::Delete }, now);
@@ -502,7 +595,7 @@ impl Writer {
 
     /// Entf (`word` = ganzes Wort).
     pub fn delete_fwd(&mut self, word: bool, now: f64) {
-        if self.read_only() {
+        if self.read_only() || self.cell_locked() {
             return;
         }
         self.begin(if self.has_sel() { Edit::Other } else { Edit::Delete }, now);
@@ -528,7 +621,7 @@ impl Writer {
 
     /// Zeichen-Element (Feld, Textmarke …) an der Schreibmarke einfügen.
     pub fn insert_inline(&mut self, inl: Inline, now: f64) {
-        if self.read_only() {
+        if self.read_only() || self.cell_locked() {
             return;
         }
         self.begin(Edit::Other, now);
@@ -708,6 +801,10 @@ impl Writer {
     /// Verarbeitet eine Taste in der Dokumentansicht (Bewegen, Löschen, Enter, Tab, Esc). `true` = verbraucht.
     pub fn key(&mut self, key: Key, m: Modifiers, sh: &mut Shared, ctx: &egui::Context) -> bool {
         let now = sh.now;
+        // Wortergänzung: Enter übernimmt den Vorschlag
+        if key == Key::Enter && !m.any() && super::extra::accept_completion(self, now) {
+            return true;
+        }
         let (cmd, shift) = (m.command, m.shift);
         // Objekt ausgewählt: Pfeile schieben, Enter geht in den Text, Esc hebt auf
         if let Some(id) = self.sel_frame() {
@@ -758,17 +855,25 @@ impl Writer {
             Key::End => self.nav(if cmd { Nav::DocEnd } else { Nav::LineEnd }, shift),
             Key::PageUp => self.nav(Nav::PageUp, shift),
             Key::PageDown => self.nav(Nav::PageDown, shift),
-            Key::Enter => self.enter(now),
+            Key::Enter => {
+                if !self.auto_rule(now) {
+                    self.enter(now)
+                }
+            }
             Key::Backspace => self.backspace(cmd, now),
             Key::Delete => self.delete_fwd(cmd, now),
             Key::Tab => self.tab(shift, now),
             Key::Insert => self.overwrite = !self.overwrite,
             Key::Escape => {
                 if self.brush.take().is_some() || self.draw_tool.take().is_some() {
+                    self.brush_multi = false;
+                    self.brush_para = None;
                 } else if self.find.open {
                     self.find.open = false;
-                } else if self.sel_mode != 0 {
+                } else if self.sel_mode != 0 || !self.zu.extra.is_empty() {
                     self.sel_mode = 0;
+                    self.zu.extra.clear();
+                    self.zu.block = None;
                 } else if self.has_sel() {
                     let p = self.cur;
                     self.set_cur(p, false);
@@ -819,7 +924,7 @@ impl Writer {
 
     /// IME-Ereignis (Wortvorschläge der Bildschirmtastatur, asiatische Eingabe).
     pub fn ime(&mut self, ime: &egui::ImeEvent, now: f64) {
-        if self.read_only() {
+        if self.read_only() || self.cell_locked() {
             return;
         }
         match ime {
@@ -901,6 +1006,10 @@ impl Writer {
             let t = f.to_text();
             return Some((t, f));
         }
+        if !self.zu.extra.is_empty() {
+            let t = self.sel_text();
+            return Some((t.clone(), Fragment::from_text(&t)));
+        }
         let (a, b) = self.sel();
         if a == b {
             return None;
@@ -915,6 +1024,9 @@ impl Writer {
         if self.cells.is_some() || self.frame.is_some() {
             return self.sel_fragment().map(|x| x.0).unwrap_or_default();
         }
+        if !self.zu.extra.is_empty() {
+            return self.multi_ranges().iter().map(|(x, y)| edit::text_of(&self.d, *x, *y)).collect::<Vec<_>>().join("\n");
+        }
         edit::text_of(&self.d, a, b)
     }
 
@@ -928,7 +1040,7 @@ impl Writer {
     }
 
     pub fn cut(&mut self, ctx: &egui::Context, now: f64) {
-        if self.read_only() || !self.has_sel() {
+        if self.read_only() || self.cell_locked() || !self.has_sel() {
             return;
         }
         self.copy(ctx);
@@ -963,7 +1075,7 @@ impl Writer {
 
     /// Unformatierten Text einfügen.
     pub fn paste_plain(&mut self, s: &str, now: f64) {
-        if self.read_only() {
+        if self.read_only() || self.cell_locked() {
             return;
         }
         let s: String = s.replace("\r\n", "\n").replace('\r', "\n").chars().filter(|c| *c != OBJ).collect();
@@ -982,7 +1094,7 @@ impl Writer {
 
     /// Ausschnitt mit Formaten einfügen.
     pub fn paste_fragment(&mut self, f: &Fragment, now: f64) {
-        if self.read_only() {
+        if self.read_only() || self.cell_locked() {
             return;
         }
         self.clear_preedit();
@@ -1214,7 +1326,11 @@ impl Writer {
 
     /// „Format übertragen“: aufgenommenes Format auf die Auswahl anwenden (ruft die Dokumentansicht nach dem Markieren).
     pub fn apply_brush(&mut self, now: f64) {
-        let Some((attr, style)) = self.brush.take() else { return };
+        let Some((attr, style)) = (if self.brush_multi { self.brush.clone() } else { self.brush.take() }) else { return };
+        let para = self.brush_para.clone();
+        if !self.brush_multi {
+            self.brush_para = None;
+        }
         if self.read_only() {
             return;
         }
@@ -1222,6 +1338,11 @@ impl Writer {
         let rs = self.char_ranges();
         match rs {
             Some(rs) => {
+                if let (Some(p), Some(first), Some(last)) = (&para, rs.first(), rs.last()) {
+                    edit::set_para_style(&mut self.d, first.0, last.1, &style);
+                    edit::clear_para_direct(&mut self.d, first.0, last.1);
+                    edit::set_para(&mut self.d, first.0, last.1, p);
+                }
                 for (a, b) in rs {
                     edit::clear_direct(&mut self.d, a, b);
                     edit::set_char(&mut self.d, a, b, &attr.p);
@@ -1231,6 +1352,10 @@ impl Writer {
             None => {
                 let cur = self.cur;
                 edit::set_para_style(&mut self.d, cur, cur, &style);
+                if let Some(p) = &para {
+                    edit::clear_para_direct(&mut self.d, cur, cur);
+                    edit::set_para(&mut self.d, cur, cur, p);
+                }
             }
         }
         self.changed(now);
@@ -1240,7 +1365,7 @@ impl Writer {
 
     fn find_key(&self) -> String {
         let o = &self.find.o;
-        format!("{}\u{1}{}{}{}{}\u{1}{:?}\u{1}{:?}", self.find.q, o.case as u8, o.whole_word as u8, o.regex as u8, o.all_stories as u8, o.para_style, o.range)
+        format!("{}\u{1}{}{}{}{}{}\u{1}{:?}\u{1}{:?}\u{1}{:?}{:?}", self.find.q, o.case as u8, o.whole_word as u8, o.regex as u8, o.all_stories as u8, o.wildcards as u8, o.para_style, o.range, o.similar, o.attrs)
     }
 
     /// Trefferliste auf den Stand von Suchtext und Dokument bringen.
@@ -1249,7 +1374,10 @@ impl Writer {
         if self.find.rev == self.rev && self.find.key == key {
             return;
         }
-        self.find.hits = if self.find.q.is_empty() && self.find.o.para_style.is_none() { Vec::new() } else { find::find_all(&self.d, &self.find.q, &self.find.o) };
+        if self.find.key != key {
+            self.find.mark_all = false;
+        }
+        self.find.hits = if self.find.q.is_empty() && self.find.o.para_style.is_none() && self.find.o.attrs.is_empty() { Vec::new() } else { find::find_all(&self.d, &self.find.q, &self.find.o) };
         self.find.rev = self.rev;
         self.find.key = key;
         self.find.at = self.find.at.min(self.find.hits.len().saturating_sub(1));

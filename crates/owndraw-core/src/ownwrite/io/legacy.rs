@@ -234,7 +234,7 @@ impl<'a> Conv<'a> {
             .map(|s| Source { id: s.id, key: s.cite().trim_matches(|c| c == '(' || c == ')').to_string(), author: s.author.clone(), title: s.title.clone(), year: s.year.clone(), publisher: s.publisher.clone(), url: s.url.clone(), ..Source::default() })
             .collect();
         d.versions = ex.versions.iter().map(|v| Version { name: v.name.clone(), time: v.time.clone(), author: String::new(), data: v.data.clone() }).collect();
-        d.merge = ex.merge.as_ref().map(|m| MergeData { head: m.head.clone(), rows: m.rows.clone() });
+        d.merge = ex.merge.as_ref().map(|m| MergeData { head: m.head.clone(), rows: m.rows.clone(), ..MergeData::default() });
         d.set.track = ex.track;
         d.set.protect = ex.protect.clone();
         d.set.watermark.text = ex.watermark.clone();
@@ -349,7 +349,7 @@ impl<'a> Conv<'a> {
             OField::Merge(n) => Inline::Field(Field::Merge { name: n.clone() }),
             OField::Check(b) => Inline::Control(Control { kind: ControlKind::Check, value: if *b { "1" } else { "0" }.into(), ..Control::default() }),
             OField::Choice(o, i) => Inline::Control(Control { kind: ControlKind::List, items: o.clone(), value: o.get(*i).cloned().unwrap_or_default(), ..Control::default() }),
-            OField::Index(t) => Inline::IndexMark { entry: t.clone(), key: String::new(), index: String::new(), level: 0 },
+            OField::Index(t) => Inline::IndexMark { entry: t.clone(), key: String::new(), index: String::new(), level: 0, key2: String::new(), main: false },
             OField::Note(t) => {
                 let paras = self.plain_paras(t, "Fußnote", &ParaProps::default(), &CharProps::default());
                 let story = self.story(paras);
@@ -473,7 +473,7 @@ impl<'a> Conv<'a> {
     fn image(&mut self, p: &OPara) -> Para {
         let Some(im) = &p.img else { return Para::new("Textkörper") };
         let (w, h) = self.fit(im.w, im.h);
-        let f = Frame { kind: FrameKind::Image(Image { file: im.file.clone(), crop: [0.0; 4], nat_w: im.w, nat_h: im.h, flip_h: false, flip_v: false }), w, h, keep_ratio: true, ..Frame::default() };
+        let f = Frame { kind: FrameKind::Image(Image { file: im.file.clone(), crop: [0.0; 4], nat_w: im.w, nat_h: im.h, flip_h: false, flip_v: false, ..Default::default() }), w, h, keep_ratio: true, ..Frame::default() };
         self.frame_para(f, p)
     }
 

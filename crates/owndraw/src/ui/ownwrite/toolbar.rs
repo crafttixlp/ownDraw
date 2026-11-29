@@ -59,6 +59,10 @@ enum X {
     Borders,
     /// Eigenschaften von Bild oder Rahmen.
     ObjProps,
+    /// Art wählen und zum vorherigen/nächsten Element springen.
+    Nav,
+    /// Rückgängig (false) bzw. Wiederherstellen (true) mit Liste der Schritte.
+    History(bool),
 }
 
 /// Zeile eines Aufklappmenüs.
@@ -131,7 +135,41 @@ const ANCHOR: Menu = Menu {
     label: "Verankerung",
     tip: "Verankerung des Objekts",
     main: None,
-    rows: &[R::C(Cmd::AnchorTo(owndraw_core::ownwrite::Anchor::Page)), R::C(Cmd::AnchorTo(owndraw_core::ownwrite::Anchor::Para)), R::C(Cmd::AnchorTo(owndraw_core::ownwrite::Anchor::Char)), R::C(Cmd::AnchorTo(owndraw_core::ownwrite::Anchor::AsChar))],
+    rows: &[R::C(Cmd::AnchorTo(owndraw_core::ownwrite::Anchor::Page)), R::C(Cmd::AnchorTo(owndraw_core::ownwrite::Anchor::Para)), R::C(Cmd::AnchorTo(owndraw_core::ownwrite::Anchor::Char)), R::C(Cmd::AnchorTo(owndraw_core::ownwrite::Anchor::AsChar)), R::C(Cmd::AnchorTo(owndraw_core::ownwrite::Anchor::Frame))],
+};
+const IMGFX: Menu = Menu {
+    id: "w-pop-imgfx",
+    icon: Icon::None,
+    label: "Bildmodus",
+    tip: "Bildmodus: Standard, Graustufen, Schwarzweiß, Wasserzeichen",
+    main: None,
+    rows: &[
+        R::C(Cmd::ImageModeSet(owndraw_core::ownwrite::ImageMode::Standard)),
+        R::C(Cmd::ImageModeSet(owndraw_core::ownwrite::ImageMode::Gray)),
+        R::C(Cmd::ImageModeSet(owndraw_core::ownwrite::ImageMode::BlackWhite)),
+        R::C(Cmd::ImageModeSet(owndraw_core::ownwrite::ImageMode::Watermark)),
+    ],
+};
+const IMGFILTER: Menu = Menu {
+    id: "w-pop-imgfilter",
+    icon: Icon::None,
+    label: "Filter",
+    tip: "Bildfilter",
+    main: None,
+    rows: &[
+        R::C(Cmd::ImageFilterToggle(owndraw_core::ownwrite::ImageFilter::Invert)),
+        R::C(Cmd::ImageFilterToggle(owndraw_core::ownwrite::ImageFilter::Blur)),
+        R::C(Cmd::ImageFilterToggle(owndraw_core::ownwrite::ImageFilter::Sharpen)),
+        R::C(Cmd::ImageFilterToggle(owndraw_core::ownwrite::ImageFilter::Denoise)),
+        R::C(Cmd::ImageFilterToggle(owndraw_core::ownwrite::ImageFilter::Mosaic)),
+        R::C(Cmd::ImageFilterToggle(owndraw_core::ownwrite::ImageFilter::Relief)),
+        R::C(Cmd::ImageFilterToggle(owndraw_core::ownwrite::ImageFilter::PopArt)),
+        R::C(Cmd::ImageFilterToggle(owndraw_core::ownwrite::ImageFilter::Aging)),
+        R::C(Cmd::ImageFilterToggle(owndraw_core::ownwrite::ImageFilter::Woodcut)),
+        R::C(Cmd::ImageFilterToggle(owndraw_core::ownwrite::ImageFilter::Poster)),
+        R::Sep,
+        R::C(Cmd::ImageFxReset),
+    ],
 };
 const WRAP: Menu = Menu {
     id: "w-pop-wrap",
@@ -179,6 +217,7 @@ const STANDARD: &[It] = &[
     C(Cmd::Open),
     C(Cmd::Save),
     Sep,
+    C(Cmd::Export),
     C(Cmd::ExportPdf),
     C(Cmd::Print),
     C(Cmd::PrintPreview),
@@ -188,8 +227,8 @@ const STANDARD: &[It] = &[
     M(&PASTE),
     C(Cmd::CloneFormat),
     Sep,
-    C(Cmd::Undo),
-    C(Cmd::Redo),
+    Xi(X::History(false)),
+    Xi(X::History(true)),
     Sep,
     C(Cmd::Find),
     C(Cmd::Spelling),
@@ -206,6 +245,9 @@ const STANDARD: &[It] = &[
     C(Cmd::Special),
     C(Cmd::Link),
     C(Cmd::Footnote),
+    C(Cmd::Endnote),
+    C(Cmd::Bookmark),
+    C(Cmd::CrossRef),
     C(Cmd::Comment),
     Sep,
     C(Cmd::Header),
@@ -233,6 +275,7 @@ const FORMAT: &[It] = &[
     C(Cmd::Strike),
     C(Cmd::Sup),
     C(Cmd::Sub),
+    C(Cmd::Shadow),
     Sep,
     C(Cmd::ClearFormat),
     Sep,
@@ -295,6 +338,14 @@ const FRAME: &[It] = &[
     I(Cmd::ObjAlign(0), Icon::AlignLeft),
     I(Cmd::ObjAlign(1), Icon::AlignCenter),
     I(Cmd::ObjAlign(2), Icon::AlignRight),
+    I(Cmd::ObjAlign(3), Icon::VTop),
+    I(Cmd::ObjAlign(4), Icon::VCenter),
+    I(Cmd::ObjAlign(5), Icon::VBottom),
+    Sep,
+    C(Cmd::ObjDistribute(0)),
+    C(Cmd::ObjDistribute(1)),
+    C(Cmd::ObjGroup),
+    C(Cmd::ObjUngroup),
     Sep,
     C(Cmd::ZFront),
     C(Cmd::ZForward),
@@ -309,6 +360,9 @@ const FRAME: &[It] = &[
     C(Cmd::Crop),
     C(Cmd::OriginalSize),
     C(Cmd::ReplaceImage),
+    C(Cmd::ImageCompress),
+    M(&IMGFX),
+    M(&IMGFILTER),
     Sep,
     C(Cmd::Caption),
     Xi(X::ObjProps),
@@ -376,6 +430,156 @@ const FORM: &[It] = &[
     I(Cmd::ControlProps, Icon::Props),
 ];
 
+const NAV: &[It] = &[Xi(X::Nav)];
+
+const INSERT: &[It] = &[
+    C(Cmd::Image),
+    C(Cmd::Chart),
+    C(Cmd::Formula),
+    Xi(X::TableGrid),
+    C(Cmd::TextBox),
+    Xi(X::Shapes),
+    Sep,
+    C(Cmd::Link),
+    C(Cmd::Bookmark),
+    C(Cmd::CrossRef),
+    C(Cmd::Footnote),
+    C(Cmd::Endnote),
+    C(Cmd::Caption),
+    Sep,
+    C(Cmd::PageBreak),
+    C(Cmd::Special),
+    M(&FIELDS),
+    C(Cmd::Header),
+    C(Cmd::Footer),
+    C(Cmd::Comment),
+];
+
+const MERGE: &[It] = &[
+    C(Cmd::MergeData),
+    C(Cmd::MergeField),
+    C(Cmd::MergePreview),
+    C(Cmd::MergeRun),
+    Sep,
+    C(Cmd::Envelope),
+    C(Cmd::Labels),
+    C(Cmd::BusinessCards),
+];
+
+const TEXTOBJ: &[It] = &[
+    C(Cmd::TextBox),
+    I(Cmd::FrameDraw, Icon::Frame),
+    C(Cmd::Fontwork),
+    Sep,
+    C(Cmd::Caption),
+    M(&ANCHOR),
+    M(&WRAP),
+    Sep,
+    C(Cmd::ZFront),
+    C(Cmd::ZBack),
+    Sep,
+    Xi(X::ObjProps),
+];
+
+const LISTS: &[It] = &[
+    M(&BULLETS),
+    M(&NUMBERS),
+    Sep,
+    C(Cmd::ListDemote),
+    C(Cmd::ListPromote),
+    C(Cmd::MoveUp),
+    C(Cmd::MoveDown),
+    Sep,
+    C(Cmd::ListRestart),
+    C(Cmd::ListNoNumber),
+    C(Cmd::NoList),
+    Sep,
+    C(Cmd::BulletsDialog),
+    C(Cmd::OutlineNumbering),
+];
+
+const ALIGN_OBJ: &[It] = &[
+    I(Cmd::ObjAlign(0), Icon::AlignLeft),
+    I(Cmd::ObjAlign(1), Icon::AlignCenter),
+    I(Cmd::ObjAlign(2), Icon::AlignRight),
+    Sep,
+    C(Cmd::ObjAlign(3)),
+    C(Cmd::ObjAlign(4)),
+    C(Cmd::ObjAlign(5)),
+    Sep,
+    C(Cmd::ZFront),
+    C(Cmd::ZForward),
+    C(Cmd::ZBackward),
+    C(Cmd::ZBack),
+];
+
+/// Kompakte Oberfläche: das Wichtigste in einer Zeile.
+const COMPACT: &[It] = &[
+    M(&NEW),
+    C(Cmd::Open),
+    C(Cmd::Save),
+    Sep,
+    C(Cmd::Undo),
+    C(Cmd::Redo),
+    Sep,
+    Xi(X::PStyle(130.0)),
+    C(Cmd::Bold),
+    C(Cmd::Italic),
+    Xi(X::Underline),
+    Xi(X::Color(0)),
+    Sep,
+    C(Cmd::AlignLeft),
+    C(Cmd::AlignCenter),
+    C(Cmd::AlignRight),
+    C(Cmd::AlignJustify),
+    M(&BULLETS),
+    M(&NUMBERS),
+    Sep,
+    Xi(X::TableGrid),
+    C(Cmd::Image),
+    C(Cmd::Link),
+    Sep,
+    C(Cmd::Find),
+    C(Cmd::Spelling),
+    C(Cmd::Sidebar),
+];
+
+/// Registerleiste: Reiter mit Gruppen.
+const RIBBON: &[(&str, &[(&str, &[It])])] = &[
+    ("Start", &[
+        ("Zwischenablage", &[M(&PASTE), C(Cmd::Cut), C(Cmd::Copy), C(Cmd::CloneFormat)]),
+        ("Schrift", &[Xi(X::Font), Xi(X::Size), C(Cmd::Bold), C(Cmd::Italic), Xi(X::Underline), C(Cmd::Strike), C(Cmd::Sup), C(Cmd::Sub), C(Cmd::Shadow), Xi(X::Color(0)), Xi(X::Color(1))]),
+        ("Absatz", &[C(Cmd::AlignLeft), C(Cmd::AlignCenter), C(Cmd::AlignRight), C(Cmd::AlignJustify), M(&BULLETS), M(&NUMBERS), C(Cmd::Outdent), C(Cmd::Indent), M(&SPACING), Xi(X::Color(2))]),
+        ("Vorlagen", &[Xi(X::PStyle(150.0)), C(Cmd::UpdateStyle), C(Cmd::NewStyle), C(Cmd::ClearFormat)]),
+        ("Suchen", &[C(Cmd::Find), C(Cmd::Replace)]),
+    ]),
+    ("Einfügen", &[
+        ("Objekte", &[Xi(X::TableGrid), C(Cmd::Image), C(Cmd::Chart), C(Cmd::Formula), C(Cmd::TextBox), Xi(X::Shapes)]),
+        ("Verweise", &[C(Cmd::Link), C(Cmd::Bookmark), C(Cmd::CrossRef), C(Cmd::Footnote), C(Cmd::Endnote)]),
+        ("Text", &[C(Cmd::Special), M(&FIELDS), C(Cmd::PageBreak), C(Cmd::Header), C(Cmd::Footer), C(Cmd::Comment)]),
+    ]),
+    ("Seite", &[
+        ("Seite", &[C(Cmd::PageDialog), C(Cmd::Columns), C(Cmd::Watermark), C(Cmd::TitlePage)]),
+        ("Umbrüche", &[C(Cmd::PageBreak), C(Cmd::ColumnBreak), C(Cmd::BreakDialog)]),
+        ("Kopf- und Fußzeile", &[C(Cmd::Header), C(Cmd::Footer), C(Cmd::FieldPage)]),
+    ]),
+    ("Verweise", &[
+        ("Verzeichnisse", &[C(Cmd::Index), C(Cmd::IndexMark), C(Cmd::UpdateIndexes)]),
+        ("Noten", &[C(Cmd::Footnote), C(Cmd::Endnote), C(Cmd::NoteSettings)]),
+        ("Beschriften", &[C(Cmd::Caption), C(Cmd::CrossRef), C(Cmd::Bookmark), C(Cmd::Cite)]),
+    ]),
+    ("Überprüfen", &[
+        ("Prüfen", &[C(Cmd::Spelling), C(Cmd::AutoSpell), C(Cmd::WordCount), C(Cmd::AccessCheck)]),
+        ("Änderungen", &[C(Cmd::TrackRecord), C(Cmd::TrackShow), C(Cmd::TrackPrev), C(Cmd::TrackNext), C(Cmd::TrackAccept), C(Cmd::TrackReject)]),
+        ("Kommentare", &[C(Cmd::Comment), C(Cmd::Compare), C(Cmd::Protect)]),
+    ]),
+    ("Ansicht", &[
+        ("Ansicht", &[C(Cmd::ViewNormal), C(Cmd::ViewWeb), C(Cmd::Marks), C(Cmd::FullScreen)]),
+        ("Maßstab", &[C(Cmd::ZoomIn), C(Cmd::ZoomOut), C(Cmd::ZoomPage), C(Cmd::ZoomWidth)]),
+        ("Fenster", &[C(Cmd::Sidebar), C(Cmd::DeckStyles), C(Cmd::DeckNavigator), C(Cmd::Rulers)]),
+    ]),
+];
+
 /// Handy: Standard und Formatierungen in einer Leiste unten.
 const MOBILE: &[It] = &[
     C(Cmd::Undo),
@@ -435,23 +639,39 @@ const BORDERS: [(BorderSet, &str); 10] = [
 // ------------------------------------------------------------------------------------------------ Leisten
 
 /// Alle sichtbaren Symbolleisten als Leisten oben (am Handy Standard und Formatierungen als eine Leiste unten).
+/// Die Benutzeroberfläche (Optionen) wählt: 0 Standard, 1 Registerleiste, 2 Kompakt, 3 nur Seitenleiste.
 pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
     if w.view.preview {
         return;
     }
     let phone = narrow(ui.ctx());
+    let mode = if phone { 0 } else { w.opts.ui_mode };
     let (std, fmt) = (w.view.bar(Bar::Standard), w.view.bar(Bar::Format));
     if phone {
         if std || fmt {
             panel(w, ui, sh, "w-bar-mobile", MOBILE, true);
         }
     } else {
-        if std {
-            panel(w, ui, sh, "w-bar-std", STANDARD, false);
+        match mode {
+            0 => {
+                if std {
+                    panel(w, ui, sh, "w-bar-std", STANDARD, false);
+                }
+                if fmt {
+                    panel(w, ui, sh, "w-bar-fmt", FORMAT, false);
+                }
+            }
+            1 => ribbon(w, ui, sh),
+            2 => {
+                if std || fmt {
+                    panel(w, ui, sh, "w-bar-compact", COMPACT, false);
+                }
+            }
+            _ => {}
         }
-        if fmt {
-            panel(w, ui, sh, "w-bar-fmt", FORMAT, false);
-        }
+    }
+    if mode == 3 {
+        return;
     }
     if w.view.bar(Bar::Table) && w.table_ctx().is_some() {
         panel(w, ui, sh, "w-bar-tbl", TABLE, false);
@@ -459,15 +679,46 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
     if w.view.bar(Bar::Frame) && w.sel_frame().is_some() {
         panel(w, ui, sh, "w-bar-frm", FRAME, false);
     }
-    if w.view.bar(Bar::Draw) {
-        panel(w, ui, sh, "w-bar-drw", DRAW, false);
+    for (b, id, items) in [(Bar::Draw, "w-bar-drw", DRAW), (Bar::Track, "w-bar-trk", TRACK), (Bar::Form, "w-bar-frf", FORM), (Bar::Nav, "w-bar-nav", NAV), (Bar::Insert, "w-bar-ins", INSERT), (Bar::Merge, "w-bar-mrg", MERGE), (Bar::TextObj, "w-bar-txo", TEXTOBJ), (Bar::Lists, "w-bar-lst", LISTS), (Bar::Align, "w-bar-aln", ALIGN_OBJ)] {
+        if w.view.bar(b) {
+            panel(w, ui, sh, id, items, false);
+        }
     }
-    if w.view.bar(Bar::Track) {
-        panel(w, ui, sh, "w-bar-trk", TRACK, false);
-    }
-    if w.view.bar(Bar::Form) {
-        panel(w, ui, sh, "w-bar-frf", FORM, false);
-    }
+}
+
+/// Registerleiste: oben die Reiter, darunter die Gruppen des gewählten Reiters.
+fn ribbon(w: &mut Writer, ui: &mut Ui, sh: &mut Shared) {
+    let tab_id = egui::Id::unique("w-ribbon-tab");
+    let mut tab: usize = ui.ctx().data(|d| d.get_temp(tab_id)).unwrap_or(0).min(RIBBON.len() - 1);
+    let fr = egui::Frame::new().fill(c(pal().card)).inner_margin(Margin::symmetric(8, 0));
+    egui::Panel::top("w-ribbon").exact_size(BAR_H + 44.0).frame(fr).show(ui, |ui| {
+        ui.spacing_mut().item_spacing = vec2(2.0, 0.0);
+        ui.horizontal(|ui| {
+            ui.set_height(26.0);
+            for (i, (name, _)) in RIBBON.iter().enumerate() {
+                if style::chip(ui, name, tab == i, 24.0).clicked() {
+                    tab = i;
+                }
+            }
+        });
+        ui.ctx().data_mut(|d| d.insert_temp(tab_id, tab));
+        egui::ScrollArea::horizontal().id_salt("w-ribbon-scroll").auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (gi, (group, items)) in RIBBON[tab].1.iter().enumerate() {
+                    if gi > 0 {
+                        sep(ui);
+                    }
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(2.0, 0.0);
+                        ui.allocate_ui(vec2(0.0, BAR_H - 4.0), |ui| {
+                            ui.horizontal_centered(|ui| items_row(w, ui, sh, "ribbon", items));
+                        });
+                        ui.label(egui::RichText::new(*group).size(fs::CAPTION).color(c(pal().dim)));
+                    });
+                }
+            });
+        });
+    });
 }
 
 /// Eine Leiste: Fläche, Linie, waagerecht rollbarer Inhalt.
@@ -478,10 +729,59 @@ fn panel(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, id: &str, items: &[It], b
         egui::ScrollArea::horizontal().auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing = vec2(2.0, 0.0);
-                items_row(w, ui, sh, items);
+                items_row(w, ui, sh, id, items);
             });
         });
     });
+}
+
+/// Schlüssel eines Eintrags für „Symbolleisten anpassen“ (Befehlsname, Menükennung); Sonderelemente haben keinen.
+fn item_key(it: &It) -> Option<String> {
+    match it {
+        It::C(c) | It::I(c, _) => cmd::info(*c).map(|i| i.name.to_string()),
+        It::Shape(k) => cmd::info(Cmd::Shape(*k)).map(|i| i.name.to_string()),
+        It::M(m) => Some(m.id.to_string()),
+        _ => None,
+    }
+}
+
+/// Alle Leisten mit ihren ausblendbaren Knöpfen: (Leisten-Kennung, Titel, [(Schlüssel, Beschriftung)]).
+pub fn bar_list() -> Vec<(&'static str, &'static str, Vec<(String, String)>)> {
+    fn list(items: &[It]) -> Vec<(String, String)> {
+        let mut v: Vec<(String, String)> = Vec::new();
+        for it in items {
+            let Some(k) = item_key(it) else { continue };
+            let label = match it {
+                It::C(c) | It::I(c, _) => cmd::label(*c).trim_end_matches('…').to_string(),
+                It::Shape(kd) => cmd::label(Cmd::Shape(*kd)).to_string(),
+                It::M(m) => if m.label.is_empty() { m.tip.to_string() } else { m.label.to_string() },
+                _ => continue,
+            };
+            if !v.iter().any(|(x, _)| *x == k) {
+                v.push((k, label));
+            }
+        }
+        v
+    }
+    let mut out = vec![
+        ("w-bar-std", "Standard", list(STANDARD)),
+        ("w-bar-fmt", "Formatierungen", list(FORMAT)),
+        ("w-bar-tbl", "Tabelle", list(TABLE)),
+        ("w-bar-frm", "Bild und Rahmen", list(FRAME)),
+        ("w-bar-drw", "Zeichnung", list(DRAW)),
+        ("w-bar-trk", "Änderungen", list(TRACK)),
+        ("w-bar-frf", "Formular", list(FORM)),
+        ("w-bar-nav", "Navigation", list(NAV)),
+        ("w-bar-ins", "Einfügen", list(INSERT)),
+        ("w-bar-mrg", "Serienbrief", list(MERGE)),
+        ("w-bar-txo", "Textobjekt", list(TEXTOBJ)),
+        ("w-bar-lst", "Aufzählungen und Nummerierung", list(LISTS)),
+        ("w-bar-aln", "Objekte ausrichten", list(ALIGN_OBJ)),
+        ("w-bar-compact", "Kompakte Leiste", list(COMPACT)),
+    ];
+    let all: Vec<It> = RIBBON.iter().flat_map(|(_, g)| g.iter().flat_map(|(_, i)| i.iter().copied())).collect();
+    out.push(("ribbon", "Registerleiste", list(&all)));
+    out
 }
 
 /// Ist der Eintrag jetzt zu sehen (nicht gesperrt, Bildknöpfe nur bei Bild)?
@@ -502,9 +802,9 @@ fn visible(w: &Writer, it: &It) -> bool {
 }
 
 /// Zeichnet die Einträge einer Leiste (ohne gesperrte, ohne doppelte oder überstehende Trennlinien).
-fn items_row(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, items: &[It]) {
+fn items_row(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, bar: &str, items: &[It]) {
     let mut v: Vec<It> = Vec::with_capacity(items.len());
-    for it in items.iter().filter(|i| visible(w, i)) {
+    for it in items.iter().filter(|i| visible(w, i) && item_key(i).is_none_or(|k| !w.opts.hidden(bar, &k))) {
         if matches!(it, It::Sep) && matches!(v.last(), None | Some(It::Sep)) {
             continue;
         }
@@ -540,9 +840,11 @@ fn items_row(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, items: &[It]) {
                 }
                 X::Color(i) => color_btn(w, ui, sh, i),
                 X::TableGrid => table_grid(w, ui, sh),
+                X::History(redo) => history(w, ui, sh, redo),
                 X::Shapes => shapes(w, ui, sh),
                 X::Underline => underline(w, ui, sh),
                 X::Borders => borders(w, ui, sh),
+                X::Nav => nav_pick(w, ui, sh),
                 X::ObjProps => {
                     let cmd = if w.sel_image().is_some() { Cmd::ImageProps } else { Cmd::FrameProps };
                     cmd_btn(w, ui, sh, cmd, Some(Icon::Props));
@@ -552,14 +854,52 @@ fn items_row(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, items: &[It]) {
     }
 }
 
+// ------------------------------------------------------------------------------------------------ Navigation
+
+/// Arten der Navigationsleiste.
+const NAV_KINDS: [(usize, &str); 10] = [(0, "Seite"), (1, "Überschrift"), (2, "Tabelle"), (3, "Rahmen"), (4, "Bild"), (5, "Textmarke"), (6, "Kommentar"), (7, "Feld"), (8, "Änderung"), (9, "Fußnote")];
+
+/// Befehl „vorherige/nächste“ der Art `kind` (Index in [`NAV_KINDS`]).
+fn nav_cmd(kind: usize, dir: i32) -> Cmd {
+    use cmd::NavKind as K;
+    match kind {
+        0 => if dir > 0 { Cmd::NextPage } else { Cmd::PrevPage },
+        1 => Cmd::Nav(K::Heading, dir),
+        2 => Cmd::Nav(K::Table, dir),
+        3 => Cmd::Nav(K::Frame, dir),
+        4 => Cmd::Nav(K::Image, dir),
+        5 => Cmd::Nav(K::Bookmark, dir),
+        6 => Cmd::Nav(K::Comment, dir),
+        7 => Cmd::Nav(K::Field, dir),
+        8 => if dir > 0 { Cmd::TrackNext } else { Cmd::TrackPrev },
+        _ => Cmd::Nav(K::Footnote, dir),
+    }
+}
+
+/// Art wählen und mit zwei Knöpfen zum vorherigen oder nächsten Element springen.
+fn nav_pick(w: &mut Writer, ui: &mut Ui, sh: &mut Shared) {
+    let id = egui::Id::unique("w-nav-kind");
+    let mut k: usize = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(1).min(9);
+    if widgets::combo(ui, "w-nav-kind-combo", &mut k, &NAV_KINDS) {
+        ui.ctx().data_mut(|d| d.insert_temp(id, k));
+    }
+    let name = NAV_KINDS[k].1;
+    for (dir, icon, tip) in [(-1, Icon::FindPrev, format!("Vorherige/r {name}")), (1, Icon::FindNext, format!("Nächste/r {name}"))] {
+        let c = nav_cmd(k, dir);
+        if widgets::icon_btn(ui, icon, &tip, false, exec::enabled(w, c)).clicked() {
+            w.run(c, sh, ui.ctx());
+        }
+    }
+}
+
 // ------------------------------------------------------------------------------------------------ Knöpfe
 
 /// Hinweistext eines Befehls: Beschriftung und Kürzel in Klammern.
 fn tip(i: &Info) -> String {
-    if i.keys.is_empty() {
+    if cmd::keys_of(i).is_empty() {
         i.label.to_string()
     } else {
-        format!("{} ({})", i.label, i.keys)
+        format!("{} ({})", i.label, cmd::keys_of(i))
     }
 }
 
@@ -613,7 +953,13 @@ fn cmd_btn(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, cmd: Cmd, icon: Option<
     let (act, en) = (exec::checked(w, cmd), exec::enabled(w, cmd));
     let icon = icon.unwrap_or(i.icon);
     let r = if icon != Icon::None { widgets::icon_btn(ui, icon, &tip(i), act, en) } else { text_btn(ui, short(i.label), &tip(i), act, en) };
-    if r.clicked() {
+    if cmd == Cmd::CloneFormat && r.double_clicked() {
+        // Doppelklick auf den Pinsel: Mehrfachmodus, bleibt bis Esc aktiv
+        if w.brush.is_none() {
+            w.run(cmd, sh, ui.ctx());
+        }
+        w.brush_multi = w.brush.is_some();
+    } else if r.clicked() {
         w.run(cmd, sh, ui.ctx());
     }
 }
@@ -688,7 +1034,7 @@ fn row_raw(ui: &mut Ui, label: &str, icon: Icon, selected: bool, enabled: bool, 
 /// Menüzeile für einen Befehl.
 fn row(ui: &mut Ui, w: &Writer, cmd: Cmd) -> Response {
     match cmd::info(cmd) {
-        Some(i) => row_raw(ui, i.label, i.icon, exec::checked(w, cmd), exec::enabled(w, cmd), i.keys),
+        Some(i) => row_raw(ui, i.label, i.icon, exec::checked(w, cmd), exec::enabled(w, cmd), cmd::keys_of(i)),
         None => ui.label(""),
     }
 }
@@ -888,10 +1234,54 @@ fn insert_grid(w: &mut Writer, rows: usize, cols: usize, now: f64) {
     let width = w.text_width();
     w.begin(Edit::Other, now);
     let pos = w.cur;
-    let first = table::insert_table(&mut w.d, pos, rows, cols, &TableOpts { header: false, style: String::new(), width, borders: true });
+    let (header, borders) = (w.opts.tbl_header, w.opts.tbl_borders);
+    let first = table::insert_table(&mut w.d, pos, rows, cols, &TableOpts { header, style: String::new(), width, borders });
     w.changed(now);
     w.set_cur(first, false);
     w.reveal = true;
+}
+
+/// Rückgängig/Wiederherstellen ▾: Klick macht einen Schritt, der Pfeil zeigt die letzten Schritte mit Beschreibung;
+/// Auswahl macht alle bis dorthin auf einmal.
+fn history(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, redo: bool) {
+    let cmd = if redo { Cmd::Redo } else { Cmd::Undo };
+    let Some(i) = cmd::info(cmd) else { return };
+    let en = exec::enabled(w, cmd);
+    let id = if redo { "w-pop-redo" } else { "w-pop-undo" };
+    let (main, arr) = split(ui, id, i.icon, "", None, &tip(i), true, false, en);
+    if main.is_some_and(|r| r.clicked()) {
+        w.run(cmd, sh, ui.ctx());
+    }
+    let steps = if redo { w.redo_steps() } else { w.undo_steps() };
+    let ctx = ui.ctx().clone();
+    let hov_id = egui::Id::unique((id, "hov"));
+    let hov: Option<usize> = ctx.data(|d| d.get_temp::<Option<usize>>(hov_id)).flatten();
+    let mut now_hov: Option<usize> = None;
+    let mut pick: Option<usize> = None;
+    widgets::popup(ui, &arr, id, |ui| {
+        ui.set_width(MENU_W);
+        for (n, label) in steps.iter().enumerate().take(40) {
+            let r = row_raw(ui, label, Icon::None, hov.is_some_and(|h| n <= h), true, "");
+            if r.hovered() {
+                now_hov = Some(n);
+            }
+            if r.clicked() {
+                pick = Some(n + 1);
+            }
+        }
+        let k = hov.map_or(0, |h| h + 1);
+        let what = if redo { "wiederhergestellt" } else { "rückgängig gemacht" };
+        ui.label(style::hint(&if k == 0 { "Schritte wählen".to_string() } else { format!("{k} {} {what}", if k == 1 { "Schritt" } else { "Schritte" }) }));
+    });
+    ctx.data_mut(|d| d.insert_temp(hov_id, now_hov));
+    if let Some(n) = pick {
+        if redo {
+            w.redo_n(n, sh.now);
+        } else {
+            w.undo_n(n, sh.now);
+        }
+        widgets::close_popup(&ctx);
+    }
 }
 
 /// Tabelle ▾: Raster 10 × 8 zum Überfahren, darunter „Weitere Optionen …“.
@@ -1011,6 +1401,70 @@ fn shapes(w: &mut Writer, ui: &mut Ui, sh: &mut Shared) {
 }
 
 // ------------------------------------------------------------------------------------------------ Suchleiste
+
+/// Formelleiste (F2 in einer Tabelle): Zellname und Eingabe. „=“ am Anfang startet eine Formel; Enter übernimmt,
+/// Esc schließt. Beim Wechsel der Zelle zeigt die Leiste deren Inhalt.
+pub fn formula_bar(w: &mut Writer, ui: &mut egui::Ui, _sh: &mut Shared) {
+    let Some(fb) = w.formula_bar.clone() else { return };
+    let Some(cr) = w.cell() else {
+        w.formula_bar = None;
+        return;
+    };
+    let now = ui.input(|i| i.time);
+    let p = pal();
+    let mut fb = fb;
+    if fb.shown != cr.story || fb.cell != (cr.story, cr.b, cr.r, cr.c) && !fb.focus {
+        let cp = table::CellPos { story: cr.story, b: cr.b, r: cr.r, c: cr.c };
+        fb.cell = (cr.story, cr.b, cr.r, cr.c);
+        fb.shown = cr.story;
+        let formula = w.d.table(cr.story, cr.b).and_then(|t| t.cell(cr.r, cr.c)).map(|x| x.p.formula.clone()).unwrap_or_default();
+        fb.text = if formula.is_empty() { table::cell_text(&w.d, &cp) } else { formula };
+    }
+    let name = table::cell_name(cr.r, cr.c);
+    let (mut close, mut ok) = (false, false);
+    let locked = w.read_only();
+    let frame = egui::Frame::new().fill(c(p.card)).inner_margin(Margin::symmetric(8, 4));
+    egui::Panel::top("w-formula").frame(frame).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(name).strong());
+            ui.label("Formel");
+            let width = (ui.available_width() - 90.0).max(120.0);
+            let te = TextEdit::singleline(&mut fb.text).hint_text("Wert oder Formel, zum Beispiel =SUMME(<A1:A4>)").desired_width(width).font(FontId::proportional(fs::BODY)).background_color(c(p.sunken)).margin(Margin::symmetric(8, 5));
+            let r = ui.add_enabled(!locked, te);
+            if std::mem::take(&mut fb.focus) {
+                r.request_focus();
+            }
+            let (enter, esc) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+            if r.lost_focus() && enter {
+                ok = true;
+            }
+            if esc && (r.has_focus() || r.lost_focus()) {
+                close = true;
+            }
+            if ui.button("Übernehmen").clicked() {
+                ok = true;
+            }
+            if ui.button("Schließen").clicked() {
+                close = true;
+            }
+        });
+    });
+    if ok {
+        let cp = table::CellPos { story: cr.story, b: cr.b, r: cr.r, c: cr.c };
+        let rec = w.d.set.num_recognize;
+        let text = fb.text.clone();
+        w.begin(Edit::Other, now);
+        table::set_cell_content(&mut w.d, &cp, &text, rec);
+        w.changed(now);
+        fb.shown = 0;
+    }
+    if close {
+        w.formula_bar = None;
+        w.refocus = true;
+    } else {
+        w.formula_bar = Some(fb);
+    }
+}
 
 /// Suchleiste unten (wenn `w.find.open`): Suchfeld, Treffer, Optionen, „Ersetzen …“.
 pub fn find_bar(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {

@@ -566,7 +566,7 @@ fn is_boundary(c: char) -> bool {
 }
 
 /// Beginnt an Position `s` (Wortanfang) ein neuer Satz?
-fn satzanfang(c: &[char], s: usize) -> bool {
+fn satzanfang(c: &[char], s: usize, extra: &[String]) -> bool {
     let mut j = s;
     while j > 0 && OEFFNER.contains(c[j - 1]) {
         j -= 1;
@@ -603,6 +603,7 @@ fn satzanfang(c: &[char], s: usize) -> bool {
             || tok.contains('.')
             || tok.chars().count() <= 1
             || ABKUERZUNGEN.contains(&tok)
+            || extra.iter().any(|x| x.trim().trim_end_matches('.').to_lowercase() == tok)
         {
             return false;
         }
@@ -620,26 +621,69 @@ fn zwei_grossbuchstaben(w: &str) -> Option<String> {
     None
 }
 
+/// Schalter der AutoKorrektur beim Tippen (Extras ▸ AutoKorrektur-Optionen).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AcOpts {
+    /// Ersetzungstabelle: Symbole (`(c)`, `->`, `...`, Brüche) und häufige Tippfehler.
+    pub replace: bool,
+    /// `--` zu Gedankenstrich.
+    pub dash: bool,
+    /// Jeden Satz mit Großbuchstaben beginnen.
+    pub sentence: bool,
+    /// Zwei Großbuchstaben am Wortanfang korrigieren.
+    pub two_caps: bool,
+    /// Doppelte / einfache Anführungszeichen ersetzen.
+    pub dbl: bool,
+    pub sgl: bool,
+    /// Zeichen: doppelt öffnend, doppelt schließend, einfach öffnend, einfach schließend.
+    pub quotes: [char; 4],
+    /// Ausnahmen: Abkürzungen (danach beginnt kein neuer Satz) und Wörter, die zwei Großbuchstaben behalten dürfen.
+    pub abbr: Vec<String>,
+    pub keep_caps: Vec<String>,
+    /// Beim Tippen von der Oberfläche ausgewertet: Internetadressen verlinken, `*fett*`/`_unterstrichen_`,
+    /// Ordnungszahlen hochstellen, Aufzählung bei „- “ und „1. “, Linie bei „---“ + Enter.
+    pub url: bool,
+    pub bold: bool,
+    pub ordinal: bool,
+    pub list: bool,
+    pub rule: bool,
+}
+
+impl Default for AcOpts {
+    fn default() -> Self {
+        AcOpts { replace: true, dash: true, sentence: true, two_caps: true, dbl: true, sgl: true, quotes: ['„', '“', '‚', '‘'], abbr: Vec::new(), keep_caps: Vec::new(), url: true, bold: true, ordinal: false, list: false, rule: false }
+    }
+}
+
+/// Autokorrektur beim Tippen mit den Vorgaben. Siehe [`autocorrect_with`].
+pub fn autocorrect(before: &str, typed: char) -> Option<Correction> {
+    autocorrect_with(before, typed, &AcOpts::default())
+}
+
 /// Autokorrektur beim Tippen. `before` = Absatztext bis zur Schreibmarke (ohne `typed`).
 ///
-/// - `"` und `'`: typografische Anführungszeichen („…“, ‚…‘), `consume_typed = true`.
+/// - `"` und `'`: typografische Anführungszeichen (Art aus `o.quotes`), `consume_typed = true`.
 /// - Bei Wortgrenzen (Leerzeichen, Satzzeichen): Symbole (`--`, `(c)`, `(r)`, `(tm)`, `->`, `<-`, `=>`,
-///   `...`, `1/2` ...), Tippfehlerliste, "HAllo" -> "Hallo", Satzanfang groß. Hier ist
+///   `...`, `1/2` ...), Tippfehlerliste, "HAllo" -> "Hallo", Satzanfang groß – je nach Schaltern in `o`. Hier ist
 ///   `consume_typed = false`: der Aufrufer fügt `typed` nach dem Ersatz ein.
-pub fn autocorrect(before: &str, typed: char) -> Option<Correction> {
+pub fn autocorrect_with(before: &str, typed: char, o: &AcOpts) -> Option<Correction> {
     let c: Vec<char> = before.chars().collect();
     // Anführungszeichen
     if typed == '"' || typed == '\'' {
-        let oeffnend = c.last().is_none_or(|&p| p.is_whitespace() || "([{–—„‚«/".contains(p));
+        if (typed == '"' && !o.dbl) || (typed == '\'' && !o.sgl) {
+            return None;
+        }
+        let [d0, d1, s0, s1] = o.quotes;
+        let oeffnend = c.last().is_none_or(|&p| p.is_whitespace() || "([{–—„‚«/".contains(p) || p == d0 || p == s0);
         let z = if typed == '"' {
-            if oeffnend { '„' } else { '“' }
+            if oeffnend { d0 } else { d1 }
         } else if oeffnend {
-            '‚'
+            s0
         } else {
-            let offen = c.iter().filter(|&&x| x == '‚').count() > c.iter().filter(|&&x| x == '‘').count();
-            if offen { '‘' } else { '’' }
+            let offen = c.iter().filter(|&&x| x == s0).count() > c.iter().filter(|&&x| x == s1).count();
+            if offen { s1 } else { '’' }
         };
-        // Apostroph mitten im Wort ("geht's") nicht ersetzen, wenn kein ‚ offen ist
+        // Apostroph mitten im Wort ("geht's") nicht ersetzen, wenn kein einfaches Anfangszeichen offen ist
         return Some(Correction { remove: 0, insert: z.to_string(), consume_typed: true });
     }
     if !is_boundary(typed) {
@@ -651,7 +695,7 @@ pub fn autocorrect(before: &str, typed: char) -> Option<Correction> {
     let tl = tok.to_lowercase();
     let tn = tok.chars().count();
     // Symbole am Blockende
-    if !(typed == '.' && tok.ends_with('.')) {
+    if o.replace && !(typed == '.' && tok.ends_with('.')) {
         const SYM: &[(&str, &str)] = &[
             ("(c)", "©"), ("(r)", "®"), ("(tm)", "™"), ("->", "→"), ("<-", "←"), ("=>", "⇒"), ("...", "…"),
         ];
@@ -660,6 +704,8 @@ pub fn autocorrect(before: &str, typed: char) -> Option<Correction> {
                 return Some(Correction { remove: pat.chars().count(), insert: rep.to_string(), consume_typed: false });
             }
         }
+    }
+    if o.dash && !(typed == '.' && tok.ends_with('.')) {
         // "--" im Block (nicht "---")
         let tc: Vec<char> = tok.chars().collect();
         if let Some(p) = (0..tc.len().saturating_sub(1)).rev().find(|&i| tc[i] == '-' && tc[i + 1] == '-') {
@@ -667,11 +713,7 @@ pub fn autocorrect(before: &str, typed: char) -> Option<Correction> {
             let danach = p + 2 < tc.len() && (tc[p + 2] == '-' || tc[p + 2] == '>');
             if !davor && !danach {
                 let rest: String = tc[p + 2..].iter().collect();
-                return Some(Correction {
-                    remove: tn - p,
-                    insert: format!("–{rest}"),
-                    consume_typed: false,
-                });
+                return Some(Correction { remove: tn - p, insert: format!("–{rest}"), consume_typed: false });
             }
         }
     }
@@ -682,7 +724,7 @@ pub fn autocorrect(before: &str, typed: char) -> Option<Correction> {
         "3/4" => Some("¾"),
         _ => None,
     };
-    if let Some(b) = bruch {
+    if let (Some(b), true) = (bruch, o.replace) {
         return Some(Correction { remove: 3, insert: b.to_string(), consume_typed: false });
     }
     // Wort am Ende
@@ -700,18 +742,63 @@ pub fn autocorrect(before: &str, typed: char) -> Option<Correction> {
         }
     }
     let orig: String = c[s..].iter().collect();
-    let mut w = match typo_fix(&lower(&orig)) {
+    let mut w = match o.replace.then(|| typo_fix(&lower(&orig))).flatten() {
         Some(r) => apply_case(&orig, r),
         None => orig.clone(),
     };
-    if let Some(f) = zwei_grossbuchstaben(&w) {
-        w = f;
+    if o.two_caps && !o.keep_caps.iter().any(|k| k.trim() == w) {
+        if let Some(f) = zwei_grossbuchstaben(&w) {
+            w = f;
+        }
     }
     let first = w.chars().next()?;
-    if first.is_lowercase() && w.chars().count() >= 2 && satzanfang(&c, s) {
+    if o.sentence && first.is_lowercase() && w.chars().count() >= 2 && satzanfang(&c, s, &o.abbr) {
         w = capitalize(&w);
     }
     (w != orig).then(|| Correction { remove: c.len() - s, insert: w, consume_typed: false })
+}
+
+/// Wendet die AutoKorrektur auf fertigen Text an („Anwenden“ auf Auswahl oder Dokument): Der Text wird so
+/// behandelt, als würde er getippt. Liefert die Ersetzungen als `(Zeichenabstand, entfernte Zeichen, Ersatz)` in
+/// aufsteigender Reihenfolge, bezogen auf den Eingabetext; sie überlappen nicht.
+pub fn autocorrect_text(text: &str, o: &AcOpts) -> Vec<(usize, usize, String)> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out: Vec<(usize, usize, String)> = Vec::new();
+    let mut last_end = 0usize;
+    for i in 0..=chars.len() {
+        let before: String = chars[..i].iter().collect();
+        match chars.get(i).copied() {
+            // gerade Anführungszeichen im Text werden ersetzt
+            Some(q @ ('"' | '\'')) => {
+                if let Some(cor) = autocorrect_with(&before, q, o) {
+                    if i >= last_end {
+                        out.push((i, 1, cor.insert));
+                        last_end = i + 1;
+                    }
+                }
+            }
+            Some(ch) if is_boundary(ch) => {
+                if let Some(cor) = autocorrect_with(&before, ch, o) {
+                    let start = i.saturating_sub(cor.remove);
+                    if start >= last_end && !cor.consume_typed {
+                        out.push((start, cor.remove, cor.insert));
+                        last_end = i;
+                    }
+                }
+            }
+            // Textende wie ein folgendes Leerzeichen behandeln
+            None if chars.last().is_some_and(|c| c.is_alphabetic()) => {
+                if let Some(cor) = autocorrect_with(&before, ' ', o) {
+                    let start = i.saturating_sub(cor.remove);
+                    if start >= last_end {
+                        out.push((start, cor.remove, cor.insert));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------- Tests
@@ -785,5 +872,37 @@ mod tests {
         assert_eq!(autocorrect("Er sagt ", '\''), q("‚"));
         assert_eq!(autocorrect("Er sagt ‚Hallo", '\''), q("‘"));
         assert_eq!(autocorrect("geht", '\''), q("’"));
+    }
+
+    #[test]
+    fn autokorrektur_mit_schaltern() {
+        let aus = AcOpts { replace: false, dash: false, sentence: false, two_caps: false, dbl: false, sgl: false, ..AcOpts::default() };
+        assert_eq!(autocorrect_with("a --", ' ', &aus), None);
+        assert_eq!(autocorrect_with("(c)", ' ', &aus), None);
+        assert_eq!(autocorrect_with("Ich mag dsa", ' ', &aus), None);
+        assert_eq!(autocorrect_with("hallo", ' ', &aus), None);
+        assert_eq!(autocorrect_with("HAllo", ' ', &aus), None);
+        assert_eq!(autocorrect_with("", '"', &aus), None);
+        // Anführungszeichen-Art
+        let fr = AcOpts { quotes: ['»', '«', '›', '‹'], ..AcOpts::default() };
+        assert_eq!(autocorrect_with("", '"', &fr).map(|c| c.insert), Some("»".into()));
+        assert_eq!(autocorrect_with("Er sagt »Hallo", '"', &fr).map(|c| c.insert), Some("«".into()));
+        // Ausnahmen
+        let ab = AcOpts { abbr: vec!["Hrsg.".into()], keep_caps: vec!["HAllo".into()], ..AcOpts::default() };
+        assert_eq!(autocorrect_with("Hrsg. neuer", ' ', &ab), None);
+        assert_eq!(autocorrect_with("HAllo", ' ', &ab), None);
+    }
+
+    #[test]
+    fn autokorrektur_auf_fertigen_text() {
+        let r = autocorrect_text("dsa ist \"gut\" -- ja. neuer Satz", &AcOpts::default());
+        let mut t: Vec<char> = "dsa ist \"gut\" -- ja. neuer Satz".chars().collect();
+        for (p, n, ins) in r.iter().rev() {
+            t.splice(*p..*p + *n, ins.chars());
+        }
+        let t: String = t.into_iter().collect();
+        assert_eq!(t, "Das ist „gut“ – ja. Neuer Satz");
+        assert!(autocorrect_text("", &AcOpts::default()).is_empty());
+        assert!(autocorrect_text("Alles gut.", &AcOpts::default()).is_empty());
     }
 }

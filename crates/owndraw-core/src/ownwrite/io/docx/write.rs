@@ -12,6 +12,7 @@ use zip::write::SimpleFileOptions;
 
 pub(super) const RT: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
 const CT_MAIN: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
+const CT_TEMPLATE: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml";
 const CT_WML: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.";
 
 /// Beziehungen eines Pakets-Teils.
@@ -62,6 +63,8 @@ pub(super) struct Sect {
 pub(super) struct W<'a> {
     pub doc: &'a Doc,
     pub imgs: &'a Images,
+    /// Als Dokumentvorlage (.dotx) schreiben.
+    pub as_template: bool,
     pub rels: Rels,
     pub media: Vec<(String, Vec<u8>)>,
     pub media_of: HashMap<String, String>,
@@ -137,6 +140,7 @@ impl<'a> W<'a> {
         let mut w = W {
             doc,
             imgs,
+            as_template: false,
             rels: Rels::default(),
             media: Vec::new(),
             media_of: HashMap::new(),
@@ -633,7 +637,8 @@ impl<'a> W<'a> {
             o.push_str("</w:pgBorders>");
         }
         if doc.set.line_numbers {
-            o.push_str(&format!(r#"<w:lnNumType w:countBy="{}" w:restart="continuous"/>"#, doc.set.line_numbers_every.max(1)));
+            let o2 = &doc.set.line_num;
+            o.push_str(&format!(r#"<w:lnNumType w:countBy="{}" w:distance="{}" w:restart="{}"/>"#, doc.set.line_numbers_every.max(1), tw(o2.dist), if o2.restart_page { "newPage" } else { "continuous" }));
         }
         let fmt = match p.num {
             NumKind::Arabic | NumKind::None | NumKind::Bullet(_) => "decimal",
@@ -645,6 +650,12 @@ impl<'a> W<'a> {
         o.push_str(&self.cols_xml(&s.cols, p.content_w()));
         if title_pg {
             o.push_str("<w:titlePg/>");
+        }
+        if p.grid.mode != GridMode::None {
+            let body_h = (p.h - p.mt - p.mb).max(20.0);
+            let pitch = body_h / p.grid.lines.max(1) as f32;
+            let ty = if p.grid.mode == GridMode::Chars { "linesAndChars" } else { "lines" };
+            o.push_str(&format!(r#"<w:docGrid w:type="{ty}" w:linePitch="{}"/>"#, tw(pitch)));
         }
         o.push_str("</w:sectPr>");
         o
@@ -731,7 +742,8 @@ impl<'a> W<'a> {
                 let ini: String = author.split_whitespace().filter_map(|w| w.chars().next()).take(3).collect();
                 let d = if time.is_empty() { String::new() } else { format!(r#" w:date="{}""#, esc(&w3c(time))) };
                 o.push_str(&format!(r#"<w:comment w:id="{wid}" w:author="{}"{d} w:initials="{}">"#, esc(author), esc(&ini)));
-                let lines: Vec<&str> = text.split('\n').collect();
+                let plain = crate::ownwrite::richtext::plain(text);
+                let lines: Vec<&str> = plain.split('\n').collect();
                 let mut lead = true;
                 for (li, line) in lines.iter().enumerate() {
                     let last = li + 1 == lines.len();
@@ -774,7 +786,13 @@ impl<'a> W<'a> {
             o.push_str("<w:trackRevisions/>");
         }
         if !s.protect.is_empty() {
-            o.push_str(r#"<w:documentProtection w:edit="readOnly" w:enforcement="1"/>"#);
+            let edit = match s.protect_mode {
+                1 => "comments",
+                2 => "trackedChanges",
+                3 => "forms",
+                _ => "readOnly",
+            };
+            o.push_str(&format!(r#"<w:documentProtection w:edit="{edit}" w:enforcement="1"/>"#));
         }
         o.push_str(&format!(r#"<w:defaultTabStop w:val="{}"/>"#, tw(s.tab.max(1.0))));
         if doc.styles.para_style_fmt("Standard").hyphenate {
@@ -884,7 +902,7 @@ impl<'a> W<'a> {
         if sources.is_some() {
             rels.add(&format!("{RT}customXml"), "../customXml/item1.xml", false);
         }
-        self.parts.push(Part { path: "word/document.xml".into(), ct: Some(CT_MAIN.into()), data: document.into_bytes(), rels: Some(rels) });
+        self.parts.push(Part { path: "word/document.xml".into(), ct: Some((if self.as_template { CT_TEMPLATE } else { CT_MAIN }).into()), data: document.into_bytes(), rels: Some(rels) });
         self.add_part("word/styles.xml", Some(&format!("{CT_WML}styles+xml")), styles);
         self.add_part("word/numbering.xml", Some(&format!("{CT_WML}numbering+xml")), numbering);
         self.add_part("word/settings.xml", Some(&format!("{CT_WML}settings+xml")), settings);
@@ -1019,6 +1037,11 @@ pub(super) fn rpr_inner(p: &CharProps) -> String {
     if let Some(o) = p.shadow {
         s.push_str(&tog("shadow", o));
     }
+    match p.relief {
+        Some(Relief::Raised) => s.push_str("<w:emboss/>"),
+        Some(Relief::Engraved) => s.push_str("<w:imprint/>"),
+        _ => {}
+    }
     if let Some(o) = p.hidden {
         s.push_str(&tog("vanish", o));
     }
@@ -1055,6 +1078,12 @@ pub(super) fn rpr_inner(p: &CharProps) -> String {
         };
         s.push_str(&format!(r#"<w:u w:val="{val}"{col}/>"#));
     }
+    if p.blink == Some(true) {
+        s.push_str(r#"<w:effect w:val="blinkBackground"/>"#);
+    }
+    if let Some(b) = p.char_border.filter(|b| b.visible()) {
+        s.push_str(&format!("<w:bdr {}/>", border_attrs(&b, p.char_border_pad.unwrap_or(1.0), p.char_border_shadow.unwrap_or(0.0) > 0.0)));
+    }
     if let Some(h) = p.highlight {
         s.push_str(&format!(r#"<w:shd w:val="clear" w:color="auto" w:fill="{}"/>"#, if (h >> 24) == 0 { "auto".to_string() } else { hex6(h) }));
     }
@@ -1063,6 +1092,15 @@ pub(super) fn rpr_inner(p: &CharProps) -> String {
         Some(VPos::Sub) => s.push_str(r#"<w:vertAlign w:val="subscript"/>"#),
         Some(VPos::Base) => s.push_str(r#"<w:vertAlign w:val="baseline"/>"#),
         None => {}
+    }
+    match (p.emphasis, p.emphasis_below == Some(true)) {
+        (Some(Emphasis::Dot | Emphasis::Disc), false) => s.push_str(r#"<w:em w:val="dot"/>"#),
+        (Some(Emphasis::Dot | Emphasis::Disc), true) => s.push_str(r#"<w:em w:val="underDot"/>"#),
+        (Some(Emphasis::Circle), false) => s.push_str(r#"<w:em w:val="circle"/>"#),
+        (Some(Emphasis::Circle), true) => s.push_str(r#"<w:em w:val="underDot"/>"#),
+        (Some(Emphasis::Accent), _) => s.push_str(r#"<w:em w:val="comma"/>"#),
+        (Some(Emphasis::None), _) => s.push_str(r#"<w:em w:val="none"/>"#),
+        _ => {}
     }
     if let Some(l) = &p.lang {
         if !l.is_empty() {
@@ -1075,4 +1113,11 @@ pub(super) fn rpr_inner(p: &CharProps) -> String {
 /// Schreibt ein Textdokument als Word-Datei (.docx).
 pub(super) fn export(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
     W::new(doc, imgs).finish()
+}
+
+/// Schreibt ein Textdokument als Word-Dokumentvorlage (.dotx).
+pub(super) fn export_template(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
+    let mut w = W::new(doc, imgs);
+    w.as_template = true;
+    w.finish()
 }

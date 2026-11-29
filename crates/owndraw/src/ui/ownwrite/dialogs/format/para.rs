@@ -29,13 +29,13 @@ fn some<T: Default>() -> Option<T> {
 /// Felder je Karte (für „Zurücksetzen“).
 fn mask(card: usize) -> ParaProps {
     match card {
-        0 => ParaProps { indent_left: some(), indent_right: some(), indent_first: some(), space_before: some(), space_after: some(), no_space_same: some(), line_spacing: some(), ..Default::default() },
-        1 => ParaProps { align: some(), ..Default::default() },
-        2 => ParaProps { hyphenate: some(), break_before: some(), break_after: some(), page_style: some(), page_number: some(), keep_next: some(), keep_together: some(), orphans: some(), widows: some(), ..Default::default() },
-        3 => ParaProps { outline_level: some(), list: some(), ..Default::default() },
+        0 => ParaProps { indent_left: some(), indent_right: some(), indent_first: some(), space_before: some(), space_after: some(), no_space_same: some(), line_spacing: some(), indent_auto: some(), register: some(), ..Default::default() },
+        1 => ParaProps { align: some(), align_last: some(), justify_single: some(), snap_grid: some(), ..Default::default() },
+        2 => ParaProps { hyphenate: some(), hyph_end: some(), hyph_start: some(), hyph_min_word: some(), hyph_max: some(), hyph_no_caps: some(), hyph_zone: some(), break_before: some(), break_after: some(), page_style: some(), page_number: some(), keep_next: some(), keep_together: some(), orphans: some(), widows: some(), ..Default::default() },
+        3 => ParaProps { outline_level: some(), list: some(), line_count: some(), line_restart: some(), ..Default::default() },
         4 => ParaProps { tabs: some(), ..Default::default() },
-        5 => ParaProps { drop_cap: some(), ..Default::default() },
-        6 => ParaProps { borders: some(), ..Default::default() },
+        5 => ParaProps { drop_cap: some(), drop_text: some(), drop_style: some(), ..Default::default() },
+        6 => ParaProps { borders: some(), border_merge: some(), ..Default::default() },
         _ => ParaProps { bg: some(), ..Default::default() },
     }
 }
@@ -105,7 +105,7 @@ fn tabs_card(ui: &mut Ui, ed: &mut Ed<ParaProps>, st: &mut ParaState) {
         TabKind::Center => "zentriert",
         TabKind::Decimal => "dezimal",
     };
-    let items: Vec<String> = tabs.iter().map(|t| format!("{} – {}", widgets::fmt_len(t.pos, u), kind_l(t.kind))).collect();
+    let items: Vec<String> = tabs.iter().map(|t| format!("{} – {}{}{}", widgets::fmt_len(t.pos, u), kind_l(t.kind), t.dec.map(|d| format!(" „{d}“")).unwrap_or_default(), t.fill.map(|f| format!(", Füllzeichen „{f}“")).unwrap_or_default())).collect();
     st.tab_sel = st.tab_sel.min(tabs.len().saturating_sub(1));
     let mut changed = false;
     widgets::group(ui, "Tabulatoren", |ui| {
@@ -113,7 +113,28 @@ fn tabs_card(ui: &mut Ui, ed: &mut Ed<ParaProps>, st: &mut ParaState) {
         if let Some(t) = tabs.get_mut(st.tab_sel) {
             widgets::row(ui, "Position", |ui| changed |= widgets::len(ui, &mut t.pos, 0.0..=2000.0).changed());
             widgets::row(ui, "Art", |ui| changed |= widgets::seg(ui, &mut t.kind, &[(TabKind::Left, "Links"), (TabKind::Right, "Rechts"), (TabKind::Center, "Mitte"), (TabKind::Decimal, "Dezimal")]));
-            widgets::row(ui, "Füllzeichen", |ui| changed |= widgets::combo(ui, "pd-fill", &mut t.fill, &[(None, "Ohne"), (Some('.'), "Punkte ......"), (Some('-'), "Striche ------"), (Some('_'), "Linie ______")]));
+            let mut fills: Vec<(Option<char>, String)> = vec![(None, "Ohne".into()), (Some('.'), "Punkte ......".into()), (Some('-'), "Striche ------".into()), (Some('_'), "Linie ______".into())];
+            if let Some(ch) = t.fill.filter(|ch| !matches!(ch, '.' | '-' | '_')) {
+                fills.push((Some(ch), format!("Eigenes Zeichen „{ch}“")));
+            }
+            let fi: Vec<(Option<char>, &str)> = fills.iter().map(|(k, l)| (*k, l.as_str())).collect();
+            widgets::row(ui, "Füllzeichen", |ui| changed |= widgets::combo(ui, "pd-fill", &mut t.fill, &fi));
+            widgets::row(ui, "Eigenes Füllzeichen", |ui| {
+                let mut txt = t.fill.map(|ch| ch.to_string()).unwrap_or_default();
+                if widgets::text(ui, &mut txt, "Ein Zeichen, z. B. *").changed() {
+                    t.fill = txt.chars().rev().find(|ch| !ch.is_control());
+                    changed = true;
+                }
+            });
+            if t.kind == TabKind::Decimal {
+                widgets::row(ui, "Dezimalzeichen", |ui| {
+                    let mut txt = t.dec.map(|ch| ch.to_string()).unwrap_or_default();
+                    if widgets::text(ui, &mut txt, "Leer = Komma und Punkt").changed() {
+                        t.dec = txt.chars().rev().find(|ch| !ch.is_control() && !ch.is_whitespace());
+                        changed = true;
+                    }
+                });
+            }
         }
         ui.horizontal_wrapped(|ui| {
             if style::outline_btn(ui, "Neu", 30.0).clicked() {
@@ -146,7 +167,10 @@ pub fn para_card(ui: &mut Ui, card: usize, ed: &mut Ed<ParaProps>, names: &Names
             widgets::group(ui, "Einzug", |ui| {
                 widgets::row(ui, "Vor dem Text", |ui| fld!(ed, indent_left, 0.0, |v| widgets::len(ui, &mut v, 0.0..=1500.0).changed()));
                 widgets::row(ui, "Hinter dem Text", |ui| fld!(ed, indent_right, 0.0, |v| widgets::len(ui, &mut v, 0.0..=1500.0).changed()));
-                widgets::row(ui, "Erste Zeile", |ui| fld!(ed, indent_first, 0.0, |v| widgets::len(ui, &mut v, -1500.0..=1500.0).changed()));
+                ui.add_enabled_ui(ed.cur.indent_auto != Some(true), |ui| {
+                    widgets::row(ui, "Erste Zeile", |ui| fld!(ed, indent_first, 0.0, |v| widgets::len(ui, &mut v, -1500.0..=1500.0).changed()));
+                });
+                flag!(ui, ed, indent_auto, "Erste Zeile automatisch einrücken");
             });
             widgets::group(ui, "Abstand", |ui| {
                 widgets::row(ui, "Über dem Absatz", |ui| fld!(ed, space_before, 0.0, |v| widgets::len(ui, &mut v, 0.0..=1000.0).changed()));
@@ -155,19 +179,37 @@ pub fn para_card(ui: &mut Ui, card: usize, ed: &mut Ed<ParaProps>, names: &Names
             });
             widgets::group(ui, "Zeilenabstand", |ui| {
                 widgets::row(ui, "Zeilenabstand", |ui| fld!(ed, line_spacing, LineSpacing::Prop(1.0), |v| line_spacing_ui(ui, &mut v)));
+                flag!(ui, ed, register, "Registerhaltigkeit");
+                widgets::hint(ui, "Registerhaltigkeit wirkt, wenn sie in der Seitenvorlage eingeschaltet ist: die Zeilen stehen dann auf dem Raster der Referenzvorlage.");
             });
         }
         1 => {
             widgets::group(ui, "Ausrichtung", |ui| {
                 fld!(ed, align, Align::Left, |v| widgets::seg(ui, &mut v, &[(Align::Left, "Links"), (Align::Center, "Zentriert"), (Align::Right, "Rechts"), (Align::Justify, "Blocksatz")]));
-                super::unavailable(ui, "Ausrichtung der letzten Zeile");
+                ui.add_enabled_ui(ed.cur.align == Some(Align::Justify), |ui| {
+                    widgets::row(ui, "Letzte Zeile", |ui| fld!(ed, align_last, Align::Left, |v| widgets::combo(ui, "pd-alast", &mut v, &[(Align::Left, "Links"), (Align::Center, "Zentriert"), (Align::Justify, "Blocksatz")])));
+                    ui.add_enabled_ui(ed.cur.align_last == Some(Align::Justify), |ui| {
+                        flag!(ui, ed, justify_single, "Einzelnes Wort strecken");
+                    });
+                });
                 super::unavailable(ui, "Text an Text senkrecht ausrichten");
+            });
+            widgets::group(ui, "Eigenschaften", |ui| {
+                flag!(ui, ed, snap_grid, "Am Textgitter ausrichten (falls aktiviert)");
             });
         }
         2 => {
             widgets::group(ui, "Silbentrennung", |ui| {
                 flag!(ui, ed, hyphenate, "Automatisch trennen");
-                super::unavailable(ui, "Zeichen am Zeilenende und -anfang, höchstens aufeinanderfolgende Trennungen");
+                ui.add_enabled_ui(ed.cur.hyphenate != Some(false), |ui| {
+                    flag!(ui, ed, hyph_no_caps, "Wörter in Großbuchstaben nicht trennen");
+                    widgets::row(ui, "Zeichen am Zeilenende", |ui| fld!(ed, hyph_end, 2u8, |v| zahl(ui, &mut v, 1..=20)));
+                    widgets::row(ui, "Zeichen am Zeilenanfang", |ui| fld!(ed, hyph_start, 2u8, |v| zahl(ui, &mut v, 1..=20)));
+                    widgets::row(ui, "Mindestwortlänge", |ui| fld!(ed, hyph_min_word, 5u8, |v| zahl(ui, &mut v, 2..=40)));
+                    widgets::row(ui, "Höchstens aufeinanderfolgende Trennungen", |ui| fld!(ed, hyph_max, 0u8, |v| zahl(ui, &mut v, 0..=99)));
+                    widgets::row(ui, "Silbentrennzone", |ui| fld!(ed, hyph_zone, 0.0, |v| widgets::len(ui, &mut v, 0.0..=200.0).changed()));
+                    widgets::hint(ui, "0 Trennungen = beliebig viele. In der Silbentrennzone wird nicht getrennt: bleibt am Zeilenende höchstens so viel Platz frei, kommt das Wort ganz in die nächste Zeile.");
+                });
             });
             widgets::group(ui, "Umbruch", |ui| {
                 let brk = [(Break::None, "Kein"), (Break::Page, "Seite"), (Break::Column, "Spalte")];
@@ -209,7 +251,28 @@ pub fn para_card(ui: &mut Ui, card: usize, ed: &mut Ed<ParaProps>, names: &Names
                         widgets::row(ui, "Beginnen mit", |ui| widgets::int(ui, &mut st.restart_val, 1..=9999).changed());
                     }
                 }
-                super::unavailable(ui, "Zeilen dieses Absatzes mitzählen");
+            });
+            widgets::group(ui, "Zeilennummerierung", |ui| {
+                flag!(ui, ed, line_count, "In Zeilennummerierung einbeziehen");
+                ui.add_enabled_ui(ed.cur.line_count != Some(false), |ui| {
+                    fld!(ed, line_restart, 0u32, |v| {
+                        let mut on = v > 0;
+                        let mut ch = widgets::check(ui, &mut on, "Neu beginnen mit");
+                        if ch {
+                            v = if on { 1 } else { 0 };
+                        }
+                        if on {
+                            let mut i = v.max(1) as i32;
+                            widgets::row(ui, "Beginnen mit", |ui| {
+                                if widgets::int(ui, &mut i, 1..=99999).changed() {
+                                    v = i.max(1) as u32;
+                                    ch = true;
+                                }
+                            });
+                        }
+                        ch
+                    });
+                });
             });
         }
         4 => tabs_card(ui, ed, st),
@@ -242,11 +305,25 @@ pub fn para_card(ui: &mut Ui, card: usize, ed: &mut Ed<ParaProps>, names: &Names
                     }
                     ch
                 });
+                if ed.cur.drop_cap.is_some_and(|d| d.lines >= 2) {
+                    widgets::row(ui, "Text", |ui| fld!(ed, drop_text, String::new(), |v| {
+                        let ch = widgets::text(ui, &mut v, "Leer = erste Zeichen des Absatzes").changed();
+                        if v.chars().count() > 20 {
+                            v = v.chars().take(20).collect();
+                        }
+                        ch
+                    }));
+                    widgets::row(ui, "Zeichenvorlage", |ui| fld!(ed, drop_style, String::new(), |v| name_combo(ui, "pd-dcs", &mut v, &names.chr, "Keine")));
+                    widgets::hint(ui, "Ein frei gewählter Text ersetzt nur die Anzeige der ersten Zeichen; der Absatztext bleibt unverändert. Die Zeichenvorlage (z. B. „Initialen“) gilt für den vergrößerten Text.");
+                }
             });
         }
         6 => {
             fld!(ed, borders, Borders::default(), |v| widgets::borders_edit(ui, "pd-bord", &mut v, false));
-            super::unavailable(ui, "Mit nächstem Absatz verschmelzen");
+            widgets::group(ui, "Benachbarte Absätze", |ui| {
+                flag!(ui, ed, border_merge, "Mit nächstem Absatz verbinden");
+                widgets::hint(ui, "Aufeinanderfolgende Absätze mit gleicher Umrandung und gleichen Einzügen bilden einen gemeinsamen Kasten. Ohne Haken bekommt der Absatz einen eigenen Kasten.");
+            });
         }
         _ => {
             widgets::group(ui, "Hintergrund", |ui| {
@@ -260,6 +337,14 @@ pub fn para_card(ui: &mut Ui, card: usize, ed: &mut Ed<ParaProps>, names: &Names
     }
     super::gap(ui);
     reset_btn(ui, ed, mask(card), reset);
+}
+
+/// Kleine Zahl in einem Bereich.
+fn zahl(ui: &mut Ui, v: &mut u8, r: std::ops::RangeInclusive<i32>) -> bool {
+    let mut i = *v as i32;
+    let ch = widgets::int(ui, &mut i, r.clone()).changed();
+    *v = i.clamp(*r.start(), *r.end()).clamp(0, 255) as u8;
+    ch
 }
 
 /// Zeilenzahl (0 = aus).

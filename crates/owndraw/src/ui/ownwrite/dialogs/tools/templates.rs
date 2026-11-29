@@ -15,7 +15,7 @@ fn cat_of(name: &str) -> &'static str {
     match name {
         "Brief (DIN 5008)" | "Moderner Brief" | "Bewerbung" => "Briefe",
         "Bericht" | "Hausarbeit" | "Protokoll" => "Berichte",
-        "Lebenslauf" | "Rechnung" | "Einladung" => "Büro und Privat",
+        "Lebenslauf" | "Rechnung" | "Einladung" | "Fax" | "Agenda" => "Büro und Privat",
         _ => "Allgemein",
     }
 }
@@ -169,7 +169,9 @@ impl Dialog for NewFromTemplateDlg {
             let today = session::rfc3339_now();
             let doc = if it.user { files::user_template(sh, &it.key) } else { Some(templates::template(&it.key, &w.author, today.get(..10).unwrap_or("2026-01-01"))) };
             match doc {
-                Some(d) => {
+                Some(mut d) => {
+                    // Name der Vorlage für das Feld „Vorlage“
+                    d.meta.template = it.label.clone();
                     files::new_from_doc(sh, d, Images::new(), &it.label);
                     return false;
                 }

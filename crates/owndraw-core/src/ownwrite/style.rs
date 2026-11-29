@@ -129,6 +129,9 @@ pub struct CellFmt {
     pub l: Option<Border>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub r: Option<Border>,
+    /// Zahlenformat der Zellen dieses Teils (AutoFormat-Schalter „Zahlenformat“).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub num: Option<super::numfmt::NumFmt>,
 }
 
 /// Tabellenvorlage (AutoFormat): Formate für Kopfzeile, Fußzeile, erste/letzte Spalte, gerade/ungerade Zeilen.
@@ -352,7 +355,7 @@ fn list(name: &str, f: &dyn Fn(u8) -> ListLevel) -> ListStyle {
 
 fn lvl(kind: NumKind, suffix: &str, l: u8) -> ListLevel {
     let step = 0.635 * CM;
-    ListLevel { kind, prefix: String::new(), suffix: suffix.into(), show_levels: 1, start: 1, char_style: String::new(), label_at: step * (l as f32 + 1.0), text_at: step * (l as f32 + 2.0), follow: Follow::Tab, align: Align::Left }
+    ListLevel { kind, prefix: String::new(), suffix: suffix.into(), show_levels: 1, start: 1, char_style: String::new(), label_at: step * (l as f32 + 1.0), text_at: step * (l as f32 + 2.0), follow: Follow::Tab, align: Align::Left, ..Default::default() }
 }
 
 /// Die mitgelieferten Vorlagen.
@@ -375,7 +378,7 @@ pub fn builtin() -> StyleSheet {
         ps("Vorformatierter Text", "Standard", "", StyleCat::Html, CharProps { font: Some(MONO.into()), size: Some(10.0), ..c0() }, p0()),
         ps("Horizontale Linie", "Standard", "Textkörper", StyleCat::Html, CharProps { size: Some(6.0), ..c0() }, ParaProps { space_after: Some(14.0), borders: Some(Borders { b: Border { w: 1.0, style: BorderStyle::Double, color: 0xFF808080 }, ..Borders::default() }), ..p0() }),
         ps("Liste", "Textkörper", "", StyleCat::List, c0(), p0()),
-        ps("Kopf- und Fußzeile", "Standard", "", StyleCat::Special, c0(), ParaProps { tabs: Some(vec![Tab { pos: 8.5 * CM, kind: TabKind::Center, fill: None }, Tab { pos: 17.0 * CM, kind: TabKind::Right, fill: None }]), ..p0() }),
+        ps("Kopf- und Fußzeile", "Standard", "", StyleCat::Special, c0(), ParaProps { tabs: Some(vec![Tab { pos: 8.5 * CM, kind: TabKind::Center, fill: None, dec: None }, Tab { pos: 17.0 * CM, kind: TabKind::Right, fill: None, dec: None }]), ..p0() }),
         ps("Kopfzeile", "Kopf- und Fußzeile", "", StyleCat::Special, c0(), p0()),
         ps("Fußzeile", "Kopf- und Fußzeile", "", StyleCat::Special, c0(), p0()),
         ps("Fußnote", "Standard", "", StyleCat::Special, CharProps { size: Some(10.0), ..c0() }, ParaProps { indent_left: Some(0.6 * CM), indent_first: Some(-0.6 * CM), ..p0() }),
@@ -396,13 +399,13 @@ pub fn builtin() -> StyleSheet {
         ps("Stichwortverzeichnis 1", "Verzeichnis", "", StyleCat::Index, c0(), p0()),
         ps("Stichwortverzeichnis Trenner", "Verzeichnis", "", StyleCat::Index, CharProps { bold: Some(true), ..c0() }, ParaProps { space_before: Some(6.0), ..p0() }),
         ps("Abbildungsverzeichnis Überschrift", "Überschrift", "", StyleCat::Index, CharProps { size: Some(16.0), bold: Some(true), ..c0() }, p0()),
-        ps("Abbildungsverzeichnis 1", "Verzeichnis", "", StyleCat::Index, c0(), ParaProps { tabs: Some(vec![Tab { pos: 17.0 * CM, kind: TabKind::Right, fill: Some('.') }]), ..p0() }),
+        ps("Abbildungsverzeichnis 1", "Verzeichnis", "", StyleCat::Index, c0(), ParaProps { tabs: Some(vec![Tab { pos: 17.0 * CM, kind: TabKind::Right, fill: Some('.'), dec: None }]), ..p0() }),
         ps("Tabellenverzeichnis Überschrift", "Überschrift", "", StyleCat::Index, CharProps { size: Some(16.0), bold: Some(true), ..c0() }, p0()),
-        ps("Tabellenverzeichnis 1", "Verzeichnis", "", StyleCat::Index, c0(), ParaProps { tabs: Some(vec![Tab { pos: 17.0 * CM, kind: TabKind::Right, fill: Some('.') }]), ..p0() }),
+        ps("Tabellenverzeichnis 1", "Verzeichnis", "", StyleCat::Index, c0(), ParaProps { tabs: Some(vec![Tab { pos: 17.0 * CM, kind: TabKind::Right, fill: Some('.'), dec: None }]), ..p0() }),
         ps("Literaturverzeichnis Überschrift", "Überschrift", "", StyleCat::Index, CharProps { size: Some(16.0), bold: Some(true), ..c0() }, p0()),
         ps("Literaturverzeichnis 1", "Verzeichnis", "", StyleCat::Index, c0(), ParaProps { indent_left: Some(1.0 * CM), indent_first: Some(-1.0 * CM), space_after: Some(4.0), ..p0() }),
         ps("Benutzerverzeichnis Überschrift", "Überschrift", "", StyleCat::Index, CharProps { size: Some(16.0), bold: Some(true), ..c0() }, p0()),
-        ps("Benutzerverzeichnis 1", "Verzeichnis", "", StyleCat::Index, c0(), ParaProps { tabs: Some(vec![Tab { pos: 17.0 * CM, kind: TabKind::Right, fill: Some('.') }]), ..p0() }),
+        ps("Benutzerverzeichnis 1", "Verzeichnis", "", StyleCat::Index, c0(), ParaProps { tabs: Some(vec![Tab { pos: 17.0 * CM, kind: TabKind::Right, fill: Some('.'), dec: None }]), ..p0() }),
     ];
     // Überschrift 1–10
     let hsize = [18.0, 16.0, 14.0, 13.0, 12.0, 11.0, 11.0, 10.5, 10.5, 10.5];
@@ -422,7 +425,7 @@ pub fn builtin() -> StyleSheet {
             "",
             StyleCat::Index,
             c0(),
-            ParaProps { indent_left: Some(0.499 * CM * n as f32), tabs: Some(vec![Tab { pos: 17.0 * CM, kind: TabKind::Right, fill: Some('.') }]), ..p0() },
+            ParaProps { indent_left: Some(0.499 * CM * n as f32), tabs: Some(vec![Tab { pos: 17.0 * CM, kind: TabKind::Right, fill: Some('.'), dec: None }]), ..p0() },
         ));
     }
     let chr = vec![
@@ -532,7 +535,11 @@ pub fn builtin() -> StyleSheet {
         tstyle("Kasten Liste Rot", 0xFFC9211E, 0xFFFFFFFF, 0xFFF7D1D5, 0xFFC9211E),
         tstyle("Kasten Liste Gelb", 0xFFE8A202, 0xFF000000, 0xFFFFF5CE, 0xFFE8A202),
         tstyle("Einfache Liste schattiert", 0xFFCCCCCC, 0xFF000000, 0xFFEEEEEE, 0xFFB2B2B2),
-        TableStyle { first_col: Some(CellFmt { bold: true, ..Default::default() }), foot: Some(CellFmt { bold: true, t: line(1.0, 0xFF000000), ..Default::default() }), ..tstyle("Finanzen", 0xFFDDDDDD, 0xFF000000, 0, 0xFF808080) },
+        {
+            let mut t = TableStyle { first_col: Some(CellFmt { bold: true, ..Default::default() }), foot: Some(CellFmt { bold: true, t: line(1.0, 0xFF000000), ..Default::default() }), ..tstyle("Finanzen", 0xFFDDDDDD, 0xFF000000, 0, 0xFF808080) };
+            t.body.num = Some(super::numfmt::NumFmt { cat: super::numfmt::NumCat::Waehrung, dec: 2, thousands: true, neg_red: true, ..Default::default() });
+            t
+        },
     ];
     StyleSheet { para, chr, page, list, frame, table }
 }

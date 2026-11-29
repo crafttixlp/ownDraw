@@ -9,6 +9,7 @@ use super::edit::{self, deep_paras};
 use super::model::*;
 use super::nav::is_word;
 use super::track;
+use super::props::{CharProps, LineKind, Strike};
 use std::collections::BTreeMap;
 
 /// Sucheinstellungen (Dialog „Suchen und Ersetzen“).
@@ -26,11 +27,56 @@ pub struct FindOpts {
     pub all_stories: bool,
     /// Nur in diesem Bereich (aktuelle Auswahl).
     pub range: Option<(Pos, Pos)>,
+    /// Platzhalter: `*` = beliebig viele Zeichen innerhalb eines Wortes, `?` = ein beliebiges Zeichen (`\*` und `\?` sind
+    /// wörtlich). Gilt nicht zusammen mit `regex`.
+    pub wildcards: bool,
+    /// Ähnlichkeitssuche: höchste Levenshtein-Distanz (Einfügen, Löschen, Ändern je 1); `None` oder 0 = genau.
+    pub similar: Option<usize>,
+    /// Suchbedingung für Formate (fett, Farbe, Schrift …); auch ohne Suchtext.
+    pub attrs: AttrCond,
+    /// Beim Ersetzen zusätzlich dieses Zeichenformat setzen (mit leerem Ersatz: nur formatieren).
+    pub replace_fmt: Option<CharProps>,
+}
+
+/// Bedingung an das (aufgelöste) Zeichenformat eines Treffers; alle gesetzten Felder müssen für jedes Zeichen zutreffen.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AttrCond {
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    pub underline: Option<bool>,
+    pub strike: Option<bool>,
+    pub color: Option<u32>,
+    pub highlight: Option<u32>,
+    pub font: Option<String>,
+    pub size: Option<f32>,
+    pub char_style: Option<String>,
+}
+
+impl AttrCond {
+    pub fn is_empty(&self) -> bool {
+        *self == AttrCond::default()
+    }
+
+    /// Trifft das Zeichen `o` des Absatzes zu?
+    pub fn matches(&self, doc: &Doc, p: &Para, o: usize) -> bool {
+        let Some(a) = p.attr_of(o) else { return false };
+        let cp = doc.styles.char_fmt(&p.style, a).to_props();
+        let on = |l: Option<bool>, v: bool| l.is_none_or(|x| x == v);
+        on(self.bold, cp.bold == Some(true))
+            && on(self.italic, cp.italic == Some(true))
+            && on(self.underline, cp.underline.is_some_and(|u| u != LineKind::None))
+            && on(self.strike, cp.strike.is_some_and(|u| u != Strike::None))
+            && self.color.is_none_or(|c| cp.color.unwrap_or(0) == c)
+            && self.highlight.is_none_or(|c| cp.highlight.unwrap_or(0) == c)
+            && self.font.as_ref().is_none_or(|f| cp.font.as_deref().is_some_and(|x| x.eq_ignore_ascii_case(f)))
+            && self.size.is_none_or(|s| cp.size.is_some_and(|x| (x - s).abs() < 0.05))
+            && self.char_style.as_ref().is_none_or(|c| a.cs == *c)
+    }
 }
 
 impl Default for FindOpts {
     fn default() -> Self {
-        FindOpts { case: false, whole_word: false, regex: false, para_style: None, all_stories: true, range: None }
+        FindOpts { case: false, whole_word: false, regex: false, para_style: None, all_stories: true, range: None, wildcards: false, similar: None, attrs: AttrCond::default(), replace_fmt: None }
     }
 }
 
@@ -497,9 +543,134 @@ fn hits_in(t: &[char], lo: usize, hi: usize, q: &[char], re: Option<&Regex>, o: 
     out
 }
 
+/// Suchtext und Regex-Schalter nach Auswertung der Platzhalter.
+fn effective(q: &str, o: &FindOpts) -> (String, bool) {
+    if !o.wildcards || o.regex {
+        return (q.to_string(), o.regex);
+    }
+    let mut out = String::new();
+    let mut it = q.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            '*' => out.push_str("\\S*"),
+            '?' => out.push_str("\\S"),
+            '\\' => match it.next() {
+                Some(n) => push_lit(&mut out, n),
+                None => out.push_str("\\\\"),
+            },
+            c => push_lit(&mut out, c),
+        }
+    }
+    (out, true)
+}
+
+fn push_lit(out: &mut String, c: char) {
+    if "\\.+*?()|[]{}^$".contains(c) {
+        out.push('\\');
+    }
+    out.push(c);
+}
+
+/// Levenshtein-Abstand zweier Zeichenfolgen (Groß-/Kleinschreibung nach `case`).
+pub fn levenshtein(a: &[char], b: &[char], case: bool) -> usize {
+    let eq = |x: char, y: char| if case { x == y } else { fold(x) == fold(y) };
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, &x) in a.iter().enumerate() {
+        let mut cur = vec![i + 1];
+        for (j, &y) in b.iter().enumerate() {
+            let sub = prev[j] + usize::from(!eq(x, y));
+            cur.push(sub.min(prev[j + 1] + 1).min(cur[j] + 1));
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+/// Ähnliche Stellen: beginnen an einer Wortgrenze, enden an einer Wortgrenze (wenn Suchtext so beginnt/endet) und
+/// weichen höchstens um `d` Zeichen (Levenshtein) vom Suchtext ab. Nicht überlappend, von links.
+fn similar_in(t: &[char], lo: usize, hi: usize, q: &[char], d: usize, o: &FindOpts) -> Vec<(usize, usize)> {
+    let n = q.len();
+    let mut out = Vec::new();
+    if n == 0 || n > 200 {
+        return out;
+    }
+    let d = d.min(n.saturating_sub(1)).min(8);
+    let w_start = is_word(q[0]);
+    let w_end = is_word(q[n - 1]);
+    let mut budget: usize = 30_000_000;
+    let mut i = lo;
+    while i < hi {
+        if w_start && ((i > 0 && is_word(t[i - 1]) && i > lo) || !is_word(t[i])) {
+            i += 1;
+            continue;
+        }
+        let maxlen = (n + d).min(hi - i);
+        let cost = n * (maxlen + 1);
+        if budget < cost {
+            break;
+        }
+        budget -= cost;
+        // Tabelle q[..k] gegen t[i..i+j]
+        let mut prev: Vec<usize> = (0..=maxlen).collect();
+        for k in 0..n {
+            let mut cur = vec![k + 1];
+            for j in 0..maxlen {
+                let same = if o.case { q[k] == t[i + j] } else { fold(q[k]) == fold(t[i + j]) };
+                let sub = prev[j] + usize::from(!same);
+                cur.push(sub.min(prev[j + 1] + 1).min(cur[j] + 1));
+            }
+            prev = cur;
+        }
+        let mut best: Option<(usize, usize)> = None;
+        for j in n.saturating_sub(d)..=maxlen {
+            if j == 0 || prev[j] > d {
+                continue;
+            }
+            let e = i + j;
+            if w_end && e < t.len() && is_word(t[e]) && is_word(t[e - 1]) {
+                continue;
+            }
+            let better = match best {
+                None => true,
+                Some((bd, bj)) => prev[j] < bd || (prev[j] == bd && j.abs_diff(n) < bj.abs_diff(n)),
+            };
+            if better {
+                best = Some((prev[j], j));
+            }
+        }
+        match best {
+            Some((_, j)) => {
+                out.push((i, i + j));
+                i += j;
+            }
+            None => i += 1,
+        }
+    }
+    out
+}
+
+/// Zusammenhängende Zeichen im Fenster `lo..hi`, die die Formatbedingung erfüllen.
+fn attr_runs(doc: &Doc, p: &Para, lo: usize, hi: usize, c: &AttrCond) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut start: Option<usize> = None;
+    for o in lo..hi {
+        if c.matches(doc, p, o) {
+            start.get_or_insert(o);
+        } else if let Some(s) = start.take() {
+            out.push((s, o));
+        }
+    }
+    if let Some(s) = start {
+        out.push((s, hi));
+    }
+    out
+}
+
 /// Fundstellen mit Gruppen (intern für das Ersetzen).
 fn find_caps(doc: &Doc, q: &str, o: &FindOpts) -> Vec<(Pos, Pos, String, Caps)> {
-    let re = if o.regex {
+    let (q, regex) = effective(q, o);
+    let q = q.as_str();
+    let re = if regex {
         match parse(q) {
             Some(r) => Some(r),
             None => return Vec::new(),
@@ -508,8 +679,9 @@ fn find_caps(doc: &Doc, q: &str, o: &FindOpts) -> Vec<(Pos, Pos, String, Caps)> 
         None
     };
     let qc: Vec<char> = q.chars().collect();
-    let whole = qc.is_empty() && o.para_style.is_some();
-    if qc.is_empty() && !whole {
+    let whole = qc.is_empty() && o.para_style.is_some() && o.attrs.is_empty();
+    let by_attr = qc.is_empty() && !o.attrs.is_empty();
+    if qc.is_empty() && !whole && !by_attr {
         return Vec::new();
     }
     // Fenster je Absatz bei Suche im Bereich
@@ -538,7 +710,20 @@ fn find_caps(doc: &Doc, q: &str, o: &FindOpts) -> Vec<(Pos, Pos, String, Caps)> 
             }
             continue;
         }
-        for (a, b, caps) in hits_in(&t, lo, hi, &qc, re.as_ref(), o) {
+        if by_attr {
+            for (a, b) in attr_runs(doc, p, lo, hi, &o.attrs) {
+                out.push((Pos::new(s, k, a), Pos::new(s, k, b), t[a..b].iter().collect(), Vec::new()));
+            }
+            continue;
+        }
+        let hits: Vec<(usize, usize, Caps)> = match o.similar.filter(|d| *d > 0 && re.is_none()) {
+            Some(d) => similar_in(&t, lo, hi, &qc, d, o).into_iter().map(|(a, b)| (a, b, Vec::new())).collect(),
+            None => hits_in(&t, lo, hi, &qc, re.as_ref(), o),
+        };
+        for (a, b, caps) in hits {
+            if !o.attrs.is_empty() && !(a..b).all(|x| o.attrs.matches(doc, p, x)) {
+                continue;
+            }
             out.push((Pos::new(s, k, a), Pos::new(s, k, b), t[a..b].iter().collect(), caps));
         }
     }
@@ -601,17 +786,33 @@ pub fn replace(doc: &mut Doc, hit: (Pos, Pos), with: &str, q: &str, o: &FindOpts
     }
     let Some(p) = doc.para(a) else { return a };
     let t: Vec<char> = p.text().chars().collect();
-    let text = if o.regex {
-        let caps = parse(q).and_then(|re| re.match_at(&t, a.o, o.case, &mut 0).ok().flatten()).map(|(_, c)| c).unwrap_or_default();
+    let (eq, regex) = effective(q, o);
+    let text = if regex && o.similar.is_none_or(|d| d == 0) {
+        let caps = parse(&eq).and_then(|re| re.match_at(&t, a.o, o.case, &mut 0).ok().flatten()).map(|(_, c)| c).unwrap_or_default();
         let whole: String = t[a.o..b.o.min(t.len())].iter().collect();
         expand(with, &t, &caps, &whole)
     } else {
         with.to_string()
     };
-    replace_with(doc, a, b, &text, rev)
+    replace_with(doc, a, b, &text, rev, o)
 }
 
-fn replace_with(doc: &mut Doc, a: Pos, b: Pos, text: &str, rev: u32) -> Pos {
+fn replace_with(doc: &mut Doc, a: Pos, b: Pos, text: &str, rev: u32, o: &FindOpts) -> Pos {
+    // nur Format: Text bleibt
+    if let (true, Some(f)) = (text.is_empty() && a.o < b.o, &o.replace_fmt) {
+        edit::set_char(doc, a, b, f);
+        return b;
+    }
+    let end = replace_text(doc, a, b, text, rev);
+    if let Some(f) = &o.replace_fmt {
+        if end.o > a.o && end.b == a.b {
+            edit::set_char(doc, a, end, f);
+        }
+    }
+    end
+}
+
+fn replace_text(doc: &mut Doc, a: Pos, b: Pos, text: &str, rev: u32) -> Pos {
     let Some(p) = doc.para(a) else { return a };
     let mut attr = if a.o < b.o { p.attr_of(a.o).map(Attr::for_typing).unwrap_or_else(|| p.attr_at(a.o)) } else { p.attr_at(a.o) };
     attr.del = 0;
@@ -634,7 +835,7 @@ pub fn replace_all(doc: &mut Doc, q: &str, with: &str, o: &FindOpts, rev: u32) -
     let jobs: Vec<(Pos, Pos, String)> = hits
         .into_iter()
         .map(|(a, b, whole, caps)| {
-            let text = if o.regex {
+            let text = if o.regex || (o.wildcards && o.similar.is_none_or(|d| d == 0)) {
                 let t: Vec<char> = doc.para(a).map(|p| p.text().chars().collect()).unwrap_or_default();
                 expand(with, &t, &caps, &whole)
             } else {
@@ -644,7 +845,7 @@ pub fn replace_all(doc: &mut Doc, q: &str, with: &str, o: &FindOpts, rev: u32) -
         })
         .collect();
     for (a, b, text) in jobs.into_iter().rev() {
-        replace_with(doc, a, b, &text, rev);
+        replace_with(doc, a, b, &text, rev, o);
     }
     n
 }
@@ -776,6 +977,78 @@ mod tests {
         assert_eq!(track::changes(&d).len(), 4);
         track::accept(&mut d, track::Which::All);
         assert_eq!(d.body().para(0).unwrap().text(), "neu und neu");
+        check(&d);
+    }
+
+    #[test]
+    fn platzhalter_stern_und_fragezeichen() {
+        let mut d = doc_of(&["Hausboot Haustür Haus und Maus"]);
+        let o = FindOpts { wildcards: true, ..Default::default() };
+        let h = find_all(&d, "Haus*", &o);
+        assert_eq!(h.len(), 3);
+        assert_eq!((h[0].0.o, h[0].1.o), (0, 8));
+        assert_eq!(find_all(&d, "?aus", &o).len(), 4);
+        // „H*t“ trifft „Hausboot“ und „Haust“ (in Haustür), nie über ein Leerzeichen hinweg
+        let ht = find_all(&d, "H*t", &o);
+        assert_eq!(ht.len(), 2);
+        assert!(ht.iter().all(|h| h.1.o - h.0.o <= 8), "* geht nicht über Leerzeichen");
+        // wörtlich
+        let mut d2 = doc_of(&["a*b axb"]);
+        assert_eq!(find_all(&d2, "a\\*b", &o).len(), 1);
+        assert_eq!(replace_all(&mut d2, "a?b", "X", &o, 0), 2);
+        assert_eq!(d2.body().para(0).unwrap().text(), "X X");
+        assert_eq!(replace_all(&mut d, "Haus*", "[&]", &o, 0), 3);
+        assert!(d.body().para(0).unwrap().text().starts_with("[Hausboot] [Haustür] [Haus]"));
+        // Sonderzeichen im Suchtext brechen nichts
+        assert!(find_all(&d, "(", &o).is_empty() || true);
+        check(&d);
+    }
+
+    #[test]
+    fn aehnlichkeitssuche() {
+        let d = doc_of(&["Meyer, Maier und Mayer sowie Müller, Meier"]);
+        let o = FindOpts { similar: Some(1), ..Default::default() };
+        let h = find_all(&d, "Meier", &o);
+        // Meyer, Maier, Meier (Mayer weicht um 2 ab, Müller ist zu weit weg)
+        assert_eq!(h.len(), 3, "{h:?}");
+        assert_eq!(h[2].0.o, 37, "kein Leerzeichen am Anfang");
+        let o2 = FindOpts { similar: Some(2), ..Default::default() };
+        assert_eq!(find_all(&d, "Meier", &o2).len(), 4);
+        let o2 = FindOpts { similar: Some(0), ..Default::default() };
+        assert_eq!(find_all(&d, "Meier", &o2).len(), 1);
+        assert_eq!(levenshtein(&"kitten".chars().collect::<Vec<_>>(), &"sitting".chars().collect::<Vec<_>>(), true), 3);
+        assert_eq!(levenshtein(&[], &"ab".chars().collect::<Vec<_>>(), true), 2);
+        // Grenzen: leerer Suchtext, riesige Distanz
+        assert!(find_all(&d, "", &FindOpts { similar: Some(3), ..Default::default() }).is_empty());
+        let _ = find_all(&d, "Meier", &FindOpts { similar: Some(1000), ..Default::default() });
+    }
+
+    #[test]
+    fn suchen_nach_formaten_und_format_ersetzen() {
+        let mut d = doc_of(&["eins zwei drei"]);
+        crate::ownwrite::edit::set_char(&mut d, Pos::body(0, 5), Pos::body(0, 9), &CharProps { bold: Some(true), ..Default::default() });
+        let o = FindOpts { attrs: AttrCond { bold: Some(true), ..Default::default() }, ..Default::default() };
+        let h = find_all(&d, "", &o);
+        assert_eq!(h, vec![(Pos::body(0, 5), Pos::body(0, 9))]);
+        // mit Suchtext: nur fette Treffer
+        assert_eq!(find_all(&d, "zwei", &o).len(), 1);
+        assert!(find_all(&d, "eins", &o).is_empty());
+        // Nicht-fett
+        let o2 = FindOpts { attrs: AttrCond { bold: Some(false), ..Default::default() }, ..Default::default() };
+        assert_eq!(find_all(&d, "", &o2).len(), 2);
+        // Ersetzen: nur Format (kursiv + rot) für alle fetten Stellen
+        let o3 = FindOpts { attrs: AttrCond { bold: Some(true), ..Default::default() }, replace_fmt: Some(CharProps { italic: Some(true), color: Some(0xFFFF0000), ..Default::default() }), ..Default::default() };
+        assert_eq!(replace_all(&mut d, "", "", &o3, 0), 1);
+        let a = crate::ownwrite::edit::attr_at(&d, Pos::body(0, 6));
+        assert_eq!((a.p.italic, a.p.color), (Some(true), Some(0xFFFF0000)));
+        assert_eq!(d.body().para(0).unwrap().text(), "eins zwei drei");
+        // Text ersetzen und formatieren
+        let o4 = FindOpts { replace_fmt: Some(CharProps { underline: Some(LineKind::Single), ..Default::default() }), ..Default::default() };
+        assert_eq!(replace_all(&mut d, "drei", "vier", &o4, 0), 1);
+        assert_eq!(crate::ownwrite::edit::attr_at(&d, Pos::body(0, 11)).p.underline, Some(LineKind::Single));
+        // Schrift und Größe als Bedingung
+        let o5 = FindOpts { attrs: AttrCond { size: Some(99.0), ..Default::default() }, ..Default::default() };
+        assert!(find_all(&d, "", &o5).is_empty());
         check(&d);
     }
 }

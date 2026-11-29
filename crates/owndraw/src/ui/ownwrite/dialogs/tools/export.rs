@@ -2,7 +2,7 @@
 
 use super::*;
 use super::files::TextFmt;
-use super::cmd::M;
+use owndraw_core::ownwrite::io::textenc::{Encoding, Eol};
 use owndraw_core::ownwrite::layout::Item;
 use owndraw_core::ownwrite::{io, Pos};
 
@@ -16,6 +16,7 @@ pub struct ExportDlg {
     pages: usize,
     page: i32,
     has_comments: bool,
+    has_forms: bool,
 }
 
 impl ExportDlg {
@@ -23,13 +24,14 @@ impl ExportDlg {
     pub fn new(w: &mut Writer, save_as: bool) -> Self {
         let pages = w.layout().pages.len().max(1);
         let page = (w.cur_page() + 1).min(pages) as i32;
-        ExportDlg { save_as, fmt: Some(if save_as { TextFmt::Odt } else { TextFmt::Pdf }), pages, page, has_comments: !w.d.comments.is_empty() }
+        ExportDlg { save_as, fmt: if save_as { match w.opts.save_fmt { 0 => None, 2 => Some(TextFmt::Docx), _ => Some(TextFmt::Odt) } } else { Some(TextFmt::Pdf) }, pages, page, has_comments: !w.d.comments.is_empty(), has_forms: super::druck::has_forms(w) }
     }
 }
 
 impl Dialog for ExportDlg {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
         let (title, ok) = if self.save_as { ("Speichern unter", "Weiter …") } else { ("Exportieren", "Exportieren …") };
+        let mut xo = w.zu.xo.clone();
         let done = widgets::Dlg::new(if self.save_as { "w-saveas" } else { "w-export" }, title).width(560.0).ok(ok).show(ctx, |ui| {
             widgets::group(ui, "Format", |ui| {
                 if self.save_as {
@@ -42,27 +44,37 @@ impl Dialog for ExportDlg {
                 }
             });
             match self.fmt {
-                Some(TextFmt::Pdf) => widgets::group(ui, "PDF", |ui| {
-                    widgets::hint(ui, "Das PDF enthält alle Seiten. Für einzelne Seiten nimm „Drucken“ und wähle dort den Seitenbereich.");
-                    if self.has_comments {
-                        let mut off = false;
-                        ui.add_enabled_ui(false, |ui| widgets::check(ui, &mut off, "Kommentare als Randnotizen (noch nicht möglich)"));
-                    }
-                }),
-                Some(TextFmt::Png) => widgets::group(ui, "Bild", |ui| {
+                Some(TextFmt::Pdf) => super::druck::pdf_options(ui, &mut xo, self.pages, self.has_comments, self.has_forms),
+                Some(TextFmt::Png | TextFmt::Jpg | TextFmt::Svg) => widgets::group(ui, "Bild", |ui| {
                     widgets::row(ui, "Seite", |ui| widgets::int(ui, &mut self.page, 1..=self.pages as i32));
-                    widgets::hint(ui, "Die Schreibmarke springt dafür auf diese Seite. Das Bild hat die doppelte Bildschirmauflösung (etwa 144 dpi).");
+                    if self.fmt == Some(TextFmt::Jpg) {
+                        let mut q = xo.jpg as i32;
+                        widgets::row(ui, "JPEG-Qualität", |ui| widgets::int(ui, &mut q, 1..=100));
+                        xo.jpg = q.clamp(1, 100) as u8;
+                    }
+                    widgets::hint(ui, "Die Schreibmarke springt dafür auf diese Seite. Pixelbilder haben die doppelte Bildschirmauflösung (etwa 144 dpi).");
                 }),
-                Some(TextFmt::Txt) => widgets::group(ui, "Text", |ui| widgets::hint(ui, "Kodierung: UTF-8")),
+                Some(TextFmt::Txt) => widgets::group(ui, "Text", |ui| {
+                    widgets::row(ui, "Kodierung", |ui| {
+                        let items: Vec<(Encoding, &str)> = Encoding::ALL.iter().map(|e| (*e, e.label())).collect();
+                        widgets::combo(ui, "txt-enc", &mut xo.enc, &items)
+                    });
+                    widgets::row(ui, "Zeilenende", |ui| {
+                        let items: Vec<(Eol, &str)> = Eol::ALL.iter().map(|e| (*e, e.label())).collect();
+                        widgets::combo(ui, "txt-eol", &mut xo.eol, &items)
+                    });
+                    widgets::hint(ui, "Zeichen, die die Kodierung nicht kennt, werden durch ein Fragezeichen ersetzt.");
+                }),
                 _ => {}
             }
         });
+        w.zu.xo = xo;
         match done {
             widgets::Done::Ok => {
                 match self.fmt {
                     None => w.run(Cmd::SaveCopy, sh, ctx),
                     Some(f) => {
-                        if f == TextFmt::Png {
+                        if matches!(f, TextFmt::Png | TextFmt::Jpg | TextFmt::Svg) {
                             let lay = w.layout();
                             let target = lay.pages.get(self.page as usize - 1).and_then(|p| p.items.iter().find_map(|it| if let Item::Line(l) = it { (l.root == 0).then(|| Pos::new(l.story, l.b, l.start)) } else { None }));
                             if let Some(p) = target {
@@ -166,79 +178,6 @@ impl Dialog for PasteSpecialDlg {
 }
 
 // ---------------------------------------------------------------- Tastenkürzel
-
-/// Dialog „Tastenkürzel“: durchsuchbare Liste, nach Menü gruppiert.
-#[derive(Default)]
-pub struct ShortcutsDlg {
-    q: String,
-    /// (Menü, Befehlsname, Kürzel)
-    rows: Vec<(String, &'static str, &'static str)>,
-}
-
-fn walk(group: &str, items: &[M], seen: &mut Vec<Cmd>, out: &mut Vec<(String, &'static str, &'static str)>) {
-    for m in items {
-        match m {
-            M::C(cm) => {
-                if let Some(i) = cmd::info(*cm) {
-                    if !i.keys.is_empty() && !seen.contains(cm) {
-                        seen.push(*cm);
-                        out.push((group.to_string(), i.name, i.keys));
-                    }
-                }
-            }
-            M::Sub(_, s) => walk(group, s, seen, out),
-            M::Sep => {}
-        }
-    }
-}
-
-impl Dialog for ShortcutsDlg {
-    fn show(&mut self, ctx: &egui::Context, _w: &mut Writer, _sh: &mut Shared) -> bool {
-        if self.rows.is_empty() {
-            let mut seen = Vec::new();
-            for (title, items) in cmd::MENUS {
-                walk(title, items, &mut seen, &mut self.rows);
-            }
-            for i in cmd::CMDS {
-                if !i.keys.is_empty() && !seen.contains(&i.cmd) {
-                    seen.push(i.cmd);
-                    self.rows.push(("Weitere".to_string(), i.name, i.keys));
-                }
-            }
-        }
-        let q = self.q.trim().to_lowercase();
-        let done = widgets::Dlg::new("w-shortcuts", "Tastenkürzel").width(560.0).ok("").cancel("Schließen").show(ctx, |ui| {
-            widgets::text(ui, &mut self.q, "Suchen, z. B. „fett“ oder „Strg+H“");
-            let mut groups: Vec<&str> = Vec::new();
-            for r in &self.rows {
-                if !groups.contains(&r.0.as_str()) {
-                    groups.push(&r.0);
-                }
-            }
-            let mut any = false;
-            for g in groups {
-                let rows: Vec<_> = self.rows.iter().filter(|r| r.0 == g && (q.is_empty() || r.1.to_lowercase().contains(&q) || r.2.to_lowercase().contains(&q))).collect();
-                if rows.is_empty() {
-                    continue;
-                }
-                any = true;
-                widgets::group(ui, g, |ui| {
-                    egui::Grid::new(("keys", g)).num_columns(2).striped(true).spacing([sp::L, 6.0]).show(ui, |ui| {
-                        for (_, name, keys) in rows {
-                            ui.label(RichText::new(*name).size(fs::BODY).color(c(pal().text)));
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(*keys).size(fs::BODY).strong().color(c(pal().accent))));
-                            ui.end_row();
-                        }
-                    });
-                });
-            }
-            if !any {
-                widgets::hint(ui, "Kein Befehl gefunden.");
-            }
-        });
-        matches!(done, widgets::Done::Open | widgets::Done::Ok | widgets::Done::Extra(_))
-    }
-}
 
 // ---------------------------------------------------------------- Über
 

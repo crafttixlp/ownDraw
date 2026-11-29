@@ -8,7 +8,7 @@ use crate::app::Shared;
 use crate::style::{self, btn_r, c, fs, pal, sp};
 use egui::{pos2, vec2, Align, CornerRadius, Layout, Rect, RichText, Sense, Shape, Stroke, Ui};
 use owndraw_core::ownwrite::table::{self, BorderSet};
-use owndraw_core::ownwrite::{Anchor, Border, CharProps, Frame, FrameKind, LineSpacing, ParaProps, RowHeight, Wrap};
+use owndraw_core::ownwrite::{Anchor, Border, CharProps, Frame, FrameKind, ImageFilter, ImageMode, LineSpacing, ParaProps, RowHeight, Wrap};
 use std::ops::RangeInclusive;
 
 /// Zustand dieses Bereichs (nur Eingaben, die zwischen zwei Bildern leben müssen).
@@ -598,7 +598,7 @@ fn frame_sections(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, id: u32, f: Fram
     });
     section(ui, "f-anchor", "Verankerung", false, true, |ui| {
         btn_row(ui, |ui| {
-            for (a, l) in [(Anchor::Page, "Seite"), (Anchor::Para, "Absatz"), (Anchor::Char, "Zeichen"), (Anchor::AsChar, "Als Zeichen")] {
+            for (a, l) in [(Anchor::Page, "Seite"), (Anchor::Para, "Absatz"), (Anchor::Frame, "Rahmen"), (Anchor::Char, "Zeichen"), (Anchor::AsChar, "Als Zeichen")] {
                 chip_cmd(w, ui, sh, Cmd::AnchorTo(a), l);
             }
         });
@@ -614,7 +614,51 @@ fn frame_sections(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, id: u32, f: Fram
                 chip_cmd(w, ui, sh, Cmd::ObjAlign(n), l);
             }
         });
+        btn_row(ui, |ui| {
+            for (n, l) in [(3, "Oben"), (4, "Mittig"), (5, "Unten")] {
+                chip_cmd(w, ui, sh, Cmd::ObjAlign(n), l);
+            }
+        });
+        btn_row(ui, |ui| {
+            chip_cmd(w, ui, sh, Cmd::ObjDistribute(0), "Waagerecht verteilen");
+            chip_cmd(w, ui, sh, Cmd::ObjDistribute(1), "Senkrecht verteilen");
+        });
+        btn_row(ui, |ui| {
+            chip_cmd(w, ui, sh, Cmd::ObjGroup, "Gruppieren");
+            chip_cmd(w, ui, sh, Cmd::ObjUngroup, "Aufheben");
+            chip_cmd(w, ui, sh, Cmd::ObjGroupEnter, "Betreten");
+            chip_cmd(w, ui, sh, Cmd::ObjGroupLeave, "Verlassen");
+        });
     });
+    if is_img {
+        section(ui, "f-imgfx", "Bild: Farbe und Filter", false, false, |ui| {
+            if let FrameKind::Image(im) = &mut fr.kind {
+                field(ui, "Helligkeit", |ui| {
+                    ui.spacing_mut().slider_width = (ui.available_width() - 70.0).max(60.0);
+                    ui.add(egui::Slider::new(&mut im.fx.brightness, -100.0..=100.0).suffix(" %").integer().clamping(egui::SliderClamping::Never));
+                });
+                field(ui, "Kontrast", |ui| {
+                    ui.spacing_mut().slider_width = (ui.available_width() - 70.0).max(60.0);
+                    ui.add(egui::Slider::new(&mut im.fx.contrast, -100.0..=100.0).suffix(" %").integer().clamping(egui::SliderClamping::Never));
+                });
+            }
+            btn_row(ui, |ui| {
+                chip_cmd(w, ui, sh, Cmd::ImageModeSet(ImageMode::Standard), "Standard");
+                chip_cmd(w, ui, sh, Cmd::ImageModeSet(ImageMode::Gray), "Graustufen");
+                chip_cmd(w, ui, sh, Cmd::ImageModeSet(ImageMode::BlackWhite), "Schwarzweiß");
+                chip_cmd(w, ui, sh, Cmd::ImageModeSet(ImageMode::Watermark), "Wasserzeichen");
+            });
+            btn_row(ui, |ui| {
+                for f in ImageFilter::ALL {
+                    chip_cmd(w, ui, sh, Cmd::ImageFilterToggle(f), f.label());
+                }
+            });
+            btn_row(ui, |ui| {
+                text_cmd(w, ui, sh, Cmd::ImageFxReset, "Zurücksetzen");
+                text_cmd(w, ui, sh, Cmd::ImageCompress, "Komprimieren …");
+            });
+        });
+    }
     section(ui, "f-fill", "Fläche", false, true, |ui| {
         field(ui, "Farbe", |ui| {
             let cur = match &fr.kind {

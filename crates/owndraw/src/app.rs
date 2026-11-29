@@ -802,6 +802,14 @@ impl App {
                 }
             }
         }
+        if let Some(w) = self.writer.as_mut() {
+            // Liste „Zuletzt benutzte Dokumente“ im Datei-Menü (ohne das gerade offene)
+            let cur = w.file().cloned();
+            let list: Vec<(String, FileRef)> = self.recent.list().iter().filter(|e| Some(&e.file) != cur.as_ref()).take(6).map(|e| (e.name.clone(), e.file.clone())).collect();
+            if w.recent_docs != list {
+                w.recent_docs = list;
+            }
+        }
         if let Some(w) = &self.writer {
             if let (AutosaveStatus::Saved(t), Some(f)) = (w.autosave.status(), w.file().filter(|f| Self::in_recent(f))) {
                 if *t != self.last_saved {
@@ -951,6 +959,8 @@ mod tests {
         frame(&mut app, vec![egui::Event::Text("Welt".into())]);
         frame(&mut app, vec![]);
         let w = app.writer.as_ref().expect("Textdokument offen");
+        // der Tipp des Tages steht als Karte daneben und blockiert das Schreiben nicht
+        assert!(w.tip.is_some() && w.dlg.is_none());
         assert_eq!(w.d.plain_text().trim(), "Hallo\nWelt");
         let p = w.d.body().para(1).expect("zweiter Absatz");
         assert_eq!(w.d.styles.char_fmt(&p.style, &p.attr_at(2)).bold, true);

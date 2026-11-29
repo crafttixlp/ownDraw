@@ -5,7 +5,7 @@
 //! kommt aus dem Satz).
 
 use super::fonts::{self, Family, FontKey};
-use super::model::{ChartKind, Doc, Frame, FrameKind, Image, ShapeKind};
+use super::model::{Arrow, ChartKind, Doc, Frame, FrameKind, Image, ShapeKind, StrokeStyle};
 use super::props::{BorderStyle, Borders};
 use crate::canvas::{Cap, Canvas, Paint, VOp};
 use tiny_skia::{Path, PathBuilder, Pixmap, Rect as SkRect, Transform};
@@ -301,6 +301,59 @@ pub fn shape_path(kind: ShapeKind, w: f32, h: f32) -> Option<Path> {
     }
 }
 
+/// Strichmuster der Linienart bei Linienbreite `lw`.
+pub fn stroke_dash(st: StrokeStyle, lw: f32) -> Option<(f32, f32)> {
+    let lw = lw.max(0.5);
+    match st {
+        StrokeStyle::Solid => None,
+        StrokeStyle::Dashed => Some((lw * 4.0, lw * 3.0)),
+        StrokeStyle::Dotted => Some((0.01, lw * 2.2)),
+    }
+}
+
+/// Linienende bei (x, y); `dir` = +1, wenn die Linie nach links vom Ende weg verläuft (Ende rechts), −1 am linken Ende.
+fn line_end(c: &mut Canvas, kind: Arrow, x: f32, y: f32, dir: f32, lw: f32, color: u32) {
+    if kind == Arrow::None {
+        return;
+    }
+    let len = (lw * 4.0).max(6.0);
+    let half = len * 0.4;
+    // Spitze zeigt nach außen (in Richtung `dir`)
+    let tip = (x + dir * if kind == Arrow::Circle || kind == Arrow::Diamond { 0.0 } else { lw * 0.3 }, y);
+    let back = (tip.0 - dir * len, y);
+    let mut pb = PathBuilder::new();
+    match kind {
+        Arrow::None => return,
+        Arrow::Arrow => {
+            pb.move_to(tip.0, tip.1);
+            pb.line_to(back.0, y - half);
+            pb.line_to(back.0, y + half);
+            pb.close();
+        }
+        Arrow::Open => {
+            pb.move_to(back.0, y - half);
+            pb.line_to(tip.0, tip.1);
+            pb.line_to(back.0, y + half);
+        }
+        Arrow::Circle => pb.push_circle(x - dir * len * 0.35, y, len * 0.35),
+        Arrow::Diamond => {
+            let m = x - dir * len * 0.4;
+            pb.move_to(m + dir * len * 0.4, y);
+            pb.line_to(m, y - half * 0.8);
+            pb.line_to(m - dir * len * 0.4, y);
+            pb.line_to(m, y + half * 0.8);
+            pb.close();
+        }
+    }
+    if let Some(p) = pb.finish() {
+        if kind == Arrow::Open {
+            c.draw_path(&p, &Paint::stroke(color, lw.max(0.5), Cap::Round));
+        } else {
+            c.draw_path(&p, &Paint::fill(color));
+        }
+    }
+}
+
 /// Offene Pfade (nur Strich, keine Füllung).
 fn is_open(k: ShapeKind) -> bool {
     matches!(k, ShapeKind::Line | ShapeKind::Bracket | ShapeKind::Brace)
@@ -344,9 +397,20 @@ pub fn frame_ops(doc: &Doc, f: &Frame, w: f32, h: f32, imgs: &Images) -> Vec<VOp
         FrameKind::Image(im) => image_ops(&mut ops, im, w, h, imgs),
         FrameKind::Shape { shape, fill, stroke, sw, .. } => {
             if let Some(p) = shape_path(*shape, w, h) {
+                let lw = sw.max(0.5);
+                let dash = stroke_dash(f.line, lw);
+                let st_paint = |color: u32, width: f32| Paint { dash, ..Paint::stroke(color, width, Cap::Round) };
                 if is_open(*shape) {
                     let col = if *stroke >> 24 != 0 { *stroke } else { INK };
-                    ops.extend(record(w, h, |c| c.draw_path(&p, &Paint::stroke(col, sw.max(0.5), Cap::Round))));
+                    ops.extend(record(w, h, |c| c.draw_path(&p, &st_paint(col, lw))));
+                    if *shape == ShapeKind::Line {
+                        // Pfeilenden: die Linie läuft waagerecht von links nach rechts
+                        let (ys, ye) = (h / 2.0, h / 2.0);
+                        ops.extend(record(w, h, |c| {
+                            line_end(c, f.arrow_start, 0.0, ys, -1.0, lw, col);
+                            line_end(c, f.arrow_end, w, ye, 1.0, lw, col);
+                        }));
+                    }
                 } else {
                     let (fill, stroke, sw) = (*fill, *stroke, *sw);
                     ops.extend(record(w, h, |c| {
@@ -354,7 +418,7 @@ pub fn frame_ops(doc: &Doc, f: &Frame, w: f32, h: f32, imgs: &Images) -> Vec<VOp
                             c.draw_path(&p, &Paint::fill(fill));
                         }
                         if stroke >> 24 != 0 && sw > 0.0 {
-                            c.draw_path(&p, &Paint::stroke(stroke, sw, Cap::Round));
+                            c.draw_path(&p, &st_paint(stroke, sw));
                         }
                     }));
                 }
@@ -413,7 +477,7 @@ pub fn frame_ops(doc: &Doc, f: &Frame, w: f32, h: f32, imgs: &Images) -> Vec<VOp
 
 /// Bild mit Zuschnitt und Spiegelung.
 fn image_ops(ops: &mut Vec<VOp>, im: &Image, w: f32, h: f32, imgs: &Images) {
-    let Some(pm) = imgs.get(&im.file).and_then(|b| decode(b)) else {
+    let Some(pm) = imgs.get(&im.file).and_then(|b| super::imgfx::decode_fx(b, &im.fx)) else {
         rect_op(ops, 0.0, 0.0, w, h, 0xFFE5E7EB);
         let mut pb = PathBuilder::new();
         pb.move_to(0.0, 0.0);
@@ -911,7 +975,7 @@ mod tests {
         src.pixels_mut()[1] = tiny_skia::ColorU8::from_rgba(0, 0, 255, 255).premultiply();
         let mut imgs = Images::new();
         imgs.insert("a.png".into(), src.encode_png().unwrap());
-        let img = |crop: [f32; 4], fh: bool| Frame { kind: FrameKind::Image(Image { file: "a.png".into(), crop, nat_w: 2.0, nat_h: 1.0, flip_h: fh, flip_v: false }), w: 40.0, h: 20.0, ..Frame::default() };
+        let img = |crop: [f32; 4], fh: bool| Frame { kind: FrameKind::Image(Image { file: "a.png".into(), crop, nat_w: 2.0, nat_h: 1.0, flip_h: fh, flip_v: false, ..Default::default() }), w: 40.0, h: 20.0, ..Frame::default() };
         let at = |f: &Frame, x: u32| {
             let pm = frame_pixmap(&doc, f, 1.0, &imgs).unwrap();
             let p = pm.pixel(x, 10).unwrap();

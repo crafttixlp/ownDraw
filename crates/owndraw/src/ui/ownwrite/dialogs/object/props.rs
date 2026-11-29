@@ -6,7 +6,7 @@ use crate::ui::ownwrite::widgets::{self as wd, Done};
 use crate::ui::ownwrite::{Dialog, Writer};
 use crate::app::Shared;
 use egui::{pos2, vec2, Rect, Stroke, StrokeKind, Ui};
-use owndraw_core::ownwrite::{frames, objects, Anchor, Border, Columns, Doc, Frame, FrameKind, HAlign, Pos, RelTo, VAlignF, Wrap};
+use owndraw_core::ownwrite::{frames, imgfx, objects, Anchor, Arrow, Border, Columns, Doc, Frame, FrameKind, HAlign, ImageFilter, ImageMode, Pos, RelTo, StrokeStyle, VAlign, VAlignF, Wrap};
 
 /// Karten des Dialogs.
 #[derive(Clone, Copy, PartialEq)]
@@ -15,6 +15,7 @@ enum Tab {
     Wrap,
     Crop,
     Image,
+    Color,
     Border,
     Fill,
     Cols,
@@ -29,6 +30,7 @@ impl Tab {
             Tab::Wrap => "Umlauf",
             Tab::Crop => "Zuschneiden",
             Tab::Image => "Bild",
+            Tab::Color => "Farbe und Filter",
             Tab::Border => "Umrandung",
             Tab::Fill => "Fläche",
             Tab::Cols => "Spalten",
@@ -99,7 +101,7 @@ impl FramePropsDlg {
         let text_h = (ps.p.h - ps.p.mt - ps.p.mb).max(50.0);
         let mut tabs = vec![Tab::Pos, Tab::Wrap];
         match &f.kind {
-            FrameKind::Image(_) => tabs.extend([Tab::Crop, Tab::Image]),
+            FrameKind::Image(_) => tabs.extend([Tab::Crop, Tab::Image, Tab::Color]),
             _ => {}
         }
         tabs.extend([Tab::Border, Tab::Fill]);
@@ -200,7 +202,7 @@ impl FramePropsDlg {
         });
         wd::group(ui, "Verankerung", |ui| {
             let mut a = self.f.anchor;
-            if wd::seg(ui, &mut a, &[(Anchor::AsChar, "Als Zeichen"), (Anchor::Char, "Am Zeichen"), (Anchor::Para, "Am Absatz"), (Anchor::Page, "An der Seite")]) {
+            if wd::seg(ui, &mut a, &[(Anchor::AsChar, "Als Zeichen"), (Anchor::Char, "Am Zeichen"), (Anchor::Para, "Am Absatz"), (Anchor::Frame, "Am Rahmen"), (Anchor::Page, "An der Seite")]) {
                 reanchor(&mut self.f, a);
             }
             if self.f.anchor == Anchor::Page {
@@ -273,7 +275,11 @@ impl FramePropsDlg {
                 });
             }
         });
-        wd::hint(ui, "Die Option „Nur erster Absatz“ und die Kontur-Umhüllung gibt es im Textsatz noch nicht.");
+        wd::group(ui, "Optionen", |ui| {
+            ui.add_enabled_ui(!aschar && self.f.wrap != Wrap::None && self.f.wrap != Wrap::Through, |ui| {
+                wd::check(ui, &mut self.f.wrap_first, "Nur erster Absatz (danach läuft der Text unter dem Objekt weiter)");
+            });
+        });
     }
 
     // ---------------------------------------------------------------- Zuschneiden
@@ -394,7 +400,64 @@ impl FramePropsDlg {
             });
         });
         self.opacity_group(ui, "Transparenz");
-        wd::hint(ui, "Helligkeit, Kontrast und Farbmodus kennt der Textsatz noch nicht.");
+    }
+
+    // ---------------------------------------------------------------- Farbe und Filter
+
+    fn tab_color(&mut self, ui: &mut Ui, wr: &Writer) {
+        let FrameKind::Image(im) = &mut self.f.kind else { return };
+        let fx = &mut im.fx;
+        wd::group(ui, "Farbe", |ui| {
+            for (l, v) in [("Helligkeit", &mut fx.brightness), ("Kontrast", &mut fx.contrast), ("Rot", &mut fx.red), ("Grün", &mut fx.green), ("Blau", &mut fx.blue)] {
+                wd::row(ui, l, |ui| {
+                    ui.add(egui::Slider::new(v, -100.0..=100.0).suffix(" %").integer().clamping(egui::SliderClamping::Never));
+                });
+            }
+            wd::row(ui, "Gamma", |ui| {
+                ui.add(egui::Slider::new(&mut fx.gamma, 0.1..=5.0).logarithmic(true).clamping(egui::SliderClamping::Never));
+            });
+        });
+        wd::group(ui, "Bildmodus", |ui| {
+            wd::seg(ui, &mut fx.mode, &[(ImageMode::Standard, "Standard"), (ImageMode::Gray, "Graustufen"), (ImageMode::BlackWhite, "Schwarzweiß"), (ImageMode::Watermark, "Wasserzeichen")]);
+        });
+        wd::group(ui, "Filter (in der Reihenfolge des Anklickens)", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for f in ImageFilter::ALL {
+                    let n = fx.filters.iter().filter(|x| **x == f).count();
+                    let label = if n > 0 { format!("{} ({n})", f.label()) } else { f.label().to_string() };
+                    if crate::style::outline_btn(ui, &label, 28.0).clicked() {
+                        fx.filters.push(f);
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                if crate::style::plain_btn(ui, "Letzten Filter zurücknehmen", 28.0).clicked() {
+                    fx.filters.pop();
+                }
+                if crate::style::plain_btn(ui, "Alle Einstellungen zurücksetzen", 28.0).clicked() {
+                    *fx = Default::default();
+                }
+            });
+            if !fx.filters.is_empty() {
+                let names: Vec<&str> = fx.filters.iter().map(|f| f.label()).collect();
+                wd::hint(ui, &format!("Angewendet: {}", names.join(", ")));
+            }
+        });
+        // Vorschau mit den Einstellungen
+        let (fx, file) = (fx.clone(), im.file.clone());
+        let key = format!("{file}|{}", serde_json::to_string(&fx).unwrap_or_default());
+        let ctx = ui.ctx().clone();
+        let (rect, p) = wd::preview(ui, vec2(ui.available_width().min(360.0), 180.0));
+        let tex = tex_for(&ctx, &mut self.tex, "w-fp-fx", key, || wr.doc.images.files.get(&file).and_then(|b| imgfx::decode_fx(b, &fx)));
+        match tex {
+            Some(t) => {
+                let (nw, nh) = (t.size()[0] as f32, t.size()[1] as f32);
+                paint_tex(&p, t, fit(rect.shrink(8.0), nw, nh));
+            }
+            None => {
+                p.text(rect.center(), egui::Align2::CENTER_CENTER, "Keine Vorschau", egui::FontId::proportional(fs::SMALL), c(pal().dim));
+            }
+        }
     }
 
     fn opacity_group(&mut self, ui: &mut Ui, title: &str) {
@@ -445,6 +508,30 @@ impl FramePropsDlg {
                 });
                 wd::row(ui, "Linienstärke", |ui| {
                     wd::num(ui, sw, 0.0..=40.0, 0.25, 2, "pt");
+                });
+            });
+        }
+        if matches!(self.f.kind, FrameKind::Shape { .. }) {
+            wd::group(ui, "Linienart und Enden", |ui| {
+                wd::row(ui, "Linienart", |ui| {
+                    wd::seg(ui, &mut self.f.line, &[(StrokeStyle::Solid, "Durchgezogen"), (StrokeStyle::Dashed, "Gestrichelt"), (StrokeStyle::Dotted, "Gepunktet")]);
+                });
+                let items: Vec<(Arrow, &str)> = Arrow::ALL.iter().map(|a| (*a, a.label())).collect();
+                wd::row(ui, "Linienanfang", |ui| {
+                    wd::combo(ui, "w-fp-arr0", &mut self.f.arrow_start, &items);
+                });
+                wd::row(ui, "Linienende", |ui| {
+                    wd::combo(ui, "w-fp-arr1", &mut self.f.arrow_end, &items);
+                });
+            });
+        }
+        if matches!(self.f.kind, FrameKind::Text { .. } | FrameKind::Shape { .. }) {
+            wd::group(ui, "Inhalt im Objekt", |ui| {
+                let mut v = self.f.content_valign.unwrap_or(if matches!(self.f.kind, FrameKind::Text { .. }) { VAlign::Top } else { VAlign::Center });
+                wd::row(ui, "Senkrechte Ausrichtung", |ui| {
+                    if wd::seg(ui, &mut v, &[(VAlign::Top, "Oben"), (VAlign::Center, "Mitte"), (VAlign::Bottom, "Unten")]) {
+                        self.f.content_valign = Some(v);
+                    }
                 });
             });
         }
@@ -527,7 +614,9 @@ impl FramePropsDlg {
             wd::check(ui, &mut self.f.protect[1], "Position schützen");
             wd::check(ui, &mut self.f.protect[2], "Größe schützen");
         });
-        wd::hint(ui, "Objekte werden immer mitgedruckt; ein Schalter dafür fehlt im Textsatz noch.");
+        wd::group(ui, "Drucken", |ui| {
+            wd::check(ui, &mut self.f.no_print, "Nicht drucken (am Bildschirm sichtbar, im Ausdruck und PDF weggelassen)");
+        });
     }
 
     fn tab_link(&mut self, ui: &mut Ui) {
@@ -557,6 +646,7 @@ impl Dialog for FramePropsDlg {
                 Tab::Wrap => self.tab_wrap(ui),
                 Tab::Crop => self.tab_crop(ui, wr),
                 Tab::Image => self.tab_image(ui),
+                Tab::Color => self.tab_color(ui, wr),
                 Tab::Border => {
                     wd::borders_edit(ui, "w-fp-bd", &mut self.f.borders, false);
                 }

@@ -346,12 +346,20 @@ fn lcs<T: PartialEq>(a: &[T], b: &[T]) -> Vec<(usize, usize)> {
     out
 }
 
+static COMPARE_CHARS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Vergleichen zeichenweise (`true`) statt wortweise (Vorgabe) – Einstellung der OwnWrite-Optionen.
+pub fn set_compare_chars(chars: bool) {
+    COMPARE_CHARS.store(chars, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Zerlegt Zeichen in Wörter (zusammenhängende Wortzeichen) und Einzelzeichen.
 fn tokens(cs: &[(char, Attr)]) -> Vec<(usize, usize)> {
     let mut v: Vec<(usize, usize)> = Vec::new();
+    let chars = COMPARE_CHARS.load(std::sync::atomic::Ordering::Relaxed);
     for (i, (c, _)) in cs.iter().enumerate() {
         match v.last_mut() {
-            Some(l) if nav::is_word(*c) && nav::is_word(cs[i - 1].0) && l.1 == i => l.1 = i + 1,
+            Some(l) if !chars && nav::is_word(*c) && nav::is_word(cs[i - 1].0) && l.1 == i => l.1 = i + 1,
             _ => v.push((i, i + 1)),
         }
     }
@@ -505,6 +513,42 @@ pub fn compare(old: &Doc, new: &Doc, author: &str, time: &str) -> Doc {
         out.revs.retain(|r| r.id != rev);
     }
     out
+}
+
+/// Setzt den Kommentar zu einer Änderung („Warum?“). Liefert, ob es die Änderung gibt.
+pub fn set_rev_comment(doc: &mut Doc, rev: u32, text: &str) -> bool {
+    match doc.revs.iter_mut().find(|r| r.id == rev) {
+        Some(r) => {
+            r.comment = text.trim().to_string();
+            true
+        }
+        None => false,
+    }
+}
+
+/// Kommentar zu einer Änderung ("" = keiner).
+pub fn rev_comment(doc: &Doc, rev: u32) -> String {
+    doc.revs.iter().find(|r| r.id == rev).map(|r| r.comment.clone()).unwrap_or_default()
+}
+
+/// Führt ein anderes Dokument zusammen: Seine Fassung (bei eigenen nachverfolgten Änderungen: mit allen angenommen) wird
+/// mit `cur` verglichen; jeder Unterschied wird eine Änderung von `author`. Ergebnis: Text und Formate der anderen
+/// Fassung samt den Änderungen, plus die Zahl der Änderungen. Annehmen aller Änderungen ergibt die andere Fassung,
+/// Ablehnen aller den heutigen Stand.
+pub fn merge_document(cur: &Doc, other: &Doc, author: &str, time: &str) -> (Doc, usize) {
+    let mut o = other.clone();
+    // Änderungen des anderen Dokuments tragen oft den eigentlichen Autor
+    let who = o.revs.first().map(|r| r.author.clone()).filter(|a| !a.is_empty()).unwrap_or_else(|| author.to_string());
+    if !o.revs.is_empty() {
+        accept(&mut o, Which::All);
+    }
+    let mut base = cur.clone();
+    if !base.revs.is_empty() {
+        accept(&mut base, Which::All);
+    }
+    let out = compare(&base, &o, &who, time);
+    let n = changes(&out).len();
+    (out, n)
 }
 
 // ---------------------------------------------------------------- Versionen
@@ -755,5 +799,30 @@ mod tests {
         assert_eq!(d.versions.len(), MAX_VERSIONS);
         assert_eq!(d.versions.last().unwrap().name, "v39");
         check(&d);
+    }
+
+    #[test]
+    fn aenderungskommentar_und_zusammenfuehren() {
+        let mut d = crate::ownwrite::edit::tests::doc_of(&["Erster Satz.", "Zweiter Satz."]);
+        let rev = new_rev(&mut d, "Anna", "2026-01-01T10:00");
+        assert!(set_rev_comment(&mut d, rev, "  Weil es besser klingt "));
+        assert_eq!(rev_comment(&d, rev), "Weil es besser klingt");
+        assert!(!set_rev_comment(&mut d, 99999, "x"));
+        assert_eq!(rev_comment(&d, 99999), "");
+        // Zusammenführen: andere Fassung mit geändertem zweiten Absatz
+        let base = crate::ownwrite::edit::tests::doc_of(&["Erster Satz.", "Zweiter Satz."]);
+        let other = crate::ownwrite::edit::tests::doc_of(&["Erster Satz.", "Zweiter geänderter Satz."]);
+        let (m, n) = merge_document(&base, &other, "Berta", "2026-01-02T10:00");
+        assert!(n > 0);
+        assert!(m.revs.iter().any(|r| r.author == "Berta"));
+        let mut acc = m.clone();
+        accept(&mut acc, Which::All);
+        assert_eq!(acc.body().para(1).unwrap().text(), "Zweiter geänderter Satz.");
+        let mut rej = m.clone();
+        reject(&mut rej, Which::All);
+        assert_eq!(rej.body().para(1).unwrap().text(), "Zweiter Satz.");
+        // gleiches Dokument: keine Änderungen
+        let (_, n0) = merge_document(&base, &base, "X", "t");
+        assert_eq!(n0, 0);
     }
 }

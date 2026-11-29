@@ -71,6 +71,7 @@ struct W<'a> {
     seq_refs: HashMap<u32, String>,
     bm_ends: HashSet<String>,
     vars: BTreeSet<String>,
+    users: BTreeSet<String>,
     names: HashSet<String>,
     cur_pid: u32,
     list_seen: HashSet<String>,
@@ -80,8 +81,16 @@ struct W<'a> {
     first_done: bool,
 }
 
-/// Schreibt das Paket.
-pub(super) fn run(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
+/// Teile des Dokuments als XML und die Bilder.
+struct Parts {
+    styles: String,
+    content: String,
+    meta: String,
+    settings: String,
+    pics: Vec<(String, Vec<u8>)>,
+}
+
+fn build(doc: &Doc, imgs: &Images) -> Parts {
     let mut w = W {
         doc,
         imgs,
@@ -98,6 +107,7 @@ pub(super) fn run(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
         seq_refs: HashMap::new(),
         bm_ends: HashSet::new(),
         vars: BTreeSet::new(),
+        users: BTreeSet::new(),
         names: HashSet::new(),
         cur_pid: 0,
         list_seen: HashSet::new(),
@@ -111,8 +121,23 @@ pub(super) fn run(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
     let content = w.content_xml();
     let meta = w.meta_xml();
     let settings = w.settings_xml();
-    let mut manifest = String::from(r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="application/vnd.oasis.opendocument.text"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="settings.xml" manifest:media-type="text/xml"/>"#);
-    for (n, b) in &w.pics {
+    Parts { styles, content, meta, settings, pics: w.pics }
+}
+
+/// Medientyp normaler Textdokumente und der Vorlagen.
+pub(super) const MIME_TEXT: &str = "application/vnd.oasis.opendocument.text";
+pub(super) const MIME_TEMPLATE: &str = "application/vnd.oasis.opendocument.text-template";
+
+/// Schreibt das Paket.
+pub(super) fn run(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
+    run_as(doc, imgs, MIME_TEXT)
+}
+
+/// Schreibt das Paket mit dem Medientyp `mime` (Dokument oder Vorlage).
+pub(super) fn run_as(doc: &Doc, imgs: &Images, mime: &str) -> Result<Vec<u8>, String> {
+    let Parts { styles, content, meta, settings, pics } = build(doc, imgs);
+    let mut manifest = format!(r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="{mime}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="settings.xml" manifest:media-type="text/xml"/>"#);
+    for (n, b) in &pics {
         manifest.push_str(&format!(r#"<manifest:file-entry manifest:full-path="{}" manifest:media-type="{}"/>"#, esc(n), sniff(b).0));
     }
     manifest.push_str("</manifest:manifest>");
@@ -123,16 +148,49 @@ pub(super) fn run(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
         z.start_file(name, opt).map_err(|e| e.to_string())?;
         z.write_all(data).map_err(|e| e.to_string())
     };
-    put("mimetype", b"application/vnd.oasis.opendocument.text", stored)?;
+    put("mimetype", mime.as_bytes(), stored)?;
     put("META-INF/manifest.xml", manifest.as_bytes(), deflated)?;
     put("content.xml", content.as_bytes(), deflated)?;
     put("styles.xml", styles.as_bytes(), deflated)?;
     put("meta.xml", meta.as_bytes(), deflated)?;
     put("settings.xml", settings.as_bytes(), deflated)?;
-    for (n, b) in &w.pics {
+    for (n, b) in &pics {
         put(n, b, stored)?;
     }
     Ok(z.finish().map_err(|e| e.to_string())?.into_inner())
+}
+
+/// Inneres eines Elements `<tag>…</tag>` (leer bei `<tag/>` oder wenn es fehlt).
+fn inner<'a>(xml: &'a str, tag: &str) -> &'a str {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    match (xml.find(&open), xml.rfind(&close)) {
+        (Some(a), Some(b)) if a + open.len() <= b => &xml[a + open.len()..b],
+        _ => "",
+    }
+}
+
+/// Schreibt eine flache XML-Datei (.fodt): alles in einem Dokument, Bilder als Base64.
+pub(super) fn run_flat(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
+    let Parts { styles, content, meta, settings, pics } = build(doc, imgs);
+    // Schriften: die des Inhalts (zuletzt gesammelt, enthalten die der Vorlagen)
+    let fonts = inner(&content, "office:font-face-decls");
+    let auto = format!("{}{}", inner(&styles, "office:automatic-styles"), inner(&content, "office:automatic-styles"));
+    let mut body = inner(&content, "office:body").to_string();
+    // Bilder einbetten: <draw:image xlink:href="Pictures/x" …/> → <draw:image><office:binary-data>…
+    for (name, bytes) in &pics {
+        let key = format!("<draw:image xlink:href=\"{}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/>", esc(name));
+        let b64 = crate::ownwrite::io::text::b64_enc(bytes);
+        body = body.replace(&key, &format!("<draw:image><office:binary-data>{b64}</office:binary-data></draw:image>"));
+    }
+    let out = format!(
+        "{HEAD}<office:document {NS} office:version=\"1.3\" office:mimetype=\"{MIME_TEXT}\"><office:meta>{}</office:meta><office:settings>{}</office:settings><office:font-face-decls>{fonts}</office:font-face-decls><office:styles>{}</office:styles><office:automatic-styles>{auto}</office:automatic-styles><office:master-styles>{}</office:master-styles><office:body>{body}</office:body></office:document>",
+        inner(&meta, "office:meta"),
+        inner(&settings, "office:settings"),
+        inner(&styles, "office:styles"),
+        inner(&styles, "office:master-styles"),
+    );
+    Ok(out.into_bytes())
 }
 
 const HEAD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>"#;
@@ -193,6 +251,18 @@ impl<'a> W<'a> {
                 decls.push_str(&format!("<text:variable-decl office:value-type=\"string\" text:name=\"{}\"/>", esc(v)));
             }
             decls.push_str("</text:variable-decls>");
+        }
+        if !self.users.is_empty() || !self.doc.user_fields.is_empty() {
+            decls.push_str("<text:user-field-decls>");
+            for u in &self.doc.user_fields {
+                if u.num {
+                    let v = crate::ownwrite::cond::parse_num(&u.value).unwrap_or(0.0);
+                    decls.push_str(&format!("<text:user-field-decl office:value-type=\"float\" office:value=\"{v}\" text:name=\"{}\"/>", esc(&u.name)));
+                } else {
+                    decls.push_str(&format!("<text:user-field-decl office:value-type=\"string\" office:string-value=\"{}\" text:name=\"{}\"/>", esc(&u.value), esc(&u.name)));
+                }
+            }
+            decls.push_str("</text:user-field-decls>");
         }
         if !self.seq.is_empty() {
             decls.push_str("<text:sequence-decls>");
@@ -270,7 +340,14 @@ impl<'a> W<'a> {
             if s.protect {
                 at.push_str(" text:protected=\"true\"");
             }
-            return format!("<text:section{at}>{inner}</text:section>");
+            if !s.password.is_empty() {
+                at.push_str(&format!(" text:protection-key=\"{}\"", esc(&s.password)));
+            }
+            if !s.cond.trim().is_empty() && !s.hidden {
+                at.push_str(&format!(" text:display=\"condition\" text:condition=\"ooow:{}\"", esc(s.cond.trim())));
+            }
+            let src = if s.link.is_empty() { String::new() } else { format!("<text:section-source xlink:href=\"{}\" xlink:type=\"simple\"/>", esc(&s.link)) };
+            return format!("<text:section{at}>{src}{inner}</text:section>");
         };
         // Verzeichnis: Titelabsatz in `text:index-title`
         let title_idx = match blocks.first() {
@@ -288,6 +365,7 @@ impl<'a> W<'a> {
             IndexKind::Toc => ("text:table-of-content", "text:table-of-content-source"),
             IndexKind::Alphabetical => ("text:alphabetical-index", "text:alphabetical-index-source"),
             IndexKind::Figures => ("text:illustration-index", "text:illustration-index-source"),
+            IndexKind::Objects => ("text:object-index", "text:object-index-source"),
             IndexKind::Tables => ("text:table-index", "text:table-index-source"),
             IndexKind::User => ("text:user-index", "text:user-index-source"),
             IndexKind::Bibliography => ("text:bibliography", "text:bibliography-source"),
@@ -301,6 +379,7 @@ impl<'a> W<'a> {
             IndexKind::Toc => ("Contents Heading", "text:table-of-content-entry-template", "Contents ", "Contents"),
             IndexKind::Alphabetical => ("Index Heading", "text:alphabetical-index-entry-template", "Index ", "Index"),
             IndexKind::Figures => ("Illustration Index Heading", "text:illustration-index-entry-template", "Illustration Index ", "Illustration Index"),
+            IndexKind::Objects => ("Object index heading", "text:object-index-entry-template", "Object index ", "Object index"),
             IndexKind::Tables => ("Table Index Heading", "text:table-index-entry-template", "Table Index ", "Table Index"),
             IndexKind::User => ("User Index Heading", "text:user-index-entry-template", "User Index ", "User Index"),
             IndexKind::Bibliography => ("Bibliography Heading", "text:bibliography-entry-template", "Bibliography ", "Bibliography"),
@@ -311,7 +390,18 @@ impl<'a> W<'a> {
             IndexKind::Toc => {
                 at.push_str(&format!(" text:outline-level=\"{}\" text:use-outline-level=\"{}\" text:use-index-marks=\"{}\" text:use-index-source-styles=\"{}\"", d.levels.clamp(1, 10), d.from_outline, d.from_marks, !d.from_styles.is_empty()));
             }
-            IndexKind::Alphabetical => at.push_str(" text:alphabetical-separators=\"true\""),
+            IndexKind::Alphabetical => {
+                at.push_str(" text:alphabetical-separators=\"true\"");
+                if d.case_sensitive {
+                    at.push_str(" text:ignore-case=\"false\"");
+                }
+                if d.main_bold {
+                    at.push_str(" text:main-entry-style-name=\"Main_20_index_20_entry\"");
+                }
+            }
+            IndexKind::Objects => {
+                at.push_str(&format!(" text:use-math-objects=\"{}\" text:use-chart-objects=\"{}\" text:use-draw-objects=\"{}\" text:use-spreadsheet-objects=\"false\" text:use-other-objects=\"false\"", d.objects[0], d.objects[1], d.objects[2]));
+            }
             IndexKind::Figures | IndexKind::Tables => {
                 let cat = if d.cat.is_empty() { if d.kind == IndexKind::Figures { "Illustration" } else { "Table" } } else { d.cat.as_str() };
                 at.push_str(&format!(" text:use-caption=\"true\" text:caption-sequence-name=\"{}\" text:caption-sequence-format=\"caption\"", esc(cat)));
@@ -322,17 +412,20 @@ impl<'a> W<'a> {
         let mut o = format!("<{tag}{at}>");
         o.push_str(&format!("<text:index-title-template text:style-name=\"{}\">{}</text:index-title-template>", odf_name(Fam::Para, &format!("{}", de_name_for(head))), esc(&d.title)));
         let leader = if d.leader == ' ' { " ".to_string() } else { d.leader.to_string() };
+        let _ = &leader;
         let tpl = |lvl: String, style: String| -> String {
+            use crate::ownwrite::index::{structure_for, Token};
             let mut t = format!("<{entry}{} text:style-name=\"{style}\">", if lvl.is_empty() { String::new() } else { format!(" text:outline-level=\"{lvl}\"") });
-            if d.links {
-                t.push_str("<text:index-entry-link-start/>");
-            }
-            t.push_str("<text:index-entry-text/>");
-            if d.page_numbers {
-                t.push_str(&format!("<text:index-entry-tab-stop style:type=\"right\" style:leader-char=\"{}\"/><text:index-entry-page-number/>", esc(&leader)));
-            }
-            if d.links {
-                t.push_str("<text:index-entry-link-end/>");
+            for tok in structure_for(d, lvl.parse().unwrap_or(1)) {
+                match tok {
+                    Token::LinkStart => t.push_str("<text:index-entry-link-start/>"),
+                    Token::LinkEnd => t.push_str("<text:index-entry-link-end/>"),
+                    Token::Chapter => t.push_str("<text:index-entry-chapter/>"),
+                    Token::Entry => t.push_str("<text:index-entry-text/>"),
+                    Token::Page => t.push_str("<text:index-entry-page-number/>"),
+                    Token::Tab(fill) => t.push_str(&format!("<text:index-entry-tab-stop style:type=\"right\" style:leader-char=\"{}\"/>", esc(&fill.unwrap_or(' ').to_string()))),
+                    Token::Text(s) => t.push_str(&format!("<text:index-entry-span>{}</text:index-entry-span>", esc(&s))),
+                }
             }
             t.push_str(&format!("</{entry}>"));
             t
@@ -484,7 +577,7 @@ impl<'a> W<'a> {
             extra.push_str(&a("style:master-page-name", &odf_name(Fam::Page, m)));
         }
         let ppx = para_props_xml(&pp);
-        let tpx = text_props_xml(&CharProps::default(), hyph, &mut self.fonts);
+        let tpx = text_props_xml_ex(&CharProps::default(), hyph, &pp, &mut self.fonts);
         let name = if ppx.is_empty() && tpx.is_empty() && extra.is_empty() { parent } else { self.auto.get("P", "paragraph", &parent, &extra, &format!("{ppx}{tpx}")) };
         self.cur_pid = p.id;
         let mut inner = self.runs_xml(p);
@@ -619,9 +712,9 @@ impl<'a> W<'a> {
         let paras = |t: &str| -> String { t.split('\n').map(|l| format!("<text:p text:style-name=\"Standard\">{}</text:p>", self.plain_text(l))).collect() };
         let name = format!("__Annotation__{id}");
         let date = |t: &str| if t.is_empty() { String::new() } else { format!("<dc:date>{}</dc:date>", esc(&iso_out(t))) };
-        let mut o = format!("<office:annotation office:name=\"{name}\"{}><dc:creator>{}</dc:creator>{}{}</office:annotation>", if c.done { " loext:resolved=\"true\"" } else { "" }, esc(&c.author), date(&c.time), paras(&c.text));
+        let mut o = format!("<office:annotation office:name=\"{name}\"{}><dc:creator>{}</dc:creator>{}{}</office:annotation>", if c.done { " loext:resolved=\"true\"" } else { "" }, esc(&c.author), date(&c.time), paras(&crate::ownwrite::richtext::plain(&c.text)));
         for (i, r) in c.replies.iter().enumerate() {
-            o.push_str(&format!("<office:annotation office:name=\"{name}_r{i}\" loext:parent=\"{name}\"><dc:creator>{}</dc:creator>{}{}</office:annotation>", esc(&r.author), date(&r.time), paras(&r.text)));
+            o.push_str(&format!("<office:annotation office:name=\"{name}_r{i}\" loext:parent=\"{name}\"><dc:creator>{}</dc:creator>{}{}</office:annotation>", esc(&r.author), date(&r.time), paras(&crate::ownwrite::richtext::plain(&r.text))));
         }
         o
     }
@@ -642,13 +735,19 @@ impl<'a> W<'a> {
                 }
             }
             Inline::BookmarkEnd(n) => format!("<text:bookmark-end text:name=\"{}\"/>", esc(n)),
-            Inline::IndexMark { entry, key, index, level } => {
+            Inline::IndexMark { entry, key, index, level, key2, main } => {
                 if index == "toc" {
                     format!("<text:toc-mark text:string-value=\"{}\" text:outline-level=\"{}\"/>", esc(entry), (*level).max(1))
                 } else if !index.is_empty() {
                     format!("<text:user-index-mark text:string-value=\"{}\" text:index-name=\"{}\" text:outline-level=\"{}\"/>", esc(entry), esc(index), (*level).max(1))
                 } else {
-                    let k = if key.is_empty() { String::new() } else { format!(" text:key1=\"{}\"", esc(key)) };
+                    let mut k = if key.is_empty() { String::new() } else { format!(" text:key1=\"{}\"", esc(key)) };
+                    if !key2.is_empty() {
+                        k.push_str(&format!(" text:key2=\"{}\"", esc(key2)));
+                    }
+                    if *main {
+                        k.push_str(" text:main-entry=\"true\"");
+                    }
                     format!("<text:alphabetical-index-mark text:string-value=\"{}\"{k}/>", esc(entry))
                 }
             }
@@ -702,6 +801,10 @@ impl<'a> W<'a> {
                 Info::Created => simple("creation-date", &meta.created.chars().take(10).collect::<String>()),
                 Info::Modified => simple("modification-date", &meta.modified.chars().take(10).collect::<String>()),
                 Info::FileName => "<text:file-name text:display=\"name-and-extension\"/>".into(),
+                Info::EditTime => format!("<text:editing-duration>{}</text:editing-duration>", esc(&crate::ownwrite::fields::edit_time(meta.edit_secs))),
+                Info::Printed => simple("print-date", &meta.printed.chars().take(10).collect::<String>()),
+                Info::Revision => simple("editing-cycles", &meta.revision.to_string()),
+                Info::Template => format!("<text:template-name text:display=\"title\">{}</text:template-name>", esc(&meta.template)),
             },
             Field::Stat(s) => match s {
                 Stat::Pages => "<text:page-count>1</text:page-count>".into(),
@@ -727,6 +830,8 @@ impl<'a> W<'a> {
                     RefShow::Label => "category-and-value",
                     RefShow::Caption => "caption",
                     RefShow::AboveBelow => "direction",
+                    RefShow::NumberNoContext => "number-no-superior",
+                    RefShow::NumberFull => "number-all-superior",
                 };
                 match target {
                     RefTarget::Bookmark(n) => format!("<text:bookmark-ref text:reference-format=\"{}\" text:ref-name=\"{}\"></text:bookmark-ref>", if matches!(show, RefShow::Number) { "number" } else if matches!(show, RefShow::Label | RefShow::Caption) { "text" } else { fmt }, esc(n)),
@@ -750,21 +855,52 @@ impl<'a> W<'a> {
                 let rn = if self.cur_pid != 0 && self.seq_refs.get(&self.cur_pid) == Some(cat) && self.ref_paras.contains(&self.cur_pid) { format!(" text:ref-name=\"ref{}{}\"", esc(&enc_name(cat)), self.cur_pid) } else { String::new() };
                 format!("<text:sequence text:name=\"{0}\" text:formula=\"{0}+1\" style:num-format=\"1\"{rn}>{n}</text:sequence>", esc(cat))
             }
-            Field::SetVar { name, value, show } => {
+            Field::SetVar { name, value, show, .. } => {
                 self.vars.insert(name.clone());
                 format!("<text:variable-set text:name=\"{}\" text:display=\"{}\" office:value-type=\"string\" office:string-value=\"{}\">{}</text:variable-set>", esc(name), if *show { "value" } else { "none" }, esc(value), if *show { esc(value) } else { String::new() })
             }
-            Field::GetVar { name } => {
+            Field::GetVar { name, .. } => {
                 self.vars.insert(name.clone());
                 format!("<text:variable-get text:name=\"{}\" text:display=\"value\" office:value-type=\"string\"></text:variable-get>", esc(name))
             }
-            Field::Input { hint, text } => format!("<text:text-input text:description=\"{}\">{}</text:text-input>", esc(hint), esc(text)),
-            Field::Placeholder { hint } => format!("<text:placeholder text:placeholder-type=\"text\" text:description=\"{0}\">&lt;{0}&gt;</text:placeholder>", esc(hint)),
+            Field::Input { hint, text, var } if !var.trim().is_empty() => {
+                self.vars.insert(var.trim().to_string());
+                format!("<text:variable-input text:name=\"{}\" text:description=\"{}\" office:value-type=\"string\">{}</text:variable-input>", esc(var.trim()), esc(hint), esc(text))
+            }
+            Field::Input { hint, text, .. } => format!("<text:text-input text:description=\"{}\">{}</text:text-input>", esc(hint), esc(text)),
+            Field::Placeholder { hint, kind } => {
+                let t = match kind {
+                    PlaceholderKind::Text => "text",
+                    PlaceholderKind::Table => "table",
+                    PlaceholderKind::Image => "image",
+                    PlaceholderKind::Frame => "text-box",
+                    PlaceholderKind::Object => "object",
+                };
+                format!("<text:placeholder text:placeholder-type=\"{t}\" text:description=\"{0}\">&lt;{0}&gt;</text:placeholder>", esc(hint))
+            }
             Field::Merge { name } => format!("<text:database-display text:table-name=\"\" text:table-type=\"table\" text:database-name=\"\" text:column-name=\"{0}\">&lt;{0}&gt;</text:database-display>", esc(name)),
             Field::Cite { source } => match self.doc.sources.iter().find(|s| s.id == *source) {
                 Some(s) => {
                     let mut at = format!(" text:bibliography-type=\"{}\" text:identifier=\"{}\"", esc(if s.kind.is_empty() { "book" } else { &s.kind }), esc(&s.key));
-                    for (k, v) in [("author", &s.author), ("title", &s.title), ("year", &s.year), ("publisher", &s.publisher), ("address", &s.place), ("pages", &s.pages), ("url", &s.url)] {
+                    for (k, v) in [
+                        ("author", &s.author),
+                        ("title", &s.title),
+                        ("year", &s.year),
+                        ("publisher", &s.publisher),
+                        ("address", &s.place),
+                        ("pages", &s.pages),
+                        ("url", &s.url),
+                        ("editor", &s.editor),
+                        ("edition", &s.edition),
+                        ("isbn", &s.isbn),
+                        ("series", &s.series),
+                        ("volume", &s.volume),
+                        ("month", &s.month),
+                        ("journal", &s.journal),
+                        ("institution", &s.institution),
+                        ("note", &s.note),
+                        ("custom1", &s.doi),
+                    ] {
                         if !v.is_empty() {
                             at.push_str(&format!(" text:{k}=\"{}\"", esc(v)));
                         }
@@ -773,8 +909,48 @@ impl<'a> W<'a> {
                 }
                 None => String::new(),
             },
-            Field::Formula { expr } => format!("<text:expression text:formula=\"ooow:{}\" office:value-type=\"float\" office:value=\"0\" text:display=\"formula\">{}</text:expression>", esc(expr.trim_start_matches('=')), esc(expr)),
-            Field::Hidden { text, hidden } => format!("<text:hidden-text text:condition=\"\" text:string-value=\"{}\" text:is-hidden=\"{hidden}\">{}</text:hidden-text>", esc(text), if *hidden { String::new() } else { esc(text) }),
+            Field::Formula { expr, .. } => format!("<text:expression text:formula=\"ooow:{}\" office:value-type=\"float\" office:value=\"0\" text:display=\"formula\">{}</text:expression>", esc(expr.trim_start_matches('=')), esc(expr)),
+            Field::Hidden { text, hidden, cond } => {
+                let c = if cond.trim().is_empty() { String::new() } else { format!("ooow:{}", cond.trim()) };
+                format!("<text:hidden-text text:condition=\"{}\" text:string-value=\"{}\" text:is-hidden=\"{hidden}\">{}</text:hidden-text>", esc(&c), esc(text), if *hidden { String::new() } else { esc(text) })
+            }
+            Field::Cond { cond, then, other } => format!("<text:conditional-text text:condition=\"ooow:{}\" text:string-value-if-true=\"{}\" text:string-value-if-false=\"{}\" text:current-value=\"true\">{}</text:conditional-text>", esc(cond.trim()), esc(then), esc(other), esc(then)),
+            Field::HiddenPara { cond } => format!("<text:hidden-paragraph text:condition=\"ooow:{}\" text:is-hidden=\"true\"/>", esc(if cond.trim().is_empty() { "TRUE" } else { cond.trim() })),
+            Field::DropDown { name, items, value } => {
+                let labels: String = items.iter().map(|i| format!("<text:label text:value=\"{}\"{}/>", esc(i), if i == value { " text:current-selected=\"true\"" } else { "" })).collect();
+                format!("<text:drop-down text:name=\"{}\">{labels}{}</text:drop-down>", esc(name), esc(value))
+            }
+            Field::Combined { text } => esc(&text.chars().take(6).collect::<String>()),
+            Field::CustomInfo { name } => {
+                let v = meta.custom.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()).unwrap_or_default();
+                format!("<text:user-defined text:name=\"{}\">{}</text:user-defined>", esc(name), esc(&v))
+            }
+            Field::Sender { part } => {
+                let tag = match part.as_str() {
+                    "nachname" => "sender-lastname",
+                    "kuerzel" => "sender-initials",
+                    "firma" => "sender-company",
+                    "position" => "sender-position",
+                    "strasse" => "sender-street",
+                    "plz" => "sender-postal-code",
+                    "ort" => "sender-city",
+                    "land" => "sender-country",
+                    "telefon" => "sender-phone-work",
+                    "email" => "sender-email",
+                    _ => "sender-firstname",
+                };
+                format!("<text:{tag} text:fixed=\"false\"></text:{tag}>")
+            }
+            Field::User { name } => {
+                self.users.insert(name.clone());
+                format!("<text:user-field-get text:name=\"{}\">{}</text:user-field-get>", esc(name), esc(&crate::ownwrite::fields::user_field_text(self.doc, name)))
+            }
+            Field::PageVarSet { on, offset } => format!("<text:page-variable-set text:active=\"{on}\" text:page-adjust=\"{offset}\"/>"),
+            Field::PageVarGet => "<text:page-variable-get style:num-format=\"1\"></text:page-variable-get>".into(),
+            Field::RecordNumber => "<text:database-row-number text:table-name=\"\" text:database-name=\"\" style:num-format=\"1\" text:value=\"1\">1</text:database-row-number>".into(),
+            Field::NextRecord { cond } => format!("<text:database-next text:table-name=\"\" text:database-name=\"\" text:condition=\"{}\"/>", esc(&if cond.trim().is_empty() { String::new() } else { format!("ooow:{}", cond.trim()) })),
+            Field::AnyRecord { cond, num } => format!("<text:database-row-select text:table-name=\"\" text:database-name=\"\" text:condition=\"{}\" text:row-number=\"{num}\"/>", esc(&if cond.trim().is_empty() { String::new() } else { format!("ooow:{}", cond.trim()) })),
+            Field::DbName => format!("<text:database-name text:table-name=\"\" text:database-name=\"{0}\">{0}</text:database-name>", esc(self.doc.merge.as_ref().map(|m| m.name.as_str()).unwrap_or(""))),
         }
     }
 
@@ -872,6 +1048,36 @@ impl<'a> W<'a> {
                 let (l, t, r, b) = (im.crop[0] * im.nat_w, im.crop[1] * im.nat_h, im.crop[2] * im.nat_w, im.crop[3] * im.nat_h);
                 o.push_str(&a("fo:clip", &format!("rect({}, {}, {}, {})", cm(t), cm(r), cm(b), cm(l))));
             }
+            if !im.fx.is_plain() {
+                // Erweiterung: Farbkorrektur, Modus und Filter bleiben beim Speichern erhalten
+                if let Ok(j) = serde_json::to_string(&im.fx) {
+                    o.push_str(&a("od:image-fx", &j));
+                }
+            }
+        }
+        if f.no_print {
+            o.push_str(&a("style:print-content", "false"));
+        }
+        if let Some(v) = f.content_valign {
+            o.push_str(&a("draw:textarea-vertical-align", match v {
+                VAlign::Top => "top",
+                VAlign::Center => "middle",
+                VAlign::Bottom => "bottom",
+            }));
+        }
+        if f.wrap_first {
+            o.push_str(&a("od:wrap-first", "true"));
+        }
+        if f.group != 0 {
+            o.push_str(&a("od:group", &f.group.to_string()));
+        }
+        if !f.line.is_solid() {
+            o.push_str(&a("od:line-style", if f.line == StrokeStyle::Dashed { "dashed" } else { "dotted" }));
+        }
+        for (k, ar) in [("od:arrow-start", f.arrow_start), ("od:arrow-end", f.arrow_end)] {
+            if !ar.is_none() {
+                o.push_str(&a(k, &serde_json::to_string(&ar).unwrap_or_default().trim_matches('"').to_string()));
+            }
         }
         o
     }
@@ -898,6 +1104,7 @@ impl<'a> W<'a> {
             Anchor::Para => "paragraph",
             Anchor::Char => "char",
             Anchor::Page => "page",
+            Anchor::Frame => "frame",
         };
         let mut fr = f.clone();
         let mut kind_json = String::new();
@@ -1154,6 +1361,10 @@ impl<'a> W<'a> {
                 if c.p.protect {
                     cp.push_str(&a("style:cell-protect", "protected"));
                 }
+                if c.p.rot == 90 || c.p.rot == 270 {
+                    cp.push_str(&a("style:rotation-angle", &c.p.rot.to_string()));
+                    cp.push_str(&a("style:rotation-align", "none"));
+                }
                 let cs = self.auto.get("TCell", "table-cell", "", "", &format!("<style:table-cell-properties{cp}/>"));
                 let mut cat = format!(" table:style-name=\"{cs}\"");
                 if c.cs > 1 {
@@ -1165,6 +1376,14 @@ impl<'a> W<'a> {
                 let content = self.story_xml(c.story, "Tabelleninhalt");
                 if !c.p.formula.is_empty() {
                     cat.push_str(&a("table:formula", &format!("ooow:{}", c.p.formula.trim_start_matches('='))));
+                }
+                if let Some(v) = c.p.val.filter(|v| v.is_finite()) {
+                    cat.push_str(&value_attrs(v, &c.p.numfmt));
+                    if !c.p.numfmt.is_standard() {
+                        cat.push_str(&a("od:numfmt", &c.p.numfmt.code));
+                    }
+                    cat.push_str(&a("od:val", &format!("{v}")));
+                } else if !c.p.formula.is_empty() {
                     let txt = self.doc.story(c.story).plain().replace(',', ".");
                     match txt.trim().parse::<f64>() {
                         Ok(v) => cat.push_str(&format!(" office:value-type=\"float\" office:value=\"{v}\"")),
@@ -1172,6 +1391,9 @@ impl<'a> W<'a> {
                     }
                 } else {
                     cat.push_str(" office:value-type=\"string\"");
+                    if !c.p.numfmt.is_standard() {
+                        cat.push_str(&a("od:numfmt", &c.p.numfmt.code));
+                    }
                 }
                 o.push_str(&format!("<table:table-cell{cat}>{content}</table:table-cell>"));
             }
@@ -1227,7 +1449,7 @@ impl<'a> W<'a> {
             pp.list = None;
             pp.page_style = None;
             pp.outline_level = None;
-            let inner = format!("{}{}", para_props_xml(&pp), text_props_xml(&s.c, hyph, &mut self.fonts));
+            let inner = format!("{}{}", para_props_xml(&pp), text_props_xml_ex(&s.c, hyph, &pp, &mut self.fonts));
             st.push_str(&if inner.is_empty() { format!("<style:style{at}/>") } else { format!("<style:style{at}>{inner}</style:style>") });
         }
         for s in &doc.styles.chr {
@@ -1247,6 +1469,7 @@ impl<'a> W<'a> {
                 Anchor::Para => "paragraph",
                 Anchor::Char => "char",
                 Anchor::Page => "page",
+                Anchor::Frame => "frame",
             };
             st.push_str(&format!("<style:style style:name=\"{}\"{} style:family=\"graphic\" style:parent-style-name=\"Graphics\"><style:graphic-properties text:anchor-type=\"{anchor}\"{g}/></style:style>", odf_name(Fam::Frame, &s.name), display_attr(Fam::Frame, &s.name)));
         }
@@ -1293,7 +1516,32 @@ impl<'a> W<'a> {
             x.push_str("/>");
             st.push_str(&x);
         }
-        st.push_str(&format!("<text:linenumbering-configuration text:number-lines=\"{}\" text:increment=\"{}\" style:num-format=\"1\" text:style-name=\"{}\" text:number-position=\"left\" text:offset=\"0.499cm\" text:restart-on-page=\"true\"/>", doc.set.line_numbers, doc.set.line_numbers_every.max(1), cname("Zeilennummerierung")));
+        {
+            let o = &doc.set.line_num;
+            let pos = match o.pos {
+                LineNumPos::Left => "left",
+                LineNumPos::Right => "right",
+                LineNumPos::Inner => "inner",
+                LineNumPos::Outer => "outer",
+            };
+            let cs = if o.char_style.is_empty() { String::new() } else { format!(" text:style-name=\"{}\"", cname(&o.char_style)) };
+            let mut x = format!(
+                "<text:linenumbering-configuration text:number-lines=\"{}\" text:increment=\"{}\" style:num-format=\"{}\"{cs} text:number-position=\"{pos}\" text:offset=\"{}\" text:count-empty-lines=\"{}\" text:count-in-text-boxes=\"{}\" text:restart-on-page=\"{}\"",
+                doc.set.line_numbers,
+                doc.set.line_numbers_every.max(1),
+                num_format(&o.num).max("1"),
+                cm(o.dist),
+                o.count_empty,
+                o.count_frames,
+                o.restart_page
+            );
+            if o.sep.is_empty() || o.sep_every == 0 {
+                x.push_str("/>");
+            } else {
+                x.push_str(&format!("><text:linenumbering-separator text:increment=\"{}\">{}</text:linenumbering-separator></text:linenumbering-configuration>", o.sep_every, esc(&o.sep)));
+            }
+            st.push_str(&x);
+        }
         // Seitenvorlagen: erste Seite zuerst
         let mut order: Vec<&PageStyle> = Vec::new();
         if let Some(f) = doc.styles.page_style(&doc.set.first_page_style) {
@@ -1388,6 +1636,13 @@ impl<'a> W<'a> {
         }
         if !doc.set.protect.is_empty() {
             extra.insert("protect".into(), serde_json::Value::String(doc.set.protect.clone()));
+            extra.insert("protect_mode".into(), serde_json::Value::from(doc.set.protect_mode));
+        }
+        if doc.set.num_recognize {
+            extra.insert("num_recognize".into(), serde_json::Value::Bool(true));
+        }
+        if doc.set.form != FormSettings::default() {
+            extra.insert("form".into(), serde_json::to_value(&doc.set.form).unwrap_or_default());
         }
         let mut items = format!("<config:config-item config:name=\"RecordChanges\" config:type=\"boolean\">{}</config:config-item>", doc.set.track);
         if !extra.is_empty() {
@@ -1451,4 +1706,28 @@ fn text_xml(s: &str, prev: &mut bool) -> String {
         i += 1;
     }
     o
+}
+
+/// ODF-Wertattribute einer Zelle mit Zahlenwert (Zahl, Prozent, Währung, Datum, Uhrzeit, Wahrheitswert).
+fn value_attrs(v: f64, f: &crate::ownwrite::numfmt::NumFmt) -> String {
+    use crate::ownwrite::numfmt::{ymd_of, NumCat};
+    match f.cat {
+        NumCat::Prozent => format!(" office:value-type=\"percentage\" office:value=\"{v}\""),
+        NumCat::Waehrung => format!(" office:value-type=\"currency\" office:value=\"{v}\" office:currency=\"{}\"", if f.currency == "€" { "EUR".to_string() } else if f.currency == "$" { "USD".to_string() } else { esc(&f.currency) }),
+        NumCat::Datum => {
+            let (y, m, d) = ymd_of(v);
+            let secs = ((v - v.floor()) * 86400.0).round() as i64;
+            if secs > 0 {
+                format!(" office:value-type=\"date\" office:date-value=\"{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}\"", secs / 3600, (secs / 60) % 60, secs % 60)
+            } else {
+                format!(" office:value-type=\"date\" office:date-value=\"{y:04}-{m:02}-{d:02}\"")
+            }
+        }
+        NumCat::Uhrzeit => {
+            let secs = ((v - v.floor()) * 86400.0).round() as i64;
+            format!(" office:value-type=\"time\" office:time-value=\"PT{:02}H{:02}M{:02}S\"", secs / 3600, (secs / 60) % 60, secs % 60)
+        }
+        NumCat::Wahrheitswert => format!(" office:value-type=\"boolean\" office:boolean-value=\"{}\"", v != 0.0),
+        _ => format!(" office:value-type=\"float\" office:value=\"{v}\""),
+    }
 }

@@ -1,6 +1,8 @@
 //! Seriendruck: Datenquelle (CSV), Felder einsetzen, Serienbriefe, Umschläge und Etiketten.
 
-use super::fields::{field_to_text, fields_in_order};
+use super::fields::{cond_true, field_to_text, fields_in_order, set_field};
+use super::layout::Cx;
+use super::numbering::Numbers;
 use super::model::*;
 use super::props::*;
 use super::style::SANS;
@@ -43,7 +45,7 @@ impl MergeData {
             return MergeData::default();
         }
         let head = rows.remove(0).into_iter().map(|h| h.trim().to_string()).collect();
-        MergeData { head, rows }
+        MergeData { head, rows, ..MergeData::default() }
     }
     /// Wert in Datensatz `row` und Spalte `name` (Groß-/Kleinschreibung egal, Leerraum außen entfernt).
     pub fn value(&self, row: usize, name: &str) -> Option<&str> {
@@ -67,26 +69,106 @@ pub fn merge_fields(doc: &Doc) -> Vec<String> {
 
 /// Dokument für Datensatz `row`: Seriendruckfelder sind durch die Werte ersetzt (fehlende Werte leer).
 pub fn merge_row(doc: &Doc, row: usize) -> Doc {
+    merge_from(doc, row).0
+}
+
+/// Dokument ab Datensatz `row` (Index ab 0) und der erste danach noch nicht verwendete Datensatz.
+/// Seriendruck-, Datensatznummer- und Datenbankname-Felder werden zu Text; „Nächster Datensatz“ (mit erfüllter
+/// oder leerer Bedingung) schaltet für die folgenden Felder einen Datensatz weiter, „Beliebiger Datensatz“ springt
+/// zu seiner Nummer. Bedingungen (bedingter/versteckter Text, versteckter Absatz, Bereiche) werden mit dem jeweils
+/// aktuellen Datensatz ausgewertet und festgeschrieben.
+pub fn merge_from(doc: &Doc, row: usize) -> (Doc, usize) {
     let mut out = doc.clone();
     let data = doc.merge.clone().unwrap_or_default();
-    let todo: Vec<(Pos, String)> = fields_in_order(doc)
-        .into_iter()
-        .filter_map(|(pos, f)| match f {
-            Field::Merge { name } => Some((pos, data.value(row, &name).unwrap_or("").replace(['\n', '\r'], &LINE_BREAK.to_string()))),
-            _ => None,
-        })
-        .collect();
+    let nums = Numbers::new(doc);
+    let n = data.rows.len();
+    let mut cur = row;
+    let cx_at = |r: usize| Cx { merge_row: Some(r), ..Cx::default() };
+    let mut texts: Vec<(Pos, String)> = Vec::new();
+    let mut sets: Vec<(Pos, Field)> = Vec::new();
+    for (pos, f) in fields_in_order(doc) {
+        match f {
+            Field::Merge { name } => texts.push((pos, data.value(cur, &name).unwrap_or("").replace(['\n', '\r'], &LINE_BREAK.to_string()))),
+            Field::RecordNumber => texts.push((pos, if cur < n { (cur + 1).to_string() } else { String::new() })),
+            Field::DbName => texts.push((pos, if data.name.is_empty() { "Datenquelle".into() } else { data.name.clone() })),
+            Field::NextRecord { cond } => {
+                if cond.trim().is_empty() || cond_true(doc, &nums, &cx_at(cur), pos, &cond) {
+                    cur = cur.saturating_add(1);
+                }
+                texts.push((pos, String::new()));
+            }
+            Field::AnyRecord { cond, num } => {
+                if num >= 1 && (cond.trim().is_empty() || cond_true(doc, &nums, &cx_at(cur), pos, &cond)) {
+                    cur = num as usize - 1;
+                }
+                texts.push((pos, String::new()));
+            }
+            Field::Cond { cond, then, other } => texts.push((pos, if cond_true(doc, &nums, &cx_at(cur), pos, &cond) { then } else { other })),
+            Field::Hidden { text, hidden, cond } if !cond.trim().is_empty() => {
+                let _ = hidden;
+                let h = cond_true(doc, &nums, &cx_at(cur), pos, &cond);
+                sets.push((pos, Field::Hidden { text, hidden: h, cond: String::new() }));
+            }
+            Field::HiddenPara { cond } if !cond.trim().is_empty() => {
+                let h = cond_true(doc, &nums, &cx_at(cur), pos, &cond);
+                sets.push((pos, Field::HiddenPara { cond: if h { "1" } else { "0" }.into() }));
+            }
+            _ => {}
+        }
+    }
+    for (pos, f) in sets {
+        set_field(&mut out, pos, f);
+    }
     // von hinten, damit Zeichenabstände im selben Absatz gültig bleiben
-    for (pos, v) in todo.into_iter().rev() {
+    for (pos, v) in texts.into_iter().rev() {
         field_to_text(&mut out, pos, &v);
+    }
+    // Bereiche mit Bedingung festschreiben
+    let first = |sec: u32| doc.body().blocks.iter().position(|b| b.sec() == sec).unwrap_or(0);
+    let conds: Vec<(u32, bool)> = doc.sections.iter().filter(|(_, sd)| !sd.cond.trim().is_empty()).map(|(id, sd)| (*id, cond_true(doc, &nums, &cx_at(row), Pos::body(first(*id), 0), &sd.cond))).collect();
+    for (id, h) in conds {
+        if let Some(sd) = out.sections.get_mut(&id) {
+            sd.hidden = sd.hidden || h;
+            sd.cond.clear();
+        }
     }
     out.merge = None;
     out.versions.clear();
-    out
+    (out, cur.saturating_add(1))
 }
 
 /// Kopiert die Blöcke des Haupttexts von `copy` samt Zellen, Rahmen, Noten und Bereichen mit neuen Kennungen an das Ende von `base`.
 fn append_copy(base: &mut Doc, copy: &Doc, first_style: &str) {
+    let mut blocks = copy_body(base, copy);
+    // Seitenumbruch mit Neubeginn der Seitennummer vor die Kopie
+    match blocks.first_mut() {
+        Some(Block::Para(p)) => {
+            let p = std::sync::Arc::make_mut(p);
+            p.p.break_before = Some(Break::Page);
+            p.p.page_number = Some(1);
+            if !first_style.is_empty() {
+                p.p.page_style = Some(first_style.to_string());
+            }
+        }
+        _ => {
+            let mut p = Para::default();
+            p.p.break_before = Some(Break::Page);
+            p.p.page_number = Some(1);
+            if !first_style.is_empty() {
+                p.p.page_style = Some(first_style.to_string());
+            }
+            blocks.insert(0, Block::para(p));
+        }
+    }
+    let body = base.story_mut(BODY);
+    body.blocks.extend(blocks);
+    body.fix();
+}
+
+/// Übernimmt Zellen, Rahmen, Noten und Bereiche des Haupttexts von `copy` mit neuen Kennungen nach `base` und liefert
+/// die (umgeschriebenen) Blöcke des Haupttexts, ohne sie einzufügen.
+pub fn copy_body(base: &mut Doc, copy: &Doc) -> Vec<Block> {
+    let mut body_blocks = Vec::new();
     // erreichbare Stories, Rahmen und Noten der Kopie
     let (mut stories, mut frames, mut notes) = (Vec::<u32>::new(), Vec::<u32>::new(), Vec::<u32>::new());
     let mut todo = vec![BODY];
@@ -182,33 +264,12 @@ fn append_copy(base: &mut Doc, copy: &Doc, first_style: &str) {
         }
         let target = story_of(*s);
         if *s == BODY {
-            // Seitenumbruch mit Neubeginn der Seitennummer vor die Kopie
-            match blocks.first_mut() {
-                Some(Block::Para(p)) => {
-                    let p = std::sync::Arc::make_mut(p);
-                    p.p.break_before = Some(Break::Page);
-                    p.p.page_number = Some(1);
-                    if !first_style.is_empty() {
-                        p.p.page_style = Some(first_style.to_string());
-                    }
-                }
-                _ => {
-                    let mut p = Para::default();
-                    p.p.break_before = Some(Break::Page);
-                    p.p.page_number = Some(1);
-                    if !first_style.is_empty() {
-                        p.p.page_style = Some(first_style.to_string());
-                    }
-                    blocks.insert(0, Block::para(p));
-                }
-            }
-            let body = base.story_mut(BODY);
-            body.blocks.extend(blocks);
-            body.fix();
+            body_blocks = blocks;
         } else {
             base.stories.insert(target, Story { blocks });
         }
     }
+    body_blocks
 }
 
 /// Alle Datensätze hintereinander, je mit Seitenumbruch und neu beginnender Seitennummer (Kennungen von Stories,
@@ -218,10 +279,14 @@ pub fn merge_all(doc: &Doc) -> Doc {
     if n == 0 {
         return merge_row(doc, usize::MAX);
     }
-    let mut out = merge_row(doc, 0);
+    let (mut out, mut i) = merge_from(doc, 0);
     let first = if doc.set.first_page_style.is_empty() { "Standard".to_string() } else { doc.set.first_page_style.clone() };
-    for i in 1..n {
-        append_copy(&mut out, &merge_row(doc, i), &first);
+    let mut guard = 0;
+    while i < n && guard < 100_000 {
+        guard += 1;
+        let (copy, next) = merge_from(doc, i);
+        append_copy(&mut out, &copy, &first);
+        i = next.max(i + 1);
     }
     out
 }
@@ -327,6 +392,81 @@ mod tests {
         let o = p.len();
         p.insert(o, after, &Attr::default());
         p
+    }
+
+    #[test]
+    fn datenbankfelder_naechster_und_beliebiger_datensatz() {
+        let mut d = Doc::new();
+        let mut p = Para::with_text("Standard", "");
+        let put = |p: &mut Para, f: Field| {
+            let o = p.len();
+            p.insert_inline(o, Inline::Field(f), &Attr::default());
+        };
+        put(&mut p, Field::RecordNumber);
+        p.insert(p.len(), ":", &Attr::default());
+        put(&mut p, Field::Merge { name: "Name".into() });
+        put(&mut p, Field::NextRecord { cond: String::new() });
+        p.insert(p.len(), "|", &Attr::default());
+        put(&mut p, Field::Merge { name: "Name".into() });
+        put(&mut p, Field::Cond { cond: "Ort == \"Kiel\"".into(), then: " (Norden)".into(), other: String::new() });
+        p.insert(p.len(), " ", &Attr::default());
+        put(&mut p, Field::DbName);
+        d.stories.insert(BODY, Story::from_paras(vec![p]));
+        let mut m = MergeData::from_csv("Name;Ort\nAnna;Köln\nBob;Bonn\nCleo;Kiel\nDora;Kiel\n");
+        m.name = "Adressen".into();
+        d.merge = Some(m);
+        let (one, next) = merge_from(&d, 0);
+        assert_eq!(one.body().plain(), "1:Anna|Bob Adressen");
+        assert_eq!(next, 2);
+        let all = merge_all(&d);
+        let txt = all.body().plain();
+        assert!(txt.contains("1:Anna|Bob") && txt.contains("3:Cleo|Dora (Norden)"), "{txt}");
+        assert_eq!(txt.matches('|').count(), 2);
+        // Beliebiger Datensatz mit Bedingung
+        let mut d2 = d.clone();
+        let p = d2.para_mut(Pos::body(0, 0)).unwrap();
+        p.insert_inline(0, Inline::Field(Field::AnyRecord { cond: "1 == 1".into(), num: 4 }), &Attr::default());
+        let (o, _) = merge_from(&d2, 0);
+        assert!(o.body().plain().starts_with("4:Dora"), "{}", o.body().plain());
+        // Nächster Datensatz mit nicht erfüllter Bedingung bleibt
+        let mut d3 = d.clone();
+        for (pos, f) in fields_in_order(&d) {
+            if matches!(f, Field::NextRecord { .. }) {
+                set_field(&mut d3, pos, Field::NextRecord { cond: "Name == \"Niemand\"".into() });
+            }
+        }
+        let (o, next) = merge_from(&d3, 0);
+        assert_eq!(o.body().plain(), "1:Anna|Anna Adressen");
+        assert_eq!(next, 1);
+        // über das Ende hinaus: leer, kein Absturz
+        let (o, _) = merge_from(&d, 99);
+        assert_eq!(o.body().plain(), ":| Adressen");
+    }
+
+    #[test]
+    fn seriendruck_bedingte_felder_und_bereiche() {
+        let mut d = Doc::new();
+        let mut p = Para::with_text("Standard", "x");
+        p.insert_inline(1, Inline::Field(Field::Hidden { text: "Kunde".into(), hidden: false, cond: "Ort == \"Bonn\"".into() }), &Attr::default());
+        let mut q = Para::with_text("Standard", "weg");
+        q.insert_inline(0, Inline::Field(Field::HiddenPara { cond: "Name == \"Anna\"".into() }), &Attr::default());
+        d.stories.insert(BODY, Story::from_paras(vec![p, q]));
+        d.merge = Some(MergeData::from_csv("Name;Ort\nAnna;Köln\nBob;Bonn\n"));
+        let sid = notes_insert_sec(&mut d);
+        let a = merge_row(&d, 0);
+        assert!(matches!(a.para(Pos::body(0, 1)).and_then(|p| p.inline_at(1)), Some(Inline::Field(Field::Hidden { hidden: false, .. }))));
+        assert!(matches!(a.para(Pos::body(1, 0)).and_then(|p| p.inline_at(0)), Some(Inline::Field(Field::HiddenPara { cond })) if cond == "1"));
+        assert!(!a.sections[&sid].hidden);
+        let b = merge_row(&d, 1);
+        assert!(matches!(b.para(Pos::body(0, 1)).and_then(|p| p.inline_at(1)), Some(Inline::Field(Field::Hidden { hidden: true, .. }))));
+        assert!(b.sections[&sid].hidden && b.sections[&sid].cond.is_empty());
+    }
+
+    fn notes_insert_sec(d: &mut Doc) -> u32 {
+        let id = d.id();
+        d.sections.insert(id, Section { name: "B".into(), cond: "Ort == \"Bonn\"".into(), ..Default::default() });
+        d.story_mut(BODY).para_mut(1).unwrap().sec = id;
+        id
     }
 
     fn letter() -> Doc {

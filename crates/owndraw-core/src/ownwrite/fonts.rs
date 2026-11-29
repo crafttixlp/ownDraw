@@ -190,6 +190,107 @@ pub fn advance(k: FontKey, ch: char, size: f32) -> f32 {
     })
 }
 
+/// Unterschneidungswerte einer Schrift aus der GPOS-Tabelle (Merkmal „kern“) bzw. der alten kern-Tabelle, in
+/// Schrifteinheiten; zwischengespeichert je Zeichenpaar.
+fn kern_units(f: &Face<'static>, a: char, b: char) -> i32 {
+    let (Some(ga), Some(gb)) = (f.glyph_index(a), f.glyph_index(b)) else { return 0 };
+    if let Some(gpos) = f.tables().gpos {
+        use ttf_parser::gpos::{PairAdjustment, PositioningSubtable};
+        let mut lookups: Vec<u16> = Vec::new();
+        for feat in gpos.features {
+            if feat.tag == ttf_parser::Tag::from_bytes(b"kern") {
+                for li in feat.lookup_indices {
+                    if !lookups.contains(&li) {
+                        lookups.push(li);
+                    }
+                }
+            }
+        }
+        let mut sum = 0i32;
+        let mut found = false;
+        for li in lookups {
+            let Some(lk) = gpos.lookups.get(li) else { continue };
+            for si in 0..lk.subtables.len() {
+                let Some(PositioningSubtable::Pair(pa)) = lk.subtables.get::<PositioningSubtable>(si) else { continue };
+                let v = match pa {
+                    PairAdjustment::Format1 { coverage, sets } => coverage.get(ga).and_then(|i| sets.get(i)).and_then(|set| set.get(gb)).map(|(r, _)| r.x_advance),
+                    PairAdjustment::Format2 { coverage, classes, matrix } => {
+                        if coverage.get(ga).is_some() {
+                            matrix.get((classes.0.get(ga), classes.1.get(gb))).map(|(r, _)| r.x_advance)
+                        } else {
+                            None
+                        }
+                    }
+                };
+                if let Some(v) = v {
+                    sum += v as i32;
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if found {
+            return sum;
+        }
+    }
+    if let Some(kt) = f.tables().kern {
+        for st in kt.subtables {
+            if st.horizontal && !st.variable {
+                if let Some(v) = st.glyphs_kerning(ga, gb) {
+                    return v as i32;
+                }
+            }
+        }
+    }
+    0
+}
+
+thread_local! {
+    static KERN: std::cell::RefCell<std::collections::HashMap<(u8, char, char), i16>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Paarweise Unterschneidung zwischen `a` und `b` in pt bei Größe `size` (negativ = enger). Leerraum, Steuerzeichen
+/// und Zeichen ohne eigenes Zeichen in der Schrift ergeben 0.
+pub fn kern(k: FontKey, a: char, b: char, size: f32) -> f32 {
+    if a.is_whitespace() || b.is_whitespace() || a.is_control() || b.is_control() || !size.is_finite() {
+        return 0.0;
+    }
+    let key = (k.idx() as u8, a, b);
+    let u = KERN.with(|m| m.borrow().get(&key).copied());
+    let u = match u {
+        Some(u) => u,
+        None => {
+            let u = with_face(k, |f| f.map(|f| kern_units(f, a, b)).unwrap_or(0)).clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+            KERN.with(|m| {
+                let mut m = m.borrow_mut();
+                if m.len() > 200_000 {
+                    m.clear();
+                }
+                m.insert(key, u);
+            });
+            u
+        }
+    };
+    if u == 0 {
+        return 0.0;
+    }
+    with_face(k, |f| f.map(|f| u as f32 * size / f.units_per_em() as f32).unwrap_or(0.0))
+}
+
+/// Breite eines Textes mit Unterschneidung (Summe der Vorschübe und Paarwerte).
+pub fn width_kerned(k: FontKey, s: &str, size: f32) -> f32 {
+    let mut w = 0.0;
+    let mut prev: Option<char> = None;
+    for c in s.chars() {
+        if let Some(p) = prev {
+            w += kern(k, p, c, size);
+        }
+        w += advance(k, c, size);
+        prev = Some(c);
+    }
+    w
+}
+
 /// Breite eines Textes in pt (Summe der Vorschübe).
 pub fn width(k: FontKey, s: &str, size: f32) -> f32 {
     s.chars().map(|c| advance(k, c, size)).sum()
@@ -263,5 +364,23 @@ mod tests {
         assert_eq!(family_of("OwnDraw Mono"), Family::Mono);
         let m = FontKey { fam: Family::Mono, bold: false, italic: false };
         assert_eq!(advance(m, 'i', 10.0), advance(m, 'W', 10.0));
+    }
+
+    #[test]
+    fn unterschneidung_aus_den_schriften() {
+        let sans = FontKey { fam: Family::Sans, bold: false, italic: false };
+        let serif = FontKey::default();
+        // „AV“ und „To“ werden in den Proportionalschriften enger gesetzt
+        assert!(kern(sans, 'A', 'V', 12.0) < -0.1, "{}", kern(sans, 'A', 'V', 12.0));
+        assert!(kern(serif, 'T', 'o', 12.0) < -0.1, "{}", kern(serif, 'T', 'o', 12.0));
+        assert!(width_kerned(sans, "AV", 12.0) < width(sans, "AV", 12.0));
+        // Leerraum und Unsinn
+        assert_eq!(kern(sans, ' ', 'V', 12.0), 0.0);
+        assert_eq!(kern(sans, 'A', '\n', 12.0), 0.0);
+        assert_eq!(kern(sans, 'A', 'V', f32::NAN), 0.0);
+        let _ = kern(sans, '\u{10FFFF}', '😀', 12.0);
+        // Größe skaliert linear
+        let a = kern(sans, 'A', 'V', 10.0);
+        assert!((kern(sans, 'A', 'V', 20.0) - 2.0 * a).abs() < 1e-4);
     }
 }

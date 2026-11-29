@@ -64,6 +64,7 @@ fn anchor_of(s: &str) -> Anchor {
         "as-char" => Anchor::AsChar,
         "char" => Anchor::Char,
         "page" => Anchor::Page,
+        "frame" => Anchor::Frame,
         _ => Anchor::Para,
     }
 }
@@ -271,6 +272,13 @@ impl<'a> Rd<'a> {
 
     fn section(&mut self, n: N<'a>, out: &mut Vec<Block>) {
         let mut s = Section { name: at(n, "name").unwrap_or("").to_string(), hidden: at(n, "display") == Some("none"), protect: at(n, "protected") == Some("true"), ..Default::default() };
+        if at(n, "display") == Some("condition") {
+            s.cond = cond_in(at(n, "condition").unwrap_or(""));
+        }
+        s.password = at(n, "protection-key").unwrap_or("").to_string();
+        if let Some(src) = child(n, "section-source") {
+            s.link = at(src, "href").unwrap_or("").to_string();
+        }
         if let Some(sn) = at(n, "style-name") {
             let ch = self.chain("section", sn, "section-properties");
             s.bg = ch.g("background-color").and_then(color).unwrap_or(0);
@@ -300,7 +308,7 @@ impl<'a> Rd<'a> {
             "illustration-index" => (IndexKind::Figures, "illustration-index-source"),
             "table-index" => (IndexKind::Tables, "table-index-source"),
             "user-index" => (IndexKind::User, "user-index-source"),
-            "object-index" => (IndexKind::Figures, "object-index-source"),
+            "object-index" => (IndexKind::Objects, "object-index-source"),
             _ => (IndexKind::Bibliography, "bibliography-source"),
         };
         let mut def = IndexDef { kind, ..Default::default() };
@@ -330,6 +338,35 @@ impl<'a> Rd<'a> {
                 if let Some(ts) = tpl.children().find(|c| c.is_element() && ln(*c) == "index-entry-tab-stop") {
                     def.leader = at(ts, "leader-char").and_then(|c| c.chars().next()).unwrap_or(' ');
                 }
+            }
+            // Eintragsaufbau je Ebene; nur übernehmen, wenn er vom Standard abweicht
+            for tpl in s.children().filter(|c| c.is_element() && ln(*c).ends_with("-entry-template")) {
+                use crate::ownwrite::index::{default_structure, structure_text, Token};
+                let lvl = at_u::<usize>(tpl, "outline-level").unwrap_or(1).clamp(1, 10);
+                let toks: Vec<Token> = tpl
+                    .children()
+                    .filter(|c| c.is_element())
+                    .filter_map(|c| match ln(c) {
+                        "index-entry-link-start" => Some(Token::LinkStart),
+                        "index-entry-link-end" => Some(Token::LinkEnd),
+                        "index-entry-chapter" => Some(Token::Chapter),
+                        "index-entry-text" => Some(Token::Entry),
+                        "index-entry-page-number" => Some(Token::Page),
+                        "index-entry-tab-stop" => Some(Token::Tab(at(c, "leader-char").and_then(|x| x.chars().next()).filter(|x| *x != ' '))),
+                        "index-entry-span" => Some(Token::Text(c.text().unwrap_or("").to_string())),
+                        _ => None,
+                    })
+                    .collect();
+                if !toks.is_empty() && toks != default_structure(&def) {
+                    while def.structure.len() < lvl {
+                        def.structure.push(String::new());
+                    }
+                    def.structure[lvl - 1] = structure_text(&toks);
+                }
+            }
+            def.case_sensitive = at(s, "ignore-case") == Some("false");
+            if kind == IndexKind::Objects {
+                def.objects = [at(s, "use-math-objects") == Some("true"), at(s, "use-chart-objects") == Some("true"), at(s, "use-draw-objects") == Some("true")];
             }
         }
         if def.name.is_empty() {
@@ -670,8 +707,10 @@ impl<'a> Rd<'a> {
                     "user-index-mark" => (String::new(), at(n, "index-name").unwrap_or("").to_string(), at_u::<u8>(n, "outline-level").unwrap_or(1)),
                     _ => (at(n, "key1").unwrap_or("").to_string(), String::new(), 0),
                 };
+                let key2 = at(n, "key2").unwrap_or("").to_string();
+                let main = at(n, "main-entry") == Some("true");
                 let m = self.mk(a);
-                pb.inline(Inline::IndexMark { entry, key, index, level }, &m);
+                pb.inline(Inline::IndexMark { entry, key, index, level, key2, main }, &m);
             }
             "alphabetical-index-mark-end" | "toc-mark-end" | "user-index-mark-end" => {}
             "ruby" => {
@@ -828,7 +867,28 @@ impl<'a> Rd<'a> {
         }
         let g = |k: &str| at(n, k).unwrap_or("").to_string();
         let id = self.doc.id();
-        self.doc.sources.push(Source { id, key, kind: g("bibliography-type"), author: g("author"), title: g("title"), year: g("year"), publisher: g("publisher"), place: g("address"), pages: g("pages"), url: g("url") });
+        self.doc.sources.push(Source {
+            id,
+            key,
+            kind: g("bibliography-type"),
+            author: g("author"),
+            title: g("title"),
+            year: g("year"),
+            publisher: g("publisher"),
+            place: g("address"),
+            pages: g("pages"),
+            url: g("url"),
+            editor: g("editor"),
+            edition: g("edition"),
+            isbn: g("isbn"),
+            series: g("series"),
+            volume: g("volume"),
+            month: g("month"),
+            journal: g("journal"),
+            institution: g("institution"),
+            note: g("note"),
+            doi: g("custom1"),
+        });
         id
     }
 
@@ -892,9 +952,50 @@ impl<'a> Rd<'a> {
             }
             "variable-set" => {
                 let value = at(n, "string-value").or_else(|| at(n, "value")).map(str::to_string).unwrap_or_else(|| self.plain(n));
-                Field::SetVar { name: at(n, "name").unwrap_or("").to_string(), value, show: at(n, "display") != Some("none") }
+                Field::SetVar { name: at(n, "name").unwrap_or("").to_string(), value, show: at(n, "display") != Some("none"), fmt: String::new() }
             }
-            "variable-get" | "user-field-get" => Field::GetVar { name: at(n, "name").unwrap_or("").to_string() },
+            "variable-get" => Field::GetVar { name: at(n, "name").unwrap_or("").to_string(), fmt: String::new() },
+            "user-field-get" => Field::User { name: at(n, "name").unwrap_or("").to_string() },
+            "variable-input" => Field::Input { hint: at(n, "description").unwrap_or("").to_string(), text: self.plain(n), var: at(n, "name").unwrap_or("").to_string() },
+            "conditional-text" => Field::Cond { cond: cond_in(at(n, "condition").unwrap_or("")), then: at(n, "string-value-if-true").unwrap_or("").to_string(), other: at(n, "string-value-if-false").unwrap_or("").to_string() },
+            "hidden-paragraph" => Field::HiddenPara { cond: cond_in(at(n, "condition").unwrap_or("")) },
+            "drop-down" => {
+                let mut items = Vec::new();
+                let mut value = String::new();
+                for c in n.children().filter(|c| c.is_element() && ln(*c) == "label") {
+                    let v = at(c, "value").unwrap_or("").to_string();
+                    if at(c, "current-selected") == Some("true") {
+                        value = v.clone();
+                    }
+                    items.push(v);
+                }
+                if value.is_empty() {
+                    value = self.plain(n);
+                }
+                Field::DropDown { name: at(n, "name").unwrap_or("").to_string(), items, value }
+            }
+            "user-defined" => Field::CustomInfo { name: at(n, "name").unwrap_or("").to_string() },
+            "editing-duration" => Field::Info(Info::EditTime),
+            "print-date" | "print-time" => Field::Info(Info::Printed),
+            "editing-cycles" => Field::Info(Info::Revision),
+            "template-name" => Field::Info(Info::Template),
+            "sender-firstname" => Field::Sender { part: "vorname".into() },
+            "sender-lastname" => Field::Sender { part: "nachname".into() },
+            "sender-initials" => Field::Sender { part: "kuerzel".into() },
+            "sender-company" => Field::Sender { part: "firma".into() },
+            "sender-position" => Field::Sender { part: "position".into() },
+            "sender-street" => Field::Sender { part: "strasse".into() },
+            "sender-postal-code" => Field::Sender { part: "plz".into() },
+            "sender-city" => Field::Sender { part: "ort".into() },
+            "sender-country" => Field::Sender { part: "land".into() },
+            "sender-phone-work" | "sender-phone-private" => Field::Sender { part: "telefon".into() },
+            "sender-email" => Field::Sender { part: "email".into() },
+            "page-variable-set" => Field::PageVarSet { on: at(n, "active") != Some("false"), offset: at_u::<i32>(n, "page-adjust").unwrap_or(0) },
+            "page-variable-get" => Field::PageVarGet,
+            "database-row-number" => Field::RecordNumber,
+            "database-next" => Field::NextRecord { cond: cond_in(at(n, "condition").unwrap_or("")) },
+            "database-row-select" => Field::AnyRecord { cond: cond_in(at(n, "condition").unwrap_or("")), num: at_u::<u32>(n, "row-number").unwrap_or(1) },
+            "database-name" => Field::DbName,
             "user-field-decl" => {
                 if let Some(nm) = at(n, "name") {
                     let v = at(n, "string-value").or_else(|| at(n, "value")).unwrap_or("").to_string();
@@ -910,16 +1011,23 @@ impl<'a> Rd<'a> {
                         return true;
                     }
                 }
-                Field::Input { hint: at(n, "description").unwrap_or("").to_string(), text: self.plain(n) }
+                Field::Input { hint: at(n, "description").unwrap_or("").to_string(), text: self.plain(n), var: String::new() }
             }
             "placeholder" => {
                 let t = self.plain(n);
-                Field::Placeholder { hint: at(n, "description").map(str::to_string).unwrap_or_else(|| t.trim().trim_start_matches('<').trim_end_matches('>').to_string()) }
+                let kind = match at(n, "placeholder-type") {
+                    Some("table") => PlaceholderKind::Table,
+                    Some("image") => PlaceholderKind::Image,
+                    Some("text-box") => PlaceholderKind::Frame,
+                    Some("object") => PlaceholderKind::Object,
+                    _ => PlaceholderKind::Text,
+                };
+                Field::Placeholder { hint: at(n, "description").map(str::to_string).unwrap_or_else(|| t.trim().trim_start_matches('<').trim_end_matches('>').to_string()), kind }
             }
             "database-display" => Field::Merge { name: at(n, "column-name").unwrap_or("").to_string() },
             "bibliography-mark" => Field::Cite { source: self.source(n) },
-            "hidden-text" => Field::Hidden { text: at(n, "string-value").unwrap_or("").to_string(), hidden: at(n, "is-hidden") == Some("true") },
-            "expression" => Field::Formula { expr: formula_in(at(n, "formula").unwrap_or("")) },
+            "hidden-text" => Field::Hidden { text: at(n, "string-value").unwrap_or("").to_string(), hidden: at(n, "is-hidden") == Some("true"), cond: cond_in(at(n, "condition").unwrap_or("")) },
+            "expression" => Field::Formula { expr: formula_in(at(n, "formula").unwrap_or("")), fmt: String::new() },
             _ => return false,
         };
         let m = self.mk(a);
@@ -1114,6 +1222,16 @@ impl<'a> Rd<'a> {
         if let Some(f) = at(c, "formula") {
             p.formula = formula_in(f);
         }
+        if let Some(a) = cp.g("rotation-angle").and_then(|v| v.trim().parse::<f32>().ok()) {
+            let a = (a.rem_euclid(360.0)).round() as u16;
+            if a == 90 || a == 270 {
+                p.rot = a;
+            }
+        }
+        if let Some(code) = at(c, "numfmt") {
+            p.numfmt = crate::ownwrite::numfmt::NumFmt::from_code(code);
+        }
+        p.val = at(c, "val").and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()).or_else(|| odf_value(c, &mut p.numfmt));
         let story = if covered && c.children().all(|x| !x.is_element()) { self.doc.new_story("Tabelleninhalt") } else { self.story_from(c, "Tabelleninhalt") };
         Cell { story, cs: at_u::<u16>(c, "number-columns-spanned").unwrap_or(1).clamp(1, 256), rs: at_u::<u16>(c, "number-rows-spanned").unwrap_or(1).clamp(1, 5000), covered, p }
     }
@@ -1194,6 +1312,25 @@ impl<'a> Rd<'a> {
         if let Some(p) = g.g("protect") {
             f.protect = [p.contains("content"), p.contains("position"), p.contains("size")];
         }
+        if g.g("print-content") == Some("false") {
+            f.no_print = true;
+        }
+        f.content_valign = match g.g("textarea-vertical-align") {
+            Some("top") => Some(VAlign::Top),
+            Some("middle") => Some(VAlign::Center),
+            Some("bottom") => Some(VAlign::Bottom),
+            _ => None,
+        };
+        f.wrap_first = g.g("wrap-first") == Some("true");
+        f.group = g.g("group").and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0);
+        f.line = match g.g("line-style") {
+            Some("dashed") => StrokeStyle::Dashed,
+            Some("dotted") => StrokeStyle::Dotted,
+            _ => StrokeStyle::Solid,
+        };
+        let arrow = |k: &str| g.g(k).and_then(|v| serde_json::from_value::<Arrow>(serde_json::Value::String(v.to_string())).ok()).unwrap_or(Arrow::None);
+        f.arrow_start = arrow("arrow-start");
+        f.arrow_end = arrow("arrow-end");
     }
 
     /// Liest einen Rahmen oder eine Form; `direct` = direkt im Text (seitenverankert).
@@ -1380,7 +1517,8 @@ impl<'a> Rd<'a> {
             }
         }
         let mirror = g.g("mirror").unwrap_or("");
-        Some(FrameKind::Image(Image { file, crop, nat_w: nw, nat_h: nh, flip_h: mirror.contains("horizontal"), flip_v: mirror.contains("vertical") }))
+        let fx = g.g("image-fx").and_then(|j| serde_json::from_str::<ImageFx>(j).ok()).unwrap_or_default();
+        Some(FrameKind::Image(Image { file, crop, nat_w: nw, nat_h: nh, flip_h: mirror.contains("horizontal"), flip_v: mirror.contains("vertical"), fx, ..Default::default() }))
     }
 
     fn add_image(&mut self, b: Vec<u8>, key: &str) -> Option<String> {
@@ -1413,4 +1551,73 @@ impl<'a> Rd<'a> {
         };
         (!src.is_empty()).then_some(src)
     }
+}
+
+/// Zahlenwert und Format aus den ODF-Wertattributen einer Zelle (Dateien anderer Programme).
+fn odf_value(c: N<'_>, f: &mut crate::ownwrite::numfmt::NumFmt) -> Option<f64> {
+    use crate::ownwrite::numfmt::{serial_of, NumCat, NumFmt};
+    let num = |n: &str| at(c, n).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite());
+    match at(c, "value-type")? {
+        "float" => num("value"),
+        "percentage" => {
+            if f.is_standard() {
+                *f = NumFmt::build(NumCat::Prozent, 2, false, false, "");
+            }
+            num("value")
+        }
+        "currency" => {
+            if f.is_standard() {
+                *f = NumFmt::build(NumCat::Waehrung, 2, true, false, "€");
+            }
+            num("value")
+        }
+        "boolean" => {
+            if f.is_standard() {
+                *f = NumFmt::build(NumCat::Wahrheitswert, 0, false, false, "");
+            }
+            Some(if at(c, "boolean-value") == Some("true") { 1.0 } else { 0.0 })
+        }
+        "date" => {
+            let t = at(c, "date-value")?;
+            let (d, tm) = t.split_once('T').unwrap_or((t, ""));
+            let mut it = d.split('-');
+            let (y, m, dd): (i64, u32, u32) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?.parse().ok()?);
+            let mut v = serial_of(y, m, dd)?;
+            if !tm.is_empty() {
+                let mut it = tm.split(':');
+                let (h, mi, s): (f64, f64, f64) = (it.next()?.parse().ok()?, it.next().and_then(|x| x.parse().ok()).unwrap_or(0.0), it.next().and_then(|x| x.parse().ok()).unwrap_or(0.0));
+                v += (h * 3600.0 + mi * 60.0 + s) / 86400.0;
+            }
+            if f.is_standard() {
+                *f = NumFmt::from_code(if tm.is_empty() { "TT.MM.JJJJ" } else { "TT.MM.JJJJ hh:mm" });
+            }
+            Some(v)
+        }
+        "time" => {
+            let t = at(c, "time-value")?.strip_prefix("PT")?;
+            let (mut h, mut m, mut s, mut n) = (0.0f64, 0.0f64, 0.0f64, String::new());
+            for ch in t.chars() {
+                match ch {
+                    'H' => h = n.parse().unwrap_or(0.0),
+                    'M' => m = n.parse().unwrap_or(0.0),
+                    'S' => s = n.replace(',', ".").parse().unwrap_or(0.0),
+                    _ => {
+                        n.push(ch);
+                        continue;
+                    }
+                }
+                n.clear();
+            }
+            if f.is_standard() {
+                *f = NumFmt::from_code("hh:mm:ss");
+            }
+            Some((h * 3600.0 + m * 60.0 + s) / 86400.0)
+        }
+        _ => None,
+    }
+}
+/// Bedingung aus ODF lesen: Namensraum-Vorsatz („ooow:“) entfernen.
+fn cond_in(c: &str) -> String {
+    let c = c.trim();
+    c.strip_prefix("ooow:").or_else(|| c.strip_prefix("ooo:")).unwrap_or(c).to_string()
 }

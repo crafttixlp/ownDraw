@@ -16,15 +16,19 @@
 //!   `w.apply(now, |d| …)`. Dann stimmen Rückgängig, Satz, Speichern und Auswahl.
 //! - Befehle immer über `w.run(Cmd::…, sh, ctx)` auslösen; anzeigen mit `exec::enabled`/`exec::checked`.
 
+pub mod auswahl;
 pub mod canvas;
 pub mod cmd;
 pub mod demo;
 pub mod dialogs;
 pub mod exec;
+pub mod extra;
 pub mod files;
 pub mod icons;
 pub mod menubar;
+mod objgroup;
 pub mod ops;
+pub mod opts;
 pub mod ruler;
 pub mod sidebar;
 pub mod statusbar;
@@ -39,7 +43,7 @@ use egui::{Pos2, Rect};
 use owndraw_core::doc::Document;
 use owndraw_core::ownwrite::edit::Fragment;
 use owndraw_core::ownwrite::find::FindOpts;
-use owndraw_core::ownwrite::{Attr, Cx, Doc, Engine, Layout, Pos};
+use owndraw_core::ownwrite::{Attr, Cx, Doc, Engine, Layout, ParaProps, Pos};
 
 pub use cmd::Cmd;
 pub use ops::{CellSel, DrawTool, Edit};
@@ -71,6 +75,12 @@ pub enum Deck {
     Navigator,
     Page,
     Inspector,
+    /// Barrierefreiheitsprüfung.
+    Access,
+    /// Liste der aufgezeichneten Änderungen.
+    Changes,
+    /// Designs (Farbpalette und Schriften).
+    Design,
 }
 
 /// Symbolleisten.
@@ -85,7 +95,17 @@ pub enum Bar {
     Draw = 4,
     Track = 5,
     Form = 6,
+    /// Vorherige/Nächste nach Art.
+    Nav = 7,
+    Insert = 8,
+    Merge = 9,
+    TextObj = 10,
+    Lists = 11,
+    Align = 12,
 }
+
+/// Anzahl der Leisten.
+pub const BARS: usize = 13;
 
 /// Ansichtseinstellungen (Menü „Ansicht“).
 #[derive(Clone, Debug)]
@@ -98,7 +118,7 @@ pub struct View {
     /// Weblayout: ohne Seiten, Text so breit wie das Fenster.
     pub web: bool,
     /// Eingeschaltete Leisten, Index = [`Bar`].
-    pub bars: [bool; 7],
+    pub bars: [bool; BARS],
     pub statusbar: bool,
     pub rulers: bool,
     pub ruler_v: bool,
@@ -124,11 +144,25 @@ pub struct View {
     pub auto_correct: bool,
     /// Aufgezeichnete Änderungen farbig anzeigen (aus = Endfassung).
     pub show_changes: bool,
+    /// Leerraum ausblenden: obere/untere Seitenränder samt Kopf-/Fußzeile und den Abstand zwischen den Seiten nicht
+    /// zeigen (nur Bildschirm, nur bei Einzelseiten).
+    pub hide_ws: bool,
+    /// Weblayout: Satzbreite in pt (aus der Fensterbreite; die Dokumentansicht hält sie aktuell).
+    pub web_w: f32,
+    /// Entwurfsmodus der Formularelemente (an = Steuerelemente auswählen/bearbeiten, aus = ausfüllen).
+    pub design: bool,
+    /// Absatz- und Zeichenvorlagen mit farbiger Randmarke hervorheben.
+    pub spot_para: bool,
+    pub spot_char: bool,
+    /// Ansichtslayout „Mehrere Seiten“: Seiten je Reihe (0 = automatisch so viele wie passen).
+    pub page_cols: u32,
+    /// Textmarken als Fähnchen bzw. Klammern zeigen.
+    pub bookmarks: bool,
 }
 
 impl Default for View {
     fn default() -> View {
-        View { zoom: 1.0, zoom_mode: ZoomMode::Manual, page_view: 0, web: false, bars: [true, true, true, true, false, false, false], statusbar: true, rulers: true, ruler_v: false, text_bounds: true, table_bounds: true, show_images: true, show_comments: true, marks: false, field_shading: true, field_names: false, hidden_paras: false, sidebar: false, deck: Deck::Props, fullscreen: false, preview: false, read_only: false, auto_spell: true, auto_correct: true, show_changes: true }
+        View { zoom: 1.0, zoom_mode: ZoomMode::Manual, page_view: 0, web: false, bars: [true, true, true, true, false, false, false, false, false, false, false, false, false], statusbar: true, rulers: true, ruler_v: false, text_bounds: true, table_bounds: true, show_images: true, show_comments: true, marks: false, field_shading: true, field_names: false, hidden_paras: false, sidebar: false, deck: Deck::Props, fullscreen: false, preview: false, read_only: false, auto_spell: true, auto_correct: true, show_changes: true, spot_para: false, spot_char: false, page_cols: 0, hide_ws: false, web_w: 0.0, design: false, bookmarks: false }
     }
 }
 
@@ -152,6 +186,8 @@ pub struct Find {
     pub hits: Vec<(Pos, Pos)>,
     /// Aktueller Treffer.
     pub at: usize,
+    /// „Alle suchen“: alle Treffer bleiben hervorgehoben, solange die Suche gleich bleibt.
+    pub mark_all: bool,
     pub(crate) rev: u64,
     pub(crate) key: String,
 }
@@ -165,11 +201,13 @@ pub struct Geo {
     pub view: Rect,
     /// Bildschirm-Rechteck jeder Seite.
     pub pages: Vec<Rect>,
+    /// Sichtbarer Ausschnitt jeder Seite bei „Leerraum ausblenden“ (leer = ganze Seiten).
+    pub vis: Vec<Rect>,
 }
 
 impl Default for Geo {
     fn default() -> Geo {
-        Geo { k: 1.0, view: Rect::NOTHING, pages: Vec::new() }
+        Geo { k: 1.0, view: Rect::NOTHING, pages: Vec::new(), vis: Vec::new() }
     }
 }
 
@@ -191,7 +229,7 @@ impl Geo {
     pub fn to_page(&self, p: Pos2) -> (usize, f32, f32) {
         let mut best = (0usize, f32::MAX);
         for (i, r) in self.pages.iter().enumerate() {
-            let d = r.distance_to_pos(p);
+            let d = self.vis.get(i).unwrap_or(r).distance_to_pos(p);
             if d < best.1 {
                 best = (i, d);
             }
@@ -205,6 +243,34 @@ impl Geo {
 /// Ein Dialog. `show` liefert `false`, wenn er geschlossen werden soll.
 pub trait Dialog {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool;
+}
+
+/// Formelleiste: Zelle (Story der Tabelle, Block, Zeile, Spalte) und Eingabetext.
+#[derive(Clone, Debug)]
+pub struct FormulaBar {
+    pub cell: (u32, usize, usize, usize),
+    pub text: String,
+    /// Eingabefeld beim nächsten Bild fokussieren.
+    pub focus: bool,
+    /// Story der Zelle, deren Inhalt `text` zeigt (zum Erkennen eines Zellwechsels).
+    pub shown: u32,
+}
+
+/// Offene Eingabe eines Formularfelds im Blatt (Textfeld, Liste, Kalender …).
+#[derive(Clone, Debug)]
+pub struct CtlEdit {
+    /// Steuerelement (Position des Zeichens).
+    pub pos: Pos,
+    /// Eingabetext (Textfelder) bzw. gewählter Eintrag.
+    pub text: String,
+    /// Fläche des Felds auf dem Bildschirm.
+    pub anchor: egui::Rect,
+    /// Eingabefeld beim nächsten Bild fokussieren.
+    pub focus: bool,
+    /// Fehlermeldung der letzten Eingabe.
+    pub err: String,
+    /// Angezeigter Monat im Kalender (Jahr, Monat 1..12).
+    pub cal: (i32, u32),
 }
 
 pub struct Writer {
@@ -229,6 +295,12 @@ pub struct Writer {
     pub cells: Option<CellSel>,
     /// Ausgewähltes Objekt (Bild, Rahmen, Form …).
     pub frame: Option<u32>,
+    /// Weitere gewählte Objekte (Umschalt+Klick) neben `frame`: für Ausrichten, Verteilen und Gruppieren.
+    pub frame_extra: Vec<u32>,
+    /// Betretene Gruppe (Gruppennummer; 0 = keine): darin lassen sich einzelne Objekte bearbeiten.
+    pub group_open: u32,
+    /// Bild für den Aufzählungspunkt, bis zum Bestätigen im Listendialog.
+    pub bullet_img: Option<String>,
     /// Wunsch-x für Pfeil hoch/runter.
     pub(crate) goal_x: Option<f32>,
     /// Format für den nächsten getippten Text (Fett ohne Auswahl usw.).
@@ -251,6 +323,10 @@ pub struct Writer {
     pub(crate) clip: Option<(String, Fragment)>,
     /// „Format übertragen“ aktiv: aufgenommenes Zeichenformat und Absatzvorlage.
     pub brush: Option<(Attr, String)>,
+    /// „Format übertragen“ bleibt nach dem Anwenden aktiv (Doppelklick auf den Pinsel; Esc beendet).
+    pub brush_multi: bool,
+    /// Mit aufgenommene direkte Absatzeigenschaften (fehlt bei Strg = nur Zeichen).
+    pub brush_para: Option<ParaProps>,
 
     // ---- Ansicht ----
     pub view: View,
@@ -273,6 +349,22 @@ pub struct Writer {
     pub draw_tool: Option<ops::DrawTool>,
     /// Eigene Ersetzungen der AutoKorrektur (Kürzel, Ersatz); `None` = noch nicht aus den Einstellungen gelesen.
     pub ac_user: Option<Vec<(String, String)>>,
+    /// Persönliche Einstellungen (Optionen, ausgeblendete Knöpfe, Tastenkürzel).
+    pub opts: opts::Opts,
+    /// Eingeklappte Kapitel: Blockindizes der Überschriften im Haupttext (nur Bildschirm).
+    pub folds: Vec<usize>,
+    /// Direkthilfe aktiv: Klick auf ein Bedienelement erklärt es.
+    pub whats_this: bool,
+    /// Schalter der AutoKorrektur (aus den Einstellungen).
+    pub ac: owndraw_core::ownwrite::lang::AcOpts,
+    /// Beim nächsten Bild den Tipp des Tages zeigen.
+    pub tip_due: bool,
+    /// Tipp des Tages als Karte am Rand (blockiert das Dokument nicht, anders als `dlg`).
+    pub tip: Option<Box<dyn Dialog>>,
+    /// Zeitpunkt der ersten ungespeicherten Änderung (für das Speicherintervall).
+    pub(crate) pending_save: Option<f64>,
+    /// Auftrag „Serienbrief als E-Mail speichern“: (Adressfeld, Betreff, Absender, Datensätze von–bis).
+    pub(crate) mail_job: Option<(String, String, String, Option<(usize, usize)>)>,
     /// Das Blatt soll die Tastatur zurückbekommen (z. B. nach dem Schließen der Suchleiste).
     pub refocus: bool,
     /// Bild, das gerade zugeschnitten wird (Griffe schneiden statt zu skalieren).
@@ -283,12 +375,41 @@ pub struct Writer {
     pub(crate) paste_plain: bool,
     /// Die Dokumentansicht hat den Tastaturfokus (setzt die Dokumentansicht jedes Bild).
     pub doc_focus: bool,
+    /// Formelleiste (F2 in einer Tabelle).
+    pub formula_bar: Option<FormulaBar>,
+    /// Offene Eingabe eines Formularfelds.
+    pub ctl_edit: Option<CtlEdit>,
+    /// Steuerelement, für das gerade eine Datei/ein Bild gewählt wird.
+    pub ctl_pick: Option<Pos>,
+    /// Stand von `rev`, für den die Formeln zuletzt berechnet wurden.
+    pub(crate) calc_rev: u64,
+    /// Zelle, in der die Schreibmarke zuletzt stand (Story), `rev` beim letzten Prüfen, Eingabe offen?
+    pub(crate) cell_watch: Option<(u32, u64, bool)>,
+    /// Hinweis, den das nächste Bild als Meldung zeigt (gesperrte Zelle, Schutz …).
+    pub notice: Option<String>,
     fmt_cache: std::cell::RefCell<Option<(ops::FmtKey, std::rc::Rc<ops::Fmt>)>>,
     /// Demo: Befehle für das erste Bild, erzwungene Seitenleiste.
     pub(crate) demo_cmds: Vec<Cmd>,
     pub(crate) demo_side: Option<bool>,
     started: bool,
+    /// Bearbeitungszeit: noch nicht verbuchte Sekunden und Zeit der letzten Änderung.
+    pub(crate) edit_acc: f64,
+    pub(crate) edit_last: f64,
+    /// Höchste Rahmen-/Tabellenkennung, die die automatische Beschriftung schon gesehen hat (`None` = noch nicht gestartet).
+    pub(crate) ac_seen: Option<u32>,
+    /// Die nächste Änderung darf geschützte Bereiche ändern (Verzeichnis aktualisieren, Bereichsverknüpfung).
+    pub(crate) prot_ok: bool,
+    /// `begin` wurde seit dem letzten `changed` aufgerufen (nur dann wird auf geschützte Bereiche geprüft).
+    pub(crate) began: bool,
+    /// Hinweis, dass eine Änderung in einem geschützten Bereich zurückgenommen wurde.
+    pub(crate) prot_hint: Option<String>,
+    /// Gelesene Konkordanzdatei (Name, Inhalt) für den offenen Verzeichnisdialog.
+    pub(crate) concord_in: Option<(String, String)>,
 
+    /// Zusatzzustand: Mehrfachauswahl, Blockauswahl, Name des laufenden Befehls.
+    pub zu: auswahl::Zusatz,
+    /// Zuletzt benutzte Dokumente (Name, Datei); die App hält sie aktuell.
+    pub recent_docs: Vec<(String, crate::platform::FileRef)>,
     pub canvas: canvas::State,
     pub side: sidebar::State,
     pub menu: menubar::State,
@@ -319,6 +440,9 @@ impl Writer {
             origin: start,
             cells: None,
             frame: None,
+            frame_extra: Vec::new(),
+            group_open: 0,
+            bullet_img: None,
             goal_x: None,
             pend: None,
             sel_mode: 0,
@@ -330,6 +454,8 @@ impl Writer {
             last_cmd: None,
             clip: None,
             brush: None,
+            brush_multi: false,
+            brush_para: None,
             view: View::default(),
             find: Find::default(),
             geo: Geo::default(),
@@ -342,6 +468,14 @@ impl Writer {
             merge_row: None,
             draw_tool: None,
             ac_user: None,
+            opts: Default::default(),
+            folds: Vec::new(),
+            whats_this: false,
+            ac: Default::default(),
+            tip_due: false,
+            tip: None,
+            pending_save: None,
+            mail_job: None,
             refocus: false,
             crop: None,
             last_colors: [0xFFC9211E, 0xFFFFFF00, 0, 0],
@@ -350,7 +484,22 @@ impl Writer {
             fmt_cache: Default::default(),
             demo_cmds: Vec::new(),
             demo_side: None,
+            formula_bar: None,
+            ctl_edit: None,
+            ctl_pick: None,
+            calc_rev: 0,
+            cell_watch: None,
+            notice: None,
             started: false,
+            zu: Default::default(),
+            recent_docs: Vec::new(),
+            edit_acc: 0.0,
+            edit_last: 0.0,
+            ac_seen: None,
+            prot_ok: false,
+            began: false,
+            prot_hint: None,
+            concord_in: None,
             canvas: Default::default(),
             side: Default::default(),
             menu: Default::default(),
@@ -384,12 +533,33 @@ impl Writer {
             show_hidden: self.view.hidden_paras || self.view.marks,
             field_names: self.view.field_names,
             merge_row: self.merge_row,
+            user: self.opts.user.sender_parts(),
             ..Cx::default()
+        }
+    }
+
+    /// Umgebung für den Bildschirmsatz (mit Weblayout).
+    pub fn screen_cx(&self) -> Cx {
+        Cx { web: (self.view.web && self.view.web_w >= 60.0).then_some(self.view.web_w), ..self.cx() }
+    }
+
+    /// Satz für Druck und Export: im Weblayout ein eigener Satz mit Seiten, sonst der Bildschirmsatz.
+    pub fn print_layout(&mut self) -> Layout {
+        // Objekte mit „Nicht drucken“ bleiben an ihrem Platz, werden aber nicht gezeichnet
+        if self.view.web || self.d.frames.values().any(|f| f.no_print) {
+            owndraw_core::ownwrite::layout::layout(&self.d, &Cx { print: true, ..self.cx() })
+        } else {
+            self.layout().clone()
         }
     }
 
     fn job(&mut self) -> crate::autosave::Job {
         self.doc.meta.modified = session::rfc3339_now();
+        // Bearbeitungszeit und Versionsnummer beim Speichern fortschreiben
+        let secs = self.edit_acc.floor().max(0.0);
+        self.edit_acc -= secs;
+        self.d.meta.edit_secs = self.d.meta.edit_secs.saturating_add(secs as u64);
+        self.d.meta.revision = self.d.meta.revision.saturating_add(1);
         let mut d = self.doc.clone();
         let td = self.d.clone();
         let cx = self.cx();
@@ -403,6 +573,9 @@ impl Writer {
     }
 
     pub fn flush(&mut self, sh: &mut Shared) {
+        if self.pending_save.take().is_some() {
+            self.autosave.mark_changed(sh.now);
+        }
         if self.autosave.is_dirty() {
             let job = self.job();
             self.autosave.flush(sh.now, || job, &*sh.platform);
@@ -413,6 +586,12 @@ impl Writer {
     }
 
     fn tick(&mut self, sh: &mut Shared) {
+        if let Some(t) = self.pending_save {
+            if sh.now - t >= self.opts.autosave_secs as f64 {
+                self.pending_save = None;
+                self.autosave.mark_changed(sh.now);
+            }
+        }
         if self.autosave.next_due(sh.now).is_some_and(|t| t <= sh.now) {
             let job = self.job();
             self.autosave.tick(sh.now, || job, &*sh.platform);
@@ -429,8 +608,15 @@ impl Writer {
     /// Aktueller Satz (wird bei Bedarf neu berechnet).
     pub fn layout(&mut self) -> &Layout {
         if self.lay_rev != self.rev {
-            let cx = self.cx();
-            self.lay = self.engine.layout(&self.d, &cx);
+            // Bildschirmsatz (Weblayout) auch für die eingeklappte Gliederung
+            let mut cx = self.screen_cx();
+            self.lay = match extra::folded_view(&self.d, &self.folds) {
+                Some(fd) => {
+                    cx.show_hidden = false;
+                    self.engine.layout(&fd, &cx)
+                }
+                None => self.engine.layout(&self.d, &cx),
+            };
             self.lay_rev = self.rev;
         }
         &self.lay
@@ -449,7 +635,17 @@ impl Writer {
     /// Dokument wurde geändert (ohne Auswahlkorrektur): neu setzen und speichern.
     pub(crate) fn touch(&mut self, now: f64) {
         self.rev += 1;
-        self.autosave.mark_changed(now);
+        // Pausen über 5 Minuten zählen nicht zur Bearbeitungszeit
+        let gap = now - self.edit_last;
+        if self.edit_last > 0.0 && gap > 0.0 && gap < 300.0 {
+            self.edit_acc += gap;
+        }
+        self.edit_last = now;
+        if self.opts.autosave_secs == 0 {
+            self.autosave.mark_changed(now);
+        } else if self.pending_save.is_none() {
+            self.pending_save = Some(now);
+        }
         if !matches!(self.file(), Some(FileRef::Uri(u)) if u.starts_with("srv:")) {
             crate::platform::note_unsaved(true);
         }
@@ -457,7 +653,109 @@ impl Writer {
 
     /// Dokument schreibgeschützt (Datei, Bearbeitungsmodus aus, Druckvorschau oder Dokumentschutz)?
     pub fn read_only(&self) -> bool {
-        self.doc.meta.read_only || self.view.read_only || self.view.preview || !self.d.set.protect.is_empty()
+        self.doc.meta.read_only || self.view.read_only || self.view.preview || (self.protected() && self.d.set.protect_mode != 2)
+    }
+
+    /// Ist das Dokument geschützt („Dokument schützen“)?
+    pub fn protected(&self) -> bool {
+        !self.d.set.protect.is_empty()
+    }
+
+    /// Schutzstufe, falls geschützt: 0 nur lesen, 1 nur Kommentare, 2 nur Änderungen aufzeichnen, 3 nur Formulare.
+    pub fn protect_mode(&self) -> Option<u8> {
+        self.protected().then_some(self.d.set.protect_mode.min(3))
+    }
+
+    /// Dürfen Formularfelder ausgefüllt werden (nicht bei Datei-/Ansichtsschreibschutz, Vorschau, „nur lesen“ und
+    /// „nur Kommentare“)?
+    pub fn forms_ok(&self) -> bool {
+        !(self.doc.meta.read_only || self.view.read_only || self.view.preview) && matches!(self.protect_mode(), None | Some(2) | Some(3))
+    }
+
+    /// Prüft Zellschutz und Formelzellen an der Schreibmarke (und im Zellbereich). `true` = gesperrt; setzt dann einen
+    /// Hinweis.
+    pub fn cell_locked(&mut self) -> bool {
+        let mut stories: Vec<u32> = vec![self.cur.s];
+        if self.has_text_sel() {
+            stories.push(self.anchor.s);
+        }
+        if let Some(cs) = self.cells {
+            let (r0, c0, r1, c1) = cs.rect();
+            if let Some(t) = self.d.table(cs.story, cs.b) {
+                for r in r0..=r1 {
+                    for c in c0..=c1 {
+                        if let Some(x) = t.cell(r, c) {
+                            stories.push(x.story);
+                        }
+                    }
+                }
+            }
+        }
+        let lock = stories.iter().filter_map(|s| owndraw_core::ownwrite::table::cell_lock(&self.d, *s)).min_by_key(|l| !*l);
+        match lock {
+            Some(true) => {
+                self.notice = Some("Die Zelle ist geschützt. Hebe den Schutz auf: Tabelle ▸ Zellschutz aufheben.".into());
+                true
+            }
+            Some(false) => {
+                self.notice = Some("Die Zelle enthält eine Formel. Bearbeite sie in der Formelleiste (F2).".into());
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Zellen pflegen: Eingabe beim Verlassen einer Zelle übernehmen (Zahlen erkennen und formatieren), Formeln neu
+    /// berechnen. Läuft einmal je Bild vor dem Zeichnen; ändert das Dokument ohne eigenen Verlaufsschritt.
+    pub(crate) fn tick_tables(&mut self, now: f64) {
+        use owndraw_core::ownwrite::table;
+        let cur_cell = table::cell_pos(&self.d, self.cur.s).map(|_| self.cur.s);
+        let mut changed = false;
+        if let Some((s, rev0, dirty)) = self.cell_watch {
+            let mut dirty = dirty;
+            if self.rev != rev0 && self.d.stories.contains_key(&s) && cur_cell == Some(s) {
+                // während der Eingabe zählt der Text, nicht der alte Wert
+                dirty = true;
+                changed |= table::clear_val(&mut self.d, s);
+            }
+            if cur_cell != Some(s) {
+                if dirty && self.d.stories.contains_key(&s) {
+                    changed |= table::clear_val(&mut self.d, s);
+                    let rec = self.d.set.num_recognize;
+                    changed |= table::commit_cell(&mut self.d, s, rec);
+                }
+                self.cell_watch = None;
+            } else {
+                self.cell_watch = Some((s, self.rev, dirty));
+            }
+        }
+        if self.cell_watch.is_none() {
+            if let Some(s) = cur_cell {
+                self.cell_watch = Some((s, self.rev, false));
+            }
+        }
+        if changed {
+            self.rev += 1;
+        }
+        if self.rev != self.calc_rev || changed {
+            if table::recalc_all(&mut self.d) {
+                self.rev += 1;
+                changed = true;
+            }
+            self.calc_rev = self.rev;
+        }
+        if changed {
+            if let Some((s, _, d)) = self.cell_watch {
+                self.cell_watch = Some((s, self.rev, d));
+            }
+            self.fix_sel();
+            self.touch_quiet(now);
+        }
+    }
+
+    /// Wie `touch`, ohne den Zähler zu erhöhen (wurde schon erhöht): nur Autosave vormerken.
+    fn touch_quiet(&mut self, now: f64) {
+        self.autosave.mark_changed(now);
     }
 
     fn start(&mut self, sh: &mut Shared, ctx: &egui::Context) {
@@ -465,7 +763,18 @@ impl Writer {
             return;
         }
         self.started = true;
+        self.opts = opts::Opts::load(sh);
         self.author = ops::author(sh);
+        if !self.opts.user.full_name().is_empty() {
+            self.author = self.opts.user.full_name();
+        }
+        self.apply_opts(sh, ctx);
+        // Neues leeres Dokument: Grundschriften aus den Optionen übernehmen
+        let fresh = self.d.body().blocks.len() == 1 && self.d.body().para(0).is_some_and(|p| p.text().is_empty());
+        if fresh && !self.read_only() && self.demo_cmds.is_empty() && self.opts.fonts.iter().any(|f| !f.name.trim().is_empty() || f.size > 0.0) {
+            self.apply_base_fonts(sh.now);
+        }
+        self.tip_due = self.opts.tip_start && self.demo_cmds.is_empty() && self.demo_side.is_none() && !self.read_only();
         self.view.sidebar = self.demo_side.unwrap_or(!narrow(ctx) && ctx.content_rect().width() >= 1100.0);
         for c in std::mem::take(&mut self.demo_cmds) {
             self.run(c, sh, ctx);
@@ -478,8 +787,13 @@ impl Writer {
         let ctx = ui.ctx().clone();
         self.start(sh, &ctx);
         self.tick(sh);
+        self.tick_tables(sh.now);
+        if let Some(t) = self.notice.take() {
+            sh.toast(&t);
+        }
         if self.ac_user.is_none() {
             self.ac_user = Some(dialogs::format::autocorrect_entries(sh));
+            self.ac = dialogs::format::autocorrect_opts(sh);
         }
         if self.dlg.is_none() && self.palette.is_none() && self.rename.is_none() {
             exec::shortcuts(self, &ctx, sh);
@@ -492,6 +806,7 @@ impl Writer {
         if self.view.statusbar && chrome {
             statusbar::show(self, ui, sh);
         }
+        toolbar::formula_bar(self, ui, sh);
         toolbar::find_bar(self, ui, sh);
         if chrome && !self.view.preview {
             sidebar::show(self, ui, sh);
@@ -503,10 +818,26 @@ impl Writer {
         let desk = if p.dark { 0xFF1B1C20 } else { 0xFFEEF0F4 };
         egui::CentralPanel::default().frame(egui::Frame::new().fill(crate::style::c(desk))).show(ui, |ui| canvas::show(self, ui, sh));
         menubar::palette(self, &ctx, sh);
+        if std::mem::take(&mut self.tip_due) && self.dlg.is_none() {
+            self.tip = Some(dialogs::tools::tip_card(self));
+        }
+        if let Some(mut t) = self.tip.take() {
+            // solange ein Dialog offen ist, wartet die Karte
+            if (self.dlg.is_some() || t.show(&ctx, self, sh)) && self.tip.is_none() {
+                self.tip = Some(t);
+            }
+        }
         if let Some(mut d) = self.dlg.take() {
             if d.show(&ctx, self, sh) && self.dlg.is_none() {
                 self.dlg = Some(d);
             }
+        }
+        if self.pending_save.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
+        dialogs::insert::auto_caption(self, sh);
+        if let Some(m) = self.prot_hint.take() {
+            sh.toast_for(&m, 3.5);
         }
         if let Some(t) = self.autosave.next_due(sh.now) {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64((t - sh.now).clamp(0.05, 5.0)));

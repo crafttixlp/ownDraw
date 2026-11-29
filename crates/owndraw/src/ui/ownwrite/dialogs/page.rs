@@ -13,7 +13,7 @@ use owndraw_core::ownwrite::numbering::format_num;
 use owndraw_core::ownwrite::style::PageStyle;
 use owndraw_core::ownwrite::styleops::{self, StyleKind};
 use owndraw_core::ownwrite::{edit, templates};
-use owndraw_core::ownwrite::{Align as TAlign, Attr, Block, Break, Columns, Doc, Field, HeaderFooter, Inline, NumKind, PageLayout, PageProps, Para, ParaProps, Pos, Section, BODY, LINE_BREAK};
+use owndraw_core::ownwrite::{Align as TAlign, Attr, Block, Break, BreakClear, Columns, GridMode, Doc, Field, GutterPos, HeaderFooter, Inline, NumKind, PageLayout, VAlign, PageProps, Para, ParaProps, Pos, Section, BODY, LINE_BREAK};
 use std::sync::Arc;
 
 /// Öffnet den Dialog zu `c`, wenn er in diese Gruppe gehört.
@@ -23,7 +23,8 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
             let name = w.cur_page_style();
             let ps = w.d.styles.page_or_default(&name);
             let names = styleops::names(&w.d, StyleKind::Page);
-            Some(Box::new(PageDialog { orig: ps.clone(), ps, tab: 1, names }))
+            let paras = styleops::names(&w.d, StyleKind::Para);
+            Some(Box::new(PageDialog { orig: ps.clone(), ps, tab: 1, names, paras }))
         }
         Cmd::Columns => {
             let name = w.cur_page_style();
@@ -60,7 +61,7 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
         Cmd::Watermark => Some(Box::new(WatermarkDialog { wm: w.d.set.watermark.clone(), orig: w.d.set.watermark.clone() })),
         Cmd::BreakDialog => {
             let names = styleops::names(&w.d, StyleKind::Page);
-            Some(Box::new(BreakDialog { kind: BreakKind::Page, style: String::new(), change_no: false, number: 1, names, body: w.cur.s == BODY }))
+            Some(Box::new(BreakDialog { kind: BreakKind::Page, clear: BreakClear::None, style: String::new(), change_no: false, number: 1, names, body: w.cur.s == BODY }))
         }
         Cmd::PageNumbers => {
             let name = w.cur_page_style();
@@ -78,7 +79,7 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
                 ZoomMode::Manual if (v.zoom - 1.0).abs() < 0.005 => ZKind::Hundred,
                 ZoomMode::Manual => ZKind::Custom,
             };
-            Some(Box::new(ZoomDialog { kind, zoom: v.zoom, page_view: v.page_view }))
+            Some(Box::new(ZoomDialog { kind, zoom: v.zoom, page_view: v.page_view, cols: v.page_cols as i32 }))
         }
         Cmd::GotoPage => {
             let max = w.layout().pages.len().max(1) as i32;
@@ -207,7 +208,8 @@ fn paint_cols(pt: &egui::Painter, body: Rect, cols: &Columns, k: f32, ink: Color
         ink_lines(pt, r, 11.0 * k, ink);
         if i + 1 < n && cols.sep.visible() {
             let mx = r.right() + (ws[i + 1].0 - x - cw) * k * 0.5;
-            pt.line_segment([pos2(mx, body.top()), pos2(mx, body.bottom())], Stroke::new((cols.sep.w * k).clamp(1.0, 3.0), c(pal().dim)));
+            let (y0, y1) = cols.sep_span(body.top(), body.bottom());
+            pt.line_segment([pos2(mx, y0), pos2(mx, y1)], Stroke::new((cols.sep.w * k).clamp(1.0, 3.0), c(pal().dim)));
         }
     }
 }
@@ -222,7 +224,8 @@ fn page_preview(ui: &mut Ui, p: &PageProps, h: f32, foot: bool) {
     pt.rect_filled(pr, CornerRadius::ZERO, paper);
     pt.rect_stroke(pr, CornerRadius::ZERO, Stroke::new(1.0, c(pal().line)), StrokeKind::Inside);
     let ink = Color32::from_rgb(170, 176, 186);
-    let mut body = Rect::from_min_max(pr.min + vec2((p.ml + p.gutter) * k, p.mt * k), pr.max - vec2(p.mr * k, p.mb * k));
+    let (gl, gt) = if p.gutter_pos == GutterPos::Top { (0.0, p.gutter) } else { (p.gutter, 0.0) };
+    let mut body = Rect::from_min_max(pr.min + vec2((p.ml + gl) * k, (p.mt + gt) * k), pr.max - vec2(p.mr * k, p.mb * k));
     if body.width() < 4.0 || body.height() < 4.0 {
         return;
     }
@@ -250,7 +253,13 @@ fn page_preview(ui: &mut Ui, p: &PageProps, h: f32, foot: bool) {
         let fr = Rect::from_min_max(pos2(body.left(), body.bottom() - fh), body.max);
         pt.rect_filled(fr, CornerRadius::ZERO, c(pal().accent_soft));
         let sy = fr.top() + (p.footnote.gap * k).min(fh * 0.5);
-        pt.line_segment([pos2(fr.left(), sy), pos2(fr.left() + fr.width() * p.footnote.sep_len / 100.0, sy)], Stroke::new((p.footnote.sep.w * k).clamp(1.0, 3.0), c(pal().text)));
+        let sl = fr.width() * p.footnote.sep_len / 100.0;
+        let sx = match p.footnote.sep_align {
+            TAlign::Center => fr.left() + (fr.width() - sl) / 2.0,
+            TAlign::Right => fr.right() - sl,
+            _ => fr.left(),
+        };
+        pt.line_segment([pos2(sx, sy), pos2(sx + sl, sy)], Stroke::new((p.footnote.sep.w * k).clamp(1.0, 3.0), c(pal().text)));
         ink_lines(&pt, Rect::from_min_max(pos2(fr.left(), sy + 3.0), fr.max), 5.0, ink);
         body.max.y -= fh;
     }
@@ -289,11 +298,32 @@ fn card_manage(ui: &mut Ui, ps: &mut PageStyle, names: &[String], orig: &str) {
             }
         });
         widgets::hint(ui, "Die Folgevorlage gilt für die Seite nach einem Seitenumbruch.");
+        widgets::row(ui, "Kategorie", |ui| {
+            let mut cat = ps.p.category.clone();
+            let items: Vec<String> = ["", "Briefe", "Berichte", "Titelseiten", "Eigene"].iter().map(|s| s.to_string()).collect();
+            let mut shown = if cat.is_empty() { "Keine".to_string() } else { cat.clone() };
+            let mut shown_items = items.clone();
+            shown_items[0] = "Keine".to_string();
+            if !shown_items.contains(&shown) {
+                shown_items.push(shown.clone());
+            }
+            if widgets::combo_str(ui, "pg-cat", &mut shown, &shown_items, 220.0) {
+                cat = if shown == "Keine" { String::new() } else { shown };
+                ps.p.category = cat;
+            }
+        });
+        widgets::row(ui, "Eigene Kategorie", |ui| {
+            let mut cat = ps.p.category.clone();
+            if widgets::text(ui, &mut cat, "Name der Kategorie").changed() {
+                ps.p.category = cat;
+            }
+        });
+        widgets::hint(ui, "Die Kategorie ordnet Seitenvorlagen (z. B. „Briefe“); sie wird mit der Vorlage gespeichert.");
     });
 }
 
 /// Karte „Seite“: Format, Ränder, Layout.
-fn card_page(ui: &mut Ui, p: &mut PageProps) {
+fn card_page(ui: &mut Ui, p: &mut PageProps, paras: &[String]) {
     widgets::group(ui, "Papierformat", |ui| {
         let mut f = format_idx(p);
         widgets::row(ui, "Format", |ui| {
@@ -321,15 +351,67 @@ fn card_page(ui: &mut Ui, p: &mut PageProps) {
         widgets::row(ui, "Oben", |ui| widgets::len(ui, &mut p.mt, 0.0..=1000.0));
         widgets::row(ui, "Unten", |ui| widgets::len(ui, &mut p.mb, 0.0..=1000.0));
         widgets::row(ui, "Bundsteg", |ui| widgets::len(ui, &mut p.gutter, 0.0..=500.0));
+        ui.add_enabled_ui(p.gutter > 0.0, |ui| {
+            let inner = p.layout == PageLayout::Mirrored;
+            widgets::row(ui, "Lage des Bundstegs", |ui| widgets::seg(ui, &mut p.gutter_pos, &[(GutterPos::Left, if inner { "Innen" } else { "Links" }), (GutterPos::Top, "Oben")]));
+        });
+        if p.gutter > 0.0 && p.layout == PageLayout::Mirrored && p.gutter_pos == GutterPos::Left {
+            widgets::hint(ui, "Bei gespiegelten Seiten liegt der Bundsteg innen (rechte Seiten links, linke Seiten rechts).");
+        }
     });
     widgets::group(ui, "Layout", |ui| {
         widgets::row(ui, "Seitenlayout", |ui| widgets::combo(ui, "pg-layout", &mut p.layout, &[(PageLayout::Both, "Rechts und links"), (PageLayout::Mirrored, "Gespiegelt"), (PageLayout::OnlyRight, "Nur rechts"), (PageLayout::OnlyLeft, "Nur links")]));
         widgets::row(ui, "Seitennummern", |ui| num_combo(ui, "pg-num", &mut p.num));
-        ui.add_enabled_ui(false, |ui| {
-            let mut v = false;
-            widgets::check(ui, &mut v, "Registerhaltigkeit");
+        widgets::check(ui, &mut p.register, "Registerhaltigkeit");
+        ui.add_enabled_ui(p.register, |ui| {
+            widgets::row(ui, "Referenzvorlage", |ui| {
+                let mut cur = p.register_style.clone();
+                if widgets::combo_str(ui, "pg-reg", &mut cur, paras, 220.0) {
+                    p.register_style = cur;
+                }
+            });
         });
-        missing(ui, "Registerhaltigkeit gibt es noch nicht.");
+        widgets::hint(ui, "Absätze mit „Registerhaltigkeit“ (Absatz → Einzüge und Abstände) stehen auf dem Zeilenraster der Referenzvorlage, so dass Zeilen auf Vorder- und Rückseite deckungsgleich sind.");
+    });
+}
+
+/// Karte „Textgitter“: kein Gitter, nur Zeilen oder Zeilen und Zeichen.
+fn card_grid(ui: &mut Ui, p: &mut PageProps) {
+    let body_h = (p.h - p.mt - p.mb).max(20.0);
+    let body_w = p.content_w();
+    let g = &mut p.grid;
+    widgets::group(ui, "Gitter", |ui| {
+        widgets::radio(ui, &mut g.mode, GridMode::None, "Kein Gitter");
+        widgets::radio(ui, &mut g.mode, GridMode::Lines, "Gitter (nur Zeilen)");
+        widgets::radio(ui, &mut g.mode, GridMode::Chars, "Gitter (Zeilen und Zeichen)");
+    });
+    let on = g.mode != GridMode::None;
+    ui.add_enabled_ui(on, |ui| {
+        widgets::group(ui, "Gitterlayout", |ui| {
+            let mut n = g.lines as i32;
+            widgets::row(ui, "Zeilen je Seite", |ui| {
+                if widgets::int(ui, &mut n, 1..=500).changed() {
+                    g.lines = n.clamp(1, 500) as u16;
+                }
+            });
+            let u = widgets::unit(ui.ctx());
+            widgets::hint(ui, &format!("Zeilenhöhe {} (ohne Kopf- und Fußzeile).", widgets::fmt_len(body_h / g.lines.max(1) as f32, u)));
+            if g.mode == GridMode::Chars {
+                let mut c = g.chars as i32;
+                widgets::row(ui, "Zeichen je Zeile", |ui| {
+                    if widgets::int(ui, &mut c, 1..=500).changed() {
+                        g.chars = c.clamp(1, 500) as u16;
+                    }
+                });
+                widgets::hint(ui, &format!("Zeichenbreite {}; breite Zeichen (Chinesisch, Japanisch, Koreanisch) füllen ganze Zellen.", widgets::fmt_len(body_w / g.chars.max(1) as f32, u)));
+            }
+        });
+        widgets::group(ui, "Gitterlinien", |ui| {
+            widgets::check(ui, &mut g.show, "Gitter anzeigen");
+            widgets::check(ui, &mut g.print, "Gitter drucken");
+            widgets::row(ui, "Farbe", |ui| col_set(ui, "pg-grid-col", &mut g.color));
+        });
+        widgets::hint(ui, "Absätze richten sich am Gitter aus, solange „Am Textgitter ausrichten“ (Absatz → Ausrichtung) an ist.");
     });
 }
 
@@ -449,12 +531,13 @@ fn cols_card(ui: &mut Ui, id: &str, cols: &mut Columns, preview: bool) {
             widgets::row(ui, "Breite", |ui| widgets::line_width_combo(ui, &format!("{id}-w"), &mut cols.sep.w));
             widgets::row(ui, "Farbe", |ui| col_set(ui, &format!("{id}-col"), &mut cols.sep.color));
         });
-        ui.add_enabled_ui(false, |ui| {
-            let (mut h, mut pos) = (1.0f32, 0usize);
-            widgets::row(ui, "Höhe", |ui| widgets::percent(ui, &mut h, 0.1..=1.0));
-            widgets::row(ui, "Position", |ui| widgets::combo(ui, &format!("{id}-pos"), &mut pos, &[(0, "Oben"), (1, "Mitte"), (2, "Unten")]));
+        ui.add_enabled_ui(on, |ui| {
+            let mut h = (cols.sep_h / 100.0).clamp(0.1, 1.0);
+            if widgets::row(ui, "Höhe", |ui| widgets::percent(ui, &mut h, 0.1..=1.0)).changed() {
+                cols.sep_h = (h * 100.0).clamp(10.0, 100.0);
+            }
+            widgets::row(ui, "Position", |ui| widgets::combo(ui, &format!("{id}-pos"), &mut cols.sep_pos, &[(VAlign::Top, "Oben"), (VAlign::Center, "Mitte"), (VAlign::Bottom, "Unten")]));
         });
-        missing(ui, "Höhe und Position der Trennlinie gibt es noch nicht; sie läuft immer über die ganze Höhe.");
     });
     if preview {
         let (rect, pt) = widgets::preview(ui, vec2(ui.available_width(), 120.0));
@@ -490,11 +573,9 @@ fn card_footnote(ui: &mut Ui, p: &mut PageProps) {
             widgets::row(ui, "Länge", |ui| widgets::num(ui, &mut f.sep_len, 1.0..=100.0, 1.0, 0, "%"));
             widgets::row(ui, "Abstand zum Fußnotentext", |ui| widgets::len(ui, &mut f.sep_gap, 0.0..=300.0));
         });
-        ui.add_enabled_ui(false, |ui| {
-            let mut pos = 0usize;
-            widgets::row(ui, "Position", |ui| widgets::combo(ui, "pg-fn-pos", &mut pos, &[(0, "Links"), (1, "Zentriert"), (2, "Rechts")]));
+        ui.add_enabled_ui(on, |ui| {
+            widgets::row(ui, "Position", |ui| widgets::combo(ui, "pg-fn-pos", &mut f.sep_align, &[(TAlign::Left, "Links"), (TAlign::Center, "Zentriert"), (TAlign::Right, "Rechts")]));
         });
-        missing(ui, "Die Position der Trennlinie gibt es noch nicht; sie steht immer links.");
     });
 }
 
@@ -506,6 +587,8 @@ pub struct PageDialog {
     ps: PageStyle,
     tab: usize,
     names: Vec<String>,
+    /// Absatzvorlagen (Referenzvorlage der Registerhaltigkeit).
+    paras: Vec<String>,
 }
 
 impl PageDialog {
@@ -518,15 +601,15 @@ impl PageDialog {
 impl Dialog for PageDialog {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
         let ok = self.name_ok();
-        let Self { orig, ps, tab, names } = self;
+        let Self { orig, ps, tab, names, paras } = self;
         let res = widgets::Dlg::new("w-page", "Seitenvorlage").width(dlg_w(ctx, 640.0)).extra(&["Zurücksetzen"]).ok_enabled(ok).show(ctx, |ui| {
-            widgets::tabs(ui, tab, &["Verwalten", "Seite", "Fläche", "Kopfzeile", "Fußzeile", "Umrandung", "Spalten", "Fußnote"]);
+            widgets::tabs(ui, tab, &["Verwalten", "Seite", "Fläche", "Kopfzeile", "Fußzeile", "Umrandung", "Spalten", "Fußnote", "Textgitter"]);
             if *tab > 0 {
                 page_preview(ui, &ps.p, if *tab == 1 { 230.0 } else { 150.0 }, *tab == 7);
             }
             match *tab {
                 0 => card_manage(ui, ps, names, &orig.name),
-                1 => card_page(ui, &mut ps.p),
+                1 => card_page(ui, &mut ps.p, paras),
                 2 => card_fill(ui, &mut ps.p),
                 3 => card_hf(ui, &mut ps.p.header, false),
                 4 => card_hf(ui, &mut ps.p.footer, true),
@@ -536,7 +619,8 @@ impl Dialog for PageDialog {
                     });
                 }
                 6 => cols_card(ui, "pg-cols", &mut ps.p.cols, false),
-                _ => card_footnote(ui, &mut ps.p),
+                7 => card_footnote(ui, &mut ps.p),
+                _ => card_grid(ui, &mut ps.p),
             }
         });
         match res {
@@ -624,29 +708,64 @@ impl Dialog for ColumnsDialog {
 
 // ------------------------------------------------------------------------------------------------ Bereiche
 
+/// Wunsch aus dem Bereichsformular, der den Dialog braucht.
+#[derive(Clone, Copy, PartialEq)]
+enum SecAct {
+    None,
+    /// Datei für die Verknüpfung wählen.
+    PickLink,
+    /// Verknüpfte Datei neu einlesen.
+    UpdateLink,
+}
+
 /// Formular eines Bereichs: Karten Bereich, Spalten, Einzüge, Hintergrund, Noten.
-fn section_form(ui: &mut Ui, sec: &mut Section, tab: &mut usize, id: &str) {
+fn section_form(ui: &mut Ui, sec: &mut Section, tab: &mut usize, id: &str) -> SecAct {
+    let mut act = SecAct::None;
     widgets::tabs(ui, tab, &["Bereich", "Spalten", "Einzüge", "Hintergrund", "Noten"]);
     match *tab {
         0 => {
             widgets::group(ui, "Bereich", |ui| {
                 widgets::row(ui, "Name", |ui| widgets::text(ui, &mut sec.name, "z. B. Zusammenfassung"));
             });
-            widgets::group(ui, "Schreibschutz", |ui| {
-                widgets::check(ui, &mut sec.protect, "Vor Änderungen schützen");
-                ui.add_enabled_ui(false, |ui| {
-                    let mut v = false;
-                    widgets::check(ui, &mut v, "Mit Kennwort schützen");
+            widgets::group(ui, "Verknüpfung", |ui| {
+                widgets::row(ui, "Datei", |ui| widgets::text(ui, &mut sec.link, "keine – Inhalt steht im Dokument"));
+                ui.horizontal_wrapped(|ui| {
+                    if style::outline_btn(ui, "Datei wählen …", 30.0).clicked() {
+                        act = SecAct::PickLink;
+                    }
+                    if ui.add_enabled_ui(!sec.link.trim().is_empty(), |ui| style::outline_btn(ui, "Aktualisieren", 30.0)).inner.clicked() {
+                        act = SecAct::UpdateLink;
+                    }
                 });
-                missing(ui, "Ein Kennwort für Bereiche gibt es noch nicht.");
+                super::insert::caption(ui, "Der Bereich zeigt den Text der Datei; „Aktualisieren“ liest sie neu ein und ersetzt den Inhalt. Bilder der Datei werden nicht übernommen.");
+            });
+            widgets::group(ui, "Schreibschutz", |ui| {
+                let key = egui::Id::unique((id, "w-sec-pw"));
+                let mut pw: String = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+                let locked = !sec.password.is_empty() && owndraw_core::office::objects::protect_hash(&pw) != sec.password;
+                ui.add_enabled_ui(!(locked && sec.protect), |ui| widgets::check(ui, &mut sec.protect, "Vor Änderungen schützen"));
+                if sec.password.is_empty() {
+                    widgets::row(ui, "Kennwort", |ui| widgets::text(ui, &mut pw, "leer = ohne Kennwort"));
+                    if ui.add_enabled_ui(!pw.is_empty(), |ui| style::outline_btn(ui, "Mit Kennwort schützen", 30.0)).inner.clicked() {
+                        sec.password = owndraw_core::office::objects::protect_hash(&pw);
+                        sec.protect = true;
+                        pw.clear();
+                    }
+                } else {
+                    widgets::row(ui, "Kennwort", |ui| widgets::text(ui, &mut pw, "zum Aufheben eingeben"));
+                    if locked {
+                        widgets::hint(ui, "Der Schutz hat ein Kennwort. Gib es ein, um den Schutz aufzuheben.");
+                    } else if style::outline_btn(ui, "Kennwort entfernen", 30.0).clicked() {
+                        sec.password.clear();
+                        pw.clear();
+                    }
+                }
+                ui.data_mut(|d| d.insert_temp(key, pw));
             });
             widgets::group(ui, "Ausblenden", |ui| {
                 widgets::check(ui, &mut sec.hidden, "Bereich ausblenden");
-                ui.add_enabled_ui(false, |ui| {
-                    let mut t = String::new();
-                    widgets::row(ui, "Bedingung", |ui| widgets::text(ui, &mut t, "z. B. Variable = 1"));
-                });
-                missing(ui, "Bedingungen zum Ausblenden gibt es noch nicht.");
+                widgets::row(ui, "Bedingung", |ui| widgets::text(ui, &mut sec.cond, "z. B. Kunde == \"Firma\""));
+                super::insert::caption(ui, "Ist die Bedingung erfüllt, wird der Bereich ausgeblendet. Namen sind Variablen, Benutzerfelder, Eingabefelder und im Seriendruck die Spalten; z. B. Anzahl > 3 AND Ort == \"Bonn\".");
             });
         }
         1 => cols_card(ui, &format!("{id}-cols"), &mut sec.cols, true),
@@ -663,15 +782,13 @@ fn section_form(ui: &mut Ui, sec: &mut Section, tab: &mut usize, id: &str) {
         }
         _ => {
             widgets::group(ui, "Fuß- und Endnoten", |ui| {
-                ui.add_enabled_ui(false, |ui| {
-                    let (mut a, mut b) = (false, false);
-                    widgets::check(ui, &mut a, "Fußnoten am Ende des Bereichs sammeln");
-                    widgets::check(ui, &mut b, "Endnoten am Ende des Bereichs sammeln");
-                });
-                missing(ui, "Noten am Bereichsende gibt es noch nicht; sie stehen weiter auf der Seite bzw. am Dokumentende.");
+                widgets::check(ui, &mut sec.foot_end, "Fußnoten am Ende des Bereichs sammeln");
+                widgets::check(ui, &mut sec.end_end, "Endnoten am Ende des Bereichs sammeln");
+                super::insert::caption(ui, "Gesammelte Noten stehen unter einer kurzen Linie direkt hinter dem letzten Absatz des Bereichs.");
             });
         }
     }
+    act
 }
 
 /// Dialog „Bereich einfügen“: macht die markierten Absätze zu einem Bereich.
@@ -686,12 +803,24 @@ impl Dialog for SectionDialog {
         let name = self.sec.name.trim().to_string();
         let dup = !name.is_empty() && self.names.contains(&name);
         let Self { sec, tab, .. } = self;
+        let mut act = SecAct::None;
         let res = widgets::Dlg::new("w-section", "Bereich einfügen").width(dlg_w(ctx, 560.0)).ok("Einfügen").ok_enabled(!dup).show(ctx, |ui| {
-            section_form(ui, sec, tab, "sec");
+            act = section_form(ui, sec, tab, "sec");
             if dup {
                 widgets::hint(ui, "Diesen Namen gibt es schon.");
             }
         });
+        if act != SecAct::None && !dup {
+            // Verknüpfen: erst den Bereich anlegen, dann die Datei wählen bzw. einlesen
+            let mut s = sec.clone();
+            s.name = name;
+            let (a, b) = w.sel();
+            let id = w.apply(sh.now, |d| notes::insert_section(d, a, b, s));
+            if id != 0 {
+                section_link(w, sh, id, act);
+            }
+            return false;
+        }
         match res {
             Done::Ok => {
                 let mut s = sec.clone();
@@ -754,8 +883,10 @@ impl Dialog for SectionsDialog {
         let narrow = super::super::narrow(ctx);
         let Self { items, removed, deleted, sel, tab } = self;
         let mut act = 0;
+        let mut link_act = SecAct::None;
         let res = widgets::Dlg::new("w-sections", "Bereiche bearbeiten").width(dlg_w(ctx, 760.0)).ok_enabled(bad.is_none()).show(ctx, |ui| {
             let names: Vec<String> = items.iter().map(|(_, s)| s.name.clone()).collect();
+            let prot: Vec<bool> = items.iter().map(|(_, s)| s.protect).collect();
             let list = |ui: &mut Ui, sel: &mut usize, act: &mut i32| {
                 widgets::list_box(ui, "w-sections-list", &names, sel, if narrow { 110.0 } else { 260.0 });
                 ui.horizontal_wrapped(|ui| {
@@ -766,13 +897,16 @@ impl Dialog for SectionsDialog {
                         *act = 2;
                     }
                 });
+                if prot.get(*sel).copied().unwrap_or(false) && *act != 0 {
+                    *act = 3;
+                }
             };
             let sel_i = (*sel).min(items.len().saturating_sub(1));
             *sel = sel_i;
             if narrow {
                 list(ui, sel, &mut act);
                 if let Some((_, s)) = items.get_mut(sel_i) {
-                    section_form(ui, s, tab, "secs");
+                    link_act = section_form(ui, s, tab, "secs");
                 }
             } else {
                 ui.horizontal_top(|ui| {
@@ -782,7 +916,7 @@ impl Dialog for SectionsDialog {
                     });
                     ui.vertical(|ui| {
                         if let Some((_, s)) = items.get_mut(sel_i) {
-                            section_form(ui, s, tab, "secs");
+                            link_act = section_form(ui, s, tab, "secs");
                         }
                     });
                 });
@@ -794,6 +928,20 @@ impl Dialog for SectionsDialog {
                 widgets::hint(ui, "Keine Bereiche mehr.");
             }
         });
+        if act == 3 {
+            sh.toast("Der Bereich ist geschützt. Hebe zuerst den Schreibschutz auf.");
+            act = 0;
+        }
+        if link_act != SecAct::None && bad.is_none() {
+            // Verknüpfen: Änderungen übernehmen, dann die Datei wählen bzw. einlesen
+            let id = items.get(*sel).map(|(id, _)| *id);
+            let (items, removed, deleted) = (items.clone(), removed.clone(), deleted.clone());
+            w.apply(sh.now, |d| apply_sections(d, &items, &removed, &deleted));
+            if let Some(id) = id {
+                section_link(w, sh, id, link_act);
+            }
+            return false;
+        }
         if act != 0 && *sel < items.len() {
             let (id, _) = items.remove(*sel);
             if act == 1 {
@@ -811,6 +959,18 @@ impl Dialog for SectionsDialog {
             Done::Cancel => false,
             _ => true,
         }
+    }
+}
+
+/// Bereichsverknüpfung: Datei wählen oder neu einlesen.
+fn section_link(w: &mut Writer, sh: &mut Shared, id: u32, act: SecAct) {
+    match act {
+        SecAct::PickLink => sh.reqs.push(crate::app::Req::PickOpen { purpose: crate::app::PickPurpose::Writer(super::super::files::Pick::SectionLink(id)), kinds: vec![crate::platform::FileKind::Any] }),
+        SecAct::UpdateLink => match super::super::files::update_section_link(w, sh, id) {
+            Ok(()) => sh.toast("Bereich aktualisiert"),
+            Err(e) => sh.toast_for(&e, 5.0),
+        },
+        SecAct::None => {}
     }
 }
 
@@ -1151,6 +1311,8 @@ pub enum BreakKind {
 /// Dialog „Manueller Umbruch“.
 pub struct BreakDialog {
     kind: BreakKind,
+    /// Zeilenumbruch: „Leeren“ (unter umfließenden Rahmen fortsetzen).
+    clear: BreakClear,
     style: String,
     change_no: bool,
     number: i32,
@@ -1160,7 +1322,7 @@ pub struct BreakDialog {
 
 impl Dialog for BreakDialog {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
-        let Self { kind, style, change_no, number, names, body } = self;
+        let Self { kind, clear, style, change_no, number, names, body } = self;
         if !*body {
             *kind = BreakKind::Line;
         }
@@ -1175,6 +1337,12 @@ impl Dialog for BreakDialog {
                     widgets::hint(ui, "Spalten- und Seitenumbrüche gibt es nur im Haupttext.");
                 }
             });
+            if *kind == BreakKind::Line {
+                widgets::group(ui, "Leeren", |ui| {
+                    widgets::row(ui, "Fortsetzen", |ui| widgets::combo(ui, "w-break-clear", clear, &[(BreakClear::None, "Nächste Zeile"), (BreakClear::Left, "Unter Rahmen links"), (BreakClear::Right, "Unter Rahmen rechts"), (BreakClear::All, "Unter allen Rahmen")]));
+                    widgets::hint(ui, "Steht der Umbruch neben einem umflossenen Rahmen, beginnt die nächste Zeile erst unter diesem Rahmen.");
+                });
+            }
             if *kind == BreakKind::Page {
                 widgets::group(ui, "Neue Seite", |ui| {
                     let mut items = vec![String::new()];
@@ -1195,7 +1363,16 @@ impl Dialog for BreakDialog {
             Done::Ok => {
                 let now = sh.now;
                 match *kind {
-                    BreakKind::Line => w.type_text(&LINE_BREAK.to_string(), now),
+                    BreakKind::Line if *clear == BreakClear::None => w.type_text(&LINE_BREAK.to_string(), now),
+                    BreakKind::Line => {
+                        w.begin(Edit::Other, now);
+                        let mut a = w.type_attr();
+                        a.p.break_clear = Some(*clear);
+                        w.delete_sel();
+                        let p = edit::insert_text(&mut w.d, w.cur, &LINE_BREAK.to_string(), &a);
+                        w.set_cur(p, false);
+                        w.changed(now);
+                    }
                     k => {
                         w.begin(Edit::Other, now);
                         w.delete_sel();
@@ -1450,11 +1627,13 @@ pub struct ZoomDialog {
     kind: ZKind,
     zoom: f32,
     page_view: i32,
+    /// Feste Spaltenzahl bei „Mehrere Seiten“ (0 = so viele, wie passen).
+    cols: i32,
 }
 
 impl Dialog for ZoomDialog {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, _sh: &mut Shared) -> bool {
-        let Self { kind, zoom, page_view } = self;
+        let Self { kind, zoom, page_view, cols } = self;
         let res = widgets::Dlg::new("w-zoom", "Maßstab und Ansichtslayout").width(dlg_w(ctx, 460.0)).show(ctx, |ui| {
             widgets::group(ui, "Maßstab", |ui| {
                 widgets::radio(ui, kind, ZKind::Optimal, "Optimal (Textbreite)");
@@ -1465,18 +1644,13 @@ impl Dialog for ZoomDialog {
                 ui.add_enabled_ui(*kind == ZKind::Custom, |ui| widgets::row(ui, "Wert", |ui| widgets::percent(ui, zoom, 0.2..=6.0)));
             });
             widgets::group(ui, "Ansichtslayout", |ui| {
-                ui.add_enabled_ui(false, |ui| {
-                    let mut v = -1;
-                    widgets::radio(ui, &mut v, -1, "Automatisch");
-                });
+                widgets::radio(ui, page_view, -1, "Automatisch");
                 widgets::radio(ui, page_view, 0, "Einzelne Seite");
                 widgets::radio(ui, page_view, 1, "Mehrere Seiten nebeneinander");
-                ui.add_enabled_ui(false, |ui| {
-                    let mut n = 2;
-                    widgets::row(ui, "Spaltenzahl", |ui| widgets::int(ui, &mut n, 1..=8));
+                ui.add_enabled_ui(*page_view == 1, |ui| {
+                    widgets::row(ui, "Spaltenzahl (0 = automatisch)", |ui| widgets::int(ui, cols, 0..=8));
                 });
                 widgets::radio(ui, page_view, 2, "Buchmodus");
-                widgets::hint(ui, "Automatisches Layout und feste Spaltenzahl gibt es noch nicht.");
             });
         });
         match res {
@@ -1489,6 +1663,7 @@ impl Dialog for ZoomDialog {
                     ZKind::Custom => w.set_zoom(*zoom),
                 }
                 w.view.page_view = *page_view;
+                w.view.page_cols = (*cols).clamp(0, 8) as u32;
                 false
             }
             Done::Cancel => false,

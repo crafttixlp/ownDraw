@@ -26,6 +26,8 @@ pub const TEMPLATES: &[(&str, &str)] = &[
     ("Rechnung", "Rechnung mit Positionen und berechneter Summe"),
     ("Einladung", "Einladung mit Rahmen und Eckdaten"),
     ("Bewerbung", "Bewerbungsanschreiben nach DIN 5008 mit Anlagenliste"),
+    ("Fax", "Faxdeckblatt mit Empfänger, Absender und Vertraulichkeitshinweis"),
+    ("Agenda", "Tagesordnung mit Ablauf, Zeiten und Verantwortlichen"),
 ];
 
 // ---------------------------------------------------------------- Bausteine
@@ -40,7 +42,7 @@ fn fld(f: Field) -> Run {
     Run::inline(Inline::Field(f), Attr::default())
 }
 fn ph(hint: &str) -> Run {
-    fld(Field::Placeholder { hint: hint.into() })
+    fld(Field::Placeholder { hint: hint.into(), kind: Default::default() })
 }
 fn date_run(today: &str, fmt: &str) -> Run {
     fld(Field::Date { fixed: Some(today.into()), fmt: fmt.into() })
@@ -130,7 +132,7 @@ fn accent_headings(d: &mut Doc) {
 fn hf_story(d: &mut Doc, style: &str, runs: Vec<Run>, line: Option<(bool, u32)>) -> u32 {
     let w = text_w(d);
     let mut p = pr(style, runs);
-    p.p.tabs = Some(vec![Tab { pos: w, kind: TabKind::Right, fill: None }]);
+    p.p.tabs = Some(vec![Tab { pos: w, kind: TabKind::Right, fill: None, dec: None }]);
     if let Some((top, color)) = line {
         let b = Border::solid(0.5, color);
         p.p.borders = Some(if top { Borders { t: b, pad: [0.0, 0.0, 3.0, 0.0], ..Default::default() } } else { Borders { b, pad: [0.0, 0.0, 0.0, 3.0], ..Default::default() } });
@@ -417,7 +419,7 @@ fn hausarbeit(author: &str, today: &str) -> Doc {
     finish(&mut d, paras(v));
     let (footer_w, id) = (text_w(&d), d.id());
     let mut fp = pr("Fußzeile", vec![r("\t"), fld(Field::PageNumber { offset: 0 })]);
-    fp.p.tabs = Some(vec![Tab { pos: footer_w, kind: TabKind::Right, fill: None }]);
+    fp.p.tabs = Some(vec![Tab { pos: footer_w, kind: TabKind::Right, fill: None, dec: None }]);
     d.stories.insert(id, Story::from_paras(vec![fp]));
     page(&mut d, &|p| p.footer = HeaderFooter { on: true, story: id, ..HeaderFooter::default() });
     // Inhaltsverzeichnis zwischen Titelseite und Einleitung: zunächst ohne Seitenzahlen
@@ -556,7 +558,7 @@ fn rechnung(author: &str, today: &str) -> Doc {
         false,
     );
     // Spalten: Pos., Beschreibung, Menge, Einzelpreis, Betrag; Zeile 0 = Kopf, 1–2 Positionen, 3–5 Summen
-    let f = |e: &str| vec![al(pr("Tabelleninhalt", vec![fld(Field::Formula { expr: e.into() })]), Align::Right)];
+    let f = |e: &str| vec![al(pr("Tabelleninhalt", vec![fld(Field::Formula { expr: e.into(), fmt: String::new() })]), Align::Right)];
     let items = mk_table(
         &mut d,
         &[w * 0.08, w * 0.42, w * 0.12, w * 0.19, w * 0.19],
@@ -651,6 +653,8 @@ pub fn template(name: &str, author: &str, today: &str) -> Doc {
         "Rechnung" => rechnung(author, today),
         "Einladung" => einladung(author, today),
         "Bewerbung" => bewerbung(author, today),
+        "Fax" => fax(author, today),
+        "Agenda" => agenda(author, today),
         _ => base(author, today),
     };
     d.repair();
@@ -727,6 +731,239 @@ pub fn title_page(doc: &mut Doc, title: &str, subtitle: &str, author: &str, date
     body.fix();
 }
 
+// ---------------------------------------------------------------- Fax, Agenda, Brief-Assistent, Visitenkarten
+
+fn fax(author: &str, today: &str) -> Doc {
+    let mut d = base(author, today);
+    d.meta.title = "Fax".into();
+    base_font(&mut d, SANS, 11.0);
+    accent_headings(&mut d);
+    pstyle(&mut d, "Titel", &|s| {
+        s.c.size = Some(30.0);
+        s.c.color = Some(ACCENT);
+        s.p.align = Some(Align::Left);
+    });
+    let w = text_w(&d);
+    let head = mk_table(
+        &mut d,
+        &[w * 0.2, w * 0.8],
+        vec![
+            vec![cruns(vec![strong("An")]), cruns(vec![ph("Empfänger")])],
+            vec![cruns(vec![strong("Faxnummer")]), cruns(vec![ph("Faxnummer des Empfängers")])],
+            vec![cruns(vec![strong("Von")]), cruns(vec![who(author, "Absender")])],
+            vec![cruns(vec![strong("Telefon, Fax")]), cruns(vec![ph("Telefon und Faxnummer des Absenders")])],
+            vec![cruns(vec![strong("Datum")]), cruns(vec![date_run(today, "T. MMMM JJJJ")])],
+            vec![cruns(vec![strong("Seiten")]), cruns(vec![ph("Anzahl der Seiten einschließlich Deckblatt")])],
+            vec![cruns(vec![strong("Betreff")]), cruns(vec![ph("Betreff")])],
+        ],
+        Look::Rules,
+        false,
+    );
+    let mut blocks = paras(vec![sb(tx("Titel", "Fax"), 10.0)]);
+    blocks.push(Block::table(head));
+    blocks.extend(paras(vec![
+        sb(tx("Überschrift 2", "Mitteilung"), 16.0),
+        pr("Textkörper", vec![ph("Text der Mitteilung")]),
+        sb(pr("Standard", vec![strong("Vertraulichkeitshinweis: "), r("Diese Sendung ist nur für den genannten Empfänger bestimmt. Sollte sie Sie irrtümlich erreicht haben, informieren Sie uns bitte und vernichten Sie sie.")]), 40.0),
+    ]));
+    finish(&mut d, blocks);
+    d
+}
+
+fn agenda(author: &str, today: &str) -> Doc {
+    let mut d = base(author, today);
+    d.meta.title = "Agenda".into();
+    base_font(&mut d, SANS, 11.0);
+    accent_headings(&mut d);
+    pstyle(&mut d, "Titel", &|s| {
+        s.c.color = Some(ACCENT);
+        s.p.align = Some(Align::Left);
+    });
+    pstyle(&mut d, "Untertitel", &|s| {
+        s.p.align = Some(Align::Left);
+        s.c.color = Some(GRAY);
+    });
+    let w = text_w(&d);
+    let info = mk_table(
+        &mut d,
+        &[w * 0.2, w * 0.8],
+        vec![
+            vec![cruns(vec![strong("Datum")]), cruns(vec![date_run(today, "NNNN, T. MMMM JJJJ")])],
+            vec![cruns(vec![strong("Zeit")]), cruns(vec![ph("Beginn"), r(" – "), ph("Ende")])],
+            vec![cruns(vec![strong("Ort")]), cruns(vec![ph("Ort / Raum")])],
+            vec![cruns(vec![strong("Einladung durch")]), cruns(vec![who(author, "Name")])],
+        ],
+        Look::Rules,
+        false,
+    );
+    let items = mk_table(
+        &mut d,
+        &[w * 0.14, w * 0.5, w * 0.2, w * 0.16],
+        vec![
+            vec![hc("Zeit", true), hc("Thema", true), hc("Verantwortlich", true), hc("Dauer", true)],
+            vec![cruns(vec![ph("Uhrzeit")]), cruns(vec![r("Begrüßung")]), cruns(vec![ph("Name")]), cruns(vec![ph("Min.")])],
+            vec![cruns(vec![ph("Uhrzeit")]), cruns(vec![ph("Thema")]), cruns(vec![ph("Name")]), cruns(vec![ph("Min.")])],
+            vec![cruns(vec![ph("Uhrzeit")]), cruns(vec![ph("Thema")]), cruns(vec![ph("Name")]), cruns(vec![ph("Min.")])],
+            vec![cruns(vec![ph("Uhrzeit")]), cruns(vec![r("Verschiedenes und nächster Termin")]), cruns(vec![ph("Name")]), cruns(vec![ph("Min.")])],
+        ],
+        Look::Grid,
+        true,
+    );
+    let mut blocks = paras(vec![tx("Titel", "Agenda"), pr("Untertitel", vec![ph("Sitzung oder Veranstaltung")])]);
+    blocks.push(Block::table(info));
+    blocks.extend(paras(vec![sb(tx("Überschrift 2", "Ablauf"), 12.0)]));
+    blocks.push(Block::table(items));
+    blocks.extend(paras(vec![sb(tx("Überschrift 2", "Vorbereitung"), 12.0), li(pr("Liste", vec![ph("Unterlagen, die mitzubringen sind")]), LIST_BULLET, 0)]));
+    finish(&mut d, blocks);
+    set_footer(&mut d, vec![who(author, "Einladende Stelle"), r("\t")].into_iter().chain(page_x_of_y()).collect(), true);
+    d
+}
+
+/// Eingaben des Brief-Assistenten (alles Text; mehrzeilige Felder mit Zeilenumbruch).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LetterOpts {
+    /// Briefkopf (Firma oder Name, groß oben); leer = keiner.
+    pub logo: String,
+    /// Absender, eine Zeile je Anschriftzeile.
+    pub sender: String,
+    pub recipient: String,
+    pub place: String,
+    pub subject: String,
+    pub salutation: String,
+    pub closing: String,
+    pub signature: String,
+    /// Fußzeile (z. B. Bankverbindung); leer = keine.
+    pub footer: String,
+}
+
+impl LetterOpts {
+    /// Vorbelegung aus dem Namen des Autors.
+    pub fn new(author: &str) -> LetterOpts {
+        LetterOpts { salutation: "Sehr geehrte Damen und Herren,".into(), closing: "Mit freundlichen Grüßen".into(), signature: author.trim().to_string(), ..Default::default() }
+    }
+}
+
+/// Geschäftsbrief nach DIN 5008 aus den Eingaben des Assistenten. Leere Felder werden zu Platzhaltern.
+pub fn letter(o: &LetterOpts, author: &str, today: &str) -> Doc {
+    let mut d = base(author, today);
+    d.meta.title = if o.subject.trim().is_empty() { "Brief".into() } else { o.subject.trim().to_string() };
+    page(&mut d, &|p| {
+        p.ml = 2.5 * CM;
+        p.mr = 2.0 * CM;
+        p.mt = 1.5 * CM;
+        p.mb = 2.0 * CM;
+    });
+    base_font(&mut d, SERIF, 11.0);
+    add_style(&mut d, "Rücksendeangabe", "Standard", "Empfänger", CharProps { size: Some(8.0), underline: Some(LineKind::Single), ..Default::default() }, ParaProps { space_before: Some(34.0), space_after: Some(4.0), ..Default::default() });
+    add_style(&mut d, "Betreff", "Standard", "Textkörper", CharProps { bold: Some(true), ..Default::default() }, ParaProps { space_before: Some(22.0), space_after: Some(12.0), keep_next: Some(true), ..Default::default() });
+    let lines = |t: &str| -> Vec<String> { t.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect() };
+    let or_ph = |t: &str, hint: &str| -> Vec<Run> { if t.trim().is_empty() { vec![ph(hint)] } else { vec![r(t.trim())] } };
+    let mut v: Vec<Para> = Vec::new();
+    if !o.logo.trim().is_empty() {
+        let mut p = pr("Titel", vec![r(o.logo.trim())]);
+        p.p.align = Some(Align::Left);
+        v.push(p);
+    }
+    let sender = lines(&o.sender);
+    if sender.is_empty() {
+        v.push(al(pr("Absender", vec![who(author, "Absender Name")]), Align::Right));
+        v.push(al(pr("Absender", vec![ph("Straße Hausnummer")]), Align::Right));
+        v.push(al(pr("Absender", vec![ph("PLZ Ort")]), Align::Right));
+    } else {
+        for l in &sender {
+            v.push(al(pr("Absender", vec![r(l)]), Align::Right));
+        }
+    }
+    let one_line = if sender.is_empty() { vec![who(author, "Absender Name"), r(" · "), ph("Straße Nr."), r(" · "), ph("PLZ Ort")] } else { vec![r(&sender.join(" · "))] };
+    v.push(pr("Rücksendeangabe", one_line));
+    let rec = lines(&o.recipient);
+    if rec.is_empty() {
+        for h in ["Firma oder Name des Empfängers", "Ansprechpartner / Abteilung", "Straße Hausnummer", "PLZ Ort"] {
+            v.push(pr("Empfänger", vec![ph(h)]));
+        }
+    } else {
+        for l in &rec {
+            v.push(pr("Empfänger", vec![r(l)]));
+        }
+    }
+    let mut dl = or_ph(&o.place, "Ort");
+    dl.push(r(", "));
+    dl.push(date_run(today, "T. MMMM JJJJ"));
+    v.push(al(sb(pr("Standard", dl), 26.0), Align::Right));
+    v.push(pr("Betreff", or_ph(&o.subject, "Betreff")));
+    v.push(sa(pr("Textkörper", or_ph(&o.salutation, "Anrede")), 8.0));
+    v.push(pr("Textkörper", vec![ph("Brieftext")]));
+    v.push(sb(pr("Grußformel", or_ph(&o.closing, "Grußformel")), 8.0));
+    v.push(sb(pr("Unterschrift", if o.signature.trim().is_empty() { vec![who(author, "Vorname Nachname")] } else { vec![r(o.signature.trim())] }), 38.0));
+    finish(&mut d, paras(v));
+    if !o.footer.trim().is_empty() {
+        let runs: Vec<Run> = o.footer.lines().map(str::trim).filter(|l| !l.is_empty()).flat_map(|l| [r(l), r("  ")]).collect();
+        set_footer(&mut d, runs, true);
+    }
+    d.repair();
+    d
+}
+
+/// Kein Etikett: Inhalt der Visitenkarten (eine Zeile je Absatz; die erste ist fett).
+pub fn card_text(name: &str, title: &str, company: &str, street: &str, city: &str, phone: &str, email: &str) -> String {
+    [name, title, company, street, city, phone, email].iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+/// Bogen mit 2 × 5 Visitenkarten (85 × 55 mm), in jeder Karte derselbe Text; die erste Zeile jeder Karte ist fett.
+pub fn business_cards(text: &str) -> Doc {
+    let mut d = crate::ownwrite::merge::labels(text, 2, 5);
+    let (cw, ch) = (85.0 / 25.4 * 72.0, 55.0 / 25.4 * 72.0);
+    let page_w = d.styles.page_or_default("Standard").p.w;
+    let ml = ((page_w - 2.0 * cw) / 2.0).max(0.0);
+    if let Some(ps) = d.styles.page_style_mut("Standard") {
+        ps.p.ml = ml;
+        ps.p.mr = 0.0;
+        ps.p.mt = 36.0;
+    }
+    let mut stories = Vec::new();
+    if let Some(Block::Table(t)) = d.story_mut(BODY).blocks.first_mut() {
+        let t = std::sync::Arc::make_mut(t);
+        t.cols = vec![cw; 2];
+        for row in t.rows.iter_mut() {
+            row.h = RowHeight::Fixed(ch);
+            for c in &row.cells {
+                stories.push(c.story);
+            }
+        }
+    }
+    for s in stories {
+        if let Some(p) = d.story_mut(s).para_mut(0) {
+            for run in p.runs.iter_mut() {
+                run.a.p.bold = Some(true);
+            }
+        }
+    }
+    d.repair();
+    d
+}
+
+/// Etiketten und Visitenkarten abgleichen: Der Inhalt der ersten Zelle der ersten Tabelle kommt in alle anderen
+/// Zellen dieser Tabelle. Liefert die Zahl der überschriebenen Zellen (0, wenn es keine Tabelle gibt).
+pub fn sync_cells(d: &mut Doc) -> usize {
+    let (first, others): (u32, Vec<u32>) = {
+        let Some(t) = d.body().blocks.iter().find_map(|b| b.as_table()) else { return 0 };
+        let all: Vec<u32> = t.rows.iter().flat_map(|r| r.cells.iter().map(|c| c.story)).collect();
+        match all.split_first() {
+            Some((f, rest)) => (*f, rest.to_vec()),
+            None => return 0,
+        }
+    };
+    let Some(src) = d.stories.get(&first).cloned() else { return 0 };
+    let mut n = 0;
+    for s in others {
+        if d.stories.contains_key(&s) {
+            d.stories.insert(s, src.clone());
+            n += 1;
+        }
+    }
+    n
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -734,7 +971,7 @@ mod tests {
     use crate::ownwrite::index::{indexes, update_all};
     use crate::ownwrite::numbering::Numbers;
 
-    const NAMES: [&str; 10] = ["Leeres Dokument", "Brief (DIN 5008)", "Moderner Brief", "Bericht", "Hausarbeit", "Lebenslauf", "Protokoll", "Rechnung", "Einladung", "Bewerbung"];
+    const NAMES: [&str; 12] = ["Leeres Dokument", "Brief (DIN 5008)", "Moderner Brief", "Bericht", "Hausarbeit", "Lebenslauf", "Protokoll", "Rechnung", "Einladung", "Bewerbung", "Fax", "Agenda"];
 
     /// Prüft die Invarianten aus `model.rs` und dass alle Verweise auf Vorlagen und Stories stimmen.
     fn check(d: &Doc, what: &str) {
@@ -965,5 +1202,40 @@ mod tests {
         check(&d2, "Titelseite Tabelle 2");
         assert_eq!(d2.body().para(4).unwrap().p.page_number, Some(1));
         assert!(d2.body().blocks[5].is_table());
+    }
+
+    #[test]
+    fn brief_assistent_fuellt_felder_und_platzhalter() {
+        let mut o = LetterOpts::new("Eva Kern");
+        o.recipient = "Muster GmbH\nHauptstr. 1\n12345 Stadt".into();
+        o.subject = "Angebot".into();
+        o.footer = "Bank: Beispielbank".into();
+        let d = letter(&o, "Eva Kern", "2026-11-29");
+        check(&d, "Brief-Assistent");
+        let texts: Vec<String> = d.body().blocks.iter().filter_map(|b| b.as_para()).map(|p| p.text()).collect();
+        assert!(texts.iter().any(|t| t == "Hauptstr. 1"));
+        assert!(texts.iter().any(|t| t == "Angebot"));
+        assert!(texts.iter().any(|t| t == "Mit freundlichen Grüßen"));
+        assert!(d.styles.page_or_default("Standard").p.footer.on);
+        let leer = letter(&LetterOpts::default(), "", "2026-11-29");
+        check(&leer, "Brief-Assistent leer");
+    }
+
+    #[test]
+    fn visitenkarten_zehn_karten_und_abgleich() {
+        let text = card_text("Eva Kern", "", "Kern GmbH", "Weg 1", "12345 Stadt", "", "eva@example.org");
+        assert_eq!(text.lines().count(), 5);
+        let mut d = business_cards(&text);
+        check(&d, "Visitenkarten");
+        let t = d.body().blocks.iter().find_map(|b| b.as_table()).unwrap();
+        assert_eq!((t.rows.len(), t.cols.len()), (5, 2));
+        // zweite Karte ändern, abgleichen: wieder alle gleich
+        let second = t.rows[0].cells[1].story;
+        d.stories.insert(second, Story::from_paras(vec![Para::with_text("Tabelleninhalt", "anders")]));
+        assert_eq!(sync_cells(&mut d), 9);
+        let t = d.body().blocks.iter().find_map(|b| b.as_table()).unwrap();
+        let first = d.story(t.rows[0].cells[0].story).para(0).unwrap().text();
+        assert_eq!(d.story(t.rows[4].cells[1].story).para(0).unwrap().text(), first);
+        assert_eq!(sync_cells(&mut Doc::new()), 0);
     }
 }

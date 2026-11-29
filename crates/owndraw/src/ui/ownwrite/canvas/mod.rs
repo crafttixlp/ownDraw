@@ -5,6 +5,7 @@
 //! Gezeichnet wird mit denselben Maßen wie im PDF (`owndraw_core::ownwrite::render`): Text Zeichen für Zeichen nach
 //! `fonts::advance`, damit Schreibmarke und Text genau übereinanderliegen.
 
+pub(super) mod forms;
 mod input;
 mod paint;
 
@@ -25,8 +26,12 @@ const PX_PER_PT: f32 = 96.0 / 72.0;
 /// Laufendes Ziehen mit Maus oder Finger.
 #[derive(Clone, Debug)]
 pub(crate) enum Drag {
-    /// Text markieren; `unit` 0 = Zeichen, 1 = Wort, 2 = Absatz; `base` = zuerst markierter Bereich.
+    /// Text markieren; `unit` 0 = Zeichen, 1 = Wort, 2 = Absatz, 3 = Satz; `base` = zuerst markierter Bereich.
     Text { unit: u8, base: (Pos, Pos) },
+    /// Blockauswahl aufziehen (Seite und Startpunkt in pt).
+    Block { page: usize, x: f32, y: f32 },
+    /// Markierten Text ziehen (verschieben, mit Strg kopieren); `moving` erst nach ein paar Punkten Bewegung.
+    DropText { start: Pos2, moving: bool, copy: bool },
     /// Objekt verschieben (startet erst nach ein paar Punkten Bewegung). `base` = Rahmen-x/y bei Versatz 0.
     Move { id: u32, start: Pos2, moving: bool, base: Option<(f32, f32)>, as_char: bool },
     /// Größe ändern an Griff `h` (0..8: Ecken oben links, oben rechts, unten rechts, unten links, dann Kanten oben,
@@ -144,6 +149,10 @@ pub fn arrange(sizes: &[(f32, f32)], k: f32, avail_w: f32, mode: i32, gap: f32, 
                 i += 2;
             }
         }
+        m if m >= 10 => {
+            let n = (m - 10).max(1) as usize;
+            rows = (0..px.len()).step_by(n).map(|a| (a..(a + n).min(px.len())).collect()).collect();
+        }
         _ => rows = (0..px.len()).map(|i| vec![i]).collect(),
     }
     let row_w = |r: &Vec<usize>| -> f32 {
@@ -180,6 +189,30 @@ pub fn arrange(sizes: &[(f32, f32)], k: f32, avail_w: f32, mode: i32, gap: f32, 
     (out, Vec2::new(cw, y.max(gap)))
 }
 
+/// Sichtbarer Bereich einer Seite bei „Leerraum ausblenden“ (pt): ab der Oberkante des Textbereichs bis zum Ende
+/// des Inhalts darin (mindestens eine Zeile hoch).
+pub fn page_crop(pg: &owndraw_core::ownwrite::layout::Page) -> (f32, f32) {
+    use owndraw_core::ownwrite::layout::Item;
+    let top = pg.body.y.max(0.0);
+    let limit = pg.body.bottom().min(pg.h);
+    let mut bot = top;
+    for it in &pg.items {
+        let (y0, y1) = match it {
+            Item::Fill { r, .. } => (r.y, r.bottom()),
+            Item::Line(l) => (l.y, l.y + l.h),
+            Item::Frame(f) => (f.r.y, f.r.bottom()),
+            Item::Inline(i) => (i.r.y, i.r.bottom()),
+            Item::Stroke { y0, y1, .. } => (y0.min(*y1), y0.max(*y1)),
+            _ => continue,
+        };
+        if y1.is_finite() && y0 < limit && y1 > top {
+            bot = bot.max(y1.min(limit));
+        }
+    }
+    let bot = (bot + 4.0).min(limit).max((top + 24.0).min(pg.h));
+    (top, bot.max(top + 1.0))
+}
+
 /// Zeichnet die Dokumentansicht in den übrigen Platz und verarbeitet die Eingabe.
 pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
     let mut st = std::mem::take(&mut w.canvas);
@@ -189,6 +222,7 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
 
 fn show_inner(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Shared) {
     let ctx = ui.ctx().clone();
+    forms::popup(w, &ctx, sh);
     let avail = ui.available_rect_before_wrap();
     let narrow = super::narrow(&ctx);
     // Zwei-Finger-Spreizen / Strg+Mausrad: um den Zeiger zoomen
@@ -216,6 +250,7 @@ fn show_inner(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Shared
     let room_w = (avail.width() - 2.0 * gap - side - 14.0).max(40.0);
     let room_h = (avail.height() - 2.0 * gap).max(40.0);
     let fit = match w.view.zoom_mode {
+        _ if web => None,
         ZoomMode::Manual => None,
         ZoomMode::Page => Some((room_w / pw).min(room_h / ph)),
         ZoomMode::Width => Some(room_w / pw),
@@ -228,8 +263,40 @@ fn show_inner(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Shared
         w.view.zoom = (k / PX_PER_PT).clamp(0.2, 6.0);
     }
     let k = w.view.zoom * PX_PER_PT;
-    let mode = if web { 0 } else { w.view.page_view };
-    let (rects, content) = arrange(&sizes, k, avail.width(), mode, gap, side);
+    // Weblayout: Satzbreite folgt der Fensterbreite
+    if web {
+        let want = ((avail.width() - 14.0) / k).clamp(60.0, 20000.0);
+        if (want - w.view.web_w).abs() > 1.0 {
+            w.view.web_w = want;
+            w.relayout();
+            ctx.request_repaint();
+        }
+    }
+    // -1 = automatisch (so viele Seiten nebeneinander, wie passen); mit fester Spaltenzahl ab 10 (10 + Spalten)
+    let mode = if web {
+        0
+    } else if w.view.page_view == 1 && w.view.page_cols > 0 {
+        10 + w.view.page_cols.min(8) as i32
+    } else if w.view.page_view < 0 {
+        1
+    } else {
+        w.view.page_view
+    };
+    // Leerraum ausblenden: je Seite nur der Bereich von der Textoberkante bis zum Ende des Inhalts
+    let crop: Option<Vec<(f32, f32)>> = (w.view.hide_ws && !web && mode == 0).then(|| w.lay().pages.iter().map(page_crop).collect());
+    let gap = if crop.is_some() { gap.min(4.0) } else { gap };
+    let (rects, vis, content) = match &crop {
+        Some(cr) => {
+            let vs: Vec<(f32, f32)> = sizes.iter().zip(cr.iter()).map(|((pw, _), (t, b))| (*pw, (b - t).max(1.0))).collect();
+            let (vis, content) = arrange(&vs, k, avail.width(), 0, gap, side);
+            let full = vis.iter().zip(cr.iter()).zip(sizes.iter()).map(|((v, (t, _)), (pw, ph))| Rect::from_min_size(Pos2::new(v.min.x, v.min.y - t * k), Vec2::new(pw * k, ph * k))).collect();
+            (full, vis, content)
+        }
+        None => {
+            let (r, c) = arrange(&sizes, k, avail.width(), mode, gap, side);
+            (r, Vec::new(), c)
+        }
+    };
     // Rollziele
     let vp_size = avail.size();
     if let Some((pg, x, y, p)) = zoom_anchor {
@@ -301,7 +368,8 @@ fn show_inner(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Shared
         st.vp = Some(vp);
         st.origin = origin;
         let pages: Vec<Rect> = rects.iter().map(|r| r.translate(origin.to_vec2())).collect();
-        w.geo = super::Geo { k, view: ui.clip_rect(), pages };
+        let vis: Vec<Rect> = vis.iter().map(|r| r.translate(origin.to_vec2())).collect();
+        w.geo = super::Geo { k, view: ui.clip_rect(), pages, vis };
         // oberste sichtbare Seite
         st.top_page = rects.iter().position(|r| r.max.y > vp.min.y + 4.0).unwrap_or(0).min(rects.len().saturating_sub(1));
         let rect = Rect::from_min_size(origin, content.max(vp.size()));
@@ -316,6 +384,24 @@ mod tests {
     use super::*;
 
     const A4: (f32, f32) = (595.0, 842.0);
+
+    #[test]
+    fn leerraum_ausblenden_und_weblayout() {
+        let mut w = Writer::open(super::super::demo::sample(true), None);
+        let lay = w.layout().clone();
+        for pg in &lay.pages {
+            let (t, b) = page_crop(pg);
+            assert!(t >= pg.body.y - 0.01 && b <= pg.body.bottom() + 0.01 && b > t, "{t} {b}");
+        }
+        // Weblayout: der Satz folgt der eingestellten Breite, Druck behält die Seiten
+        w.view.web = true;
+        w.view.web_w = 300.0;
+        w.relayout();
+        let n = w.layout().pages.len();
+        assert_eq!(n, 1);
+        assert_eq!(w.layout().pages[0].w, 300.0);
+        assert_eq!(w.print_layout().pages.len(), lay.pages.len());
+    }
 
     #[test]
     fn einzelseiten_untereinander_mittig() {
@@ -363,7 +449,7 @@ mod tests {
     fn bildschirm_und_seite() {
         let (r, _) = arrange(&[A4, A4], 1.5, 1200.0, 0, 16.0, 0.0);
         let o = Pos2::new(10.0, 50.0);
-        let geo = crate::ui::ownwrite::Geo { k: 1.5, view: Rect::EVERYTHING, pages: r.iter().map(|r| r.translate(o.to_vec2())).collect() };
+        let geo = crate::ui::ownwrite::Geo { k: 1.5, view: Rect::EVERYTHING, pages: r.iter().map(|r| r.translate(o.to_vec2())).collect(), vis: Vec::new() };
         for (pg, x, y) in [(0usize, 100.0f32, 200.0f32), (1, 590.0, 5.0)] {
             let s = geo.to_screen(pg, x, y);
             let (p2, x2, y2) = geo.to_page(s);

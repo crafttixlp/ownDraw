@@ -5,6 +5,7 @@ use crate::canvas::VOp;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
+use image::ImageEncoder;
 use tiny_skia::{Pixmap, Transform};
 
 /// Objekt-Schreiber mit Offset-Tabelle (Index = Objektnummer − 1, 0 = noch nicht geschrieben).
@@ -45,6 +46,112 @@ struct Doc {
     alphas: BTreeSet<u8>,
     xobj: Vec<(String, usize)>,
     images: HashMap<[u8; 32], usize>,
+    /// JPEG-Qualität (1–100) für Bilder ohne Transparenz; `None` = verlustfrei.
+    jpeg: Option<u8>,
+    /// Höchste Auflösung der Bilder in dpi; `None` = unbegrenzt.
+    max_dpi: Option<u32>,
+}
+
+/// Ziel eines Links im PDF.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PdfTarget {
+    /// Webadresse oder andere URI.
+    Uri(String),
+    /// Stelle im Dokument: Seite (ab 0) und y (pt von oben).
+    Page { page: usize, y: f32 },
+}
+
+/// Klickbare Fläche (Seitenkoordinaten in pt, Ursprung oben links).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PdfLink {
+    pub page: usize,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub target: PdfTarget,
+}
+
+/// Kommentar als Anmerkung (Sprechblase) im PDF.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PdfNote {
+    pub page: usize,
+    pub x: f32,
+    pub y: f32,
+    pub author: String,
+    pub text: String,
+}
+
+/// Eintrag der Lesezeichen-Gliederung; `level` ab 1.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PdfOutline {
+    pub level: u8,
+    pub title: String,
+    pub page: usize,
+    pub y: f32,
+}
+
+/// Formularfeld im PDF.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PdfField {
+    pub page: usize,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub name: String,
+    pub value: String,
+    /// Kontrollkästchen statt Textfeld.
+    pub check: bool,
+}
+
+/// Ansicht beim Öffnen.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum PdfZoom {
+    #[default]
+    Standard,
+    /// Ganze Seite.
+    FitPage,
+    /// Seitenbreite.
+    FitWidth,
+    /// Fester Maßstab in Prozent.
+    Percent(f32),
+}
+
+/// Seitenanordnung beim Öffnen.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum PdfLayout {
+    #[default]
+    Standard,
+    Single,
+    Continuous,
+    /// Zwei Spalten, erste Seite links.
+    TwoLeft,
+    /// Zwei Spalten, erste Seite rechts (wie ein Buch).
+    TwoRight,
+}
+
+/// Zusätze für [`pdf_ex`].
+#[derive(Clone, Debug, Default)]
+pub struct PdfOpts {
+    pub outline: Vec<PdfOutline>,
+    pub links: Vec<PdfLink>,
+    pub notes: Vec<PdfNote>,
+    pub fields: Vec<PdfField>,
+    /// Seite (ab 0), die beim Öffnen gezeigt wird.
+    pub first_page: usize,
+    pub zoom: PdfZoom,
+    pub layout: PdfLayout,
+    /// Lesezeichen-Leiste beim Öffnen zeigen (nur mit Gliederung).
+    pub show_outline: bool,
+    /// Fenster an die Seite anpassen, Titel in der Titelleiste.
+    pub fit_window: bool,
+    /// JPEG-Qualität 1–100 (0 = verlustfrei).
+    pub jpeg: u8,
+    /// Höchste Bildauflösung in dpi (0 = unbegrenzt).
+    pub max_dpi: u32,
+    /// Sprache des Dokuments („de-DE“); leer = nicht angegeben.
+    pub lang: String,
 }
 
 fn n3(v: f32) -> String {
@@ -106,7 +213,14 @@ impl Doc {
             String::new()
         };
         let id = self.w.alloc();
-        self.w.stream(id, &format!("/Type /XObject /Subtype /Image /Width {iw} /Height {ih} /ColorSpace /DeviceRGB /BitsPerComponent 8{smask}"), &rgbv, true);
+        let jpg = match self.jpeg {
+            Some(q) if smask.is_empty() => jpeg_bytes(&rgbv, iw, ih, q),
+            _ => None,
+        };
+        match jpg {
+            Some(j) => self.w.stream(id, &format!("/Type /XObject /Subtype /Image /Width {iw} /Height {ih} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode"), &j, false),
+            None => self.w.stream(id, &format!("/Type /XObject /Subtype /Image /Width {iw} /Height {ih} /ColorSpace /DeviceRGB /BitsPerComponent 8{smask}"), &rgbv, true),
+        }
         self.xobj.push((format!("Im{id}"), id));
         self.images.insert(key, id);
         id
@@ -167,9 +281,17 @@ impl Doc {
                     if ![m.sx, m.kx, m.ky, m.sy, m.tx, m.ty].iter().all(|v| v.is_finite()) {
                         continue;
                     }
-                    let id = self.image(pm);
                     let (iw, ih) = (pm.width() as f32, pm.height() as f32);
-                    // Einheitsquadrat (y nach oben) → Bildpixel → Ausgaberaum
+                    let small;
+                    let pm = match self.max_dpi.and_then(|d| reduce(pm, m, d)) {
+                        Some(p) => {
+                            small = p;
+                            &small
+                        }
+                        None => pm,
+                    };
+                    let id = self.image(pm);
+                    // Einheitsquadrat (y nach oben) → Bildpixel → Ausgaberaum (Maße des Originals; verkleinerte Bilder füllen dasselbe Quadrat)
                     let mm = Transform::from_row(m.sx * iw, m.ky * iw, -m.kx * ih, -m.sy * ih, m.kx * ih + m.tx, m.sy * ih + m.ty);
                     let n = |v: f32| num(v, 5);
                     let _ = writeln!(bufs.last_mut().unwrap(), "q {} {} {} {} {} {} cm /Im{id} Do Q", n(mm.sx), n(mm.ky), n(mm.kx), n(mm.sy), n(mm.tx), n(mm.ty));
@@ -204,6 +326,37 @@ impl Doc {
         }
         bufs.pop().unwrap_or_default()
     }
+}
+
+
+/// JPEG aus RGB-Bytes (Qualität 1–100); `None` bei Fehlern.
+fn jpeg_bytes(rgb: &[u8], w: u32, h: u32, q: u8) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, q.clamp(1, 100));
+    enc.write_image(rgb, w, h, image::ExtendedColorType::Rgb8).ok()?;
+    Some(out)
+}
+
+/// Verkleinert ein Bild, wenn es bei der gezeigten Größe mehr als `max_dpi` hätte.
+fn reduce(pm: &Pixmap, m: &Transform, max_dpi: u32) -> Option<Pixmap> {
+    if max_dpi == 0 {
+        return None;
+    }
+    let (iw, ih) = (pm.width() as f32, pm.height() as f32);
+    let wpt = (m.sx * iw).hypot(m.ky * iw);
+    let hpt = (m.kx * ih).hypot(m.sy * ih);
+    if !(wpt.is_finite() && hpt.is_finite()) || wpt < 0.5 || hpt < 0.5 {
+        return None;
+    }
+    let dpi = (iw / wpt * 72.0).max(ih / hpt * 72.0);
+    if dpi <= max_dpi as f32 * 1.05 {
+        return None;
+    }
+    let k = max_dpi as f32 / dpi;
+    let (nw, nh) = (((iw * k).round() as u32).max(1), ((ih * k).round() as u32).max(1));
+    let src = image::RgbaImage::from_raw(pm.width(), pm.height(), pm.data().to_vec())?;
+    let r = image::imageops::resize(&src, nw, nh, image::imageops::FilterType::Triangle);
+    Pixmap::from_vec(r.into_raw(), tiny_skia::IntSize::from_wh(nw, nh)?)
 }
 
 /// PDF-Textstring: ASCII als Literal, sonst UTF-16BE mit BOM.
@@ -317,24 +470,97 @@ pub(crate) fn srgb_icc() -> Vec<u8> {
 
 /// Mehrseitiges PDF; jede Seite (ops, w, h) mit Größe w × h Punkt. `pdfa` = PDF/A-2b (XMP, sRGB-OutputIntent).
 pub fn pdf(pages: &[(Vec<VOp>, f32, f32)], pdfa: bool, title: &str) -> Vec<u8> {
+    pdf_ex(pages, pdfa, title, &PdfOpts::default())
+}
+
+/// Linke Maske für einen Kreis der Gliederung: Baum aus den flachen Einträgen (Ebene → Eltern).
+fn outline_tree(items: &[PdfOutline]) -> (Vec<Option<usize>>, Vec<Vec<usize>>, Vec<usize>) {
+    let mut parent = vec![None; items.len()];
+    let mut kids: Vec<Vec<usize>> = vec![Vec::new(); items.len()];
+    let mut top = Vec::new();
+    let mut stack: Vec<usize> = Vec::new();
+    for (i, it) in items.iter().enumerate() {
+        while stack.last().is_some_and(|&j| items[j].level >= it.level) {
+            stack.pop();
+        }
+        match stack.last() {
+            Some(&p) => {
+                parent[i] = Some(p);
+                kids[p].push(i);
+            }
+            None => top.push(i),
+        }
+        stack.push(i);
+    }
+    (parent, kids, top)
+}
+
+/// Wie [`pdf`], aber mit Lesezeichen, Links, Anmerkungen, Formularfeldern, Öffnen-Einstellungen und Bildoptionen.
+pub fn pdf_ex(pages: &[(Vec<VOp>, f32, f32)], pdfa: bool, title: &str, opts: &PdfOpts) -> Vec<u8> {
     let mut w = W { out: Vec::new(), offs: Vec::new() };
     w.out.extend_from_slice(b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
     let (cat, tree, res) = (w.alloc(), w.alloc(), w.alloc());
-    let mut d = Doc { w, res, alphas: BTreeSet::new(), xobj: Vec::new(), images: HashMap::new() };
+    let jpeg = (opts.jpeg > 0).then_some(opts.jpeg.min(100));
+    let max_dpi = (opts.max_dpi > 0).then_some(opts.max_dpi);
+    let mut d = Doc { w, res, alphas: BTreeSet::new(), xobj: Vec::new(), images: HashMap::new(), jpeg, max_dpi };
     let leer: [(Vec<VOp>, f32, f32); 1] = [(Vec::new(), 595.0, 842.0)];
     let pages = if pages.is_empty() { &leer[..] } else { pages };
+    // Seitenobjekte vorab, damit Links und Gliederung auf spätere Seiten zeigen können
+    let pids: Vec<usize> = pages.iter().map(|_| d.w.alloc()).collect();
+    let sizes: Vec<(f32, f32)> = pages.iter().map(|(_, pw, ph)| (dim(*pw), dim(*ph))).collect();
+    let mut helv = 0usize;
+    let mut field_ids: Vec<usize> = Vec::new();
     let mut kids = Vec::new();
-    for (ops, pw, ph) in pages {
-        let (pw, ph) = (dim(*pw), dim(*ph));
+    for (pi, (ops, _, _)) in pages.iter().enumerate() {
+        let (pw, ph) = sizes[pi];
         let body = d.content(ops, pw, ph);
         let c = format!("1 0 0 -1 0 {} cm\n{body}", n3(ph));
         let cid = d.w.alloc();
         d.w.stream(cid, "", c.as_bytes(), true);
-        let pid = d.w.alloc();
+        let pid = pids[pi];
+        let mut annots: Vec<String> = Vec::new();
+        let rect = |x: f32, y: f32, rw: f32, rh: f32| format!("[{} {} {} {}]", n3(x), n3(ph - y - rh), n3(x + rw), n3(ph - y));
+        for l in opts.links.iter().filter(|l| l.page == pi) {
+            let dest = match &l.target {
+                PdfTarget::Uri(u) => format!("/A << /S /URI /URI {} >>", pdf_text_ascii(u)),
+                PdfTarget::Page { page, y } => match pids.get(*page) {
+                    Some(t) => {
+                        let ty = sizes.get(*page).map(|s| s.1).unwrap_or(842.0);
+                        format!("/Dest [{t} 0 R /XYZ 0 {} null]", n3((ty - y).clamp(0.0, ty)))
+                    }
+                    None => continue,
+                },
+            };
+            let id = d.w.alloc();
+            d.w.obj(id, &format!("<< /Type /Annot /Subtype /Link /Rect {} /Border [0 0 0] {dest} >>", rect(l.x, l.y, l.w.max(0.5), l.h.max(0.5))));
+            annots.push(format!("{id} 0 R"));
+        }
+        for n in opts.notes.iter().filter(|n| n.page == pi) {
+            let id = d.w.alloc();
+            d.w.obj(id, &format!("<< /Type /Annot /Subtype /Text /Rect {} /Contents {} /T {} /Name /Comment /F 28 /C [1 0.85 0.2] >>", rect(n.x, n.y, 16.0, 16.0), pdf_text(&n.text), pdf_text(&n.author)));
+            annots.push(format!("{id} 0 R"));
+        }
+        for f in opts.fields.iter().filter(|f| f.page == pi) {
+            if helv == 0 {
+                helv = d.w.alloc();
+                d.w.obj(helv, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+            }
+            let id = d.w.alloc();
+            let r = rect(f.x, f.y, f.w.max(4.0), f.h.max(4.0));
+            if f.check {
+                let on = if f.value == "1" { "/Yes" } else { "/Off" };
+                d.w.obj(id, &format!("<< /Type /Annot /Subtype /Widget /FT /Btn /T {} /Rect {r} /F 4 /V {on} /AS {on} /MK << /CA (4) >> /DA (/Helv 0 Tf 0 g) /BS << /W 1 /S /S >> >>", pdf_text(&f.name)));
+            } else {
+                d.w.obj(id, &format!("<< /Type /Annot /Subtype /Widget /FT /Tx /T {} /Rect {r} /F 4 /V {} /DA (/Helv 10 Tf 0 g) /BS << /W 1 /S /S >> >>", pdf_text(&f.name), pdf_text(&f.value)));
+            }
+            annots.push(format!("{id} 0 R"));
+            field_ids.push(id);
+        }
+        let an = if annots.is_empty() { String::new() } else { format!(" /Annots [{}]", annots.join(" ")) };
         d.w.obj(
             pid,
             &format!(
-                "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 {} {}] /Resources {res} 0 R /Contents {cid} 0 R /Group << /S /Transparency /CS /DeviceRGB >> >>",
+                "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 {} {}] /Resources {res} 0 R /Contents {cid} 0 R /Group << /S /Transparency /CS /DeviceRGB >>{an} >>",
                 n3(pw),
                 n3(ph)
             ),
@@ -390,6 +616,76 @@ pub fn pdf(pages: &[(Vec<VOp>, f32, f32)], pdfa: bool, title: &str) -> Vec<u8> {
             " /Metadata {meta} 0 R /OutputIntents [<< /Type /OutputIntent /S /GTS_PDFA1 /OutputConditionIdentifier (sRGB) /Info (sRGB IEC61966-2.1) /DestOutputProfile {icc} 0 R >>]"
         );
     }
+    // Lesezeichen
+    let valid: Vec<PdfOutline> = opts.outline.iter().filter(|o| o.page < pids.len()).cloned().collect();
+    if !valid.is_empty() {
+        let (parent, children, top) = outline_tree(&valid);
+        let root = w.alloc();
+        let ids: Vec<usize> = valid.iter().map(|_| w.alloc()).collect();
+        // Anzahl sichtbarer Nachfahren (alles offen)
+        fn count(i: usize, kids: &[Vec<usize>]) -> usize {
+            kids[i].iter().map(|&k| 1 + count(k, kids)).sum()
+        }
+        let link = |list: &[usize], pos: usize| -> (String, String) {
+            let prev = if pos > 0 { format!(" /Prev {} 0 R", ids[list[pos - 1]]) } else { String::new() };
+            let next = if pos + 1 < list.len() { format!(" /Next {} 0 R", ids[list[pos + 1]]) } else { String::new() };
+            (prev, next)
+        };
+        let mut siblings_of: Vec<(usize, Vec<usize>)> = Vec::new();
+        for i in 0..valid.len() {
+            siblings_of.push((i, match parent[i] {
+                Some(p) => children[p].clone(),
+                None => top.clone(),
+            }));
+        }
+        for (i, sib) in &siblings_of {
+            let it = &valid[*i];
+            let pos = sib.iter().position(|x| x == i).unwrap_or(0);
+            let (prev, next) = link(sib, pos);
+            let par = parent[*i].map(|p| ids[p]).unwrap_or(root);
+            let ph = sizes[it.page].1;
+            let ch = if children[*i].is_empty() {
+                String::new()
+            } else {
+                format!(" /First {} 0 R /Last {} 0 R /Count {}", ids[children[*i][0]], ids[*children[*i].last().unwrap_or(&0)], count(*i, &children))
+            };
+            w.obj(ids[*i], &format!("<< /Title {} /Parent {par} 0 R{prev}{next}{ch} /Dest [{} 0 R /XYZ 0 {} null] >>", pdf_text(&it.title), pids[it.page], n3((ph - it.y).clamp(0.0, ph))));
+        }
+        let total: usize = top.iter().map(|&t| 1 + count(t, &children)).sum();
+        w.obj(root, &format!("<< /Type /Outlines /First {} 0 R /Last {} 0 R /Count {total} >>", ids[top[0]], ids[*top.last().unwrap_or(&0)]));
+        let _ = write!(extra, " /Outlines {root} 0 R");
+        if opts.show_outline {
+            extra.push_str(" /PageMode /UseOutlines");
+        }
+    }
+    // Öffnen-Einstellungen
+    let fp = opts.first_page.min(pids.len() - 1);
+    let zoom = match opts.zoom {
+        PdfZoom::Standard => None,
+        PdfZoom::FitPage => Some("/Fit".to_string()),
+        PdfZoom::FitWidth => Some("/FitH null".to_string()),
+        PdfZoom::Percent(p) => Some(format!("/XYZ null null {}", num((p / 100.0).clamp(0.05, 16.0), 3))),
+    };
+    if zoom.is_some() || fp > 0 {
+        let _ = write!(extra, " /OpenAction [{} 0 R {}]", pids[fp], zoom.unwrap_or_else(|| "/XYZ null null 0".into()));
+    }
+    match opts.layout {
+        PdfLayout::Standard => {}
+        PdfLayout::Single => extra.push_str(" /PageLayout /SinglePage"),
+        PdfLayout::Continuous => extra.push_str(" /PageLayout /OneColumn"),
+        PdfLayout::TwoLeft => extra.push_str(" /PageLayout /TwoColumnLeft"),
+        PdfLayout::TwoRight => extra.push_str(" /PageLayout /TwoColumnRight"),
+    }
+    if opts.fit_window || !title.is_empty() {
+        let _ = write!(extra, " /ViewerPreferences << /DisplayDocTitle {}{} >>", !title.is_empty(), if opts.fit_window { " /FitWindow true" } else { "" });
+    }
+    if !opts.lang.is_empty() {
+        let _ = write!(extra, " /Lang {}", pdf_text_ascii(&opts.lang));
+    }
+    if !field_ids.is_empty() {
+        let list: Vec<String> = field_ids.iter().map(|i| format!("{i} 0 R")).collect();
+        let _ = write!(extra, " /AcroForm << /Fields [{}] /DA (/Helv 0 Tf 0 g) /DR << /Font << /Helv {helv} 0 R >> >> /NeedAppearances true >>", list.join(" "));
+    }
     w.obj(cat, &format!("<< /Type /Catalog /Pages {tree} 0 R{extra} >>"));
     // Datei-ID aus dem Inhalt
     let id: String = Sha256::digest(&w.out)[..16].iter().map(|b| format!("{b:02X}")).collect();
@@ -401,6 +697,20 @@ pub fn pdf(pages: &[(Vec<VOp>, f32, f32)], pdfa: bool, title: &str) -> Vec<u8> {
     let _ = write!(x, "trailer\n<< /Size {} /Root {cat} 0 R /Info {info} 0 R /ID [<{id}> <{id}>] >>\nstartxref\n{xref}\n%%EOF\n", w.offs.len() + 1);
     w.out.extend_from_slice(x.as_bytes());
     w.out
+}
+
+/// Nur ASCII als Literal (für URIs und Sprachkennungen); Sonstiges wird zu `?`.
+fn pdf_text_ascii(s: &str) -> String {
+    let mut o = String::from("(");
+    for c in s.chars() {
+        let c = if (' '..='~').contains(&c) { c } else { '?' };
+        if matches!(c, '(' | ')' | '\\') {
+            o.push('\\');
+        }
+        o.push(c);
+    }
+    o.push(')');
+    o
 }
 
 #[cfg(test)]
@@ -451,7 +761,7 @@ mod tests {
 
     #[test]
     fn pdf_inhalt() {
-        let mut d = Doc { w: W { out: Vec::new(), offs: vec![0] }, res: 1, alphas: BTreeSet::new(), xobj: Vec::new(), images: HashMap::new() };
+        let mut d = Doc { w: W { out: Vec::new(), offs: vec![0] }, res: 1, alphas: BTreeSet::new(), xobj: Vec::new(), images: HashMap::new(), jpeg: None, max_dpi: None };
         let c = d.content(&sample_ops(), 100.0, 80.0);
         assert!(c.contains("5 5 m\n25.5 5 l"));
         assert!(!c.contains("W n"), "Clip liegt im Form-XObject der Gruppe");

@@ -4,10 +4,10 @@
 //! Rechnet genau wie der Satz: Zeichen für Zeichen mit `fonts::advance * scale_x + spacing`.
 
 use super::fonts::{self, Family, FontKey};
-use super::layout::{Item, Layout, Line, Page, Rect, Seg};
+use super::layout::{CharFx, Item, Layout, Line, Page, Rect, Seg};
 use super::model::{Control, ControlKind, Doc, Inline};
 use super::objects::{self, line_ops, rect_op, transform_ops, INK};
-use super::props::{LineKind, Strike};
+use super::props::{BorderStyle, Emphasis, LineKind, Relief, Strike};
 use crate::canvas::VOp;
 use tiny_skia::{FillRule, Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Rect as SkRect, Transform};
 
@@ -105,52 +105,154 @@ fn glyph_path(pos: &[(char, f32)], font: FontKey, size: f32, base: f32, sx: f32)
     pb.finish()
 }
 
-/// Ein Textstück samt Hintergrund, Schatten, Kontur und Linien.
+/// Deckkraft `a` (0..=1) in die Farbe einrechnen.
+fn mul_alpha(c: u32, a: f32) -> u32 {
+    if !(a < 0.999) {
+        return c;
+    }
+    let al = ((c >> 24) as f32 * a.clamp(0.0, 1.0)).round() as u32;
+    (al << 24) | (c & 0x00FF_FFFF)
+}
+
+/// Kreis als Pfad.
+fn circle(x: f32, y: f32, r: f32) -> Option<Path> {
+    let mut pb = PathBuilder::new();
+    pb.push_circle(x, y, r.max(0.05));
+    pb.finish()
+}
+
+/// Ein Textstück samt Hintergrund, Umrandung, Schatten, Relief, Kontur, Betonungszeichen und Linien.
 fn seg_ops(ops: &mut Vec<VOp>, l: &Line, s: &Seg) {
-    if s.bg != 0 {
+    let fx = &s.fx;
+    let (font, size) = (s.font, if s.size.is_finite() && s.size > 0.0 { s.size } else { 10.0 });
+    let al = |c: u32| mul_alpha(c, fx.alpha);
+    let blank = s.text.trim().is_empty();
+    let base = l.base + s.dy;
+    // Zeichenumrandung samt Schatten
+    if fx.border.visible() && !blank && s.w > 0.0 {
+        let (asc, desc) = fonts::metrics(font, size);
+        let pad = if fx.border_pad.is_finite() { fx.border_pad.max(0.0) } else { 1.0 };
+        let (x0, y0, x1, y1) = (s.x - pad, base - asc - pad, s.x + s.w + pad, base + desc + pad);
+        if fx.border_shadow > 0.0 {
+            let d = fx.border_shadow;
+            rect_op(ops, x0 + d, y0 + d, x1 + d, y1 + d, al(col(fx.border_shadow_color, 0xFF808080)));
+        }
+        if s.bg != 0 {
+            rect_op(ops, x0, y0, x1, y1, col(s.bg, 0));
+        }
+        let (bw, bc, st) = (fx.border.w, al(col(fx.border.color, INK)), fx.border.style);
+        line_ops(ops, x0, y0, x1, y0, bw, bc, st);
+        line_ops(ops, x1, y0, x1, y1, bw, bc, st);
+        line_ops(ops, x1, y1, x0, y1, bw, bc, st);
+        line_ops(ops, x0, y1, x0, y0, bw, bc, st);
+    }
+    if s.bg != 0 && !(fx.border.visible() && !blank && s.w > 0.0) {
         rect_op(ops, s.x, l.y, s.x + s.w, l.y + l.h, col(s.bg, 0));
     }
-    let (font, size) = (s.font, if s.size.is_finite() && s.size > 0.0 { s.size } else { 10.0 });
-    let base = l.base + s.dy;
-    let color = col(s.color, INK);
+    let color = al(col(s.color, INK));
     let sx = if s.scale_x.is_finite() && s.scale_x > 0.0 { s.scale_x } else { 1.0 };
     let sp = if s.spacing.is_finite() { s.spacing } else { 0.0 };
+    let rot = if matches!(fx.rot, 90 | 270) && !blank { fx.rot } else { 0 };
     let mut pos = Vec::with_capacity(s.text.len());
-    let mut pen = s.x;
-    for ch in s.text.chars() {
+    let mut pen = if rot == 0 { s.x } else { 0.0 };
+    let txt: &str = if rot == 0 { &s.text } else { s.text.trim_end() };
+    let mut prev: Option<char> = None;
+    for ch in txt.chars() {
+        if let (true, Some(p)) = (s.kern, prev) {
+            pen += fonts::kern(font, p, ch, size) * sx;
+        }
         pos.push((ch, pen));
         pen += fonts::advance(font, ch, size) * sx + sp;
+        prev = Some(ch);
     }
-    if let Some(p) = glyph_path(&pos, font, size, base, sx) {
+    // Lage des Textpfads: unverändert oder um 90° bzw. 270° gedreht (Wort steht senkrecht in der Zeile)
+    let (path0, tr) = if rot == 0 {
+        (glyph_path(&pos, font, size, base, sx), Transform::identity())
+    } else {
+        let len = CharFx::text_len(s);
+        let f = if fx.fit && len > l.h && len > 0.0 { (l.h / len).clamp(0.05, 1.0) } else { 1.0 };
+        let (asc, desc) = fonts::metrics(font, size);
+        let off = (asc + desc) * (1.0 - f) / 2.0;
+        let mid = l.y + l.h / 2.0;
+        let t = if rot == 90 {
+            Transform::from_row(0.0, -f, f, 0.0, s.x + off + f * asc, mid + len * f / 2.0)
+        } else {
+            Transform::from_row(0.0, f, -f, 0.0, s.x + off + f * desc, mid - len * f / 2.0)
+        };
+        (glyph_path(&pos, font, size, 0.0, sx), t)
+    };
+    let shifted = |p: &Path, dx: f32, dy: f32| -> Option<Path> { p.clone().transform(tr.post_translate(dx, dy)) };
+    if let Some(p) = path0 {
+        let d = (size * 0.05).max(0.4);
         if s.shadow {
-            let d = (size * 0.05).max(0.4);
-            if let Some(q) = p.clone().transform(Transform::from_translate(d, d)) {
-                ops.push(VOp::Fill(q, 0x80808080));
+            if let Some(q) = shifted(&p, d, d) {
+                ops.push(VOp::Fill(q, al(0x80808080)));
             }
         }
-        if s.outline {
-            ops.push(VOp::Stroke { path: p, color, width: (size * 0.03).max(0.3), round_cap: false, dash: None });
-        } else {
-            ops.push(VOp::Fill(p, color));
+        match fx.relief {
+            Relief::None => {}
+            Relief::Raised => {
+                let r = (size * 0.04).max(0.3);
+                for (dx, dy, c) in [(r, r, 0xFF808080u32), (-r, -r, 0xFFFFFFFF)] {
+                    if let Some(q) = shifted(&p, dx, dy) {
+                        ops.push(VOp::Fill(q, al(c)));
+                    }
+                }
+            }
+            Relief::Engraved => {
+                let r = (size * 0.04).max(0.3);
+                for (dx, dy, c) in [(-r, -r, 0xFF808080u32), (r, r, 0xFFFFFFFF)] {
+                    if let Some(q) = shifted(&p, dx, dy) {
+                        ops.push(VOp::Fill(q, al(c)));
+                    }
+                }
+            }
+        }
+        if let Some(q) = shifted(&p, 0.0, 0.0) {
+            if s.outline {
+                ops.push(VOp::Stroke { path: q, color, width: (size * 0.03).max(0.3), round_cap: false, dash: None });
+            } else {
+                ops.push(VOp::Fill(q, color));
+            }
         }
     }
+    // Betonungszeichen
+    let (marks, r) = fx.emph_marks(s, base);
+    for (mx, my) in marks {
+        match fx.emph {
+            Emphasis::None => {}
+            Emphasis::Dot => fill(ops, circle(mx, my, r), color),
+            Emphasis::Disc => fill(ops, circle(mx, my, r * 1.5), color),
+            Emphasis::Circle => stroke(ops, circle(mx, my, r * 1.3), color, (r * 0.45).max(0.3)),
+            Emphasis::Accent => {
+                let mut pb = PathBuilder::new();
+                pb.move_to(mx - r, my + r * 1.2);
+                pb.line_to(mx + r, my - r * 1.2);
+                stroke(ops, pb.finish(), color, (r * 0.8).max(0.4));
+            }
+        }
+    }
+    if rot != 0 {
+        return;
+    }
     let th = (size * 0.06).max(0.5);
-    let lc = col(s.line_color, color);
+    let lc = al(col(s.line_color, color));
     let (x0, x1) = (s.x, s.x + s.w);
     hline(ops, s.under, x0, x1, base + size * 0.12 + th / 2.0, th, lc);
     if s.over != LineKind::None {
-        hline(ops, s.over, x0, x1, base - fonts::metrics(font, size).0 + th / 2.0, th, lc);
+        hline(ops, s.over, x0, x1, base - fonts::metrics(font, size).0 + th / 2.0, th, al(col(fx.over_color, s.line_color)));
     }
+    let stc = al(col(fx.strike_color, s.color));
     match s.strike {
         Strike::None => {}
-        Strike::Single => hline(ops, LineKind::Single, x0, x1, base - size * 0.28, th, color),
-        Strike::Double => hline(ops, LineKind::Double, x0, x1, base - size * 0.28, th, color),
-        Strike::Bold => hline(ops, LineKind::Bold, x0, x1, base - size * 0.28, th, color),
+        Strike::Single => hline(ops, LineKind::Single, x0, x1, base - size * 0.28, th, stc),
+        Strike::Double => hline(ops, LineKind::Double, x0, x1, base - size * 0.28, th, stc),
+        Strike::Bold => hline(ops, LineKind::Bold, x0, x1, base - size * 0.28, th, stc),
         Strike::Slash | Strike::Cross => {
             let over = if s.strike == Strike::Slash { '/' } else { 'X' };
             let ow = fonts::advance(font, over, size) * sx;
             let ov: Vec<(char, f32)> = pos.iter().filter(|(c, _)| !c.is_whitespace() && !c.is_control()).map(|&(c, x)| (over, x + (fonts::advance(font, c, size) * sx - ow) / 2.0)).collect();
-            fill(ops, glyph_path(&ov, font, size, base, sx), color);
+            fill(ops, glyph_path(&ov, font, size, base, sx), stc);
         }
     }
 }
@@ -176,22 +278,36 @@ fn on(v: &str) -> bool {
     v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("ja")
 }
 
-/// Zeichnet ein Formular-Steuerelement in `r`.
-fn control_ops(ops: &mut Vec<VOp>, c: &Control, r: &Rect) {
+/// Anzeigeschrift eines Steuerelements: Größe (0 = aus der Höhe) und Farbe (0 = Tinte).
+fn control_look(c: &Control, r: &Rect) -> (f32, u32) {
+    let size = if c.size.is_finite() && c.size >= 4.0 { c.size.min(r.h.max(6.0)) } else { (r.h * 0.7).clamp(6.0, 12.0) };
+    (size, col(c.color, INK))
+}
+
+/// Zeichnet ein Formular-Steuerelement in `r`. Nicht druckbare Steuerelemente (`noprint`) fehlen.
+fn control_ops(doc: &Doc, ops: &mut Vec<VOp>, c: &Control, r: &Rect, imgs: &Images) {
     const BORDER: u32 = 0xFF6B7280;
+    const HINT: u32 = 0xFF9CA3AF;
+    if c.noprint {
+        return;
+    }
     if r.w <= 0.0 || r.h <= 0.0 || !r.x.is_finite() || !r.y.is_finite() || !r.w.is_finite() || !r.h.is_finite() {
         return;
     }
-    let size = (r.h * 0.7).clamp(6.0, 12.0);
+    let (size, ink) = control_look(c, r);
     let font = FontKey { fam: Family::Sans, bold: false, italic: false };
     let (asc, desc) = fonts::metrics(font, size);
     let base = r.y + r.h / 2.0 + (asc - desc) / 2.0;
-    let shown = |c: &Control| if !c.value.is_empty() { c.value.clone() } else { String::new() };
-    let caption = if !c.label.is_empty() { c.label.clone() } else if !c.value.is_empty() { c.value.clone() } else { c.name.clone() };
+    let line1 = r.h <= size * 2.6;
+    let shown = super::forms::shown(c);
+    let caption = if !c.label.is_empty() { c.label.clone() } else if !c.value.is_empty() { shown.clone() } else { c.name.clone() };
+    let miss = c.required && super::forms::has_value(c.kind) && super::forms::is_empty(c);
+    let bg = if c.readonly { 0xFFF3F4F6 } else { 0xFFFFFFFF };
+    let edge = if miss { 0xFFDC2626 } else { BORDER };
     let boxed = |ops: &mut Vec<VOp>| {
         let p = crate::canvas::round_rect_path(r.x, r.y, r.right(), r.bottom(), 1.5);
-        fill(ops, p.clone(), 0xFFFFFFFF);
-        stroke(ops, p, BORDER, 0.8);
+        fill(ops, p.clone(), bg);
+        stroke(ops, p, edge, if miss { 1.2 } else { 0.8 });
     };
     let clipped = |ops: &mut Vec<VOp>, x0: f32, x1: f32, f: &dyn Fn(&mut Vec<VOp>)| {
         ops.push(VOp::Save);
@@ -201,20 +317,55 @@ fn control_ops(ops: &mut Vec<VOp>, c: &Control, r: &Rect) {
         f(ops);
         ops.push(VOp::Restore);
     };
+    // Text eines Eingabefelds; mehrzeilig (Rich-Text) mit Umbruch an Zeilenenden
+    let field_text = |ops: &mut Vec<VOp>, right: bool, rw: f32| {
+        let v = shown.clone();
+        clipped(ops, r.x + 1.0, r.x + rw - 1.0, &|ops| {
+            if v.is_empty() {
+                text_at(ops, &c.label, r.x + 3.0, base, size, HINT);
+            } else if c.kind == ControlKind::Rich || !line1 {
+                let lh = size * 1.25;
+                for (k, ln) in v.lines().enumerate() {
+                    let y = r.y + 2.0 + asc.min(size) + k as f32 * lh;
+                    if y > r.bottom() {
+                        break;
+                    }
+                    text_at(ops, ln, r.x + 3.0, y, size, ink);
+                }
+            } else {
+                let x = if right { r.x + rw - 3.0 - text_width(&v, size) } else { r.x + 3.0 };
+                text_at(ops, &v, x.max(r.x + 1.0), base, size, ink);
+            }
+        });
+    };
+    let arrow = |ops: &mut Vec<VOp>, cx: f32, cy: f32, a: f32, up: bool| {
+        let mut pb = PathBuilder::new();
+        if up {
+            pb.move_to(cx - a, cy + a * 0.5);
+            pb.line_to(cx + a, cy + a * 0.5);
+            pb.line_to(cx, cy - a * 0.7);
+        } else {
+            pb.move_to(cx - a, cy - a * 0.5);
+            pb.line_to(cx + a, cy - a * 0.5);
+            pb.line_to(cx, cy + a * 0.7);
+        }
+        pb.close();
+        fill(ops, pb.finish(), ink);
+    };
     match c.kind {
         ControlKind::Check | ControlKind::Radio => {
             let s = r.w.min(r.h).min(16.0);
             let (x, y) = (r.x, r.y + (r.h - s) / 2.0);
             if c.kind == ControlKind::Check {
                 let p = crate::canvas::round_rect_path(x, y, x + s, y + s, 1.5);
-                fill(ops, p.clone(), 0xFFFFFFFF);
-                stroke(ops, p, BORDER, 0.8);
+                fill(ops, p.clone(), bg);
+                stroke(ops, p, edge, 0.8);
                 if on(&c.value) {
                     let mut pb = PathBuilder::new();
                     pb.move_to(x + s * 0.2, y + s * 0.55);
                     pb.line_to(x + s * 0.42, y + s * 0.77);
                     pb.line_to(x + s * 0.8, y + s * 0.25);
-                    stroke(ops, pb.finish(), INK, (s * 0.14).max(1.0));
+                    stroke(ops, pb.finish(), ink, (s * 0.14).max(1.0));
                 }
             } else {
                 let mut pb = PathBuilder::new();
@@ -222,75 +373,106 @@ fn control_ops(ops: &mut Vec<VOp>, c: &Control, r: &Rect) {
                     pb.push_oval(rc);
                 }
                 let p = pb.finish();
-                fill(ops, p.clone(), 0xFFFFFFFF);
-                stroke(ops, p, BORDER, 0.8);
+                fill(ops, p.clone(), bg);
+                stroke(ops, p, edge, 0.8);
                 if on(&c.value) {
                     let mut pb = PathBuilder::new();
                     if let Some(rc) = SkRect::from_xywh(x + s * 0.28, y + s * 0.28, s * 0.44, s * 0.44) {
                         pb.push_oval(rc);
                     }
-                    fill(ops, pb.finish(), INK);
+                    fill(ops, pb.finish(), ink);
                 }
             }
             if !c.label.is_empty() && r.w > s + 3.0 {
-                text_at(ops, &c.label, x + s + 3.0, base, size, INK);
+                text_at(ops, &c.label, x + s + 3.0, base, size, ink);
             }
         }
-        ControlKind::Text | ControlKind::Number => {
+        ControlKind::Text | ControlKind::Number | ControlKind::Time | ControlKind::Currency | ControlKind::Formatted | ControlKind::Pattern | ControlKind::File | ControlKind::Rich => {
             boxed(ops);
-            let v = shown(c);
-            let right = c.kind == ControlKind::Number;
-            clipped(ops, r.x + 1.0, r.right() - 1.0, &|ops| {
-                if v.is_empty() {
-                    text_at(ops, &c.label, r.x + 3.0, base, size, 0xFF9CA3AF);
-                } else {
-                    let x = if right { r.right() - 3.0 - text_width(&v, size) } else { r.x + 3.0 };
-                    text_at(ops, &v, x.max(r.x + 1.0), base, size, INK);
-                }
-            });
+            field_text(ops, matches!(c.kind, ControlKind::Number | ControlKind::Currency | ControlKind::Formatted), r.w);
         }
         ControlKind::List | ControlKind::Combo | ControlKind::Date => {
             boxed(ops);
             let bw = r.h.min(14.0).min(r.w / 2.0);
-            let v = shown(c);
-            clipped(ops, r.x + 1.0, r.right() - bw, &|ops| {
-                if v.is_empty() {
-                    text_at(ops, &c.label, r.x + 3.0, base, size, 0xFF9CA3AF);
-                } else {
-                    text_at(ops, &v, r.x + 3.0, base, size, INK);
-                }
-            });
+            field_text(ops, false, r.w - bw);
             rect_op(ops, r.right() - bw, r.y + 0.5, r.right() - 0.5, r.bottom() - 0.5, 0xFFE5E7EB);
             let (cx, cy) = (r.right() - bw / 2.0, r.y + r.h / 2.0);
             if c.kind == ControlKind::Date {
                 let s = (bw * 0.6).min(r.h * 0.6);
-                rect_op(ops, cx - s / 2.0, cy - s / 2.0, cx + s / 2.0, cy - s / 2.0 + s * 0.3, INK);
+                rect_op(ops, cx - s / 2.0, cy - s / 2.0, cx + s / 2.0, cy - s / 2.0 + s * 0.3, ink);
                 let mut pb = PathBuilder::new();
                 if let Some(rc) = SkRect::from_xywh(cx - s / 2.0, cy - s / 2.0, s, s) {
                     pb.push_rect(rc);
                 }
-                stroke(ops, pb.finish(), INK, 0.7);
+                stroke(ops, pb.finish(), ink, 0.7);
             } else {
-                let a = bw * 0.22;
-                let mut pb = PathBuilder::new();
-                pb.move_to(cx - a, cy - a * 0.5);
-                pb.line_to(cx + a, cy - a * 0.5);
-                pb.line_to(cx, cy + a * 0.7);
-                pb.close();
-                fill(ops, pb.finish(), INK);
+                arrow(ops, cx, cy, bw * 0.22, false);
             }
         }
-        ControlKind::Button => {
+        ControlKind::Spin => {
+            boxed(ops);
+            let bw = r.h.min(14.0).min(r.w / 2.0);
+            field_text(ops, true, r.w - bw);
+            rect_op(ops, r.right() - bw, r.y + 0.5, r.right() - 0.5, r.bottom() - 0.5, 0xFFE5E7EB);
+            let a = (bw * 0.22).min(r.h * 0.12);
+            arrow(ops, r.right() - bw / 2.0, r.y + r.h * 0.3, a, true);
+            arrow(ops, r.right() - bw / 2.0, r.y + r.h * 0.7, a, false);
+        }
+        ControlKind::Scroll => {
+            let (y, th) = (r.y + r.h / 2.0, (r.h * 0.18).clamp(2.0, 5.0));
+            rect_op(ops, r.x + 2.0, y - th / 2.0, r.right() - 2.0, y + th / 2.0, 0xFFD1D5DB);
+            let kx = r.x + 2.0 + (r.w - 4.0) * super::forms::fraction(c);
+            rect_op(ops, r.x + 2.0, y - th / 2.0, kx, y + th / 2.0, 0xFF93C5FD);
+            let kr = (r.h * 0.3).clamp(3.0, 7.0);
+            let mut pb = PathBuilder::new();
+            if let Some(rc) = SkRect::from_xywh(kx - kr, y - kr, kr * 2.0, kr * 2.0) {
+                pb.push_oval(rc);
+            }
+            let p = pb.finish();
+            fill(ops, p.clone(), 0xFFFFFFFF);
+            stroke(ops, p, edge, 1.0);
+        }
+        ControlKind::Group => {
+            let top = r.y + size * 0.6;
+            let p = crate::canvas::round_rect_path(r.x, top, r.right(), r.bottom(), 3.0);
+            stroke(ops, p, BORDER, 0.8);
+            if !c.label.is_empty() {
+                let tw = text_width(&c.label, size);
+                rect_op(ops, r.x + 6.0, top - 1.0, (r.x + 12.0 + tw).min(r.right()), top + 1.0, 0xFFFFFFFF);
+                text_at(ops, &c.label, r.x + 9.0, r.y + size * 0.9, size, ink);
+            }
+        }
+        ControlKind::Button | ControlKind::ImageButton => {
             let p = crate::canvas::round_rect_path(r.x, r.y, r.right(), r.bottom(), 3.0);
             fill(ops, p.clone(), 0xFFE5E7EB);
             stroke(ops, p, BORDER, 0.8);
-            let x = r.x + ((r.w - text_width(&caption, size)) / 2.0).max(1.0);
-            clipped(ops, r.x + 1.0, r.right() - 1.0, &|ops| text_at(ops, &caption, x, base, size, INK));
+            if c.kind == ControlKind::ImageButton && !c.img.is_empty() {
+                control_image(doc, ops, c, &Rect::new(r.x + 2.0, r.y + 2.0, (r.w - 4.0).max(1.0), (r.h - 4.0).max(1.0)), imgs);
+            } else {
+                let x = r.x + ((r.w - text_width(&caption, size)) / 2.0).max(1.0);
+                clipped(ops, r.x + 1.0, r.right() - 1.0, &|ops| text_at(ops, &caption, x, base, size, ink));
+            }
+        }
+        ControlKind::Image => {
+            if c.img.is_empty() {
+                boxed(ops);
+                clipped(ops, r.x + 1.0, r.right() - 1.0, &|ops| text_at(ops, if c.label.is_empty() { "Bild" } else { &c.label }, r.x + 4.0, base, size, HINT));
+            } else {
+                control_image(doc, ops, c, r, imgs);
+            }
         }
         ControlKind::Label => {
-            clipped(ops, r.x, r.right(), &|ops| text_at(ops, &caption, r.x, base, size, INK));
+            clipped(ops, r.x, r.right(), &|ops| text_at(ops, &caption, r.x, base, size, ink));
         }
     }
+}
+
+/// Bild eines Bild-Steuerelements (über einen Hilfsrahmen).
+fn control_image(doc: &Doc, ops: &mut Vec<VOp>, c: &Control, r: &Rect, imgs: &Images) {
+    use super::model::{Frame, FrameKind, Image};
+    let f = Frame { kind: FrameKind::Image(Image { file: c.img.clone(), ..Default::default() }), w: r.w, h: r.h, ..Default::default() };
+    let inner = objects::frame_ops(doc, &f, r.w, r.h, imgs);
+    ops.extend(transform_ops(inner, Transform::from_translate(r.x, r.y)));
 }
 
 // ---------------------------------------------------------------- Seiten
@@ -325,6 +507,17 @@ fn watermark_ops(ops: &mut Vec<VOp>, doc: &Doc, pg: &Page) {
     }
 }
 
+/// Bild als Aufzählungszeichen: quadratisch (Seitenlänge `m.size`), unten auf der Grundlinie.
+pub fn bullet_img_ops(ops: &mut Vec<VOp>, l: &Line, m: &Seg, file: &str, imgs: &Images) {
+    let Some(pm) = imgs.get(file).and_then(|b| objects::decode(b)) else { return };
+    let side = if m.size.is_finite() && m.size > 0.0 { m.size } else { 10.0 };
+    let (pw, ph) = (pm.width().max(1) as f32, pm.height().max(1) as f32);
+    let k = (side / pw).min(side / ph);
+    let (w, h) = (pw * k, ph * k);
+    let t = Transform::from_row(k, 0.0, 0.0, k, m.x + (side - w) / 2.0, l.base + m.dy - h * 0.9 + (side - h) / 2.0);
+    ops.push(VOp::Image(pm, t));
+}
+
 /// Vektor-Befehle einer Seite in Seitenkoordinaten (pt). Der weiße Papiergrund gehört nicht dazu.
 pub fn page_ops(doc: &Doc, lay: &Layout, page: usize, imgs: &Images) -> Vec<VOp> {
     let mut ops = Vec::new();
@@ -356,7 +549,10 @@ pub fn page_ops(doc: &Doc, lay: &Layout, page: usize, imgs: &Images) -> Vec<VOp>
                     seg_ops(&mut ops, l, s);
                 }
                 if let Some(m) = &l.label {
-                    seg_ops(&mut ops, l, m);
+                    match &m.img {
+                        Some(file) => bullet_img_ops(&mut ops, l, m, file, imgs),
+                        None => seg_ops(&mut ops, l, m),
+                    }
                 }
             }
             Item::Frame(fb) => {
@@ -381,7 +577,7 @@ pub fn page_ops(doc: &Doc, lay: &Layout, page: usize, imgs: &Images) -> Vec<VOp>
             }
             Item::Inline(ib) => {
                 if let Some(Inline::Control(c)) = doc.para(doc.clamp(ib.pos)).and_then(|p| p.inline_at(ib.pos.o)) {
-                    control_ops(&mut ops, c, &ib.r);
+                    control_ops(doc, &mut ops, c, &ib.r, imgs);
                 }
             }
         }
@@ -389,11 +585,22 @@ pub fn page_ops(doc: &Doc, lay: &Layout, page: usize, imgs: &Images) -> Vec<VOp>
     for _ in 0..clips {
         ops.push(VOp::Restore);
     }
+    // Zeilennummern und mitgedruckte Gitterlinien
+    for l in &pg.numbers {
+        for s in &l.segs {
+            seg_ops(&mut ops, l, s);
+        }
+    }
+    if let Some(g) = pg.text_grid.as_ref().filter(|g| g.print) {
+        for (x0, y0, x1, y1) in g.strokes() {
+            line_ops(&mut ops, x0, y0, x1, y1, 0.25, col(g.color, 0xFFB0B0B0), BorderStyle::Solid);
+        }
+    }
     ops
 }
 
 /// Seite mit weißem Papier als Befehlsliste.
-fn paper_ops(doc: &Doc, lay: &Layout, i: usize, imgs: &Images) -> Option<(Vec<VOp>, f32, f32)> {
+pub(crate) fn paper_ops(doc: &Doc, lay: &Layout, i: usize, imgs: &Images) -> Option<(Vec<VOp>, f32, f32)> {
     let pg = lay.pages.get(i)?;
     let mut ops = Vec::new();
     rect_op(&mut ops, 0.0, 0.0, pg.w, pg.h, 0xFFFF_FFFF);
@@ -519,6 +726,16 @@ pub fn page_png(doc: &Doc, lay: &Layout, page: usize, k: f32, imgs: &Images) -> 
     raster_page(doc, lay, page, k, imgs)?.encode_png().ok()
 }
 
+/// Seite als JPEG (Qualität 1–100) mit `k` Pixel je pt.
+pub fn page_jpg(doc: &Doc, lay: &Layout, page: usize, k: f32, imgs: &Images, quality: u8) -> Option<Vec<u8>> {
+    use image::ImageEncoder;
+    let pm = raster_page(doc, lay, page, k, imgs)?;
+    let rgb: Vec<u8> = pm.data().chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100)).write_image(&rgb, pm.width(), pm.height(), image::ExtendedColorType::Rgb8).ok()?;
+    Some(out)
+}
+
 /// Vorschaubild (PNG) der ersten Seite, höchstens 512 px hoch bzw. breit.
 pub fn thumb(doc: &Doc, lay: &Layout, imgs: &Images) -> Option<Vec<u8>> {
     let pg = lay.pages.first()?;
@@ -535,7 +752,7 @@ mod tests {
 
     fn seg(text: &str, x: f32, font: FontKey, size: f32) -> Seg {
         let w = fonts::width(font, text, size);
-        Seg { x, w, text: text.into(), start: 0, len: text.chars().count(), font, size, color: 0xFF000000, bg: 0, dy: 0.0, under: LineKind::None, line_color: 0, over: LineKind::None, strike: Strike::None, scale_x: 1.0, spacing: 0.0, shadow: false, outline: false, link: false, ins: 0, del: 0, cmt: 0, field: false }
+        Seg { x, w, text: text.into(), start: 0, len: text.chars().count(), font, size, color: 0xFF000000, bg: 0, dy: 0.0, under: LineKind::None, line_color: 0, over: LineKind::None, strike: Strike::None, scale_x: 1.0, spacing: 0.0, shadow: false, outline: false, link: false, ins: 0, del: 0, cmt: 0, field: false, kern: false, fx: Default::default(), img: None }
     }
     fn line(y: f32, segs: Vec<Seg>) -> Item {
         Item::Line(Line { story: 0, b: 0, root: 0, start: 0, end: 0, x: 40.0, y, w: 400.0, h: 20.0, base: y + 15.0, xs: vec![40.0], segs, label: None, first: true, last: true })
@@ -769,15 +986,14 @@ mod tests {
     #[test]
     fn alle_steuerelemente() {
         let mut d = Doc::new();
-        let kinds = [ControlKind::Text, ControlKind::Check, ControlKind::Radio, ControlKind::List, ControlKind::Combo, ControlKind::Button, ControlKind::Label, ControlKind::Date, ControlKind::Number];
-        for k in kinds {
+        for k in ControlKind::ALLE.iter().map(|(k, _)| *k) {
             for value in ["", "1", "Wert"] {
                 let c = Control { kind: k, value: value.into(), label: "Name".into(), name: "n".into(), ..Control::default() };
                 let mut ops = Vec::new();
-                control_ops(&mut ops, &c, &Rect::new(10.0, 10.0, 80.0, 16.0));
+                control_ops(&d, &mut ops, &c, &Rect::new(10.0, 10.0, 80.0, 16.0), &Images::new());
                 assert!(!ops.is_empty(), "{k:?} {value}");
                 let mut ops = Vec::new();
-                control_ops(&mut ops, &c, &Rect::new(10.0, 10.0, 0.0, 0.0));
+                control_ops(&d, &mut ops, &c, &Rect::new(10.0, 10.0, 0.0, 0.0), &Images::new());
                 assert!(ops.is_empty());
             }
         }
@@ -785,10 +1001,29 @@ mod tests {
         let ops = |v: &str| {
             let c = Control { kind: ControlKind::Radio, value: v.into(), ..Control::default() };
             let mut o = Vec::new();
-            control_ops(&mut o, &c, &Rect::new(0.0, 0.0, 16.0, 16.0));
+            control_ops(&Doc::new(), &mut o, &c, &Rect::new(0.0, 0.0, 16.0, 16.0), &Images::new());
             o.len()
         };
         assert!(ops("1") > ops("0"));
+        // nicht druckbar: nichts zeichnen
+        let c = Control { kind: ControlKind::Text, noprint: true, ..Control::default() };
+        let mut o = Vec::new();
+        control_ops(&d, &mut o, &c, &Rect::new(0.0, 0.0, 50.0, 16.0), &Images::new());
+        assert!(o.is_empty());
         d.set.watermark.text.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests_jpg {
+    use super::*;
+
+    #[test]
+    fn seite_als_jpeg_hat_jpeg_kennung() {
+        let d = crate::ownwrite::io::text::import_text("Hallo Welt");
+        let lay = crate::ownwrite::layout::layout(&d, &crate::ownwrite::layout::Cx::default());
+        let j = page_jpg(&d, &lay, 0, 1.0, &Images::new(), 80).expect("JPEG");
+        assert_eq!(&j[..2], &[0xFF, 0xD8]);
+        assert!(page_jpg(&d, &lay, 9, 1.0, &Images::new(), 80).is_none());
     }
 }

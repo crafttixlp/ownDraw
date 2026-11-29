@@ -788,6 +788,316 @@
           "text": "Wer die Tastatur mag, kommt schneller voran. Wenn du den Menüpfad nicht kennst, findest du jede Funktion über die Befehlssuche.",
           "how": ["Extras ▸ Befehle suchen (Umschalt+Esc) öffnet die Suche: Wort eintippen, Befehl wählen.", "Extras ▸ Tastenkürzel zeigt alle Kürzel und lässt sie ändern.", "Hilfe ▸ Anleitung & Tipps (F1) öffnet diese Seite.", "Hilfe ▸ Direkthilfe (Umschalt+F1) erklärt, was du anklickst.", "Hilfe ▸ Über OwnWrite zeigt die Programmversion."],
           "covers": ["extra:befehlssuche", "ownwrite:Befehle suchen", "ownwrite:Tastenkürzel", "ownwrite:Anleitung & Tipps", "ownwrite:Direkthilfe", "ownwrite:Über OwnWrite"]
+        },
+        {
+          "id": "tx-leerraum",
+          "title": "Leerraum ausblenden und Weblayout",
+          "text": "Beim Schreiben stören Seitenränder und große Lücken zwischen den Seiten oft nur. „Leerraum ausblenden“ zeigt jede Seite nur von der Oberkante des Textbereichs bis zum Ende ihres Inhalts, Kopf- und Fußzeile sowie die Abstände zwischen den Seiten verschwinden. Gedruckt und exportiert wird weiter mit ganzen Seiten. In der Ansicht Web bricht der Text auf die Fensterbreite um, ganz ohne Seiten und Seitenumbrüche.",
+          "how": ["Ansicht ▸ Leerraum ausblenden schaltet die kompakte Darstellung ein und aus (nur bei Einzelseiten).", "Ansicht ▸ Web: Text so breit wie das Fenster; wird das Fenster schmaler, bricht der Text neu um.", "Drucken und PDF-Export benutzen auch in der Ansicht Web die echten Seiten."],
+          "covers": ["ownwrite:Leerraum ausblenden", "extra:weblayout-umbruch"]
+        },
+        {
+          "id": "tx-zeilennummern",
+          "title": "Zeilennummern",
+          "text": "Die Zeilennummerierung zählt die Zeilen des Haupttexts am Rand mit, etwa für Gutachten, Verträge oder Gedichte. Die Nummern erscheinen am Bildschirm, im Druck und im PDF.",
+          "how": ["Extras ▸ Zeilennummerierung: einschalten, Intervall (jede wievielte Zeile eine Nummer bekommt), Position links, rechts, innen oder außen, Abstand zum Text, Zahlformat und Zeichenvorlage.", "Ein Trenner (zum Beispiel ein Punkt) kann in den Zeilen dazwischen stehen, alle n Zeilen.", "Leerzeilen und Zeilen in Textrahmen mitzählen oder auf jeder Seite neu bei 1 beginnen.", "Format ▸ Absatz ▸ Gliederung und Liste: „In Zeilennummerierung einbeziehen“ abschalten nimmt einen Absatz heraus, „Neu beginnen mit“ startet die Zählung neu.", "Die Einstellungen bleiben beim Speichern als ODT und DOCX erhalten."],
+          "covers": ["extra:zeilennummern-optionen"]
+        },
+        {
+          "id": "tx-feinsatz",
+          "title": "Blocksatz, Silbentrennung und Unterschneidung",
+          "text": "Für einen ruhigen Satz lassen sich Blocksatz und Silbentrennung fein einstellen. Buchstabenpaare wie „AV“ oder „To“ rückt OwnWrite automatisch enger zusammen (paarweise Unterschneidung aus den Schriftdaten).",
+          "how": ["Format ▸ Absatz ▸ Ausrichtung: bei Blocksatz die letzte Zeile links, zentriert oder ebenfalls im Blocksatz; „Einzelnes Wort strecken“ verteilt ein einzelnes Wort der letzten Zeile über die ganze Breite.", "Format ▸ Absatz ▸ Textfluss: Zeichen am Zeilenende und -anfang, Mindestwortlänge, höchstens aufeinanderfolgende Trennungen, Wörter in Großbuchstaben nicht trennen und die Silbentrennzone.", "Format ▸ Absatz ▸ Einzüge und Abstände: „Erste Zeile automatisch einrücken“ rückt die erste Zeile um die Schriftgröße ein.", "Format ▸ Zeichen ▸ Position: „Paarweise Unterschneidung“ schaltet das Unterschneiden für markierten Text ab oder an."],
+          "covers": ["extra:blocksatz-letzte-zeile", "extra:silbentrennung-optionen", "extra:unterschneidung", "extra:einzug-automatisch"]
+        },
+        {
+          "id": "tx-raster",
+          "title": "Registerhaltigkeit und Textgitter",
+          "text": "Bei dünnem Papier sollen die Zeilen auf Vorder- und Rückseite genau übereinander stehen. Dafür setzt die Registerhaltigkeit die Zeilen auf ein festes Raster. Das Textgitter teilt die Seite in eine feste Zahl von Zeilen (und für asiatische Schriften Zeichen je Zeile).",
+          "how": ["Format ▸ Seitenvorlage ▸ Seite: „Registerhaltigkeit“ einschalten und die Referenzvorlage wählen; ihr Zeilenabstand bestimmt das Raster.", "Format ▸ Absatz ▸ Einzüge und Abstände: „Registerhaltigkeit“ für die Absätze einschalten, die auf dem Raster stehen sollen.", "Format ▸ Seitenvorlage ▸ Textgitter: kein Gitter, nur Zeilen oder Zeilen und Zeichen, Zeilen je Seite, Zeichen je Zeile, Gitter anzeigen und drucken.", "Format ▸ Absatz ▸ Ausrichtung: „Am Textgitter ausrichten“ abschalten nimmt einen Absatz vom Gitter aus."],
+          "covers": ["extra:registerhaltigkeit", "extra:textgitter"]
+        },
+        {
+          "id": "tx-umbruch-leeren",
+          "title": "Zeilenumbruch neben Bildern: Leeren",
+          "text": "Steht ein Zeilenumbruch neben einem Bild, um das der Text fließt, geht es normalerweise in der nächsten Zeile neben dem Bild weiter. Mit „Leeren“ beginnt die nächste Zeile erst unter dem Bild.",
+          "how": ["Einfügen ▸ Weitere Umbrüche ▸ Manueller Umbruch ▸ Zeilenumbruch, dann bei „Leeren“ wählen: unter Rahmen links, rechts oder unter allen Rahmen.", "Der Umbruch bleibt beim Speichern als DOCX erhalten."],
+          "covers": ["extra:umbruch-leeren"]
+        },
+        {
+          "id": "tx-tab-rechnen",
+          "title": "Rechnen in der Tabelle: Berechnen, Formelleiste, Zahlenformat",
+          "text": "Markiere in einem Text einen Ausdruck wie 12*(3+4) und OwnWrite rechnet ihn aus. In Tabellenzellen stehen Formeln mit „=“ und Zellbezügen; die Formelleiste zeigt Zellname und Eingabe. Zellen haben ein Zahlenformat (Zahl, Prozent, Währung, Datum, Uhrzeit …). Mit der Zahlenerkennung wird Getipptes wie 12,5 %, 24.12.2026 oder 3,50 € automatisch erkannt und rechtsbündig formatiert.",
+          "how": ["Extras ▸ Berechnen (Strg+Plus) rechnet den markierten Ausdruck aus, legt das Ergebnis in die Zwischenablage und zeigt es in der Statusleiste.", "Tabelle ▸ Formelleiste (F2) öffnet die Leiste über dem Blatt; ein „=“ am Anfang startet eine Formel, zum Beispiel =SUMME(<A1:A4>) oder =WENN(<B2> > 10; \"viel\"; \"wenig\"). Es gibt auch Mittelwert, Runden mit Stellen, ABS, Potenz, Rest, SIN, LN, PI, UND, ODER, NICHT; Bezüge auf andere Tabellen schreibst du als <Tabelle1.A1>.", "Tabelle ▸ Zahlenformat wählt Kategorie, Dezimalstellen, Tausendertrennzeichen, rote Negativzahlen oder einen eigenen Formatcode wie #.##0,00 € oder TT.MM.JJJJ.", "Tabelle ▸ Zahlenerkennung schaltet die automatische Erkennung getippter Zahlen und Daten ein.", "Tabelle ▸ AutoFormat hat den Schalter „Zahlenformat“: Vorlagen wie „Finanzen“ setzen dann das Währungsformat."],
+          "covers": ["ownwrite:Berechnen", "ownwrite:Formelleiste", "ownwrite:Zahlenformat", "ownwrite:Zahlenerkennung"]
+        },
+        {
+          "id": "tx-tab-zellen",
+          "title": "Zellen löschen, Spaltenbreite minimal, Textrichtung",
+          "text": "Beim Löschen von Zellen rücken die übrigen nach links oder oben nach. „Minimal“ macht eine Spalte so schmal wie das längste Wort. Der Text einer Zelle lässt sich um 90° oder 270° drehen, zum Beispiel für schmale Spaltenköpfe.",
+          "how": ["Tabelle ▸ Löschen ▸ Zellen löschen öffnet einen Dialog mit „nach links“ oder „nach oben verschieben“.", "Tabelle ▸ Größe ▸ Spaltenbreite minimal setzt die Breite der markierten Spalten auf das Nötigste.", "Tabelle ▸ Textrichtung ▸ Waagerecht, Um 90° gedreht oder Um 270° gedreht dreht den Text der markierten Zellen.", "Beim Teilen einer Zelle lässt sich „Gleichmäßig teilen“ abwählen und die Breite der Teile als Anteil einstellen.", "Im Dialog „Zeilenhöhe“ verhindert „Zeile darf nicht über Seiten umbrechen“, dass eine Zeile von einem Seitenumbruch zerschnitten wird.", "Tabelle ▸ Tabelle auftrennen fragt, was die untere Tabelle als Überschrift bekommt (Kopie, eigene, ohne Wiederholung, keine); Tabellen verbinden verbindet mit der vorherigen oder nächsten Tabelle, auch bei verschiedener Spaltenzahl."],
+          "covers": ["ownwrite:Zellen löschen", "ownwrite:Spaltenbreite minimal", "ownwrite:Textrichtung waagerecht", "ownwrite:Textrichtung 90°", "ownwrite:Textrichtung 270°"]
+        },
+        {
+          "id": "tx-tab-sortieren",
+          "title": "Tabellen sortieren und Tabellen einfügen",
+          "text": "Sortiert wird nach deutscher Regel (ä wie a, ö wie o, ü wie u, ß wie ss) und „natürlich“: Teil 2 steht vor Teil 10. Zusätzlich gibt es die Art „Datum“; Tabellen mit verbundenen Zellen behalten zusammengehörige Zeilen beisammen. Liegt eine Tabelle in der Zwischenablage, lässt sie sich auf vier Arten einfügen.",
+          "how": ["Tabelle ▸ Sortieren: bis zu drei Schlüssel, Art Text, Zahl oder Datum.", "Bearbeiten ▸ Inhalte einfügen ▸ Als verschachtelte Tabelle legt die Tabelle in die aktuelle Zelle.", "Als Zeilen oberhalb und Als Spalten davor fügen die Zeilen bzw. Spalten der kopierten Tabelle in die vorhandene Tabelle ein; Als neue Tabelle setzt sie hinter die aktuelle Tabelle."],
+          "covers": ["ownwrite:Als verschachtelte Tabelle einfügen", "ownwrite:Als Zeilen oberhalb einfügen", "ownwrite:Als Spalten davor einfügen", "ownwrite:Als neue Tabelle einfügen"]
+        },
+        {
+          "id": "tx-schutz-stufen",
+          "title": "Zellschutz und Dokumentschutz in Stufen",
+          "text": "Geschützte Zellen lassen sich nicht mehr bearbeiten, Formelzellen nur über die Formelleiste; OwnWrite weist darauf hin. Der Dokumentschutz kennt vier Stufen und ein Kennwort.",
+          "how": ["Tabelle ▸ Zellen schützen sperrt die markierten Zellen, Tabelle ▸ Zellschutz aufheben gibt sie wieder frei.", "Extras ▸ Dokument schützen: Nur lesen, Nur Kommentare schreiben, Nur Änderungen aufzeichnen (Aufzeichnung lässt sich nicht ausschalten, Annehmen und Ablehnen ist gesperrt) oder Nur Formulare ausfüllen."],
+          "covers": []
+        },
+        {
+          "id": "tx-formular-ausfuellen",
+          "title": "Formulare ausfüllen und gestalten",
+          "text": "Formularfelder lassen sich direkt im Blatt bedienen: Ein Klick öffnet je nach Art die Eingabe, eine Auswahl oder einen Kalender. Der Entwurfsmodus schaltet zwischen Ausfüllen und Gestalten um. Zu den bisherigen Arten kommen Zeitfeld, Währungsfeld, formatiertes Feld, Musterfeld, Gruppierungsrahmen, Drehfeld, Bildlaufleiste, grafische Schaltfläche, Bild-Steuerelement, Dateiauswahl und Rich-Text-Inhaltssteuerelement.",
+          "how": ["Formular ▸ Entwurfsmodus: aus = Ausfüllen, an = Steuerelemente auswählen (Doppelklick öffnet die Eigenschaften), ausschneiden und verschieben.", "Formular ▸ Weitere Steuerelemente fügt die neuen Arten ein.", "In den Eigenschaften stehen Pflichtfeld, Hilfetext (als Tipp beim Überfahren), schreibgeschützt, druckbar, Schrift und Farbe, Aktivierungsreihenfolge sowie bei Schaltflächen die Aktion: Hyperlink öffnen, Dokument drucken, als PDF exportieren, Formular zurücksetzen oder absenden.", "Formular ▸ Formular-Navigator listet alle Steuerelemente: umbenennen, löschen, hinspringen.", "Formular ▸ Aktivierungsreihenfolge legt fest, in welcher Reihenfolge Tab die Felder durchläuft.", "Formular ▸ Formular zurücksetzen stellt alle Vorgabewerte wieder her.", "Formular ▸ Formular-Eigenschaften: Name, Ziel-URL oder E-Mail zum Absenden, Daten als CSV oder JSON speichern."],
+          "covers": ["ownwrite:Entwurfsmodus", "ownwrite:Formular-Navigator", "ownwrite:Aktivierungsreihenfolge", "ownwrite:Formular zurücksetzen", "ownwrite:Formular-Eigenschaften", "ownwrite:Zeitfeld", "ownwrite:Währungsfeld", "ownwrite:Formatiertes Feld", "ownwrite:Musterfeld", "ownwrite:Gruppierungsrahmen", "ownwrite:Drehfeld", "ownwrite:Bildlaufleiste", "ownwrite:Grafische Schaltfläche", "ownwrite:Bild-Steuerelement", "ownwrite:Dateiauswahl", "ownwrite:Rich-Text-Inhaltssteuerelement"]
+        },
+        {
+          "id": "tx-ansicht-hilfen",
+          "title": "Vorlagen hervorheben, Kapitel einklappen, Ansichtslayout",
+          "text": "Die Ansicht zeigt auf Wunsch am Rand, welche Absatz- und Zeichenvorlage gilt. Kapitel lassen sich über den Pfeil neben der Überschrift einklappen, das betrifft nur den Bildschirm und nicht den Ausdruck.",
+          "how": ["Ansicht ▸ Absatzvorlagen hervorheben und Zeichenvorlagen hervorheben markieren die Vorlagen mit einem farbigen Streifen am Rand.", "Der Pfeil links neben einer Überschrift klappt das Kapitel ein oder aus; Ansicht ▸ Alle Kapitel einklappen und Alle Kapitel ausklappen wirken auf das ganze Dokument.", "Ansicht ▸ Maßstab und Ansichtslayout bietet „Automatisch“ (so viele Seiten nebeneinander, wie passen) und eine feste Spaltenzahl für „Mehrere Seiten“."],
+          "covers": ["ownwrite:Absatzvorlagen hervorheben", "ownwrite:Zeichenvorlagen hervorheben", "ownwrite:Alle Kapitel einklappen", "ownwrite:Alle Kapitel ausklappen"]
+        },
+        {
+          "id": "tx-leisten-anpassen",
+          "title": "Symbolleisten wählen und anpassen",
+          "text": "Zusätzliche Leisten gibt es für Navigation, Einfügen, Serienbrief, Textobjekt, Aufzählungen und Nummerierung sowie zum Ausrichten von Objekten. Du kannst Knöpfe ausblenden und die ganze Oberfläche umstellen.",
+          "how": ["Ansicht ▸ Symbolleisten schaltet jede Leiste einzeln ein oder aus.", "Ansicht ▸ Symbolleisten anpassen blendet einzelne Knöpfe je Leiste aus; die Wahl bleibt gespeichert.", "Ansicht ▸ Benutzeroberfläche wählt Standard, Registerleiste (Reiter mit Gruppen), Kompakt (eine Zeile) oder nur Seitenleiste.", "Die Leiste Objekte ausrichten enthält auch Oben, Mittig und Unten für die senkrechte Ausrichtung; in der Leiste Format gibt es außerdem den Schatten für Rahmen und Objekte."],
+          "covers": ["ownwrite:Schatten", "ownwrite:Benutzeroberfläche Standard", "ownwrite:Benutzeroberfläche Registerleiste", "ownwrite:Benutzeroberfläche Kompakt", "ownwrite:Benutzeroberfläche Nur Seitenleiste", "ownwrite:Symbolleisten anpassen", "ownwrite:Symbolleiste Navigation", "ownwrite:Symbolleiste Einfügen", "ownwrite:Symbolleiste Serienbrief", "ownwrite:Symbolleiste Textobjekt", "ownwrite:Symbolleiste Aufzählungen und Nummerierung", "ownwrite:Symbolleiste Objekte ausrichten", "ownwrite:Objekt oben", "ownwrite:Objekt mittig", "ownwrite:Objekt unten"]
+        },
+        {
+          "id": "tx-navigation",
+          "title": "Nach Elementart springen",
+          "text": "Die Navigationsleiste springt zum vorherigen oder nächsten Element einer Art, ohne dass du den Navigator öffnen musst.",
+          "how": ["Wähle in der Leiste Navigation die Art (Überschrift, Tabelle, Rahmen, Bild, Textmarke, Kommentar, Feld, Fußnote).", "Die Pfeile springen dann zum vorherigen oder nächsten Element dieser Art."],
+          "covers": ["ownwrite:Nächste Überschrift", "ownwrite:Vorherige Überschrift", "ownwrite:Nächste Tabelle", "ownwrite:Vorherige Tabelle", "ownwrite:Nächster Rahmen", "ownwrite:Vorheriger Rahmen", "ownwrite:Nächstes Bild", "ownwrite:Vorheriges Bild", "ownwrite:Nächste Textmarke", "ownwrite:Vorherige Textmarke", "ownwrite:Nächster Kommentar", "ownwrite:Vorheriger Kommentar", "ownwrite:Nächstes Feld", "ownwrite:Vorheriges Feld", "ownwrite:Nächste Fußnote", "ownwrite:Vorherige Fußnote"]
+        },
+        {
+          "id": "tx-hilfe-mehr",
+          "title": "Tipp des Tages, Lizenz, Rückmeldung und Updates",
+          "text": "Im Hilfe-Menü findest du zusätzliche Angebote rund um OwnWrite.",
+          "how": ["Hilfe ▸ Tipp des Tages zeigt Tipps aus dieser Anleitung; beim Start lässt sich der Tipp abschalten.", "Hilfe ▸ Lizenzinformationen zeigt die Lizenz des Programms und der Schriften.", "Hilfe ▸ Feedback senden öffnet die Fehlermeldung mit Programmversion.", "Hilfe ▸ Nach Updates suchen prüft, ob eine neuere Version vorliegt."],
+          "covers": ["ownwrite:Tipp des Tages", "ownwrite:Lizenzinformationen", "ownwrite:Feedback senden", "ownwrite:Nach Updates suchen"]
+        },
+        {
+          "id": "tx-optionen",
+          "title": "OwnWrite-Optionen und Tastenkürzel anpassen",
+          "text": "Alle Voreinstellungen stehen in Extras ▸ OwnWrite-Optionen: Ansicht (Maßeinheit, Hilfslinien, Formatierungszeichen, Direkt-Cursor), Grundschriften, Druckvorgaben, Tabellenvorgaben mit Zahlenerkennung, Farbe der Änderungen, Vergleichen nach Wort oder Zeichen, Benutzerdaten sowie Standardformat und Speicherintervall.",
+          "how": ["Extras ▸ OwnWrite-Optionen öffnet das Fenster mit Reitern.", "Extras ▸ Tastenkürzel zeigt alle Kürzel, nimmt neue durch Tastendruck auf und löst Doppelbelegungen auf.", "Die Grundschriften gelten für neue Dokumente und lassen sich auf das aktuelle anwenden."],
+          "covers": ["ownwrite:OwnWrite-Optionen"]
+        },
+        {
+          "id": "tx-schreibhilfen",
+          "title": "Direkt-Cursor, Wortergänzung, AutoText und AutoKorrektur",
+          "text": "Diese Hilfen beschleunigen das Schreiben. Die Wortergänzung schlägt nach drei Buchstaben ein Wort vor, Enter übernimmt es. Mit F3 wird ein AutoText-Kürzel vor der Schreibmarke ausgeschrieben.",
+          "how": ["Extras ▸ Direkt-Cursor erlaubt es, per Klick in leere Bereiche zu schreiben.", "Extras ▸ Wortergänzung schaltet die Vorschläge beim Tippen ein; Enter nimmt den Vorschlag an.", "Extras ▸ AutoText ausschreiben (F3) ersetzt das Kürzel vor der Schreibmarke durch den Baustein.", "Extras ▸ AutoKorrektur ▸ Anwenden korrigiert das ganze Dokument nachträglich; „Anwenden und Änderungen bearbeiten“ zeigt jede Ersetzung als Änderung zum Annehmen oder Ablehnen.", "Im Dialog AutoKorrektur gibt es Ausnahmen, Schalter (Adressen, Fett mit Sternchen, Ordnungszahlen, Aufzählungen, Linien) und die Anführungszeichen."],
+          "covers": ["ownwrite:Direkt-Cursor", "ownwrite:Wortergänzung", "ownwrite:AutoText ausschreiben", "ownwrite:AutoKorrektur anwenden", "ownwrite:AutoKorrektur anwenden und Änderungen bearbeiten"]
+        },
+        {
+          "id": "tx-barrierefrei",
+          "title": "Barrierefreiheit prüfen",
+          "text": "Die Prüfung findet Stellen, die für Screenreader oder bei schwachem Sehen schwierig sind, und behebt sie auf Wunsch.",
+          "how": ["Extras ▸ Barrierefreiheitsprüfung öffnet eine Liste: fehlender Alternativtext, Überschriftenfolge, leere Absätze als Abstand, Tabellen ohne Kopfzeile, geringer Kontrast, fehlender Titel oder fehlende Sprache, Link-Text gleich Adresse, viele Leerzeichen, direkte Formatierung statt Vorlagen.", "„Gehe zu“ springt zur Stelle, „Beheben“ löst das Problem oder fragt nach dem nötigen Text.", "Die Seitenleiste Barrierefreiheit zeigt dieselbe Liste dauerhaft.", "Die Seitenleiste Änderungen listet alle aufgezeichneten Änderungen; die Seitenleiste Design wählt eine Farbpalette mit zwölf Farben und Schriften für Überschriften und Text und wendet sie auf die Vorlagen an."],
+          "covers": ["ownwrite:Barrierefreiheitsprüfung", "ownwrite:Seitenleiste Barrierefreiheit", "ownwrite:Seitenleiste Änderungen", "ownwrite:Seitenleiste Design"]
+        },
+        {
+          "id": "tx-schwaerzen",
+          "title": "Schwärzen",
+          "text": "Beim Schwärzen entsteht eine Kopie des Dokuments, in der vertrauliche Stellen durch schwarze Blöcke ersetzt sind. Der Text ist danach nicht mehr enthalten, auch nicht im PDF.",
+          "how": ["Markiere den Text und wähle Extras ▸ Schwärzen; die geschwärzte Kopie öffnet sich als neues Dokument und lässt sich als PDF exportieren.", "Extras ▸ Automatisch schwärzen ersetzt alle Treffer einer Wortliste (ein Begriff je Zeile) oder eines regulären Ausdrucks.", "Kommentare, Versionen und Änderungen lassen sich aus der Kopie entfernen."],
+          "covers": ["ownwrite:Schwärzen", "ownwrite:Automatisch schwärzen"]
+        },
+        {
+          "id": "tx-aktualisieren",
+          "title": "Seitenformatierung, Verknüpfungen, Diagramme und Etiketten aktualisieren",
+          "text": "Mit Extras ▸ Aktualisieren stößt du die Neuberechnung einzelner Teile an.",
+          "how": ["Seitenformatierung setzt Umbrüche und Seiten neu.", "Verknüpfungen prüft die Hyperlinks, Diagramme zeichnet sie neu.", "Etiketten abgleichen kopiert die erste Etikett- oder Visitenkartenzelle in alle anderen."],
+          "covers": ["ownwrite:Seitenformatierung aktualisieren", "ownwrite:Verknüpfungen aktualisieren", "ownwrite:Diagramme aktualisieren", "ownwrite:Etiketten abgleichen"]
+        },
+        {
+          "id": "tx-vorlagen-assistenten",
+          "title": "Vorlagen verwalten, Brief-Assistent, Visitenkarten, Fax und Agenda",
+          "text": "Datei ▸ Neu bietet Assistenten und weitere Mustervorlagen. Eigene Vorlagen verwaltest du in einem eigenen Fenster; beim Laden von Vorlagen wählst du aus, welche Arten übernommen werden.",
+          "how": ["Datei ▸ Dokumentvorlagen verwalten benennt Vorlagen um, ändert ihre Kategorie, löscht sie, legt eine als Standard für „Neu“ fest und öffnet sie zum Bearbeiten.", "Datei ▸ Neu ▸ Brief-Assistent fragt Absender, Empfänger, Betreff, Anrede, Gruß, Briefkopf und Fußzeile ab und setzt einen Brief nach DIN 5008.", "Datei ▸ Neu ▸ Visitenkarten erzeugt einen Bogen mit zehn Karten (85 × 55 mm) aus deinen Benutzerdaten.", "Datei ▸ Neu ▸ Fax und Agenda sind weitere Mustervorlagen.", "Im Etiketten-Dialog stehen Bögen von Avery Zweckform, Zweckform und Herma mit ihren Maßen.", "Formatvorlagen laden fragt nach den Arten (Absatz, Zeichen, Rahmen, Seite, Liste, Tabelle) und ob gleichnamige überschrieben werden.", "In der Seitenleiste Formatvorlagen überträgt die Gießkanne eine Vorlage auf jede neue Textauswahl; eine Textauswahl auf die Liste gezogen legt eine neue Vorlage an; der Filter „Automatisch“ zeigt die passenden Vorlagen.", "Die Seitenleiste Seite hat den Abschnitt Layout (rechts und links, gespiegelt, nur rechts, nur links)."],
+          "covers": ["ownwrite:Dokumentvorlagen verwalten", "ownwrite:Brief-Assistent", "ownwrite:Visitenkarten", "ownwrite:Neues Fax", "ownwrite:Neue Agenda"]
+        },
+        {
+          "id": "tx-serienbrief-mail",
+          "title": "Serienbrief als E-Mail, Adressblock und Anrede",
+          "text": "Der Serienbrief-Assistent unterscheidet Brief und E-Mail. Er fügt einen Adressblock aus zugeordneten Feldern ein und bildet die Anrede je nach Geschlecht.",
+          "how": ["Schritt 1: Dokumenttyp Brief oder E-Mail wählen.", "Schritt 2: Adressblock (Muster und Feldzuordnung) und Anrede nach Geschlecht einfügen.", "Schritt 4 bei E-Mail: Adressfeld, Betreff und Absender angeben; die Nachrichten werden als einzelne .eml-Dateien in einem ZIP gespeichert oder einzeln per mailto an das Mailprogramm übergeben. OwnWrite sendet selbst nichts."],
+          "covers": []
+        },
+        {
+          "id": "tx-kopffuss-status",
+          "title": "Kopf- und Fußzeile im Kontextmenü, Statusleiste",
+          "text": "Ein Rechtsklick in der Kopf- oder Fußzeile bietet Löschen, Seitenvorlage und Seitennummer. Die Statusleiste zeigt, ob das Dokument geändert wurde, Position und Größe eines gewählten Objekts und die Sprache als Menü; ein Klick auf die Wörter öffnet die Statistik mit Normseiten (1800 Zeichen).",
+          "how": ["Rechtsklick in Kopf- oder Fußzeile: Kopfzeile bearbeiten oder löschen, Seitenvorlage, Seitennummer einfügen.", "Klick auf die Sprache in der Statusleiste öffnet die Sprachauswahl."],
+          "covers": ["ownwrite:Kopfzeile bearbeiten", "ownwrite:Fußzeile bearbeiten", "ownwrite:Kopfzeile löschen", "ownwrite:Fußzeile löschen"]
+        },
+        {
+          "id": "tx-zeicheneffekte",
+          "title": "Zeicheneffekte: Relief, Betonung, Umrandung, Drehung",
+          "text": "Im Dialog „Format ▸ Zeichen“ gibt es mehr als Fett und Kursiv. Alles wirkt am Bildschirm, im PDF und im Ausdruck; Blinkend nur am Bildschirm.",
+          "how": ["Karte „Schrifteffekte“: Relief (erhaben oder vertieft), Betonungszeichen (Punkt, Kreis, Akzent; über oder unter dem Text), Transparenz der Zeichen und Blinkend.", "Eigene Farbe für Durchstreichen und Überstreichen: Karte „Schrifteffekte“ neben den Linienarten.", "Karte „Umrandung“: Rand um die Zeichen mit Abstand und Schatten; Schatten und Kontur der Zeichen bleiben dabei erhalten.", "Karte „Position“: Zeichendrehung 0°, 90° oder 270°; „An Zeile anpassen“ staucht gedrehten Text auf die Zeilenhöhe."],
+          "covers": []
+        },
+        {
+          "id": "tx-absatzextras",
+          "title": "Initialen, Tabulatoren und verbundene Umrandung",
+          "text": "Kleine Absatz-Extras im Dialog „Format ▸ Absatz“.",
+          "how": ["Karte „Initialen“: den Text frei wählen (nicht nur den ersten Buchstaben) und eine Zeichenvorlage darauf anwenden, z. B. „Initialen“.", "Karte „Tabulatoren“: bei Dezimaltabulatoren das Dezimalzeichen wählen; als Füllzeichen geht jedes Zeichen, nicht nur Punkte.", "Karte „Umrandung“: „Mit nächstem Absatz verbinden“ schaltet ab, dass benachbarte Absätze mit gleicher Umrandung einen gemeinsamen Kasten bilden."],
+          "covers": []
+        },
+        {
+          "id": "tx-seite-extras",
+          "title": "Seitenvorlage: Kategorie, Bundsteg, Trennlinien",
+          "text": "Weitere Einstellungen der Seitenvorlage unter „Format ▸ Seitenvorlage“.",
+          "how": ["Karte „Verwalten“: die Kategorie der Vorlage festlegen (z. B. für eigene Gruppen).", "Karte „Seite“: der Bundsteg liegt links bzw. innen oder oben.", "Karte „Spalten“: die Trennlinie zwischen den Spalten hat eine Höhe in Prozent und steht oben, mittig oder unten.", "Karte „Fußnote“: die Trennlinie über den Fußnoten steht links, zentriert oder rechts."],
+          "covers": []
+        },
+        {
+          "id": "tx-listen-extras",
+          "title": "Listen: Farbe, Größe, Bild, Fortsetzen und Verschieben",
+          "text": "Der Dialog „Aufzählungszeichen und Nummerierung“ kennt je Ebene mehr Einstellungen, und es gibt Befehle für getrennte Listen.",
+          "how": ["Karte „Anpassen“: Farbe und relative Größe des Aufzählungszeichens je Ebene; bei Aufzählungszeichen zusätzlich „Bild aus Datei …“ (das Bild wird eingebettet).", "Karte „Position“: bei „Tabulator bis zum Text“ lässt sich die Tabulatorposition je Ebene setzen.", "Format ▸ Liste ▸ „Liste fortsetzen“ zählt die vorige Liste derselben Vorlage weiter, auch wenn Text dazwischen steht.", "Format ▸ Liste ▸ „Zur Liste hinzufügen“ macht die markierten Absätze zu Einträgen der Liste davor.", "Format ▸ Liste ▸ „Eintrag mit Unterpunkten nach oben“ und „… nach unten“ verschieben einen Eintrag samt seinen Unterpunkten."],
+          "covers": ["ownwrite:Liste fortsetzen", "ownwrite:Zur Liste hinzufügen", "ownwrite:Eintrag mit Unterpunkten nach oben", "ownwrite:Eintrag mit Unterpunkten nach unten"]
+        },
+        {
+          "id": "tx-pinsel-mehrfach",
+          "title": "Formatierung übertragen: mehrfach und mit Absatzformat",
+          "text": "Der Pinsel nimmt auch die direkten Absatzeigenschaften mit (Einzüge, Abstände, Ausrichtung).",
+          "how": ["Einmal klicken: das Format wird auf die nächste Markierung übertragen.", "Doppelklick auf den Pinsel: der Mehrfachmodus bleibt aktiv, bis du Esc drückst.", "Mit gedrückter Strg-Taste beim Aufnehmen werden nur die Zeichenformate übernommen."],
+          "covers": []
+        },
+        {
+          "id": "tx-objekte-ausrichten",
+          "title": "Objekte ausrichten, verteilen und gruppieren",
+          "text": "Mit Umschalt+Klick wählst du mehrere Objekte. Ausrichten bezieht sich dann auf die gewählten Objekte; ein einzelnes Objekt richtet sich an Seite bzw. Absatz aus. Verteilen braucht mindestens drei Objekte und richtet sie zueinander aus (eine Verteilung relativ zur Seite gibt es nicht).",
+          "how": ["Objekt ▸ Objekt ausrichten: links, zentriert, rechts sowie oben, mittig, unten.", "Objekt ▸ Objekt ausrichten ▸ „Waagerecht verteilen“ und „Senkrecht verteilen“: gleiche Abstände zwischen drei oder mehr Objekten.", "Objekt ▸ Gruppe ▸ „Gruppieren“ fasst die gewählten Objekte zusammen; sie werden danach gemeinsam verschoben und in der Größe geändert.", "„Gruppierung aufheben“ löst die Gruppe; „Gruppe betreten“ erlaubt, einzelne Objekte zu bearbeiten, „Gruppe verlassen“ kehrt zurück.", "Verankerung „Am Rahmen“: das Objekt bezieht sich auf den Textrahmen, in dem es verankert ist."],
+          "covers": ["ownwrite:Objekt oben", "ownwrite:Objekt mittig", "ownwrite:Objekt unten", "ownwrite:Objekte waagerecht verteilen", "ownwrite:Objekte senkrecht verteilen", "ownwrite:Objekte gruppieren", "ownwrite:Gruppierung aufheben", "ownwrite:Gruppe betreten", "ownwrite:Gruppe verlassen", "ownwrite:Am Rahmen"]
+        },
+        {
+          "id": "tx-objekt-optionen",
+          "title": "Objektoptionen: Nicht drucken, Umlauf, Linienart",
+          "text": "Weitere Einstellungen in „Objekt ▸ Eigenschaften“.",
+          "how": ["Karte „Zusätze“: „Nicht drucken“ zeigt das Objekt am Bildschirm, lässt es aber im Ausdruck und im PDF weg.", "Karte „Umlauf“: „Nur erster Absatz“ lässt den Text nur am ersten Absatz um das Objekt laufen.", "Karte „Fläche“ bei Formen: Linienart (durchgezogen, gestrichelt, gepunktet), Pfeilenden an Linien und die senkrechte Ausrichtung des Inhalts (oben, mittig, unten); die Ausrichtung gibt es auch bei Textrahmen."],
+          "covers": []
+        },
+        {
+          "id": "tx-bild-farbe",
+          "title": "Bildfarbe, Filter und Komprimieren",
+          "text": "Bildeinstellungen verändern die eingebettete Bilddatei nicht: sie werden beim Zeichnen und Exportieren angewendet und lassen sich jederzeit zurücknehmen.",
+          "how": ["Bild ▸ Eigenschaften ▸ Karte „Farbe und Filter“: Helligkeit, Kontrast, Gamma, Rot/Grün/Blau.", "Bildmodus: Standard, Graustufen, Schwarzweiß oder Wasserzeichen; Filter: Invertieren, Weichzeichnen, Schärfen, Rauschen entfernen, Mosaik, Relief, Pop-Art, Altern, Holzschnitt, Poster (auch in der Bildleiste und im Menü „Bildfilter“).", "„Bildeinstellungen zurücksetzen“ entfernt alle Korrekturen und Filter.", "„Bild komprimieren“ verkleinert Auflösung und Qualität der eingebetteten Bilder, für das gewählte oder alle Bilder."],
+          "covers": ["ownwrite:Bild komprimieren", "ownwrite:Bildmodus Standard", "ownwrite:Bildmodus Graustufen", "ownwrite:Bildmodus Schwarzweiß", "ownwrite:Bildmodus Wasserzeichen", "ownwrite:Bildfilter Invertieren", "ownwrite:Bildfilter Weichzeichnen", "ownwrite:Bildfilter Schärfen", "ownwrite:Bildfilter Rauschen entfernen", "ownwrite:Bildfilter Mosaik", "ownwrite:Bildfilter Relief", "ownwrite:Bildfilter Pop-Art", "ownwrite:Bildfilter Altern", "ownwrite:Bildfilter Holzschnitt", "ownwrite:Bildfilter Poster", "ownwrite:Bildeinstellungen zurücksetzen"]
+        },
+        {
+          "id": "tx-datei-mehr",
+          "title": "Neu laden, zuletzt benutzt, Vorschau und Senden",
+          "text": "Im Menü „Datei“ findest du dazu weitere Wege: ein Dokument von der Platte neu lesen, die zuletzt benutzten Dokumente, eine Vorschau im Webbrowser und das Verschicken per E-Mail. Aus den Überschriften lässt sich eine Gliederung oder eine Kurzfassung (AutoAbstract) machen, und ein langes Dokument kann als Webseiten-Satz (je Kapitel eine HTML-Datei) ausgegeben werden.",
+          "how": ["Datei ▸ Neu laden liest die Datei erneut ein und ersetzt den jetzigen Stand, zum Beispiel nach einer Änderung in einem anderen Programm. Mit Rückgängig holst du die vorige Fassung zurück.", "Datei ▸ Zuletzt benutzte Dokumente zeigt die sechs jüngsten Dokumente zum Öffnen.", "Datei ▸ Vorschau im Webbrowser öffnet das Dokument als Webseite im Browser (im Browser-Betrieb wird sie heruntergeladen).", "Datei ▸ Senden ▸ E-Mail … verschickt das Dokument als ODT, DOCX oder PDF: über das Teilen-Menü des Geräts, sonst über dein Mailprogramm.", "Datei ▸ Senden ▸ Gliederung in Zwischenablage kopiert alle Überschriften, eingerückt nach Ebene.", "Datei ▸ Senden ▸ AutoAbstract … macht aus den Überschriften bis zu einer Ebene und den ersten Absätzen darunter ein neues Dokument oder einen Text in der Zwischenablage.", "Datei ▸ Senden ▸ HTML-Dokument erzeugen … schreibt je Kapitel (ab einer wählbaren Überschrift-Ebene) eine HTML-Datei samt Inhaltsverzeichnis in eine ZIP-Datei."],
+          "covers": ["ownwrite:Neu laden", "ownwrite:Zuletzt benutztes Dokument 1", "ownwrite:Zuletzt benutztes Dokument 2", "ownwrite:Zuletzt benutztes Dokument 3", "ownwrite:Zuletzt benutztes Dokument 4", "ownwrite:Zuletzt benutztes Dokument 5", "ownwrite:Zuletzt benutztes Dokument 6", "ownwrite:Vorschau im Webbrowser", "ownwrite:Senden: E-Mail", "ownwrite:Gliederung in die Zwischenablage", "ownwrite:AutoAbstract", "ownwrite:HTML-Dokument erzeugen"]
+        },
+        {
+          "id": "tx-druck-pdf",
+          "title": "Drucken und PDF mit allen Optionen",
+          "text": "Der Druckdialog und der PDF-Export haben die üblichen Büro-Einstellungen: Seitenbereich, gerade und ungerade Seiten, Exemplare, mehrere Seiten je Blatt, Broschüre und Kommentare. Das PDF bekommt auf Wunsch Lesezeichen, Links, Formularfelder und Anmerkungen.",
+          "how": ["Datei ▸ Drucken: Seiten (alle, aktuelle, „1-3,5“ oder die Auswahl), nur gerade oder ungerade Seiten, Exemplare, umgekehrte Reihenfolge, 1, 2, 4, 6, 9 oder 16 Seiten je Blatt und Broschüre (zum Falten; erst die Vorder-, dann die Rückseiten drucken).", "Im Druckdialog legst du außerdem fest, ob Kommentare am Rand oder am Ende gedruckt werden und ob ausgeblendeter Text und Platzhalter-Felder mitkommen.", "Datei ▸ Exportieren ▸ PDF: Seitenbereich, Bildqualität (JPEG) und höchste Auflösung, Lesezeichen aus Überschriften, Verknüpfungen und Querverweise als PDF-Links, Formularfelder als PDF-Formular, Kommentare als Anmerkungen, Randnotizen oder Liste am Ende.", "Unter „Beim Öffnen“ stellst du die erste Seite, die Vergrößerung, das Seitenlayout und die Lesezeichen-Leiste ein.", "Die Vorgaben für „nur ungerade oder gerade Seiten“ und „Änderungen als Endfassung drucken“ kommen aus Extras ▸ OwnWrite-Optionen; im Druckdialog lassen sie sich für jeden Auftrag ändern. Objekte mit „Nicht drucken“ fehlen im Ausdruck und im PDF, und im Weblayout wird trotzdem mit Seiten gedruckt."],
+          "covers": ["extra:textdokument-druck", "extra:textdokument-pdf"]
+        },
+        {
+          "id": "tx-export-mehr",
+          "title": "Weitere Exportformate",
+          "text": "Neben ODT, DOCX, PDF, RTF, HTML und Markdown kann OwnWrite weitere Formate schreiben. Nicht alle brauchst du oft – sie stehen im Dialog „Exportieren“.",
+          "how": ["Bild: die aktuelle Seite als PNG, JPG (mit Qualität) oder SVG (Vektorgrafik).", "Reiner Text: Kodierung UTF-8 (auch mit Signatur), UTF-16, Windows-1252 oder ISO-8859-1 und Zeilenende (LF, CR+LF, CR) wählbar.", "Vorlagen: OpenDocument-Vorlage (.ott) und Word-Vorlage (.dotx).", "Flaches OpenDocument (.fodt): alles in einer lesbaren XML-Datei.", "XHTML, E-Book (EPUB 3, Überschriften werden zum Inhaltsverzeichnis) und DocBook-XML."],
+          "covers": ["extra:textdokument-export"]
+        },
+        {
+          "id": "tx-bearbeiten-mehr",
+          "title": "Rückgängig-Liste, Kommentare, Änderungen und Suchen",
+          "text": "Bearbeiten und Überarbeiten haben mehr Möglichkeiten, als der erste Blick zeigt.",
+          "how": ["Rückgängig und Wiederherstellen haben einen Pfeil: Er zeigt die letzten Schritte mit Namen. Ein Klick auf einen Eintrag macht alle Schritte bis dorthin auf einmal.", "Bearbeiten ▸ Kommentar ▸ Alle als erledigt markieren hakt alle Kommentare ab; „Alle Kommentare eines Autors löschen …“ räumt nach Verfasser auf.", "Im Kommentarfenster formatieren die Knöpfe Fett, Kursiv und Unterstrichen den markierten Text; die Kommentare zeigen das dann so an.", "Bearbeiten ▸ Änderungen ▸ Änderungskommentar … hält fest, warum etwas geändert wurde. Dasselbe geht in „Änderungen verwalten“ unter der Liste.", "Bearbeiten ▸ Änderungen ▸ Dokument zusammenführen … übernimmt die Fassung eines anderen Dokuments als Änderungen, die du annehmen oder ablehnen kannst.", "Suchen und Ersetzen: Platzhalter (* für beliebig viele, ? für ein Zeichen), Ähnlichkeitssuche mit wählbarer Abweichung, Suche nach Formaten (fett, kursiv, Farbe, Schrift, Größe …) auch ohne Suchtext und Ersetzen mit zusätzlichem Format. „Alle suchen“ markiert alle Treffer und wählt sie aus, sodass du sie gemeinsam formatieren kannst."],
+          "covers": ["ownwrite:Alle Kommentare erledigt", "ownwrite:Kommentare eines Autors löschen", "ownwrite:Änderungskommentar", "ownwrite:Dokument zusammenführen"]
+        },
+        {
+          "id": "tx-auswahl-mehr",
+          "title": "Auswahl: Ergänzen, Block, Ziehen und Mehrfachklick",
+          "text": "Text lässt sich auf mehr Arten auswählen als nur mit gedrückter Maustaste.",
+          "how": ["Bearbeiten ▸ Auswahlmodus ▸ Ergänzen (Umschalt+F8): Jede neue Auswahl kommt zur bisherigen hinzu; Formatieren, Kopieren und Löschen wirken auf alle Teile. Esc beendet den Modus.", "Bearbeiten ▸ Auswahlmodus ▸ Block (Strg+Umschalt+F8): Ein Rechteck über den Text ziehen wählt aus jeder Zeile den Abschnitt darin, etwa eine Spalte.", "Markierten Text mit der Maus anfassen und ziehen verschiebt ihn; mit gedrückter Strg-Taste wird er kopiert.", "Doppelklick wählt ein Wort, Dreifachklick den Satz, Vierfachklick den Absatz.", "Bearbeiten ▸ Bis Satzende löschen (Strg+Umschalt+Entf) und Bis Satzanfang löschen (Strg+Umschalt+Rücktaste) entfernen den Rest des Satzes ab der Schreibmarke."],
+          "keys": ["Umschalt+F8", "Strg+Umschalt+F8"],
+          "covers": ["ownwrite:Auswahlmodus Block", "ownwrite:Bis Satzende löschen", "ownwrite:Bis Satzanfang löschen"]
+        },
+        {
+          "id": "tx-zeichen-eingabe",
+          "title": "Unsichtbare Zeichen und Unicode eingeben",
+          "text": "Für feine Satzsteuerung gibt es Zeichen ohne Breite. Sie stehen im Menü Einfügen ▸ Formatierungszeichen.",
+          "how": ["Leerzeichen ohne Breite erlaubt einen Zeilenumbruch, ohne etwas zu zeigen – nützlich in langen Wörtern und Adressen.", "Wortverbinder verbietet an dieser Stelle einen Umbruch.", "Links-nach-rechts-Marke und Rechts-nach-links-Marke legen die Schreibrichtung an Stellen fest, an denen Zeichen unterschiedlicher Schriften aufeinandertreffen.", "Alt+X wandelt die Unicode-Hexzahl vor der Schreibmarke in das Zeichen um (20AC wird zu €, auch mit „U+“ davor); steht keine Hexzahl da, wird das Zeichen vor der Schreibmarke in seine Hexzahl verwandelt."],
+          "keys": ["Alt+X"],
+          "covers": ["ownwrite:Leerzeichen ohne Breite", "ownwrite:Wortverbinder", "ownwrite:Links-nach-rechts-Marke", "ownwrite:Rechts-nach-links-Marke", "ownwrite:Unicode umwandeln"]
+        },
+        {
+          "id": "tx-feldfunktionen",
+          "title": "Bedingungen, Variablen und weitere Felder",
+          "text": "Feldbefehle können rechnen und entscheiden: Bedingter Text zeigt je nach Bedingung den einen oder anderen Text, versteckter Text und versteckte Absätze verschwinden, solange ihre Bedingung erfüllt ist. Variablen, Benutzerfelder und Eingabefelder liefern die Werte dafür.",
+          "how": ["Einfügen ▸ Feldbefehl ▸ Weitere Felder ▸ Funktionen: Bedingter Text, Versteckter Text und Versteckter Absatz mit Bedingung, z. B. Anzahl > 3 AND Ort == \"Bonn\" (Vergleiche == != < > <= >=, verknüpft mit AND, OR, NOT).", "Eingabeliste: ein Klick auf das Feld im Text öffnet die Auswahl. Kombinierte Zeichen setzt bis zu 6 Zeichen in zwei Zeilen übereinander.", "Platzhalter gibt es für Text, Tabelle, Bild, Rahmen und Objekt; ein Klick darauf wählt ihn zum Überschreiben aus bzw. fügt das Gewählte ein.", "Karte Variablen: Variable setzen und anzeigen, Benutzerfeld (ein Wert für das ganze Dokument), Seitenvariable setzen und anzeigen; Zahlen erscheinen im gewählten Zahlenformat (z. B. #.##0,00 €). Ein Eingabefeld mit Variablennamen setzt die Variable.", "Karte Dokumentinfo: Bearbeitungszeit, Gedruckt, Versionsnummer, Dokumentvorlage und eigene (benutzerdefinierte) Eigenschaften.", "Karte Dokument ▸ Absender zeigt Name, Anschrift und Kontakt aus Extras ▸ Benutzerdaten. Das ist dieselbe Karte wie in Extras ▸ OwnWrite-Optionen; der Name steht auch bei Kommentaren und Änderungen.", "Ansicht ▸ Ausgeblendete Absätze zeigt versteckte Absätze trotzdem an."],
+          "covers": ["ownwrite:Benutzerdaten"]
+        },
+        {
+          "id": "tx-seriendruckfelder",
+          "title": "Datenbankfelder im Serienbrief",
+          "text": "Neben den Seriendruckfeldern gibt es Felder, die den Ablauf des Serienbriefs steuern, z. B. für mehrere Adressen auf einer Seite.",
+          "how": ["Einfügen ▸ Feldbefehl ▸ Weitere Felder ▸ Datenbank: Datensatznummer, Nächster Datensatz (mit Bedingung), Beliebiger Datensatz (Bedingung und Nummer) und Datenbankname.", "Bedingungen im Serienbrief dürfen Spaltennamen verwenden, z. B. Land != \"Deutschland\"."],
+          "covers": ["extra:seriendruck-datenbankfelder"]
+        },
+        {
+          "id": "tx-beschriftung-auto",
+          "title": "Beschriftungen nummerieren und automatisch einfügen",
+          "text": "Beschriftungen zählen 1, 2, 3, a, b, c, A, B, C, i, ii, iii oder I, II, III, auf Wunsch mit Kapitelnummer davor (z. B. „Abbildung 2.3“). Neue Bilder, Tabellen, Diagramme und Formeln können sofort eine Beschriftung bekommen.",
+          "how": ["Einfügen ▸ Beschriftung: Nummerierung, Kapitelnummer bis Ebene und Trenner gelten für alle Beschriftungen der Kategorie.", "Einfügen ▸ Automatische Beschriftung: je Objektart einschalten, Kategorie und Position (oberhalb/unterhalb) wählen."],
+          "covers": ["ownwrite:Automatische Beschriftung"]
+        },
+        {
+          "id": "tx-verzeichnis-mehr",
+          "title": "Stichwort- und Objektverzeichnis, Eintragsaufbau",
+          "text": "Das Stichwortverzeichnis kennt Haupteinträge mit fetter Seitenzahl, einen 2. Schlüssel und eine Konkordanzdatei; das Objektverzeichnis listet Formeln, Diagramme und Zeichnungen. Der Aufbau jedes Eintrags lässt sich je Ebene festlegen.",
+          "how": ["Verzeichniseintrag: 1. und 2. Schlüssel sowie „Haupteintrag“.", "Verzeichnis ▸ Erzeugen aus: Groß-/Kleinschreibung unterscheiden, Haupteinträge fett und Konkordanzdatei (je Zeile Suchbegriff;Eintrag;1. Schlüssel;2. Schlüssel;Groß/Klein;Ganze Wörter).", "Karte Einträge: Bausteine E# (Kapitelnummer), E (Eintrag), T (Tabulator mit Füllzeichen), # (Seitenzahl), LS/LE (Hyperlink) und eigener Text.", "Karte Hintergrund färbt den Verzeichnisbereich. Ein geschütztes Verzeichnis lässt sich nicht von Hand ändern, nur aktualisieren."],
+          "covers": ["extra:verzeichnis-aufbau"]
+        },
+        {
+          "id": "tx-verweise-mehr",
+          "title": "Querverweise, Referenzen und Textmarken",
+          "text": "Querverweise zeigen auf Überschriften, Textmarken, Noten und Beschriftungen jeder Kategorie. Die Nummer gibt es in drei Formen: wie dort, ohne Kontext („3“) und mit vollständigem Kontext („2.1.3“).",
+          "how": ["Einfügen ▸ Querverweis ▸ Weitere Kategorien wählt einen beliebigen Nummernkreis.", "„Referenz setzen“ im Querverweis-Dialog markiert die Auswahl als neues Ziel.", "Textmarke ▸ Ausblenden versteckt den Text einer Textmarke, auf Wunsch nur bei erfüllter Bedingung.", "Ansicht ▸ Textmarken zeigt Klammern um Textmarken und Fähnchen an Stellen ohne Ende."],
+          "covers": ["ownwrite:Textmarken anzeigen"]
+        },
+        {
+          "id": "tx-bereiche-mehr",
+          "title": "Bereiche schützen, ausblenden und verknüpfen",
+          "text": "Ein geschützter Bereich lässt sich nicht ändern; mit Kennwort kann nur aufheben, wer es kennt. Bereiche lassen sich per Bedingung ausblenden, mit einer anderen Datei verknüpfen und sammeln auf Wunsch ihre Fuß- und Endnoten am Bereichsende.",
+          "how": ["Format ▸ Bereiche: Vor Änderungen schützen, Mit Kennwort schützen, Bedingung zum Ausblenden.", "Verknüpfung: „Datei wählen …“ übernimmt den Text einer Datei, „Aktualisieren“ liest sie neu ein (wo das Gerät den Pfad nicht erneut öffnen darf, bitte die Datei neu wählen).", "Karte Noten: Fußnoten bzw. Endnoten am Ende des Bereichs sammeln."],
+          "covers": ["extra:bereiche-schutz"]
+        },
+        {
+          "id": "tx-links-mehr",
+          "title": "Hyperlinks: Sprungziele, Zielrahmen und Schaltflächen",
+          "text": "Links springen zu Textmarken, Überschriften und Verzeichniseinträgen im Dokument oder öffnen Adressen. Beim Überfahren zeigt ein Hinweis das Ziel eines Links bzw. die Art eines Felds.",
+          "how": ["Strg+Klick öffnet einen Link, auch an Bildern und Objekten mit Hyperlink; beim Lesen genügt ein Klick.", "Hyperlink ▸ Neues Dokument setzt einen Link auf eine neue Datei und legt sie auf Wunsch gleich an.", "Hyperlink ▸ Weitere Einstellungen: Zielrahmen (_blank, _self) und Form „Schaltfläche“."],
+          "covers": ["extra:hyperlink-ziele"]
+        },
+        {
+          "id": "tx-literatur-mehr",
+          "title": "Literaturverweise bearbeiten",
+          "text": "Ein vorhandener Literaturverweis lässt sich auf eine andere Quelle umstellen, oder die Angaben der Quelle werden geändert.",
+          "how": ["Verzeichnis ▸ Literaturverweis bearbeiten (oder Doppelklick über Feldbefehl bearbeiten).", "Unter „Weitere Angaben“: Herausgeber, Zeitschrift, Reihe, Band, Monat, Auflage, Institution, ISBN, DOI und Anmerkung."],
+          "covers": ["ownwrite:Literaturverweis bearbeiten"]
         }
       ]
     },

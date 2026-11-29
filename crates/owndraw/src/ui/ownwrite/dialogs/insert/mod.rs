@@ -1,6 +1,7 @@
 //! Dialoge „Einfügen und Verweise“: Hyperlink, Textmarke, Querverweis, Sonderzeichen, Fuß-/Endnote, Verzeichnisse,
 //! Literatur, Feldbefehle, Kommentar, Seriendruckfeld.
 
+mod auto;
 mod cite;
 mod fields;
 mod index;
@@ -13,6 +14,7 @@ use super::super::widgets;
 use super::super::{Cmd, Dialog, Writer};
 use crate::app::Shared;
 use crate::style::{c, fs, pal};
+pub use auto::auto_caption;
 use egui::Ui;
 use owndraw_core::ownwrite::numbering::Numbers;
 use owndraw_core::ownwrite::Inline;
@@ -60,6 +62,14 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
             }
         },
         Cmd::MergeField => Some(Box::new(fields::MergeFieldDlg::new(w))),
+        Cmd::EditCite => match cite::EditCiteDlg::new(w) {
+            Some(d) => Some(Box::new(d)),
+            None => {
+                sh.toast("Hier steht kein Literaturverweis.");
+                None
+            }
+        },
+        Cmd::AutoCaption => Some(Box::new(auto::AutoCaptionDlg::new(w, sh))),
         _ => None,
     }
 }
@@ -148,12 +158,12 @@ mod tests {
         let mut w = Writer::open(demo::sample(true), None);
         let ctx = egui::Context::default();
         w.d.sources.push(owndraw_core::ownwrite::Source { id: 1, key: "Mül20".into(), author: "Anna Müller".into(), title: "Hausbau".into(), ..Default::default() });
-        w.d.merge = Some(owndraw_core::ownwrite::MergeData { head: vec!["Name".into()], rows: vec![vec!["Eva".into()]] });
+        w.d.merge = Some(owndraw_core::ownwrite::MergeData { head: vec!["Name".into()], rows: vec![vec!["Eva".into()]], ..Default::default() });
         notes::insert_index_mark(&mut w.d, Pos::body(1, 2), "Brücke", "", "", 0);
         notes::insert_bookmark(&mut w.d, Pos::body(1, 0), Pos::body(1, 5), "Anfang");
         w.set_cur(Pos::body(1, 3), false);
         w.insert_field(Field::PageNumber { offset: 0 }, 1.0);
-        let all = [Cmd::Link, Cmd::EditLink, Cmd::Bookmark, Cmd::CrossRef, Cmd::Special, Cmd::NoteDialog, Cmd::EditNote, Cmd::Index, Cmd::IndexMark, Cmd::EditIndexMark, Cmd::Cite, Cmd::Sources, Cmd::Fields, Cmd::EditField, Cmd::Comment, Cmd::CommentReply, Cmd::MergeField];
+        let all = [Cmd::Link, Cmd::EditLink, Cmd::Bookmark, Cmd::CrossRef, Cmd::Special, Cmd::NoteDialog, Cmd::EditNote, Cmd::Index, Cmd::IndexMark, Cmd::EditIndexMark, Cmd::Cite, Cmd::Sources, Cmd::Fields, Cmd::EditField, Cmd::Comment, Cmd::CommentReply, Cmd::MergeField, Cmd::AutoCaption, Cmd::UserData];
         let mut shown = 0;
         for cmd in all {
             let Some(mut d) = open(cmd, &mut w, sh) else { continue };

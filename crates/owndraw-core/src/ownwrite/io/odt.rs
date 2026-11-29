@@ -35,6 +35,16 @@ pub fn export(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
     write::run(doc, imgs)
 }
 
+/// Schreibt das Dokument als ODT-Dokumentvorlage (.ott).
+pub fn export_template(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
+    write::run_as(doc, imgs, write::MIME_TEMPLATE)
+}
+
+/// Schreibt das Dokument als flaches OpenDocument-XML (.fodt, eine Datei, Bilder eingebettet).
+pub fn export_flat(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
+    write::run_flat(doc, imgs)
+}
+
 #[cfg(test)]
 #[path = "odt_tests.rs"]
 mod tests;

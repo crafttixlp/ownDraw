@@ -113,6 +113,34 @@ pub enum VPos {
     Sub,
 }
 
+/// Relief (erhaben/vertieft).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Relief {
+    #[default]
+    None,
+    /// Erhaben.
+    Raised,
+    /// Vertieft (graviert).
+    Engraved,
+}
+
+/// Betonungszeichen über oder unter jedem Zeichen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Emphasis {
+    #[default]
+    None,
+    /// Punkt.
+    Dot,
+    /// Kreis (Ring).
+    Circle,
+    /// Ausgefüllter Kreis.
+    Disc,
+    /// Akzent (Strich).
+    Accent,
+}
+
 props! {
     /// Zeicheneigenschaften (Dialog „Zeichen“).
     pub struct CharProps / CharFmt {
@@ -151,7 +179,41 @@ props! {
         hidden: bool = false,
         /// Sprache als BCP-47 („de-DE“, „en-US“; „zxx“ = keine Prüfung).
         lang: String = String::new(),
+        /// Nur für einen Zeilenumbruch (`LINE_BREAK`): „Leeren“ – nächste Zeile unter umfließenden Rahmen fortsetzen.
+        break_clear: BreakClear = BreakClear::None,
+        /// Relief (erhaben/vertieft).
+        relief: Relief = Relief::None,
+        /// Betonungszeichen und ob sie unter dem Zeichen stehen (sonst darüber).
+        emphasis: Emphasis = Emphasis::None,
+        emphasis_below: bool = false,
+        /// Transparenz der Zeichen in % (0 = deckend).
+        transparency: f32 = 0.0,
+        /// Zeichenumrandung: Linie, Abstand zum Text (pt), Schatten (Versatz in pt, 0 = keiner) und Schattenfarbe.
+        char_border: Border = Border::NONE,
+        char_border_pad: f32 = 1.0,
+        char_border_shadow: f32 = 0.0,
+        char_border_shadow_color: u32 = 0xFF808080,
+        /// Blinkend (nur am Bildschirm).
+        blink: bool = false,
+        /// Eigene Farbe der Durch- und Überstreichung (0 = wie Text).
+        strike_color: u32 = 0,
+        overline_color: u32 = 0,
+        /// Zeichendrehung in Grad: 0, 90 (von unten nach oben) oder 270 (von oben nach unten).
+        rotate: u16 = 0,
+        /// Gedrehten Text an die Zeilenhöhe anpassen (stauchen).
+        rotate_fit: bool = false,
     }
+}
+
+/// „Leeren“ bei einem Zeilenumbruch: unter welchen umfließenden Rahmen die nächste Zeile beginnt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BreakClear {
+    #[default]
+    None,
+    Left,
+    Right,
+    All,
 }
 
 /// Absatzausrichtung.
@@ -205,6 +267,9 @@ pub struct Tab {
     /// Füllzeichen (z. B. '.'), `None` = keines.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<char>,
+    /// Dezimalzeichen bei [`TabKind::Decimal`]; `None` = „,“ und „.“.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dec: Option<char>,
 }
 
 /// Umbruch vor/nach einem Absatz oder einer Tabelle.
@@ -337,6 +402,36 @@ props! {
         drop_cap: DropCap = DropCap::default(),
         /// Listenvorlage (Name); leer = keine Liste.
         list: String = String::new(),
+        // --- Satz (Zeilennummern, Blocksatz, Silbentrennung, Raster)
+        /// Zeilen dieses Absatzes in der Zeilennummerierung mitzählen.
+        line_count: bool = true,
+        /// Zeilennummerierung an diesem Absatz neu beginnen mit … (0 = fortlaufend).
+        line_restart: u32 = 0,
+        /// Blocksatz: Ausrichtung der letzten Zeile (links, zentriert oder Blocksatz).
+        align_last: Align = Align::Left,
+        /// Blocksatz: einzelnes Wort in der letzten Zeile strecken.
+        justify_single: bool = false,
+        /// Silbentrennung: Mindestzeichen am Zeilenende / am Zeilenanfang, Mindestwortlänge.
+        hyph_end: u8 = 2,
+        hyph_start: u8 = 2,
+        hyph_min_word: u8 = 5,
+        /// Höchstens so viele Trennungen nacheinander (0 = beliebig viele).
+        hyph_max: u8 = 0,
+        /// Wörter in Großbuchstaben nicht trennen.
+        hyph_no_caps: bool = false,
+        /// Silbentrennzone (pt): bleibt am Zeilenende höchstens so viel Platz frei, wird nicht getrennt.
+        hyph_zone: f32 = 0.0,
+        /// Erste Zeile automatisch einziehen (um die Schriftgröße).
+        indent_auto: bool = false,
+        /// Registerhaltigkeit: Zeilen auf das Raster der Referenzvorlage der Seite setzen.
+        register: bool = false,
+        /// Am Textgitter der Seite ausrichten (falls eines eingeschaltet ist).
+        snap_grid: bool = true,
+        /// Gleiche Umrandung mit dem nächsten Absatz zu einem Kasten verbinden (Standard: ja).
+        border_merge: bool = true,
+        /// Text der Initiale (leer = die ersten Zeichen des Absatzes) und Zeichenvorlage dafür (leer = keine).
+        drop_text: String = String::new(),
+        drop_style: String = String::new(),
     }
 }
 
@@ -391,11 +486,18 @@ pub struct ListLevel {
     pub follow: Follow,
     /// Ausrichtung der Nummer an `label_at`.
     pub align: Align,
+    /// Farbe der Nummer/des Zeichens (0 = wie Text) und Größe relativ zum Text in % (100 = gleich).
+    pub color: u32,
+    pub rel_size: f32,
+    /// Bild als Aufzählungszeichen: Dateiname im Bildordner des Dokuments (leer = keines).
+    pub image: String,
+    /// Tabulatorposition ab linkem Rand (pt) bei `Follow::Tab`; 0 = Texteinzug.
+    pub tab_at: f32,
 }
 
 impl Default for ListLevel {
     fn default() -> Self {
-        ListLevel { kind: NumKind::Arabic, prefix: String::new(), suffix: ".".into(), show_levels: 1, start: 1, char_style: String::new(), label_at: 18.0, text_at: 36.0, follow: Follow::Tab, align: Align::Left }
+        ListLevel { kind: NumKind::Arabic, prefix: String::new(), suffix: ".".into(), show_levels: 1, start: 1, char_style: String::new(), label_at: 18.0, text_at: 36.0, follow: Follow::Tab, align: Align::Left, color: 0, rel_size: 100.0, image: String::new(), tab_at: 0.0 }
     }
 }
 
@@ -423,11 +525,28 @@ pub struct Columns {
     pub sep: Border,
     /// Eigene Spaltenbreiten als Anteile (leer = gleich breit).
     pub widths: Vec<f32>,
+    /// Höhe der Trennlinie in % der Spaltenhöhe und ihre Lage (oben, mittig, unten).
+    pub sep_h: f32,
+    pub sep_pos: VAlign,
+}
+
+impl Columns {
+    /// Senkrechter Bereich der Trennlinie innerhalb von `y0..y1` (Höhe in %, Lage oben/mittig/unten).
+    pub fn sep_span(&self, y0: f32, y1: f32) -> (f32, f32) {
+        let full = (y1 - y0).max(0.0);
+        let h = full * if self.sep_h.is_finite() { self.sep_h.clamp(0.0, 100.0) } else { 100.0 } / 100.0;
+        let top = match self.sep_pos {
+            VAlign::Top => y0,
+            VAlign::Center => y0 + (full - h) / 2.0,
+            VAlign::Bottom => y1 - h,
+        };
+        (top, top + h)
+    }
 }
 
 impl Default for Columns {
     fn default() -> Self {
-        Columns { n: 1, gap: 14.2, sep: Border::NONE, widths: Vec::new() }
+        Columns { n: 1, gap: 14.2, sep: Border::NONE, widths: Vec::new(), sep_h: 100.0, sep_pos: VAlign::Top }
     }
 }
 
@@ -473,11 +592,13 @@ pub struct FootnoteArea {
     pub sep: Border,
     pub sep_len: f32,
     pub sep_gap: f32,
+    /// Lage der Trennlinie: links, zentriert, rechts.
+    pub sep_align: Align,
 }
 
 impl Default for FootnoteArea {
     fn default() -> Self {
-        FootnoteArea { max_h: 0.0, gap: 2.8, sep: Border::solid(0.5, 0xFF000000), sep_len: 25.0, sep_gap: 2.8 }
+        FootnoteArea { max_h: 0.0, gap: 2.8, sep: Border::solid(0.5, 0xFF000000), sep_len: 25.0, sep_gap: 2.8, sep_align: Align::Left }
     }
 }
 
@@ -502,19 +623,74 @@ pub struct PageProps {
     pub header: HeaderFooter,
     pub footer: HeaderFooter,
     pub footnote: FootnoteArea,
+    /// Registerhaltigkeit: an (gilt für Absätze mit `ParaProps::register`) und Referenzvorlage (Absatzvorlage, deren
+    /// Zeilenhöhe den Abstand des Rasters bestimmt).
+    pub register: bool,
+    pub register_style: String,
+    /// Textgitter.
+    pub grid: TextGrid,
+    /// Kategorie der Seitenvorlage (Verwalten-Karte).
+    pub category: String,
+    /// Lage des Bundstegs: links (bei gespiegelten Seiten innen) oder oben.
+    pub gutter_pos: GutterPos,
+}
+
+/// Art des Textgitters einer Seitenvorlage.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GridMode {
+    #[default]
+    None,
+    /// Nur Zeilen.
+    Lines,
+    /// Zeilen und Zeichen.
+    Chars,
+}
+
+/// Textgitter einer Seitenvorlage: feste Zeilen je Seite (und Zeichen je Zeile).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TextGrid {
+    pub mode: GridMode,
+    /// Zeilen je Seite und Zeichen je Zeile.
+    pub lines: u16,
+    pub chars: u16,
+    /// Gitterlinien am Bildschirm anzeigen / mitdrucken.
+    pub show: bool,
+    pub print: bool,
+    /// Farbe der Gitterlinien.
+    pub color: u32,
+}
+
+impl Default for TextGrid {
+    fn default() -> Self {
+        TextGrid { mode: GridMode::None, lines: 44, chars: 40, show: true, print: false, color: 0xFFB0B0B0 }
+    }
+}
+
+/// Lage des Bundstegs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GutterPos {
+    /// Links (bei gespiegelten Seiten innen).
+    #[default]
+    Left,
+    /// Oben.
+    Top,
 }
 
 impl Default for PageProps {
     fn default() -> Self {
         // A4 hoch, 2 cm Rand
-        PageProps { w: 595.28, h: 841.89, ml: 56.7, mr: 56.7, mt: 56.7, mb: 56.7, gutter: 0.0, layout: PageLayout::Both, num: NumKind::Arabic, bg: 0, borders: Borders::default(), cols: Columns::default(), header: HeaderFooter::default(), footer: HeaderFooter::default(), footnote: FootnoteArea::default() }
+        PageProps { w: 595.28, h: 841.89, ml: 56.7, mr: 56.7, mt: 56.7, mb: 56.7, gutter: 0.0, layout: PageLayout::Both, num: NumKind::Arabic, bg: 0, borders: Borders::default(), cols: Columns::default(), header: HeaderFooter::default(), footer: HeaderFooter::default(), footnote: FootnoteArea::default(), register: false, register_style: "Textkörper".into(), grid: TextGrid::default(), category: String::new(), gutter_pos: GutterPos::Left }
     }
 }
 
 impl PageProps {
     /// Breite des Textbereichs.
     pub fn content_w(&self) -> f32 {
-        (self.w - self.ml - self.mr - self.gutter).max(36.0)
+        let g = if self.gutter_pos == GutterPos::Left { self.gutter } else { 0.0 };
+        (self.w - self.ml - self.mr - g).max(36.0)
     }
     pub fn landscape(&self) -> bool {
         self.w > self.h
@@ -597,12 +773,21 @@ pub struct CellProps {
     pub protect: bool,
     /// Zahlenformat/Formel der Zelle („=sum(<A1:B2>)“); leer = Text.
     pub formula: String,
+    /// Zahlenformat der Zelle (Standard = keines).
+    #[serde(default)]
+    pub numfmt: super::numfmt::NumFmt,
+    /// Zahlenwert der Zelle, wenn der Inhalt als Zahl/Datum erkannt wurde (Anzeige nach `numfmt`).
+    #[serde(default)]
+    pub val: Option<f64>,
+    /// Textrichtung: 0 waagerecht, 90 / 270 gedreht (Grad gegen den Uhrzeigersinn).
+    #[serde(default)]
+    pub rot: u16,
 }
 
 impl Default for CellProps {
     fn default() -> Self {
         let b = Border::solid(0.5, 0xFF000000);
-        CellProps { bg: 0, l: b, r: b, t: b, b, pad: [2.8; 4], valign: VAlign::Top, protect: false, formula: String::new() }
+        CellProps { bg: 0, l: b, r: b, t: b, b, pad: [2.8; 4], valign: VAlign::Top, protect: false, formula: String::new(), numfmt: Default::default(), val: None, rot: 0 }
     }
 }
 
@@ -630,6 +815,8 @@ pub enum Anchor {
     Char,
     /// An der Seite (Seitennummer ab 1 in `Frame::page`).
     Page,
+    /// Am Rahmen: Position bezieht sich auf den Textrahmen, in dem der Anker steht (sonst wie „Am Absatz“).
+    Frame,
 }
 
 /// Textumlauf um einen Rahmen.

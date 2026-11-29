@@ -184,6 +184,11 @@ pub(super) struct SectInfo {
     pub ftr: [Option<String>; 3],
     pub borders: Borders,
     pub ln: Option<u8>,
+    /// Zeilennummern: Abstand zum Text, je Seite neu beginnen.
+    pub ln_dist: Option<f32>,
+    pub ln_page: bool,
+    /// Textgitter: Art und Zeilenabstand (pt).
+    pub grid: Option<(GridMode, f32)>,
     pub fnote: Option<(NumKind, u32, bool)>,
     pub enote: Option<(NumKind, u32, bool)>,
 }
@@ -503,6 +508,50 @@ impl<'a> R<'a> {
                 "outline" => p.outline = Some(truthy(v)),
                 "shadow" => p.shadow = Some(truthy(v)),
                 "vanish" => p.hidden = Some(truthy(v)),
+                "emboss" => {
+                    if truthy(v) {
+                        p.relief = Some(Relief::Raised);
+                    }
+                }
+                "imprint" => {
+                    if truthy(v) {
+                        p.relief = Some(Relief::Engraved);
+                    }
+                }
+                "effect" => {
+                    if v == Some("blinkBackground") {
+                        p.blink = Some(true);
+                    }
+                }
+                "bdr" => {
+                    let (b, space) = border_of(c);
+                    if b.visible() {
+                        p.char_border = Some(b);
+                        p.char_border_pad = Some(space);
+                        if wa(c, "shadow").is_some_and(|s| truthy(Some(s))) {
+                            p.char_border_shadow = Some(2.0);
+                        }
+                    }
+                }
+                "em" => match v {
+                    Some("dot") => {
+                        p.emphasis = Some(Emphasis::Dot);
+                        p.emphasis_below = Some(false);
+                    }
+                    Some("underDot") => {
+                        p.emphasis = Some(Emphasis::Dot);
+                        p.emphasis_below = Some(true);
+                    }
+                    Some("circle") => {
+                        p.emphasis = Some(Emphasis::Circle);
+                        p.emphasis_below = Some(false);
+                    }
+                    Some("comma") => {
+                        p.emphasis = Some(Emphasis::Accent);
+                        p.emphasis_below = Some(false);
+                    }
+                    _ => {}
+                },
                 "color" => p.color = self.color_of(c),
                 "spacing" => p.spacing = an(c, "val").map(|t| pt_of_tw(t).clamp(-100.0, 400.0)),
                 "w" => p.scale_w = an(c, "val").map(|w| (w as f32).clamp(1.0, 600.0)),
@@ -615,6 +664,8 @@ impl<'a> R<'a> {
                     }
                 }
                 "keepNext" => p.keep_next = Some(truthy(v)),
+                "suppressLineNumbers" => p.line_count = Some(!truthy(v)),
+                "snapToGrid" => p.snap_grid = Some(truthy(v)),
                 "keepLines" => p.keep_together = Some(truthy(v)),
                 "pageBreakBefore" => {
                     if truthy(v) {
@@ -687,7 +738,7 @@ impl<'a> R<'a> {
                             _ => None,
                         };
                         if let Some(pos) = an(t, "pos") {
-                            v.push(Tab { pos: pt_of_tw(pos), kind, fill });
+                            v.push(Tab { pos: pt_of_tw(pos), kind, fill, dec: None });
                         }
                     }
                     v.sort_by(|a, b| a.pos.partial_cmp(&b.pos).unwrap_or(std::cmp::Ordering::Equal));
@@ -1028,6 +1079,7 @@ impl<'a> R<'a> {
                 "right" | "end" => Align::Right,
                 _ => Align::Left,
             },
+            ..Default::default()
         }
     }
 
@@ -1080,6 +1132,15 @@ impl<'a> R<'a> {
         if let Some(n) = ch(r, "documentProtection") {
             if truthy(wa(n, "enforcement")) && wa(n, "enforcement").is_some() {
                 s.protect = "docx".into();
+                s.protect_mode = match wa(n, "edit") {
+                    Some("comments") => 1,
+                    Some("trackedChanges") => 2,
+                    Some("forms") => 3,
+                    _ => 0,
+                };
+                if s.protect_mode == 2 {
+                    s.track = true;
+                }
             }
         }
         if let Some(n) = ch(r, "themeFontLang") {
@@ -1165,7 +1226,7 @@ impl<'a> R<'a> {
                     .collect::<Vec<_>>()
                     .join("; ");
                 let id = self.doc.id();
-                self.doc.sources.push(Source { id, key: t("Tag"), kind: t("SourceType"), author, title: t("Title"), year: t("Year"), publisher: t("Publisher"), place: t("City"), pages: t("Pages"), url: t("URL") });
+                self.doc.sources.push(Source { id, key: t("Tag"), kind: t("SourceType"), author, title: t("Title"), year: t("Year"), publisher: t("Publisher"), place: t("City"), pages: t("Pages"), url: t("URL"), ..Source::default()});
             }
         }
     }
@@ -1554,7 +1615,24 @@ impl<'a> R<'a> {
                         self.flush(pb, text, attr);
                         pb.brk(Break::Column);
                     }
-                    _ => text.push(LINE_BREAK),
+                    _ => {
+                        let clear = match wa(c, "clear") {
+                            Some("left") => BreakClear::Left,
+                            Some("right") => BreakClear::Right,
+                            Some("all") => BreakClear::All,
+                            _ => BreakClear::None,
+                        };
+                        if clear == BreakClear::None {
+                            text.push(LINE_BREAK);
+                        } else {
+                            // Zeilenumbruch mit „Leeren“ als eigener Lauf
+                            self.flush(pb, text, attr);
+                            let mut a2 = attr.clone();
+                            a2.p.break_clear = Some(clear);
+                            text.push(LINE_BREAK);
+                            self.flush(pb, text, &a2);
+                        }
+                    }
                 },
                 "noBreakHyphen" => text.push('\u{2011}'),
                 "softHyphen" => text.push('\u{AD}'),
@@ -1705,7 +1783,7 @@ impl<'a> R<'a> {
         let pr = ch(c, "sdtPr");
         let kind = pr.and_then(|p| {
             p.children().filter(|x| x.is_element()).find_map(|x| match x.tag_name().name() {
-                "text" => Some(ControlKind::Text),
+                "text" => Some(if wa(x, "multiLine").is_some_and(|v| truthy(Some(v))) { ControlKind::Rich } else { ControlKind::Text }),
                 "comboBox" => Some(ControlKind::Combo),
                 "dropDownList" => Some(ControlKind::List),
                 "date" => Some(ControlKind::Date),
@@ -1721,7 +1799,7 @@ impl<'a> R<'a> {
         let value_text: String = content.descendants().filter(|d| d.is_element() && matches!(d.tag_name().name(), "t" | "delText")).filter_map(|d| d.text()).collect();
         let attr = content.descendants().find(|d| d.is_element() && d.tag_name().name() == "r").map(|r| self.attr_of(r)).unwrap_or_default();
         if ch(pr, "showingPlcHdr").is_some() && kind != ControlKind::Check {
-            self.push_inline(pb, Inline::Field(Field::Placeholder { hint: value_text }), &attr);
+            self.push_inline(pb, Inline::Field(Field::Placeholder { hint: value_text, kind: PlaceholderKind::Text }), &attr);
             return;
         }
         let mut ctl = Control { kind, name: cv(pr, "tag").unwrap_or("").to_string(), label: cv(pr, "alias").unwrap_or("").to_string(), value: value_text, ..Default::default() };
@@ -1729,6 +1807,9 @@ impl<'a> R<'a> {
             if let Some(t) = wa(li, "displayText").or_else(|| wa(li, "value")) {
                 ctl.items.push(t.to_string());
             }
+        }
+        if ch(pr, "lock").and_then(|l| wa(l, "val")).is_some_and(|v| v.contains("ContentLocked") || v == "sdtContentLocked") {
+            ctl.readonly = true;
         }
         if kind == ControlKind::Check {
             let on = pr.descendants().find(|d| d.is_element() && d.tag_name().name() == "checked").and_then(|d| wa(d, "val")).is_some_and(|v| truthy(Some(v)) && v != "0");
@@ -1888,6 +1969,11 @@ impl<'a> R<'a> {
                         Some("center") => VAlign::Center,
                         Some("bottom") => VAlign::Bottom,
                         _ => VAlign::Top,
+                    };
+                    cp.rot = match cv(p, "textDirection") {
+                        Some("btLr") => 90,
+                        Some("tbRl" | "tbRlV") => 270,
+                        _ => 0,
                     };
                 }
                 if hm {
@@ -2078,7 +2164,7 @@ impl<'a> R<'a> {
         if p.runs.iter().enumerate().any(|(i, x)| i != idx && !x.t.replace(OBJ, "").trim().is_empty()) {
             return;
         }
-        let Some(Inline::Field(Field::Formula { expr })) = p.runs[idx].a.inl.clone() else { return };
+        let Some(Inline::Field(Field::Formula { expr, .. })) = p.runs[idx].a.inl.clone() else { return };
         let letters = |mut i: usize| -> String {
             let mut s = String::new();
             loop {
@@ -2207,7 +2293,7 @@ impl<'a> R<'a> {
             } else {
                 Vec::new()
             };
-            s.cols = Columns { n, gap, sep, widths };
+            s.cols = Columns { n, gap, sep, widths, ..Default::default() };
         }
         if let Some(p) = ch(sp, "pgNumType") {
             if let Some(f) = wa(p, "fmt") {
@@ -2267,6 +2353,15 @@ impl<'a> R<'a> {
         }
         if let Some(l) = ch(sp, "lnNumType") {
             s.ln = Some(an(l, "countBy").unwrap_or(1.0).clamp(1.0, 100.0) as u8);
+            s.ln_dist = an(l, "distance").map(|d| pt_of_tw(d));
+            s.ln_page = wa(l, "restart") == Some("newPage");
+        }
+        if let Some(g) = ch(sp, "docGrid") {
+            s.grid = match wa(g, "type") {
+                Some("lines") => Some((GridMode::Lines, an(g, "linePitch").map(|v| pt_of_tw(v)).unwrap_or(0.0))),
+                Some("linesAndChars") | Some("snapToChars") => Some((GridMode::Chars, an(g, "linePitch").map(|v| pt_of_tw(v)).unwrap_or(0.0))),
+                _ => None,
+            };
         }
         if let Some(n) = ch(sp, "footnotePr") {
             s.fnote = Some(note_settings(n));
@@ -2304,6 +2399,12 @@ impl<'a> R<'a> {
         let mut p = PageProps { w: s.w, h: s.h, ml: s.ml, mr: s.mr, gutter: s.gutter, num: s.num.clone(), borders: s.borders, cols: s.cols.clone(), bg: self.bg, ..Default::default() };
         if self.mirror {
             p.layout = PageLayout::Mirrored;
+        }
+        if let Some((mode, pitch)) = s.grid {
+            p.grid.mode = mode;
+            if pitch.is_finite() && pitch > 1.0 {
+                p.grid.lines = (((s.h - s.mt - s.mb).max(20.0) / pitch).floor() as u16).clamp(1, 500);
+            }
         }
         // Kopfzeile
         let mut hstories = [0u32; 3];
@@ -2399,6 +2500,10 @@ impl<'a> R<'a> {
                 if let Some(l) = s.ln {
                     self.doc.set.line_numbers = true;
                     self.doc.set.line_numbers_every = l;
+                    if let Some(d) = s.ln_dist.filter(|d| d.is_finite()) {
+                        self.doc.set.line_num.dist = d;
+                    }
+                    self.doc.set.line_num.restart_page = s.ln_page;
                 }
                 if let Some(f) = &s.fnote {
                     self.apply_note_settings(false, f.clone());

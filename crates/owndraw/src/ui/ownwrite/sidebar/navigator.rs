@@ -280,6 +280,7 @@ fn build(w: &mut Writer, st: &mut State) {
                     owndraw_core::ownwrite::IndexKind::Tables => "Tabellen",
                     owndraw_core::ownwrite::IndexKind::User => "Benutzer",
                     owndraw_core::ownwrite::IndexKind::Bibliography => "Literatur",
+                    owndraw_core::ownwrite::IndexKind::Objects => "Objekte",
                 };
                 let title = if def.title.trim().is_empty() { kind.to_string() } else { def.title.clone() };
                 cats[C_INDEX].push(mk(Kind::Index(*id), title, kind.to_string(), 0, p, e));
@@ -337,13 +338,15 @@ fn build(w: &mut Writer, st: &mut State) {
                 RefShow::Label => "Kategorie",
                 RefShow::Caption => "Beschriftung",
                 RefShow::AboveBelow => "oben/unten",
+                RefShow::NumberNoContext => "Nummer (ohne Kontext)",
+                RefShow::NumberFull => "Nummer (vollständig)",
             };
             cats[C_REF].push(mk(Kind::Ref, label, sub.to_string(), 0, p, end));
         } else {
             let name = fields::field_name(&f);
             let label = match &f {
-                Field::SetVar { name: n, .. } | Field::GetVar { name: n } | Field::Merge { name: n } => format!("{name}: {n}"),
-                Field::Input { hint, .. } | Field::Placeholder { hint } if !hint.is_empty() => format!("{name}: {hint}"),
+                Field::SetVar { name: n, .. } | Field::GetVar { name: n, .. } | Field::Merge { name: n } => format!("{name}: {n}"),
+                Field::Input { hint, .. } | Field::Placeholder { hint, .. } if !hint.is_empty() => format!("{name}: {hint}"),
                 _ => name.to_string(),
             };
             cats[C_FIELD].push(mk(Kind::Field, label, String::new(), 0, p, end));
@@ -353,7 +356,8 @@ fn build(w: &mut Writer, st: &mut State) {
     for id in notes::comments_in_order(d) {
         let Some(cm) = d.comments.iter().find(|x| x.id == id) else { continue };
         let (a, z) = notes::comment_range(d, id).unwrap_or_default();
-        let t = if cm.text.trim().is_empty() { "(leer)".to_string() } else { clip(&cm.text, 50) };
+        let plain = owndraw_core::ownwrite::richtext::plain(&cm.text);
+        let t = if plain.trim().is_empty() { "(leer)".to_string() } else { clip(&plain, 50) };
         cats[C_COMMENT].push(mk(Kind::Comment(id), format!("{}: {}", cm.author, t), if cm.done { "erledigt".into() } else { String::new() }, 0, a, z));
     }
     // Fuß- und Endnoten

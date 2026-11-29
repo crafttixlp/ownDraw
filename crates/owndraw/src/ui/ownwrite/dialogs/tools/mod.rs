@@ -5,13 +5,22 @@
 //! `review` (Schutz, Versionen, Änderungen verwalten), `export` (Speichern unter, Export, Inhalte einfügen,
 //! Tastenkürzel, Über), `templates` (Neu aus Vorlage, Als Vorlage speichern), `mail` (Seriendruck, Umschlag, Etiketten).
 
+mod access;
+mod customize;
+mod druck;
 mod export;
 mod find;
+mod help;
 mod mail;
+mod options;
+mod redact;
 mod review;
+mod shortcuts;
 mod spell;
 mod stats;
 mod templates;
+mod wizard;
+mod versand;
 
 use super::super::{cmd, files, narrow, widgets, Cmd, Dialog, Edit, Writer};
 use crate::app::Shared;
@@ -29,7 +38,25 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
         Cmd::SaveVersion => Box::new(review::SaveVersionDlg::new(w)),
         Cmd::Versions => Box::new(review::VersionsDlg::default()),
         Cmd::TrackManage => Box::new(review::TrackManageDlg::default()),
-        Cmd::Shortcuts => Box::new(export::ShortcutsDlg::default()),
+        Cmd::Shortcuts => Box::new(shortcuts::ShortcutsDlg::default()),
+        Cmd::CustomizeBars => Box::new(customize::CustomizeDlg::default()),
+        Cmd::AccessCheck => Box::new(access::AccessDlg::default()),
+        Cmd::Redact => Box::new(redact::RedactDlg::new()),
+        Cmd::RedactAuto => Box::new(redact::RedactAutoDlg::new()),
+        Cmd::ManageTemplates => Box::new(wizard::ManageTemplatesDlg::new()),
+        Cmd::LetterWizard => Box::new(wizard::LetterWizardDlg::new(w)),
+        Cmd::BusinessCards => Box::new(wizard::CardsDlg::new(w)),
+        Cmd::TipOfDay => {
+            // die Karte vom Start weicht dem Dialog
+            w.tip = None;
+            Box::new(help::TipDlg::new(w))
+        }
+        Cmd::License => Box::new(help::LicenseDlg::default()),
+        Cmd::Feedback => Box::new(help::FeedbackDlg::default()),
+        Cmd::CheckUpdate => Box::new(help::UpdateDlg),
+        Cmd::Options => Box::new(options::OptionsDlg::new(w)),
+        // Benutzerdaten: dieselbe Karte wie in den Optionen (eine Quelle für Absender, Briefe, Kommentare, Änderungen)
+        Cmd::UserData => Box::new(options::OptionsDlg::new(w).at(options::USER_PAGE)),
         Cmd::About => Box::new(export::AboutDlg),
         Cmd::SaveAs => Box::new(export::ExportDlg::new(w, true)),
         Cmd::Export => Box::new(export::ExportDlg::new(w, false)),
@@ -40,10 +67,26 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
         Cmd::MergeRun => Box::new(mail::MergeRunDlg::new(w)),
         Cmd::Envelope => Box::new(mail::EnvelopeDlg::new(w)),
         Cmd::Labels => Box::new(mail::LabelsDlg::new(w)),
+        Cmd::Print => Box::new(druck::PrintDlg::new(w)),
+        Cmd::ExportPdf => Box::new(druck::PdfOptDlg::new(w)),
+        Cmd::SendMail => Box::new(versand::SendMailDlg::new(w)),
+        Cmd::AutoAbstract => Box::new(versand::AutoAbstractDlg::default()),
+        Cmd::HtmlDocs => Box::new(versand::HtmlDocsDlg::default()),
+        Cmd::CommentsDeleteBy => Box::new(versand::DeleteByAuthorDlg::new(w)),
+        Cmd::RevComment => Box::new(versand::RevCommentDlg::new(w)?),
         _ => return None,
     };
     Some(d)
 }
+
+/// Breite eines Dialogs, auf den Bildschirm begrenzt.
+pub(super) fn help_width(ctx: &egui::Context, w: f32) -> f32 {
+    w.min(ctx.content_rect().width() - 24.0).max(200.0)
+}
+
+pub use access::{issue_row, jump};
+pub use help::{explain, tip_card};
+pub use wizard::LoadStylesDlg;
 
 /// Nicht abdunkelndes, verschiebbares Fenster für Dialoge, die offen bleiben (Suchen, Zählen, Rechtschreibung …).
 /// Unten steht „Schließen“. Liefert `true`, wenn es geschlossen werden soll (Knopf, Kreuz oder Esc).
@@ -142,8 +185,8 @@ mod tests {
         let base = tempfile::tempdir().unwrap();
         let mut app = App::new(Box::new(crate::platform::stub::StubPlatform::with_base(base.path().to_path_buf())), Settings::default(), None);
         let cmds = [
-            Cmd::Replace, Cmd::WordCount, Cmd::DocProps, Cmd::Spelling, Cmd::Protect, Cmd::SaveVersion, Cmd::Versions, Cmd::TrackManage, Cmd::Shortcuts, Cmd::About, Cmd::SaveAs, Cmd::Export, Cmd::PasteSpecial, Cmd::NewFromTemplate,
-            Cmd::SaveAsTemplate, Cmd::MergeData, Cmd::MergeRun, Cmd::Envelope, Cmd::Labels,
+            Cmd::Replace, Cmd::WordCount, Cmd::DocProps, Cmd::Spelling, Cmd::Protect, Cmd::SaveVersion, Cmd::Versions, Cmd::TrackManage, Cmd::Shortcuts, Cmd::ManageTemplates, Cmd::LetterWizard, Cmd::BusinessCards, Cmd::CustomizeBars, Cmd::AccessCheck, Cmd::Redact, Cmd::RedactAuto, Cmd::TipOfDay, Cmd::License, Cmd::Feedback, Cmd::CheckUpdate, Cmd::Options, Cmd::About, Cmd::SaveAs, Cmd::Export, Cmd::PasteSpecial, Cmd::NewFromTemplate,
+            Cmd::SaveAsTemplate, Cmd::MergeData, Cmd::MergeRun, Cmd::Envelope, Cmd::Labels, Cmd::Print, Cmd::ExportPdf, Cmd::SendMail, Cmd::AutoAbstract, Cmd::HtmlDocs, Cmd::CommentsDeleteBy,
         ];
         for narrow_screen in [false, true] {
             for cm in cmds {

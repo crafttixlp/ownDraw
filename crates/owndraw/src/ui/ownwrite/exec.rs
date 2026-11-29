@@ -14,7 +14,6 @@ use owndraw_core::ownwrite::table::{self, BorderSet, CellPos};
 use owndraw_core::ownwrite::track::{self, Which};
 use owndraw_core::ownwrite::{index, lists, nav, styleops};
 use owndraw_core::ownwrite::{Align, Anchor, Border, BorderStyle, Break, Caps, CharProps, Control, ControlKind, Field, FrameKind, HAlign, Info, Inline, LineKind, LineSpacing, Owner, ParaProps, Pos, Strike, VAlign, VPos, Wrap, LINE_BREAK};
-use std::sync::OnceLock;
 
 /// Einzugsschritt (1,25 cm) und Abstandsschritt (0,1 cm) in pt.
 const INDENT: f32 = 35.43;
@@ -30,10 +29,28 @@ pub fn locked(c: Cmd) -> bool {
 /// Befehle, die das Dokument nicht ändern (auch bei Schreibschutz möglich).
 fn passive(c: Cmd) -> bool {
     use Cmd::*;
-    matches!(
+    super::extra::passive(c) || matches!(
         c,
-        NewDoc | NewFromTemplate | Open | Close | Save | SaveAs | SaveCopy | SaveAsTemplate | Export | ExportPdf | ExportDocx | ExportOdt | Share | PrintPreview | Print | DocProps | Copy | SelectAll | SelMode(_) | Find | GotoPage | TrackShow | TrackNext | TrackPrev | TrackManage | EditMode | ViewNormal | ViewWeb | BarStandard | BarFormat | BarTable | BarFrame | BarDraw | BarTrack | BarForm | StatusBar | Rulers | RulerV | TextBounds | TableBounds | ShowImages | ShowComments | Marks | FieldShading | FieldNames | HiddenParas | Sidebar | DeckProps | DeckStyles | DeckGallery | DeckNavigator | DeckPage | DeckInspector | FullScreen | ZoomPage | ZoomWidth | ZoomOptimal | Zoom(_) | ZoomIn | ZoomOut | ZoomDialog | PageView(_) | SaveImage | SelCell | SelRow | SelCol | SelTable | AutoSpell | WordCount | AutoCorrect | MergePreview | Protect | Shortcuts | Palette | Help | WhatsThis | About | Back | NextPage | PrevPage | GotoHeader | GotoFooter | GotoNoteAnchor | FindNext | FindPrev | ManageStyles | Versions | Rename | Spelling
+        NewDoc | NewFromTemplate | Open | Close | Save | SaveAs | SaveCopy | SaveAsTemplate | Export | ExportPdf | ExportDocx | ExportOdt | Share | PrintPreview | Print | DocProps | Copy | SelectAll | SelMode(_) | Find | GotoPage | TrackShow | TrackNext | TrackPrev | TrackManage | EditMode | ViewNormal | ViewWeb | BarStandard | BarFormat | BarTable | BarFrame | BarDraw | BarTrack | BarForm | StatusBar | Rulers | RulerV | TextBounds | TableBounds | ShowImages | ShowComments | Marks | FieldShading | FieldNames | HiddenParas | Sidebar | DeckProps | DeckStyles | DeckGallery | DeckNavigator | DeckPage | DeckInspector | FullScreen | ZoomPage | ZoomWidth | ZoomOptimal | Zoom(_) | ZoomIn | ZoomOut | ZoomDialog | PageView(_) | SaveImage | SelCell | SelRow | SelCol | SelTable | AutoSpell | WordCount | AutoCorrect | MergePreview | Protect | Shortcuts | Palette | Help | WhatsThis | About | Back | NextPage | PrevPage | GotoHeader | GotoFooter | GotoNoteAnchor | FindNext | FindPrev | ManageStyles | Versions | Rename | Spelling | Reload | OpenRecent(_) | PreviewBrowser | SendMail | OutlineClip | AutoAbstract | HtmlDocs | ViewHideWhitespace | CalcSel | ViewBookmarks | UserData
     )
+}
+
+/// Befehle, die trotz Dokumentschutz gehen: Kommentare bei „nur Kommentare“, Zurücksetzen bei „nur Formulare“.
+fn protect_ok(w: &Writer, c: Cmd) -> bool {
+    use Cmd::*;
+    if w.doc.meta.read_only || w.view.read_only || w.view.preview {
+        return false;
+    }
+    match w.protect_mode() {
+        Some(1) => matches!(c, Comment | CommentReply | CommentDone | CommentDelete),
+        Some(3) => matches!(c, FormReset),
+        _ => false,
+    }
+}
+
+/// Die Tabelle in der Zwischenablage (aus „Kopieren“ in diesem Dokument).
+fn clip_table(w: &Writer) -> Option<&owndraw_core::ownwrite::Table> {
+    w.clip.as_ref().and_then(|(_, f)| table::clip_table(f))
 }
 
 impl Writer {
@@ -199,18 +216,27 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
     if locked(c) {
         return false;
     }
-    if w.read_only() && !passive(c) {
+    if w.read_only() && !passive(c) && !protect_ok(w, c) {
         // Schutz aufheben und Bearbeitungsmodus bleiben erreichbar
         return false;
+    }
+    if let Some(b) = super::extra::enabled(w, c) {
+        return b;
     }
     let tbl = || w.table_ctx().is_some();
     let frm = || w.sel_frame().is_some();
     match c {
         Undo => w.can_undo(),
+        ViewHideWhitespace => !w.view.web && w.view.page_view == 0,
         Redo => w.can_redo(),
         Repeat => w.last_cmd.is_some(),
         Cut | Copy => w.has_sel(),
-        RowAbove | RowBelow | RowsDialog | ColBefore | ColAfter | ColsDialog | DelRows | DelCols | DelTable | SelCell | SelRow | SelCol | SelTable | RowHeight | RowOptimal | RowsDistribute | ColWidth | ColOptimal | ColsDistribute | SplitCells | MergeTables | SplitTable | ProtectCells | UnprotectCells | AutoFormat | RepeatHeader | RowSplit | TableToText | TableFormula | Sort | TableCaption | TableProps | RowAppend | CellBg | CellBorders | CellVAlign(_) => tbl(),
+        RowAbove | RowBelow | RowsDialog | ColBefore | ColAfter | ColsDialog | DelRows | DelCols | DelTable | SelCell | SelRow | SelCol | SelTable | RowHeight | RowOptimal | RowsDistribute | ColWidth | ColOptimal | ColsDistribute | SplitCells | MergeTables | SplitTable | ProtectCells | UnprotectCells | AutoFormat | RepeatHeader | RowSplit | TableToText | TableFormula | Sort | TableCaption | TableProps | RowAppend | CellBg | CellBorders | CellVAlign(_) | DelCells | ColMinimal | NumFormat | FormulaBar | CellDir(_) => tbl(),
+        PasteNested => clip_table(w).is_some() && w.cell().is_some(),
+        PasteRowsAbove | PasteColsBefore => clip_table(w).is_some() && tbl(),
+        PasteNewTable => clip_table(w).is_some(),
+        TrackRecord => w.protect_mode() != Some(2),
+        TrackAccept | TrackReject | TrackAcceptAll | TrackRejectAll => !w.d.revs.is_empty() && w.protect_mode() != Some(2),
         MergeCells => w.cells.is_some_and(|cs| {
             let (r0, c0, r1, c1) = cs.rect();
             (r0, c0) != (r1, c1)
@@ -221,13 +247,25 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
         Caption => frm() || tbl(),
         EditLink | RemoveLink => edit::link_at(&w.d, w.cur).is_some(),
         EditField => matches!(w.inline_near(), Some((_, Inline::Field(_)))),
+        EditCite => matches!(w.inline_near(), Some((_, Inline::Field(Field::Cite { .. })))),
         EditNote | GotoNoteAnchor => w.cur_note().is_some(),
         EditIndexMark => matches!(w.inline_near(), Some((_, Inline::IndexMark { .. }))),
         ControlProps => matches!(w.inline_near(), Some((_, Inline::Control(_)))),
         CommentReply | CommentDone | CommentDelete => w.cur_comment().is_some(),
-        CommentDeleteAll => !w.d.comments.is_empty(),
-        TrackNext | TrackPrev | TrackAccept | TrackReject | TrackAcceptAll | TrackRejectAll => !w.d.revs.is_empty(),
-        NoList | ListRestart | ListNoNumber => w.fmt().list.is_some(),
+        CommentDeleteAll | CommentsDoneAll | CommentsDeleteBy => !w.d.comments.is_empty(),
+        RevComment => !w.d.revs.is_empty(),
+        Reload => w.file().is_some(),
+        OpenRecent(n) => (n.max(0) as usize) < w.recent_docs.len(),
+        OutlineClip | AutoAbstract => !lists::headings(&w.d).is_empty(),
+        TrackNext | TrackPrev => !w.d.revs.is_empty(),
+        NoList | ListRestart | ListNoNumber | ListItemUp | ListItemDown | ListContinue => w.fmt().list.is_some(),
+        ListAddTo => true,
+        ObjGroup => w.sel_frames().len() >= 2,
+        ObjUngroup => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.group != 0),
+        ObjGroupEnter => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.group != 0 && f.group != w.group_open),
+        ObjGroupLeave => w.group_open != 0,
+        ObjDistribute(_) => w.sel_frames().len() >= 3,
+        ImageCompress | ImageModeSet(_) | ImageFilterToggle(_) | ImageFxReset => w.sel_image().is_some(),
         UpdateIndex => index::index_at(&w.d, w.cur).is_some(),
         MergeField | MergePreview | MergeRun => w.d.merge.as_ref().is_some_and(|m| !m.head.is_empty()),
         FindNext | FindPrev => !w.find.q.is_empty(),
@@ -238,6 +276,9 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
 /// Zustand eines Schalters (Haken im Menü, eingerasteter Knopf).
 pub fn checked(w: &Writer, c: Cmd) -> bool {
     use Cmd::*;
+    if let Some(b) = super::extra::checked(w, c) {
+        return b;
+    }
     let v = &w.view;
     match c {
         TrackRecord => w.d.set.track,
@@ -245,6 +286,7 @@ pub fn checked(w: &Writer, c: Cmd) -> bool {
         EditMode => !v.read_only,
         ViewNormal => !v.web,
         ViewWeb => v.web,
+        ViewHideWhitespace => v.hide_ws,
         BarStandard => v.bar(Bar::Standard),
         BarFormat => v.bar(Bar::Format),
         BarTable => v.bar(Bar::Table),
@@ -263,6 +305,7 @@ pub fn checked(w: &Writer, c: Cmd) -> bool {
         FieldShading => v.field_shading,
         FieldNames => v.field_names,
         HiddenParas => v.hidden_paras,
+        ViewBookmarks => v.bookmarks,
         Sidebar => v.sidebar,
         DeckProps => v.sidebar && v.deck == Deck::Props,
         DeckStyles | ManageStyles => v.sidebar && v.deck == Deck::Styles,
@@ -284,6 +327,10 @@ pub fn checked(w: &Writer, c: Cmd) -> bool {
         AutoCorrect => v.auto_correct,
         MergePreview => w.merge_row.is_some(),
         Protect => !w.d.set.protect.is_empty(),
+        NumRecognize => w.d.set.num_recognize,
+        FormDesign => v.design,
+        FormulaBar => w.formula_bar.is_some(),
+        CellDir(n) => w.table_ctx().and_then(|t| w.d.table(t.0, t.1).and_then(|tb| tb.cell(t.2, t.3))).is_some_and(|cl| cl.p.rot == n),
         Bold | Italic | Underline | UnderlineDouble | Strike | Overline | Sup | Sub | Shadow | Outline | SmallCaps | AlignLeft | AlignCenter | AlignRight | AlignJustify | LineSpacing(_) | Bullets | Numbers | Hyphenation | ParaStyle(_) | CharStyle(_) | ListStyle(_) => {
             let f = w.fmt();
             match c {
@@ -313,6 +360,8 @@ pub fn checked(w: &Writer, c: Cmd) -> bool {
             }
         }
         AnchorTo(a) => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.anchor == a),
+        ImageModeSet(m) => w.sel_image().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| matches!(&f.kind, FrameKind::Image(im) if im.fx.mode == m)),
+        ImageFilterToggle(x) => w.sel_image().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| matches!(&f.kind, FrameKind::Image(im) if im.fx.filters.contains(&x))),
         WrapTo(x) => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.wrap == x && !f.behind),
         WrapBehind => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.behind),
         RepeatHeader => w.table_ctx().and_then(|t| w.d.table(t.0, t.1)).is_some_and(|t| t.p.header_rows > 0),
@@ -377,20 +426,17 @@ pub fn parse_keys(s: &str) -> Option<KeyboardShortcut> {
     Some(KeyboardShortcut::new(m, k))
 }
 
-fn table_of_keys() -> &'static [(KeyboardShortcut, Cmd)] {
-    static T: OnceLock<Vec<(KeyboardShortcut, Cmd)>> = OnceLock::new();
-    T.get_or_init(|| {
-        let mut v: Vec<(KeyboardShortcut, Cmd)> = CMDS
-            .iter()
-            // Tab, Einfg, Rücktaste und Zwischenablage verarbeitet die Dokumentansicht selbst
-            .filter(|i| !matches!(i.cmd, Cmd::ListDemote | Cmd::ListPromote | Cmd::Overwrite | Cmd::DelWord | Cmd::Cut | Cmd::Copy | Cmd::Paste))
-            .filter_map(|i| parse_keys(i.keys).map(|k| (k, i.cmd)))
-            .collect();
-        // mehr Zusatztasten zuerst, sonst schluckt „Strg+S“ auch „Strg+Umschalt+S“
-        let n = |m: &Modifiers| m.command as u8 + m.shift as u8 + m.alt as u8 + m.ctrl as u8;
-        v.sort_by_key(|(k, _)| std::cmp::Reverse(n(&k.modifiers)));
-        v
-    })
+fn table_of_keys() -> Vec<(KeyboardShortcut, Cmd)> {
+    let mut v: Vec<(KeyboardShortcut, Cmd)> = CMDS
+        .iter()
+        // Tab, Einfg, Rücktaste und Zwischenablage verarbeitet die Dokumentansicht selbst
+        .filter(|i| !matches!(i.cmd, Cmd::ListDemote | Cmd::ListPromote | Cmd::Overwrite | Cmd::DelWord | Cmd::Cut | Cmd::Copy | Cmd::Paste | Cmd::FormulaBar))
+        .filter_map(|i| parse_keys(cmd::keys_of(i)).map(|k| (k, i.cmd)))
+        .collect();
+    // mehr Zusatztasten zuerst, sonst schluckt „Strg+S“ auch „Strg+Umschalt+S“
+    let n = |m: &Modifiers| m.command as u8 + m.shift as u8 + m.alt as u8 + m.ctrl as u8;
+    v.sort_by_key(|(k, _)| std::cmp::Reverse(n(&k.modifiers)));
+    v
 }
 
 /// Tastenkürzel des Bildes auswerten (vor der Dokumentansicht, damit sie die Tasten nicht als Text sieht).
@@ -402,7 +448,8 @@ pub fn shortcuts(w: &mut Writer, ctx: &egui::Context, sh: &mut Shared) {
         if i.events.iter().all(|e| !matches!(e, egui::Event::Key { pressed: true, .. })) {
             return;
         }
-        for (k, c) in table_of_keys() {
+        let table = table_of_keys();
+        for (k, c) in table.iter() {
             if elsewhere {
                 let fkey = k.logical_key.name().starts_with('F') && k.logical_key.name().len() > 1;
                 if !fkey && !matches!(c, Cmd::Find | Cmd::Replace | Cmd::Save | Cmd::Print | Cmd::Palette) {
@@ -417,6 +464,17 @@ pub fn shortcuts(w: &mut Writer, ctx: &egui::Context, sh: &mut Shared) {
             }
         }
     });
+    // F2: in einer Tabelle die Formelleiste, sonst Textfeld
+    let mut hit = match hit {
+        Some(Cmd::TextBox) if w.table_ctx().is_some() => Some(Cmd::FormulaBar),
+        // Strg+Plus: bei markiertem Text rechnen, sonst vergrößern
+        Some(Cmd::ZoomIn) if w.has_text_sel() && enabled(w, Cmd::CalcSel) => Some(Cmd::CalcSel),
+        h => h,
+    };
+    // F3: steht vor der Schreibmarke ein AutoText-Kürzel, schreibt F3 es aus (sonst: weitersuchen)
+    if hit == Some(Cmd::FindNext) && w.autotext_ready(sh) {
+        hit = Some(Cmd::AutoTextExpand);
+    }
     if let Some(c) = hit {
         if enabled(w, c) {
             w.run(c, sh, ctx);
@@ -430,11 +488,27 @@ pub fn shortcuts(w: &mut Writer, ctx: &egui::Context, sh: &mut Shared) {
 
 /// Führt einen Befehl aus.
 pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) {
+    if w.whats_this && c != Cmd::WhatsThis {
+        w.whats_this = false;
+        dialogs::tools::explain(w, c);
+        return;
+    }
+    // Name des Befehls als Beschreibung des Rückgängig-Schritts
+    w.zu.label = cmd::label(c).trim_end_matches('…').trim().to_string();
+    run_inner(w, c, sh, ctx);
+    w.zu.label.clear();
+}
+
+fn run_inner(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) {
     if locked(c) {
         sh.toast(crate::locks::HINT);
         return;
     }
-    if w.read_only() && !passive(c) {
+    if w.protect_mode() == Some(2) && matches!(c, Cmd::TrackRecord | Cmd::TrackAccept | Cmd::TrackReject | Cmd::TrackAcceptAll | Cmd::TrackRejectAll) {
+        sh.toast("Das Dokument ist geschützt: Änderungen werden immer aufgezeichnet und können nur ohne Schutz angenommen werden.");
+        return;
+    }
+    if w.read_only() && !passive(c) && !protect_ok(w, c) {
         sh.toast(if !w.d.set.protect.is_empty() { "Das Dokument ist geschützt (Extras ▸ Dokument schützen …)." } else { "Das Dokument ist schreibgeschützt." });
         return;
     }
@@ -444,7 +518,7 @@ pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) {
         }
         return;
     }
-    if view(w, c, sh, ctx) || files::run(w, c, sh, ctx) {
+    if super::extra::run(w, c, sh, ctx) || view(w, c, sh, ctx) || files::run(w, c, sh, ctx) {
         return;
     }
     if direct(w, c, sh, ctx) {
@@ -480,7 +554,12 @@ fn view(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool {
             }
         }
         SelectAll => w.select_all(),
-        SelMode(n) => w.sel_mode = if w.sel_mode == n { 0 } else { n },
+        SelMode(n) => {
+            w.sel_mode = if w.sel_mode == n { 0 } else { n };
+            if w.sel_mode < 2 {
+                w.clear_multi();
+            }
+        }
         Overwrite => tog(&mut w.overwrite),
         DelWord => w.backspace(true, now),
         Find => {
@@ -529,8 +608,15 @@ fn view(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool {
             }
         }
         EditMode => tog(&mut w.view.read_only),
-        ViewNormal => w.view.web = false,
-        ViewWeb => w.view.web = true,
+        ViewNormal => {
+            w.view.web = false;
+            w.relayout();
+        }
+        ViewWeb => {
+            w.view.web = true;
+            w.relayout();
+        }
+        ViewHideWhitespace => w.view.hide_ws = !w.view.hide_ws,
         BarStandard => tog(&mut w.view.bars[Bar::Standard as usize]),
         BarFormat => tog(&mut w.view.bars[Bar::Format as usize]),
         BarTable => tog(&mut w.view.bars[Bar::Table as usize]),
@@ -561,6 +647,7 @@ fn view(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool {
             tog(&mut w.view.hidden_paras);
             w.relayout();
         }
+        ViewBookmarks => tog(&mut w.view.bookmarks),
         Sidebar => tog(&mut w.view.sidebar),
         DeckProps => w.toggle_deck(Deck::Props),
         DeckStyles => w.toggle_deck(Deck::Styles),
@@ -608,7 +695,12 @@ fn view(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool {
         Palette => w.palette = Some(String::new()),
         Rename => w.rename = Some(w.name().to_string()),
         Help => sh.reqs.push(Req::OpenTutorial),
-        WhatsThis => sh.toast_for("Zeige mit der Maus auf einen Knopf oder halte ihn gedrückt: Dann erscheint, was er tut.", 4.5),
+        WhatsThis => {
+            w.whats_this = !w.whats_this;
+            if w.whats_this {
+                sh.toast_for("Direkthilfe: Klicke einen Befehl in Menü, Leiste oder Statusleiste an – er wird erklärt, nicht ausgeführt. Umschalt+F1 beendet.", 5.0);
+            }
+        }
         Back | Close => sh.reqs.push(Req::Back),
         _ => return false,
     }
@@ -683,8 +775,15 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
         CellBorders => w.set_cell_borders(BorderSet::All, Border { w: 0.5, style: BorderStyle::Solid, color: 0xFF000000 }, now),
         CloneFormat => {
             w.brush = if w.brush.is_some() { None } else { Some((edit::attr_at(&w.d, w.cur).for_typing(), w.fmt().pstyle.clone().unwrap_or_default())) };
+            w.brush_multi = false;
+            w.brush_para = None;
             if w.brush.is_some() {
-                sh.toast("Format aufgenommen – jetzt den Zieltext markieren (Esc bricht ab).");
+                // Strg gedrückt: nur Zeichenformat; sonst auch die direkten Absatzeigenschaften mitnehmen
+                let chars_only = ctx.input(|i| i.modifiers.command);
+                if !chars_only {
+                    w.brush_para = w.d.story(w.cur.s).para(w.cur.b).map(|p| p.p.clone());
+                }
+                sh.toast(if chars_only { "Zeichenformat aufgenommen – jetzt den Zieltext markieren (Esc bricht ab)." } else { "Format aufgenommen – jetzt den Zieltext markieren (Doppelklick auf den Pinsel: mehrfach, Esc beendet)." });
             }
             return true;
         }
@@ -765,6 +864,29 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
             let cur = w.cur;
             w.apply(now, |d| lists::toggle_no_num(d, cur));
         }
+        ListContinue => {
+            let cur = w.cur;
+            if !w.apply(now, |d| lists::continue_list(d, cur)) {
+                sh.toast("Vor dieser Liste gibt es keine Liste derselben Vorlage zum Fortsetzen (oder sie zählt schon weiter).");
+            }
+        }
+        ListAddTo => {
+            let (a, b) = w.sel();
+            if !w.apply(now, |d| lists::add_to_list(d, a, b)) {
+                sh.toast("Vor der Auswahl gibt es keine Liste, zu der sich die Absätze hinzufügen lassen.");
+            }
+        }
+        ListItemUp | ListItemDown => {
+            let cur = w.cur;
+            let dir = if c == ListItemDown { 1 } else { -1 };
+            w.begin(Edit::Other, now);
+            let moved = lists::move_item(&mut w.d, cur, dir);
+            w.changed(now);
+            match moved {
+                Some(p) => w.set_cur(p, false),
+                None => sh.toast("Der Eintrag lässt sich hier nicht weiter verschieben."),
+            }
+        }
 
         // ---- Einfügen ----
         PageBreak | ColumnBreak => {
@@ -780,6 +902,17 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
         SoftHyphen => w.type_text("\u{AD}", now),
         NarrowNbsp => w.type_text("\u{202F}", now),
         InsertTab => w.type_text("\t", now),
+        ZeroWidthSpace => w.type_text("\u{200B}", now),
+        WordJoiner => w.type_text("\u{2060}", now),
+        Lrm => w.type_text("\u{200E}", now),
+        Rlm => w.type_text("\u{200F}", now),
+        UnicodeToggle => w.unicode_toggle(now),
+        DelSentenceEnd => w.delete_sentence(true, now),
+        DelSentenceStart => w.delete_sentence(false, now),
+        CommentsDoneAll => {
+            let n = w.apply(now, |d| notes::set_all_done(d, true));
+            sh.toast(&if n == 0 { "Alle Kommentare sind schon erledigt".to_string() } else { format!("{n} Kommentare als erledigt markiert") });
+        }
         HRule => {
             w.begin(Edit::Other, now);
             w.delete_sel();
@@ -808,8 +941,8 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
         FieldTitle => w.insert_field(Field::Info(Info::Title), now),
         FieldAuthor => w.insert_field(Field::Info(Info::Author), now),
         FieldSubject => w.insert_field(Field::Info(Info::Subject), now),
-        FieldInput => w.insert_field(Field::Input { hint: "Eingabe".into(), text: String::new() }, now),
-        FieldPlaceholder => w.insert_field(Field::Placeholder { hint: "Text".into() }, now),
+        FieldInput => w.insert_field(Field::Input { hint: "Eingabe".into(), text: String::new(), var: String::new() }, now),
+        FieldPlaceholder => w.insert_field(Field::Placeholder { hint: "Text".into(), kind: Default::default() }, now),
         Header | Footer => {
             let footer = c == Footer;
             let style = w.cur_page_style();
@@ -844,17 +977,79 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
         }
         Control(k) => {
             let n = w.d.reading_order().len();
-            let (label, value, items, width) = match k {
-                ControlKind::Check => ("Markierfeld", "0", vec![], 0.0),
-                ControlKind::Radio => ("Option", "0", vec![], 0.0),
-                ControlKind::Button => ("Schaltfläche", "", vec![], 80.0),
-                ControlKind::Label => ("Beschriftung", "", vec![], 0.0),
-                ControlKind::List | ControlKind::Combo => ("", "Eintrag 1", vec!["Eintrag 1".to_string(), "Eintrag 2".into(), "Eintrag 3".into()], 110.0),
-                ControlKind::Date => ("", "", vec![], 80.0),
-                ControlKind::Number => ("", "0", vec![], 60.0),
-                ControlKind::Text => ("", "", vec![], 120.0),
-            };
-            w.insert_inline(Inline::Control(self::Control { kind: k, name: format!("Feld{}", n + 1), label: label.into(), value: value.into(), items, group: if k == ControlKind::Radio { "Gruppe1".into() } else { String::new() }, w: width }), now);
+            let mut ctl = self::Control { kind: k, name: format!("Feld{}", n + 1), ..self::Control::default() };
+            match k {
+                ControlKind::Check => ctl.label = "Markierfeld".into(),
+                ControlKind::Radio => {
+                    ctl.label = "Option".into();
+                    ctl.group = "Gruppe1".into();
+                }
+                ControlKind::Button => {
+                    ctl.label = "Schaltfläche".into();
+                    ctl.w = 80.0;
+                }
+                ControlKind::ImageButton => {
+                    ctl.label = "Schaltfläche".into();
+                    ctl.w = 60.0;
+                }
+                ControlKind::Label => ctl.label = "Beschriftung".into(),
+                ControlKind::List | ControlKind::Combo => {
+                    ctl.value = "Eintrag 1".into();
+                    ctl.items = vec!["Eintrag 1".to_string(), "Eintrag 2".into(), "Eintrag 3".into()];
+                    ctl.w = 110.0;
+                }
+                ControlKind::Date => ctl.w = 80.0,
+                ControlKind::Number => {
+                    ctl.value = "0".into();
+                    ctl.w = 60.0;
+                }
+                ControlKind::Time => ctl.w = 60.0,
+                ControlKind::Currency => ctl.w = 90.0,
+                ControlKind::Formatted => {
+                    ctl.fmt = "#.##0,00".into();
+                    ctl.w = 90.0;
+                }
+                ControlKind::Pattern => {
+                    ctl.fmt = "99.99.9999".into();
+                    ctl.label = "TT.MM.JJJJ".into();
+                    ctl.w = 90.0;
+                }
+                ControlKind::Group => {
+                    ctl.label = "Gruppe".into();
+                    ctl.w = 220.0;
+                    ctl.h = 56.0;
+                }
+                ControlKind::Spin => {
+                    ctl.value = "0".into();
+                    ctl.min = 0.0;
+                    ctl.max = 100.0;
+                    ctl.step = 1.0;
+                    ctl.w = 60.0;
+                }
+                ControlKind::Scroll => {
+                    ctl.value = "0".into();
+                    ctl.min = 0.0;
+                    ctl.max = 100.0;
+                    ctl.step = 1.0;
+                    ctl.w = 130.0;
+                }
+                ControlKind::Image => {
+                    ctl.label = "Bild".into();
+                    ctl.w = 90.0;
+                    ctl.h = 60.0;
+                }
+                ControlKind::File => {
+                    ctl.label = "Datei wählen …".into();
+                    ctl.w = 140.0;
+                }
+                ControlKind::Rich => {
+                    ctl.w = 220.0;
+                    ctl.h = 56.0;
+                }
+                ControlKind::Text => ctl.w = 120.0,
+            }
+            ctl.init = ctl.value.clone();
+            w.insert_inline(Inline::Control(ctl), now);
         }
 
         // ---- Objekte ----
@@ -896,6 +1091,64 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
             }
             _ => f.rot = if c == FlipH { (360.0 - f.rot).rem_euclid(360.0) } else { (180.0 - f.rot).rem_euclid(360.0) },
         }),
+        ObjAlign(n) if n >= 3 || w.sel_frames().len() >= 2 => {
+            if let Err(m) = w.align_objects(n.clamp(0, 5), now) {
+                sh.toast(m);
+            }
+        }
+        ObjDistribute(n) => {
+            if let Err(m) = w.distribute_objects(n == 1, now) {
+                sh.toast(m);
+            }
+        }
+        ObjGroup => {
+            let ids = w.sel_frames();
+            match w.apply(now, |d| frames::group(d, &ids)) {
+                Some(g) => {
+                    w.frame_extra.clear();
+                    w.group_open = 0;
+                    sh.toast(&format!("{} Objekte gruppiert. Gruppe betreten: einzelne Objekte bearbeiten.", ids.len()));
+                    let _ = g;
+                }
+                None => sh.toast("Zum Gruppieren mindestens zwei Objekte wählen (Umschalt+Klick)."),
+            }
+        }
+        ObjUngroup => {
+            let Some(id) = w.sel_frame() else { return true };
+            let n = w.apply(now, |d| frames::ungroup(d, id));
+            w.group_open = 0;
+            sh.toast(&if n > 0 { format!("Gruppierung aufgehoben ({n} Objekte).") } else { "Das Objekt gehört zu keiner Gruppe.".to_string() });
+        }
+        ObjGroupEnter => {
+            if let Some(g) = w.sel_frame().and_then(|id| w.d.frames.get(&id)).map(|f| f.group).filter(|g| *g != 0) {
+                w.group_open = g;
+                sh.toast("Gruppe betreten: Objekte lassen sich einzeln bewegen und ändern.");
+            } else {
+                sh.toast("Wähle ein Objekt einer Gruppe.");
+            }
+        }
+        ObjGroupLeave => {
+            w.group_open = 0;
+        }
+        ImageModeSet(m) => w.edit_frame(now, |f| {
+            if let FrameKind::Image(im) = &mut f.kind {
+                im.fx.mode = m;
+            }
+        }),
+        ImageFilterToggle(x) => w.edit_frame(now, |f| {
+            if let FrameKind::Image(im) = &mut f.kind {
+                if let Some(i) = im.fx.filters.iter().position(|y| *y == x) {
+                    im.fx.filters.remove(i);
+                } else {
+                    im.fx.filters.push(x);
+                }
+            }
+        }),
+        ImageFxReset => w.edit_frame(now, |f| {
+            if let FrameKind::Image(im) = &mut f.kind {
+                im.fx = Default::default();
+            }
+        }),
         ObjAlign(n) => {
             let al = [HAlign::Left, HAlign::Center, HAlign::Right][n.clamp(0, 2) as usize];
             let as_char = w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.anchor == Anchor::AsChar);
@@ -930,8 +1183,85 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
             }
         }
 
+        // ---- Tabelle: Rechnen, Zahlenformat, Zwischenablage, Formular ----
+        CalcSel => {
+            let text = if w.has_text_sel() { w.sel_text() } else { w.d.para(w.cur).map(|p| p.text()).unwrap_or_default() };
+            match table::calc_text(&text) {
+                Ok(r) => {
+                    ctx.copy_text(r.clone());
+                    sh.toast(&format!("Ergebnis: {r} (in der Zwischenablage)"));
+                }
+                Err(e) => sh.toast(&format!("Das lässt sich nicht berechnen: {e}")),
+            }
+            return true;
+        }
+        NumRecognize => {
+            w.d.set.num_recognize = !w.d.set.num_recognize;
+            w.touch(now);
+            sh.toast(if w.d.set.num_recognize { "Zahlenerkennung ist an: getippte Zahlen und Daten werden erkannt." } else { "Zahlenerkennung ist aus." });
+        }
+        FormulaBar => {
+            if w.formula_bar.is_some() {
+                w.formula_bar = None;
+                w.refocus = true;
+            } else if let Some((s, b, r, cc, ..)) = w.table_ctx() {
+                w.formula_bar = Some(super::FormulaBar { cell: (s, b, r, cc), text: String::new(), focus: true, shown: 0 });
+            }
+        }
+        CellDir(n) => {
+            let Some((s, b, r0, c0, r1, c1)) = w.table_ctx() else { return true };
+            w.begin(Edit::Other, now);
+            table::set_cell_props(&mut w.d, s, b, r0, c0, r1, c1, &|p| p.rot = n);
+            w.changed(now);
+        }
+        PasteNested | PasteRowsAbove | PasteColsBefore | PasteNewTable => {
+            let Some((_, f)) = w.clip.clone() else { return true };
+            if table::clip_table(&f).is_none() {
+                sh.toast("In der Zwischenablage liegt keine Tabelle.");
+                return true;
+            }
+            let ctx_t = w.table_ctx();
+            w.begin(Edit::Other, now);
+            let ok;
+            match c {
+                PasteNested => match w.cell() {
+                    Some(_) => {
+                        let at = w.cur;
+                        ok = table::paste_table_at(&mut w.d, at, &f).is_some();
+                    }
+                    None => ok = false,
+                },
+                PasteRowsAbove | PasteColsBefore => match ctx_t {
+                    Some((s, b, r0, c0, ..)) => {
+                        let cp = CellPos { story: s, b, r: r0, c: c0 };
+                        ok = if c == PasteRowsAbove { table::paste_rows(&mut w.d, &cp, &f, true) } else { table::paste_cols(&mut w.d, &cp, &f, true) };
+                    }
+                    None => ok = false,
+                },
+                _ => {
+                    ok = match ctx_t {
+                        Some((s, b, r0, c0, ..)) => table::paste_table_after(&mut w.d, &CellPos { story: s, b, r: r0, c: c0 }, &f).is_some(),
+                        None => table::paste_table_at(&mut w.d, w.cur, &f).is_some(),
+                    };
+                }
+            }
+            w.changed(now);
+            if !ok {
+                sh.toast("Die Tabelle ließ sich hier nicht einfügen.");
+            }
+        }
+        FormDesign => {
+            w.view.design = !w.view.design;
+            sh.toast(if w.view.design { "Entwurfsmodus: Steuerelemente auswählen und bearbeiten (Doppelklick öffnet die Eigenschaften)." } else { "Ausfüllmodus: Steuerelemente lassen sich bedienen." });
+            return true;
+        }
+        FormReset => {
+            let n = w.apply(now, owndraw_core::ownwrite::forms::reset_all);
+            sh.toast(&if n == 0 { "Das Formular ist schon im Ausgangszustand.".to_string() } else { format!("Formular zurückgesetzt ({n} Felder)") });
+        }
+
         // ---- Tabelle ----
-        RowAbove | RowBelow | ColBefore | ColAfter | RowAppend | DelRows | DelCols | DelTable | RowOptimal | RowsDistribute | ColOptimal | ColsDistribute | MergeCells | MergeTables | SplitTable | ProtectCells | UnprotectCells | RepeatHeader | RowSplit | CellVAlign(_) => {
+        RowAbove | RowBelow | ColBefore | ColAfter | RowAppend | DelRows | DelCols | DelTable | RowOptimal | RowsDistribute | ColOptimal | ColsDistribute | ColMinimal | MergeCells | ProtectCells | UnprotectCells | RepeatHeader | RowSplit | CellVAlign(_) => {
             let Some((s, b, r0, c0, r1, c1)) = w.table_ctx() else { return true };
             let (nr, nc) = w.d.table(s, b).map(|t| (t.nrows(), t.ncols())).unwrap_or((1, 1));
             let avail = w.text_width();
@@ -962,12 +1292,7 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
                         place = nav::cell_start(d, &nav::CellRef { story: s, b, r: r0, c: c0 });
                     }
                 }
-                MergeTables => {
-                    table::merge_tables(d, s, b);
-                }
-                SplitTable => {
-                    table::split_table(d, &CellPos { story: s, b, r: r0, c: c0 });
-                }
+                ColMinimal => table::minimal_cols(d, s, b, c0, c1),
                 ProtectCells => table::set_cell_props(d, s, b, r0, c0, r1, c1, &|p| p.protect = true),
                 UnprotectCells => table::set_cell_props(d, s, b, r0, c0, r1, c1, &|p| p.protect = false),
                 RepeatHeader => {
@@ -1042,6 +1367,7 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
             if c != UpdateFields {
                 let lay = w.layout().clone();
                 let cur = w.cur;
+                w.prot_ok = true;
                 let n = w.apply(now, |d| match c {
                     UpdateIndex => index::index_at(d, cur).map(|s| index::update_index(d, s, &lay) as usize).unwrap_or(0),
                     _ => index::update_all(d, &lay),
@@ -1115,7 +1441,7 @@ mod tests {
                     continue;
                 }
                 let sh = &mut app.sh;
-                if view(&mut w, c, sh, &ctx) || files::run(&mut w, c, sh, &ctx) || direct(&mut w, c, sh, &ctx) {
+                if super::super::extra::run(&mut w, c, sh, &ctx) || view(&mut w, c, sh, &ctx) || files::run(&mut w, c, sh, &ctx) || direct(&mut w, c, sh, &ctx) {
                     any = true;
                 } else if let Some(mut d) = dialogs::open(c, &mut w, sh) {
                     any = true;

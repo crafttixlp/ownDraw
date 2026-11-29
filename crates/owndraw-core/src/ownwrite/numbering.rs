@@ -46,6 +46,26 @@ pub struct Numbers {
     rank: HashMap<(u32, usize), usize>,
     /// Gesetzte Variablen: (Rang des Blocks, Zeichenabstand, Name, Wert) in Lesereihenfolge.
     vars: Vec<(usize, usize, String, String)>,
+    /// Nummern mit allen Ebenen („2.1.3“) und nur der eigenen Ebene („3“).
+    full: HashMap<(u32, usize), String>,
+    own: HashMap<(u32, usize), String>,
+    /// Formatierter Nummernkreis: (vollständig samt Kapitelnummer, nur eigene Nummer).
+    seq_t: HashMap<Pos, (String, String)>,
+    /// „Seitenvariable setzen“: (Rang, Zeichenabstand, Position, an, Versatz).
+    pvars: Vec<(usize, usize, Pos, bool, i32)>,
+    /// Textmarken mit Eigenschaften (Ausblenden): (Name, Beginn, Ende) – Ende `None` = nur der Absatz des Beginns.
+    marks: Vec<(String, Pos, Option<Pos>)>,
+}
+
+/// Alle Ebenen 0..=level formatiert und mit „.“ verbunden.
+fn full_number(c: &Counters, ls: &ListStyle, level: usize) -> String {
+    (0..=level)
+        .map(|i| {
+            let l = ls.level(i as u8);
+            format_num(&l.kind, c[i].unwrap_or(l.start))
+        })
+        .collect::<Vec<_>>()
+        .join(".")
 }
 
 type Counters = [Option<u32>; 10];
@@ -102,8 +122,11 @@ impl Numbers {
         let mut n = Numbers::default();
         // je Story: aktuelle Liste (leer = keine) und Zähler
         let mut state: HashMap<u32, (String, Counters)> = HashMap::new();
+        // je Story und Listeninstanz (`Para::list_id` ≠ 0): Vorlage und Zähler, die über Unterbrechungen hinweg gelten
+        let mut named: HashMap<(u32, u32), (String, Counters)> = HashMap::new();
         let mut chap: Counters = [None; 10];
         let mut seq: HashMap<String, u32> = HashMap::new();
+        let mut seq_chap: HashMap<String, String> = HashMap::new();
         let (mut foot, mut end) = (0u32, 0u32);
         let outline = doc.styles.list_style(&doc.set.outline_list);
         for (rank, (s, b)) in doc.reading_order().into_iter().enumerate() {
@@ -119,19 +142,29 @@ impl Numbers {
             // Liste des Absatzes
             let own = if fmt.list.is_empty() { None } else { doc.styles.list_style(&fmt.list) };
             if let Some(ls) = own {
-                if st.0 != ls.name {
-                    st.0 = ls.name.clone();
-                    st.1 = [None; 10];
+                let key = if p.list_id != 0 { format!("{}\u{1}{}", ls.name, p.list_id) } else { ls.name.clone() };
+                if st.0 != key {
+                    st.0 = key;
+                    st.1 = match named.get(&(s, p.list_id)) {
+                        Some((nm, c)) if p.list_id != 0 && *nm == ls.name => *c,
+                        _ => [None; 10],
+                    };
                 }
                 if p.no_num {
                     n.labels.insert((s, b), ListLabel { text: String::new(), level: ls.level(level as u8), style: ls.name.clone() });
                 } else {
                     count(&mut st.1, ls, level, p.restart);
+                    if p.list_id != 0 {
+                        named.insert((s, p.list_id), (ls.name.clone(), st.1));
+                    }
                     let lv = ls.level(level as u8);
                     let pure = pure_number(&st.1, ls, level, &lv);
+                    let own = format_num(&lv.kind, st.1[level].unwrap_or(lv.start));
                     n.labels.insert((s, b), ListLabel { text: label_text(&lv, &pure), level: lv, style: ls.name.clone() });
                     if !pure.is_empty() {
                         n.pure.insert((s, b), pure);
+                        n.full.insert((s, b), full_number(&st.1, ls, level));
+                        n.own.insert((s, b), own);
                     }
                 }
             } else {
@@ -143,8 +176,13 @@ impl Numbers {
                         count(&mut chap, ls, lvl, p.restart);
                         let lv = ls.level(lvl as u8);
                         let pure = pure_number(&chap, ls, lvl, &lv);
+                        let own = format_num(&lv.kind, chap[lvl].unwrap_or(lv.start));
                         n.labels.insert((s, b), ListLabel { text: label_text(&lv, &pure), level: lv, style: ls.name.clone() });
                         n.chapters.insert((s, b), pure.clone());
+                        if !pure.is_empty() {
+                            n.full.insert((s, b), full_number(&chap, ls, lvl));
+                            n.own.insert((s, b), own);
+                        }
                         n.pure.insert((s, b), pure);
                     }
                 }
@@ -157,11 +195,49 @@ impl Numbers {
             for (o, inl) in p.inlines() {
                 match inl {
                     Inline::Field(Field::Seq { cat }) => {
-                        let c = seq.entry(cat.trim().to_lowercase()).or_insert(0);
+                        let key = cat.trim().to_lowercase();
+                        let decl = doc.set.seq.iter().find(|d| d.cat.trim().to_lowercase() == key);
+                        // Kapitelnummer davor: die Zählung beginnt in jedem Kapitel dieser Ebene neu
+                        let prefix = match (decl, outline) {
+                            (Some(d), Some(ls)) if d.chapter > 0 => {
+                                let lv = (d.chapter as usize).min(10);
+                                let parts: Vec<String> = (0..lv).map(|i| format_num(&ls.level(i as u8).kind, chap[i].unwrap_or(0))).collect();
+                                Some(parts.join("."))
+                            }
+                            _ => None,
+                        };
+                        let c = seq.entry(key.clone()).or_insert(0);
+                        let ck = seq_chap.entry(key).or_default();
+                        if let Some(pf) = &prefix {
+                            if ck != pf {
+                                *c = 0;
+                                *ck = pf.clone();
+                            }
+                        }
                         *c += 1;
                         n.seqs.insert(Pos::new(s, b, o), *c);
+                        let kind = decl.map(|d| d.num.clone()).unwrap_or(NumKind::Arabic);
+                        let kind = if matches!(kind, NumKind::None | NumKind::Bullet(_)) { NumKind::Arabic } else { kind };
+                        let own = format_num(&kind, *c);
+                        let full = match (&prefix, decl) {
+                            (Some(pf), Some(d)) => format!("{pf}{}{own}", d.sep),
+                            _ => own.clone(),
+                        };
+                        n.seq_t.insert(Pos::new(s, b, o), (full, own));
                     }
                     Inline::Field(Field::SetVar { name, value, .. }) => n.vars.push((rank, o, name.clone(), value.clone())),
+                    Inline::Field(Field::Input { var, text, .. }) if !var.trim().is_empty() => n.vars.push((rank, o, var.trim().to_string(), text.clone())),
+                    Inline::Field(Field::DropDown { name, items, value }) if !name.trim().is_empty() => {
+                        let v = if value.is_empty() { items.first().cloned().unwrap_or_default() } else { value.clone() };
+                        n.vars.push((rank, o, name.trim().to_string(), v))
+                    }
+                    Inline::Field(Field::PageVarSet { on, offset }) => n.pvars.push((rank, o, Pos::new(s, b, o), *on, *offset)),
+                    Inline::Bookmark(name) if doc.bookmark_props.contains_key(name) => n.marks.push((name.clone(), Pos::new(s, b, o), None)),
+                    Inline::BookmarkEnd(name) => {
+                        if let Some(m) = n.marks.iter_mut().rev().find(|m| m.0 == *name && m.1.s == s && m.2.is_none()) {
+                            m.2 = Some(Pos::new(s, b, o));
+                        }
+                    }
                     Inline::Note(id) => {
                         if let Some(note) = doc.notes.get(id) {
                             let (set, cnt) = if note.end { (&doc.set.endnotes, &mut end) } else { (&doc.set.footnotes, &mut foot) };
@@ -191,6 +267,31 @@ impl Numbers {
     /// Wert des Nummernkreis-Felds ([`Field::Seq`]) an dieser Position.
     pub fn seq(&self, pos: Pos) -> u32 {
         self.seqs.get(&pos).copied().unwrap_or(1)
+    }
+    /// Angezeigter Text des Nummernkreis-Felds an dieser Position (Zählweise und Kapitelnummer der Kategorie).
+    pub fn seq_text(&self, pos: Pos) -> String {
+        self.seq_t.get(&pos).map(|t| t.0.clone()).unwrap_or_else(|| self.seq(pos).to_string())
+    }
+    /// Nur die eigene Nummer des Nummernkreis-Felds (ohne Kapitelnummer).
+    pub fn seq_own(&self, pos: Pos) -> String {
+        self.seq_t.get(&pos).map(|t| t.1.clone()).unwrap_or_else(|| self.seq(pos).to_string())
+    }
+    /// Nummer mit allen übergeordneten Ebenen („2.1.3“).
+    pub fn number_full(&self, s: u32, b: usize) -> Option<&str> {
+        self.full.get(&(s, b)).map(String::as_str)
+    }
+    /// Nur die Nummer der eigenen Ebene („3“).
+    pub fn number_own(&self, s: u32, b: usize) -> Option<&str> {
+        self.own.get(&(s, b)).map(String::as_str)
+    }
+    /// Letztes „Seitenvariable setzen“ vor `pos`: (Position, an, Versatz).
+    pub fn page_var_before(&self, pos: Pos) -> Option<(Pos, bool, i32)> {
+        let r = self.rank(pos.s, pos.b).unwrap_or(usize::MAX);
+        self.pvars.iter().rev().find(|(vr, vo, ..)| (*vr, *vo) < (r, pos.o)).map(|v| (v.2, v.3, v.4))
+    }
+    /// Textmarken mit Eigenschaften und ihr Bereich (für „Ausblenden“).
+    pub fn prop_marks(&self) -> &[(String, Pos, Option<Pos>)] {
+        &self.marks
     }
     /// Angezeigtes Zeichen einer Fuß-/Endnote („1“, „iv“, eigenes Zeichen).
     pub fn note(&self, id: u32) -> String {
@@ -401,8 +502,8 @@ mod tests {
         d.para_mut(Pos::body(0, 0)).unwrap().insert_inline(0, seq("Abbildung"), &Attr::default());
         d.para_mut(Pos::body(1, 0)).unwrap().insert_inline(0, seq("Tabelle"), &Attr::default());
         d.para_mut(Pos::body(2, 0)).unwrap().insert_inline(0, seq("abbildung"), &Attr::default());
-        d.para_mut(Pos::body(2, 0)).unwrap().insert_inline(1, Inline::Field(Field::SetVar { name: "x".into(), value: "1".into(), show: false }), &Attr::default());
-        d.para_mut(Pos::body(2, 0)).unwrap().insert_inline(2, Inline::Field(Field::SetVar { name: "x".into(), value: "2".into(), show: false }), &Attr::default());
+        d.para_mut(Pos::body(2, 0)).unwrap().insert_inline(1, Inline::Field(Field::SetVar { name: "x".into(), value: "1".into(), show: false, fmt: String::new() }), &Attr::default());
+        d.para_mut(Pos::body(2, 0)).unwrap().insert_inline(2, Inline::Field(Field::SetVar { name: "x".into(), value: "2".into(), show: false, fmt: String::new() }), &Attr::default());
         let n = Numbers::new(&d);
         assert_eq!((n.seq(Pos::body(0, 0)), n.seq(Pos::body(1, 0)), n.seq(Pos::body(2, 0))), (1, 1, 2));
         assert_eq!(n.var_before("x", Pos::body(2, 3)), Some("2"));
@@ -432,5 +533,34 @@ mod tests {
         d.set.footnotes.suffix = "]".into();
         let n = Numbers::new(&d);
         assert_eq!(ids.iter().map(|i| n.note(*i)).collect::<Vec<_>>(), ["[C]", "i", "[D]", "ii", "*"]);
+    }
+
+    #[test]
+    fn nummernkreis_formate_und_kapitelnummer() {
+        let seq = |c: &str| Inline::Field(Field::Seq { cat: c.into() });
+        let mut d = doc_of(vec![
+            Para::with_text("Überschrift 1", "A"),
+            Para::with_text("Standard", ""),
+            Para::with_text("Standard", ""),
+            Para::with_text("Überschrift 1", "B"),
+            Para::with_text("Standard", ""),
+        ]);
+        d.set.outline_list = LIST_OUTLINE.into();
+        for b in [1, 2, 4] {
+            d.para_mut(Pos::body(b, 0)).unwrap().insert_inline(0, seq("Abbildung"), &Attr::default());
+            d.para_mut(Pos::body(b, 0)).unwrap().insert_inline(1, seq("Tabelle"), &Attr::default());
+        }
+        d.set.seq.push(SeqDecl { cat: "Abbildung".into(), num: NumKind::AlphaLower, chapter: 1, sep: "-".into() });
+        d.set.seq.push(SeqDecl { cat: "tabelle".into(), num: NumKind::RomanUpper, chapter: 0, sep: ".".into() });
+        let n = Numbers::new(&d);
+        let t = |b: usize, o: usize| n.seq_text(Pos::body(b, o));
+        assert_eq!((t(1, 0), t(2, 0), t(4, 0)), ("1-a".to_string(), "1-b".to_string(), "2-a".to_string()));
+        assert_eq!((t(1, 1), t(2, 1), t(4, 1)), ("I".to_string(), "II".to_string(), "III".to_string()));
+        assert_eq!(n.seq_own(Pos::body(2, 0)), "b");
+        // Seitenvariable merken
+        d.para_mut(Pos::body(4, 0)).unwrap().insert_inline(2, Inline::Field(Field::PageVarSet { on: true, offset: 2 }), &Attr::default());
+        let n = Numbers::new(&d);
+        assert_eq!(n.page_var_before(Pos::body(4, 3)), Some((Pos::body(4, 2), true, 2)));
+        assert_eq!(n.page_var_before(Pos::body(4, 1)), None);
     }
 }

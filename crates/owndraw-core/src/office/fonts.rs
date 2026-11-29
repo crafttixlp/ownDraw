@@ -1,4 +1,4 @@
-//! Schriften der Textverarbeitung: „OwnDraw Sans“ und „OwnDraw Serif“ (Teilmengen der Liberation Fonts, SIL OFL 1.1,
+//! Schriften des alten Textmodells: „OwnDraw Sans“ und „OwnDraw Serif“ (Teilmengen der Liberation Fonts, SIL OFL 1.1,
 //! siehe `fonts/OFL.txt`), je normal, fett, kursiv und fett-kursiv. Maßgleich zu Arial bzw. Times New Roman, damit
 //! der Umbruch zu Word-Dokumenten passt. Fehlende Zeichen (Emoji, Schriften außerhalb Latein/Griechisch) kommen aus
 //! der Ausweichschrift von [`crate::text`].

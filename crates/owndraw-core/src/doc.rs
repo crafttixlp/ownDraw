@@ -43,7 +43,7 @@ impl From<std::io::Error> for DocError {
 /// Aktuelle Formatversion.
 pub const FORMAT_VERSION: i64 = 2;
 /// Formatversion von Textdokumenten im neuen Writer-Modell (`"kind": "text"`, `text.json` mit „stories“, siehe
-/// `writer::Doc`). Programme vor dem neuen Writer kennen höchstens [`TEXT_VERSION_OLD_MODEL`] und öffnen diese
+/// `ownwrite::Doc`). Programme vor OwnWrite kennen höchstens [`TEXT_VERSION_OLD_MODEL`] und öffnen diese
 /// Dokumente deshalb nur lesend, ohne den Text zu überschreiben.
 pub const TEXT_VERSION_WRITER: i64 = 6;
 /// Höchste Formatversion von Textdokumenten, die dieses Programm schreibbar öffnet. Alle älteren Textdokumente
@@ -170,7 +170,7 @@ pub struct Document {
     pub images: ImageStore,
     /// Vorschau (PNG, max. 512 px), optional.
     pub thumb: Option<Vec<u8>>,
-    /// Textdokument (Textverarbeitung): Inhalt von `text.json`; `None` = Board.
+    /// Textdokument (OwnWrite): Inhalt von `text.json`; `None` = Board.
     pub text: Option<Value>,
 }
 
@@ -198,8 +198,8 @@ impl Document {
     pub fn new_text(name: &str) -> Document {
         let mut d = Document::new(name, BoardMode::Infinite);
         // Neues Textdokument im Writer-Modell; der erste Absatz hat die Vorlage „Textkörper“
-        let mut t = crate::writer::Doc::new();
-        if let Some(p) = t.story_mut(crate::writer::BODY).para_mut(0) {
+        let mut t = crate::ownwrite::Doc::new();
+        if let Some(p) = t.story_mut(crate::ownwrite::BODY).para_mut(0) {
             p.style = "Textkörper".into();
         }
         d.text = Some(t.to_json());
@@ -610,7 +610,7 @@ mod tests {
 
     #[test]
     fn textdokument_rundreise_und_alte_versionen() {
-        use crate::writer::{Attr, Doc as WDoc, BODY};
+        use crate::ownwrite::{Attr, Doc as WDoc, BODY};
         let mut d = Document::new_text("Brief");
         let mut t = WDoc::from_json(d.text.as_ref().unwrap());
         assert_eq!(t.body().para(0).unwrap().style, "Textkörper");
@@ -657,7 +657,7 @@ mod tests {
             let r = read_owndraw(&bytes).unwrap();
             assert!(r.is_text() && !r.meta.read_only, "Version {version} muss schreibbar sein");
             // Öffnen: umwandeln, speichern als neues Modell
-            let w = crate::writer::Doc::from_json(r.text.as_ref().unwrap());
+            let w = crate::ownwrite::Doc::from_json(r.text.as_ref().unwrap());
             assert_eq!(w.body().para(0).unwrap().style, "Überschrift 1");
             let mut n = r.clone();
             n.text = Some(w.to_json());
@@ -665,14 +665,14 @@ mod tests {
             assert_eq!(manifest_version(&again), TEXT_VERSION_WRITER);
             let r2 = read_owndraw(&again).unwrap();
             assert!(!r2.meta.read_only);
-            assert_eq!(crate::writer::Doc::from_json(r2.text.as_ref().unwrap()), w);
+            assert_eq!(crate::ownwrite::Doc::from_json(r2.text.as_ref().unwrap()), w);
             assert_eq!(r2.images.files.len(), usize::from(img));
         }
     }
 
     #[test]
     fn textdokument_mit_bild_neues_format() {
-        use crate::writer::{Anchor, Attr, Doc as WDoc, Frame, FrameKind, Image, Inline, BODY};
+        use crate::ownwrite::{Anchor, Attr, Doc as WDoc, Frame, FrameKind, Image, Inline, BODY};
         let mut d = Document::new_text("Bild");
         let mut t = WDoc::from_json(d.text.as_ref().unwrap());
         let mut frames = Vec::new();
@@ -689,7 +689,7 @@ mod tests {
         let j = t.to_json();
         assert_eq!(j["frames"][frames[0].to_string()]["kind"]["image"]["file"], "a.png");
         // gespeicherte Version enthält dasselbe Bild
-        t.versions.push(crate::writer::Version { name: "V".into(), time: String::new(), author: String::new(), data: j.clone() });
+        t.versions.push(crate::ownwrite::Version { name: "V".into(), time: String::new(), author: String::new(), data: j.clone() });
         d.text = Some(t.to_json());
         let bytes = write_owndraw(&d).unwrap();
         let z = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();

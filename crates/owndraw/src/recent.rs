@@ -19,7 +19,7 @@ pub struct RecentEntry {
     pub modified_ms: i64,
     /// Seitenmodus (für das Symbol der Kachel).
     pub pages: bool,
-    /// Textdokument (Textverarbeitung).
+    /// Textdokument (OwnWrite).
     pub text: bool,
 }
 

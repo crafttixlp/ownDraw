@@ -1,0 +1,756 @@
+//! Eingabe der Dokumentansicht: Fokus, Maus (Klick, Mehrfachklick, Ziehen, Objekte, Tabellengrenzen, Rahmen
+//! aufziehen), Finger (Tippen, Doppeltippen, langes Drücken, Anfasser), Tastatur und IME.
+
+use super::paint::{self, Handles};
+use super::{Drag, State};
+use crate::app::Shared;
+use crate::style::{self, c};
+use crate::ui::ownwrite::{Cmd, DrawTool, Edit, Writer};
+use egui::{CursorIcon, Event, Pos2, Rect, Sense, Stroke, Vec2};
+use owndraw_core::ownwrite::layout::{Hit, RegionKind};
+use owndraw_core::ownwrite::{edit, frames, nav, notes, table, Anchor, ControlKind, Frame, FrameKind, HAlign, Inline, Pos, RowHeight, VAlignF};
+
+/// Treffer unter einem Bildschirmpunkt: (Seite, x, y in pt, Treffer).
+fn hit_at(w: &mut Writer, p: Pos2) -> Option<(usize, f32, f32, Hit)> {
+    if w.geo.pages.is_empty() {
+        return None;
+    }
+    let (pg, x, y) = w.geo.to_page(p);
+    let h = w.layout().hit(pg, x, y)?;
+    Some((pg, x, y, h))
+}
+
+/// Ist der Rahmen ein Textrahmen (Klick hinein setzt die Schreibmarke)?
+fn is_text_frame(w: &Writer, id: u32) -> bool {
+    w.d.frames.get(&id).is_some_and(|f| matches!(f.kind, FrameKind::Text { .. }))
+}
+
+/// Stellt die Position eines Rahmens auf „Abstand von links/oben“ um und liefert x/y bei Versatz 0
+/// (damit Ziehen genau dem Zeiger folgt). Vorher muss `begin` gelaufen sein.
+fn to_from(w: &mut Writer, id: u32) -> Option<(f32, f32)> {
+    let r0 = w.layout().frame_box(id)?.1.r;
+    {
+        let f = w.d.frames.get_mut(&id)?;
+        if f.anchor == Anchor::AsChar {
+            return None;
+        }
+        f.halign = HAlign::From;
+        f.valign = VAlignF::From;
+    }
+    w.relayout();
+    let r1 = w.layout().frame_box(id)?.1.r;
+    let f = w.d.frames.get(&id)?;
+    Some((f.x + r0.x - r1.x, f.y + r0.y - r1.y))
+}
+
+/// Schaltet Kästchen/Optionsfeld an `pos` um. `true` = es war eins.
+fn toggle_control(w: &mut Writer, pos: Pos, now: f64) -> bool {
+    let Some(Inline::Control(ctl)) = w.d.para(pos).and_then(|p| p.inline_at(pos.o)).cloned() else { return false };
+    if !matches!(ctl.kind, ControlKind::Check | ControlKind::Radio) || w.read_only() {
+        return false;
+    }
+    let on = matches!(ctl.value.trim(), "1" | "true" | "ja");
+    w.begin(Edit::Other, now);
+    let set = |p: &mut owndraw_core::ownwrite::Para, o: usize, v: &str| {
+        let i = p.split_run(o);
+        p.split_run(o + 1);
+        if let Some(Inline::Control(x)) = p.runs.get_mut(i).and_then(|r| r.a.inl.as_mut()) {
+            x.value = v.into();
+        }
+    };
+    if ctl.kind == ControlKind::Radio {
+        // andere Optionsfelder derselben Gruppe in dieser Story ausschalten
+        let n = w.d.story(pos.s).blocks.len();
+        for b in 0..n {
+            let Some(p) = w.d.para_mut(Pos::new(pos.s, b, 0)) else { continue };
+            let hits: Vec<usize> = p.chars().iter().enumerate().map(|(o, _)| o).filter(|o| matches!(p.inline_at(*o), Some(Inline::Control(x)) if x.kind == ControlKind::Radio && x.group == ctl.group && !ctl.group.is_empty())).collect();
+            for o in hits {
+                set(p, o, "0");
+            }
+        }
+        if let Some(p) = w.d.para_mut(pos) {
+            set(p, pos.o, "1");
+        }
+    } else if let Some(p) = w.d.para_mut(pos) {
+        set(p, pos.o, if on { "0" } else { "1" });
+    }
+    w.changed(now);
+    w.reveal = false;
+    true
+}
+
+/// Mauszeiger für einen Griff (0..4 Ecken, 4..8 Kanten).
+fn handle_cursor(h: u8) -> CursorIcon {
+    match h {
+        0 | 2 => CursorIcon::ResizeNwSe,
+        1 | 3 => CursorIcon::ResizeNeSw,
+        4 | 6 => CursorIcon::ResizeVertical,
+        _ => CursorIcon::ResizeHorizontal,
+    }
+}
+
+/// Dokumentansicht: Fokus, Zeiger, Tastatur, Zeichnen, Kommentarspalte, Kontextmenü.
+pub(super) fn run(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Shared, rect: Rect, gap: f32, _side: f32) {
+    let ctx = ui.ctx().clone();
+    let now = sh.now;
+    let id = ui.make_persistent_id("w-canvas");
+    let ro = w.read_only();
+    let sense = if st.touch && w.draw_tool.is_none() { Sense::click() } else { Sense::click_and_drag() };
+    let resp = ui.interact(rect.intersect(ui.clip_rect()), id, sense);
+    let blocked = w.dlg.is_some() || w.palette.is_some() || w.rename.is_some();
+    let foreign = ui.memory(|m| m.focused()).is_some_and(|f| f != id);
+    let refocus = w.refocus && !foreign && !blocked;
+    if refocus {
+        w.refocus = false;
+    }
+    if (!st.started || refocus) && !blocked && !foreign {
+        ui.memory_mut(|m| m.request_focus(id));
+    }
+    // Kärtchen der Kommentarspalte fangen Klicks ab (Knöpfe darauf liegen noch höher)
+    let mut card_click = None;
+    for (cid, r) in std::mem::take(&mut st.cards) {
+        if ui.interact(r, id.with(("card", cid)), Sense::click()).clicked() {
+            card_click = Some(cid);
+        }
+    }
+    // Griffe des ausgewählten Objekts als eigene Flächen über der Seite
+    let hs = paint::handles(w, st.touch);
+    if let Some(h) = &hs {
+        frame_widgets(w, st, ui, sh, id, h, ro);
+    }
+    // Anfasser der Textauswahl (Finger)
+    if st.touch && w.has_text_sel() {
+        for (end, p) in paint::sel_handles(w) {
+            let r = ui.interact(Rect::from_center_size(p, Vec2::splat(36.0)), id.with(("sel-h", end)), Sense::drag()).on_hover_text("Ziehen ändert die Auswahl");
+            if r.drag_started() {
+                st.drag = Some(Drag::Handle { end });
+            }
+        }
+    }
+    pointer(w, st, ui, sh, &resp, id, ro);
+    let focused = !blocked && ui.memory(|m| m.has_focus(id));
+    w.doc_focus = focused;
+    if focused {
+        ui.memory_mut(|m| m.set_focus_lock_filter(id, egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true }));
+        keys(w, ui, sh);
+    }
+    w.layout();
+    let mut out = paint::pages(w, st, ui, focused, now);
+    paint::comments(w, ui, &mut out, gap);
+    st.cards = std::mem::take(&mut out.cards);
+    if out.comment.is_none() {
+        out.comment = card_click.map(|c| (c, None));
+    }
+    ghost(w, st, ui);
+    if focused {
+        if let Some(cr) = out.caret {
+            ctx.output_mut(|o| o.ime = Some(egui::output::IMEOutput { purpose: Default::default(), rect: ui.clip_rect(), cursor_rect: cr, should_interrupt_composition: false }));
+        }
+    }
+    // Kommentarspalte: Schreibmarke in den Kommentar, dann Befehl
+    if let Some((cid, cmd)) = out.comment {
+        if let Some((a, b)) = notes::comment_range(&w.d, cid) {
+            for p in [Pos { o: a.o + 1, ..a }, a] {
+                if p.o <= b.o.max(a.o + 1) {
+                    w.set_cur(p, false);
+                    if w.cur_comment() == Some(cid) {
+                        break;
+                    }
+                }
+            }
+            if let Some(c) = cmd {
+                w.run(c, sh, &ctx);
+            }
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+    }
+    // Rechtsklick außerhalb der Auswahl setzt erst die Schreibmarke bzw. wählt das Objekt
+    if resp.secondary_clicked() || resp.long_touched() {
+        if let Some(p) = resp.interact_pointer_pos() {
+            if let Some((_, _, _, h)) = hit_at(w, p) {
+                match h.frame.filter(|f| !is_text_frame(w, *f)) {
+                    Some(fid) => w.select_frame(fid),
+                    None => {
+                        let (a, b) = w.sel();
+                        let inside = w.has_text_sel() && h.pos.s == a.s && (h.pos.b, h.pos.o) >= (a.b, a.o) && (h.pos.b, h.pos.o) <= (b.b, b.o);
+                        if !inside && w.cells.is_none() {
+                            w.set_cur(h.pos, false);
+                            if resp.long_touched() {
+                                let (a, b) = nav::word_at(&w.d, w.cur);
+                                if a != b {
+                                    w.select(a, b);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+    }
+    resp.context_menu(|ui| crate::ui::ownwrite::menubar::context(w, ui, sh));
+}
+
+/// Flächen für Objekt, Griffe und Drehgriff.
+fn frame_widgets(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Shared, id: egui::Id, h: &Handles, ro: bool) {
+    let Some(f) = w.d.frames.get(&h.id).cloned() else { return };
+    let ctx = ui.ctx().clone();
+    let pos_locked = ro || f.protect[1];
+    let size_locked = ro || f.protect[2];
+    // Objekt selbst (Textrahmen bleiben für Klicks in den Text frei)
+    if !matches!(f.kind, FrameKind::Text { .. }) {
+        let bb = Rect::from_points(&h.quad);
+        let body = ui.interact(bb, id.with("frame-body"), Sense::click_and_drag()).on_hover_cursor(if pos_locked { CursorIcon::Default } else { CursorIcon::Move });
+        if body.double_clicked() {
+            w.run(Cmd::EditObject, sh, &ctx);
+        }
+        if body.drag_started() && !pos_locked {
+            let start = ui.input(|i| i.pointer.press_origin()).unwrap_or(h.center);
+            st.drag = Some(Drag::Move { id: h.id, start, moving: false, base: None, as_char: f.anchor == Anchor::AsChar });
+        }
+        body.context_menu(|ui| crate::ui::ownwrite::menubar::context(w, ui, sh));
+    }
+    if size_locked {
+        return;
+    }
+    let s = h.size + 8.0;
+    for (i, p) in &h.pts {
+        let r = ui.interact(Rect::from_center_size(*p, Vec2::splat(s)), id.with(("frame-h", *i)), Sense::drag()).on_hover_cursor(handle_cursor(*i)).on_hover_text(if w.crop == Some(h.id) { "Ziehen schneidet das Bild zu" } else { "Ziehen ändert die Größe" });
+        if r.drag_started() {
+            let start = ui.input(|i| i.pointer.press_origin()).unwrap_or(*p);
+            let Some(fr) = w.d.frames.get(&h.id) else { continue };
+            if w.crop == Some(h.id) {
+                if let FrameKind::Image(im) = &fr.kind {
+                    st.drag = Some(Drag::Crop { id: h.id, h: *i, start, crop0: im.crop, w: fr.w, h0: fr.h, begun: false });
+                }
+            } else {
+                st.drag = Some(Drag::Resize { id: h.id, h: *i, start, r0: h.r, base: None, begun: false });
+            }
+        }
+    }
+    if let Some(rp) = h.rot {
+        let r = ui.interact(Rect::from_center_size(rp, Vec2::splat(s + 4.0)), id.with("frame-rot"), Sense::drag()).on_hover_cursor(CursorIcon::Alias).on_hover_text("Ziehen dreht das Objekt (Umschalt: in 15°-Schritten)");
+        if r.drag_started() {
+            let p = ui.input(|i| i.pointer.press_origin()).unwrap_or(rp);
+            st.drag = Some(Drag::Rotate { id: h.id, c: h.center, rot0: f.rot, a0: (p - h.center).angle(), begun: false });
+        }
+    }
+}
+
+/// Zeiger: Drücken, Ziehen, Loslassen, Finger-Tippen, Mauszeiger.
+fn pointer(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Shared, resp: &egui::Response, id: egui::Id, ro: bool) {
+    let ctx = ui.ctx().clone();
+    let now = sh.now;
+    let mods = ui.input(|i| i.modifiers);
+    let k = w.geo.k.max(0.01);
+    let pressed = ui.input(|i| i.pointer.primary_pressed()) && resp.hovered() && st.drag.is_none();
+    let mouse_like = !st.touch || w.draw_tool.is_some();
+    if pressed && mouse_like {
+        if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
+            ui.memory_mut(|m| m.request_focus(id));
+            let (t, lp, n) = st.clicks;
+            let count = if now - t < 0.45 && (p - lp).length() < 6.0 { n % 3 + 1 } else { 1 };
+            st.clicks = (now, p, count);
+            press(w, st, sh, &ctx, p, count, mods, ro, k);
+        }
+    }
+    // Finger: Tippen setzt die Schreibmarke, Doppeltippen markiert das Wort
+    if st.touch && w.draw_tool.is_none() {
+        if resp.clicked() {
+            if let Some(p) = resp.interact_pointer_pos() {
+                ui.memory_mut(|m| m.request_focus(id));
+                if let Some((_, _, _, h)) = hit_at(w, p) {
+                    match h.frame.filter(|f| !is_text_frame(w, *f)) {
+                        Some(fid) => w.select_frame(fid),
+                        None => {
+                            if !(h.on_text && toggle_control(w, h.pos, now)) {
+                                w.set_cur(h.pos, false);
+                            }
+                            if w.brush.is_some() {
+                                w.apply_brush(now);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if resp.double_clicked() {
+            let (a, b) = nav::word_at(&w.d, w.cur);
+            if a != b {
+                w.select(a, b);
+            }
+        }
+    }
+    // Laufendes Ziehen
+    if let Some(d) = st.drag.clone() {
+        let down = ui.input(|i| i.pointer.primary_down() || i.pointer.any_down());
+        let p = ui.input(|i| i.pointer.interact_pos().or(i.pointer.latest_pos()));
+        if let Some(p) = p {
+            drag_step(w, st, ui, sh, d, p, mods, k);
+        }
+        if !down {
+            if let Some(d) = st.drag.take() {
+                drag_end(w, st, sh, d, p, now);
+            }
+        }
+    }
+    // Mauszeiger
+    let cursor = match &st.drag {
+        Some(Drag::Col { .. }) => Some(CursorIcon::ResizeColumn),
+        Some(Drag::Row { .. }) => Some(CursorIcon::ResizeRow),
+        Some(Drag::Move { .. }) => Some(CursorIcon::Grabbing),
+        Some(Drag::Resize { h, .. }) | Some(Drag::Crop { h, .. }) => Some(handle_cursor(*h)),
+        Some(Drag::Draw { .. }) => Some(CursorIcon::Crosshair),
+        Some(Drag::Text { .. }) => Some(CursorIcon::Text),
+        _ => None,
+    };
+    if let Some(cu) = cursor {
+        ctx.set_cursor_icon(cu);
+    } else if resp.hovered() && !st.touch {
+        if w.draw_tool.is_some() && !ro {
+            ctx.set_cursor_icon(CursorIcon::Crosshair);
+        } else if let Some(p) = resp.hover_pos() {
+            let (pg, x, y) = w.geo.to_page(p);
+            let edge = if ro { None } else { w.layout().grid_edge(pg, x, y, 4.0 / k) };
+            let cu = match edge {
+                Some(e) if e.col.is_some() => CursorIcon::ResizeColumn,
+                Some(_) => CursorIcon::ResizeRow,
+                None => match hit_at(w, p) {
+                    Some((_, _, _, h)) if h.frame.is_some_and(|f| !is_text_frame(w, f)) => CursorIcon::Default,
+                    Some((_, _, _, h)) if mods.command && h.on_text && edit::link_at(&w.d, h.pos).is_some() => CursorIcon::PointingHand,
+                    Some((_, _, _, h)) if h.region.is_none() && !h.on_text => CursorIcon::Default,
+                    _ => CursorIcon::Text,
+                },
+            };
+            ctx.set_cursor_icon(cu);
+        }
+    }
+}
+
+/// Maustaste gedrückt (oder Finger mit Zeichenwerkzeug).
+#[allow(clippy::too_many_arguments)]
+fn press(w: &mut Writer, st: &mut State, sh: &mut Shared, ctx: &egui::Context, p: Pos2, count: u8, mods: egui::Modifiers, ro: bool, k: f32) {
+    let now = sh.now;
+    let Some((pg, x, y, h)) = hit_at(w, p) else { return };
+    if w.draw_tool.is_some() && !ro {
+        st.drag = Some(Drag::Draw { page: pg, x, y, start: p });
+        return;
+    }
+    // Tabellengrenzen
+    if !ro && h.frame.is_none_or(|f| is_text_frame(w, f)) {
+        if let Some(e) = w.layout().grid_edge(pg, x, y, 4.0 / k) {
+            if let Some(col) = e.col {
+                st.drag = Some(Drag::Col { story: e.story, b: e.b, edge: col, last: x });
+                w.begin(Edit::Other, now);
+                return;
+            }
+            if let Some(r) = e.row {
+                let top = w.lay().pages.get(pg).and_then(|pp| pp.grids.iter().find(|g| g.story == e.story && g.b == e.b)).and_then(|g| g.rows.iter().find(|row| row.0 == r)).map(|row| row.1);
+                if let Some(top) = top {
+                    st.drag = Some(Drag::Row { story: e.story, b: e.b, r, top });
+                    w.begin(Edit::Other, now);
+                    return;
+                }
+            }
+        }
+    }
+    // Objekt
+    if let Some(fid) = h.frame {
+        let text = is_text_frame(w, fid);
+        let near_edge = w.lay().frame_box(fid).is_some_and(|(_, fb)| {
+            let r = fb.r;
+            let d = (x - r.x).abs().min((x - r.right()).abs()).min((y - r.y).abs()).min((y - r.bottom()).abs());
+            d < 5.0 / k
+        });
+        if !text || near_edge || mods.alt {
+            w.select_frame(fid);
+            if count == 2 && !text {
+                w.run(Cmd::EditObject, sh, ctx);
+            } else if !ro && w.d.frames.get(&fid).is_some_and(|f| !f.protect[1]) {
+                st.drag = Some(Drag::Move { id: fid, start: p, moving: false, base: None, as_char: w.d.frames.get(&fid).is_some_and(|f| f.anchor == Anchor::AsChar) });
+            }
+            return;
+        }
+    }
+    // Kopf-/Fußbereich: leere Fläche nur per Doppelklick
+    if matches!(h.region, Some(RegionKind::Header | RegionKind::Footer)) && h.pos.s != w.cur.s && count < 2 && !h.on_text {
+        return;
+    }
+    // Strg+Klick auf Link
+    if mods.command && h.on_text {
+        if let Some((_, _, url)) = edit::link_at(&w.d, h.pos) {
+            if let Some(name) = url.strip_prefix('#') {
+                match notes::bookmark_range(&w.d, name) {
+                    Some((a, _)) => w.goto(a),
+                    None => sh.toast("Sprungziel nicht gefunden"),
+                }
+            } else {
+                sh.platform.open_url(&url);
+            }
+            return;
+        }
+    }
+    // Linker Seitenrand: ganze Zeile
+    let left = w.lay().pages.get(pg).map(|pp| pp.body.x).unwrap_or(0.0);
+    if x < left - 4.0 && count == 1 && matches!(h.region, None | Some(RegionKind::Body { .. })) {
+        let (a, b) = w.layout().line_bounds(h.pos);
+        let b = if b.o == a.o { b } else { Pos { o: (b.o + 1).min(w.d.para(b).map(|q| q.len()).unwrap_or(b.o)), ..b } };
+        w.select(a, b);
+        st.drag = Some(Drag::Text { unit: 0, base: (a, b) });
+        return;
+    }
+    // Kästchen/Optionsfeld
+    if count == 1 && h.on_text && !mods.shift && toggle_control(w, h.pos, now) {
+        return;
+    }
+    let base = match count {
+        1 => {
+            w.set_cur(h.pos, mods.shift);
+            (w.cur, w.cur)
+        }
+        2 => {
+            let (a, b) = nav::word_at(&w.d, h.pos);
+            w.select(a, b);
+            (a, b)
+        }
+        _ => {
+            let (a, b) = nav::para_bounds(&w.d, h.pos);
+            w.select(a, b);
+            (a, b)
+        }
+    };
+    st.drag = Some(Drag::Text { unit: count.saturating_sub(1).min(2), base });
+}
+
+/// Ein Schritt beim Ziehen (Zeiger bei `p`).
+#[allow(clippy::too_many_arguments)]
+fn drag_step(w: &mut Writer, st: &mut State, ui: &egui::Ui, sh: &mut Shared, d: Drag, p: Pos2, mods: egui::Modifiers, k: f32) {
+    let now = sh.now;
+    match d {
+        Drag::Text { unit, base } => {
+            if let Some((_, _, _, h)) = hit_at(w, p) {
+                match unit {
+                    0 => {
+                        if h.pos != w.cur {
+                            w.set_cur(h.pos, true);
+                        }
+                    }
+                    _ => {
+                        let (a, b) = if unit == 1 { nav::word_at(&w.d, h.pos) } else { nav::para_bounds(&w.d, h.pos) };
+                        let back = h.pos.s == base.0.s && (h.pos.b, h.pos.o) < (base.0.b, base.0.o);
+                        if back {
+                            w.set_cur(base.1, false);
+                            w.set_cur(a, true);
+                        } else {
+                            w.set_cur(base.0, false);
+                            w.set_cur(b, true);
+                        }
+                    }
+                }
+            }
+            edge_scroll(st, ui, p);
+        }
+        Drag::Handle { end } => {
+            if let Some((_, _, _, h)) = hit_at(w, p - Vec2::new(0.0, 24.0)) {
+                let (a, b) = w.sel();
+                let fixed = if end { if w.cur == b { a } else { b } } else if w.cur == b { b } else { a };
+                if fixed.s == h.pos.s && h.pos != fixed {
+                    w.set_cur(fixed, false);
+                    w.set_cur(h.pos, true);
+                    st.drag = Some(Drag::Handle { end: true });
+                }
+            }
+            edge_scroll(st, ui, p);
+        }
+        Drag::Move { id, start, moving, base, as_char } => {
+            if !moving && (p - start).length() < 3.0 {
+                return;
+            }
+            let mut base = base;
+            if !moving {
+                w.begin(Edit::Other, now);
+                if !as_char {
+                    base = to_from(w, id);
+                }
+            }
+            if let (false, Some((bx, by))) = (as_char, base) {
+                let dv = (p - start) / k;
+                if let Some(f) = w.d.frames.get_mut(&id) {
+                    f.x = bx + dv.x;
+                    f.y = by + dv.y;
+                }
+                w.changed(now);
+                w.reveal = false;
+            }
+            st.drag = Some(Drag::Move { id, start, moving: true, base, as_char });
+        }
+        Drag::Resize { id, h, start, r0, base, begun } => {
+            let Some(f) = w.d.frames.get(&id).cloned() else { return };
+            let mut base = base;
+            if !begun {
+                w.begin(Edit::Other, now);
+                base = to_from(w, id);
+            }
+            // Verschiebung im (ungedrehten) Rahmen
+            let dv = (p - start) / k;
+            let (s, co) = (-f.rot).to_radians().sin_cos();
+            let (dx, dy) = (dv.x * co - dv.y * s, dv.x * s + dv.y * co);
+            let (mut x0, mut y0, mut x1, mut y1) = (r0.x, r0.y, r0.right(), r0.bottom());
+            let (left, right, top, bottom) = (matches!(h, 0 | 3 | 7), matches!(h, 1 | 2 | 5), matches!(h, 0 | 1 | 4), matches!(h, 2 | 3 | 6));
+            if left {
+                x0 = (x0 + dx).min(x1 - 6.0);
+            }
+            if right {
+                x1 = (x1 + dx).max(x0 + 6.0);
+            }
+            if top {
+                y0 = (y0 + dy).min(y1 - 6.0);
+            }
+            if bottom {
+                y1 = (y1 + dy).max(y0 + 6.0);
+            }
+            let (mut nw, mut nh) = (x1 - x0, y1 - y0);
+            if h < 4 && (f.keep_ratio || mods.shift) && r0.h > 0.1 {
+                let ratio = r0.w / r0.h;
+                if (nw / r0.w.max(0.1)) > (nh / r0.h) {
+                    nh = nw / ratio;
+                } else {
+                    nw = nh * ratio;
+                }
+                if left {
+                    x0 = x1 - nw;
+                }
+                if top {
+                    y0 = y1 - nh;
+                }
+            }
+            frames::resize(&mut w.d, id, nw, nh);
+            if let Some((bx, by)) = base {
+                if let Some(f) = w.d.frames.get_mut(&id) {
+                    f.x = bx + (x0 - r0.x);
+                    f.y = by + (y0 - r0.y);
+                }
+            }
+            w.changed(now);
+            w.reveal = false;
+            st.drag = Some(Drag::Resize { id, h, start, r0, base, begun: true });
+        }
+        Drag::Rotate { id, c: cen, rot0, a0, begun } => {
+            if !begun {
+                w.begin(Edit::Other, now);
+                st.drag = Some(Drag::Rotate { id, c: cen, rot0, a0, begun: true });
+            }
+            let mut r = rot0 + ((p - cen).angle() - a0).to_degrees();
+            if mods.shift {
+                r = (r / 15.0).round() * 15.0;
+            }
+            let r = r.rem_euclid(360.0);
+            if let Some(f) = w.d.frames.get_mut(&id) {
+                f.rot = if (r - 360.0).abs() < 0.01 { 0.0 } else { r };
+            }
+            w.changed(now);
+            w.reveal = false;
+        }
+        Drag::Crop { id, h, start, crop0, w: fw, h0, begun } => {
+            if !begun {
+                w.begin(Edit::Other, now);
+                st.drag = Some(Drag::Crop { id, h, start, crop0, w: fw, h0, begun: true });
+            }
+            let dv = (p - start) / k;
+            let (vw, vh) = ((1.0 - crop0[0] - crop0[2]).max(0.01), (1.0 - crop0[1] - crop0[3]).max(0.01));
+            let (fx, fy) = (dv.x / fw.max(1.0) * vw, dv.y / h0.max(1.0) * vh);
+            let mut cr = crop0;
+            if matches!(h, 0 | 3 | 7) {
+                cr[0] = crop0[0] + fx;
+            }
+            if matches!(h, 1 | 2 | 5) {
+                cr[2] = crop0[2] - fx;
+            }
+            if matches!(h, 0 | 1 | 4) {
+                cr[1] = crop0[1] + fy;
+            }
+            if matches!(h, 2 | 3 | 6) {
+                cr[3] = crop0[3] - fy;
+            }
+            for v in cr.iter_mut() {
+                *v = v.clamp(0.0, 0.95);
+            }
+            if cr[0] + cr[2] > 0.95 || cr[1] + cr[3] > 0.95 {
+                return;
+            }
+            if let Some(FrameKind::Image(im)) = w.d.frames.get_mut(&id).map(|f| &mut f.kind) {
+                im.crop = cr;
+            }
+            w.changed(now);
+            w.reveal = false;
+        }
+        Drag::Col { story, b, edge, last } => {
+            let (_, x, _) = w.geo.to_page(p);
+            if (x - last).abs() > 0.05 {
+                table::move_col_edge(&mut w.d, story, b, edge, x - last);
+                w.changed(now);
+                w.reveal = false;
+                st.drag = Some(Drag::Col { story, b, edge, last: x });
+            }
+        }
+        Drag::Row { story, b, r, top } => {
+            let (_, _, y) = w.geo.to_page(p);
+            table::set_row_height(&mut w.d, story, b, r, RowHeight::AtLeast((y - top).max(6.0)));
+            w.changed(now);
+            w.reveal = false;
+        }
+        Drag::Draw { .. } => ui.ctx().request_repaint(),
+    }
+}
+
+/// Beim Markieren am Rand weiter rollen.
+fn edge_scroll(st: &mut State, ui: &egui::Ui, p: Pos2) {
+    let r = ui.clip_rect();
+    let mut d = Vec2::ZERO;
+    if p.y > r.max.y - 24.0 {
+        d.y = 14.0;
+    } else if p.y < r.min.y + 24.0 {
+        d.y = -14.0;
+    }
+    if p.x > r.max.x - 16.0 {
+        d.x = 12.0;
+    } else if p.x < r.min.x + 16.0 {
+        d.x = -12.0;
+    }
+    if d != Vec2::ZERO {
+        st.scroll_by += d;
+        ui.ctx().request_repaint();
+    }
+}
+
+/// Ziehen beendet.
+fn drag_end(w: &mut Writer, st: &mut State, sh: &mut Shared, d: Drag, p: Option<Pos2>, now: f64) {
+    let _ = st;
+    match d {
+        Drag::Text { .. } | Drag::Handle { .. } => {
+            if w.brush.is_some() {
+                w.apply_brush(now);
+            }
+        }
+        Drag::Move { id, moving: true, as_char: true, .. } => {
+            if let Some((_, _, _, h)) = p.and_then(|p| hit_at(w, p)) {
+                let to = h.pos;
+                let ok = frames::move_anchor(&mut w.d, id, to);
+                w.changed(now);
+                if !ok {
+                    sh.toast("Hierhin lässt sich das Objekt nicht verschieben");
+                }
+                w.select_frame(id);
+            }
+        }
+        Drag::Draw { page, x, y, start } => {
+            let Some(tool) = w.draw_tool.take() else { return };
+            let p = p.unwrap_or(start);
+            let (_, x2, y2) = w.geo.to_page(p);
+            let (x0, y0) = (x.min(x2), y.min(y2));
+            let (dw, dh) = ((x2 - x).abs(), (y2 - y).abs());
+            let big = dw > 4.0 && dh > 4.0;
+            let Some(h) = w.layout().hit(page, x, y) else { return };
+            // am Absatz verankern
+            let pos = Pos { o: 0, ..h.pos };
+            w.begin(Edit::Other, now);
+            let textbox = matches!(tool, DrawTool::TextBox);
+            let fid = match tool {
+                DrawTool::Frame => frames::insert_frame(&mut w.d, pos, Frame { w: if big { dw } else { 113.4 }, h: if big { dh } else { 56.7 }, anchor: Anchor::Para, ..Default::default() }),
+                DrawTool::TextBox => frames::insert_textbox(&mut w.d, pos, if big { dw } else { 0.0 }, if big { dh } else { 0.0 }),
+                DrawTool::Shape(kind) => frames::insert_shape(&mut w.d, pos, kind),
+            };
+            if fid == 0 {
+                w.changed(now);
+                return;
+            }
+            if let Some(f) = w.d.frames.get_mut(&fid) {
+                if big {
+                    f.w = dw;
+                    f.h = dh;
+                }
+                f.anchor = Anchor::Para;
+                f.halign = HAlign::From;
+                f.valign = VAlignF::From;
+                f.x = 0.0;
+                f.y = 0.0;
+            }
+            w.relayout();
+            if let Some((_, fb)) = w.layout().frame_box(fid) {
+                let r = fb.r;
+                if let Some(f) = w.d.frames.get_mut(&fid) {
+                    f.x = x0 - r.x;
+                    f.y = y0 - r.y;
+                }
+            }
+            w.changed(now);
+            // ein Textfeld wird gleich beschrieben, alles andere bleibt gewählt
+            match w.d.frames.get(&fid).and_then(|f| f.story()).filter(|s| textbox && *s != 0) {
+                Some(s) => {
+                    let p = owndraw_core::ownwrite::nav::story_start(&w.d, s);
+                    w.set_cur(p, false);
+                }
+                None => w.select_frame(fid),
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Gummiband beim Aufziehen und Umriss beim Verschieben eines Zeichen-Objekts.
+fn ghost(w: &Writer, st: &State, ui: &egui::Ui) {
+    let pal = style::pal();
+    let Some(p) = ui.input(|i| i.pointer.interact_pos()) else { return };
+    let pt = ui.painter_at(ui.clip_rect());
+    let dashed = |r: Rect| {
+        let q = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+        pt.extend(egui::Shape::dashed_line(&q, Stroke::new(1.5, c(pal.accent)), 5.0, 3.0));
+    };
+    match &st.drag {
+        Some(Drag::Draw { start, .. }) => {
+            let r = Rect::from_two_pos(*start, p);
+            pt.rect_filled(r, egui::CornerRadius::ZERO, c((pal.accent & 0x00FF_FFFF) | 0x22 << 24));
+            dashed(r);
+        }
+        Some(Drag::Move { id, start, moving: true, as_char: true, .. }) => {
+            if let Some((pi, fb)) = w.lay().frame_box(*id) {
+                if let Some(pr) = w.geo.pages.get(pi) {
+                    let r = Rect::from_min_size(pr.min + Vec2::new(fb.r.x, fb.r.y) * w.geo.k, Vec2::new(fb.r.w, fb.r.h) * w.geo.k);
+                    dashed(r.translate(p - *start));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Tastatur und IME, wenn die Ansicht den Fokus hat.
+fn keys(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
+    let ctx = ui.ctx().clone();
+    let now = sh.now;
+    let events = ui.input(|i| i.events.clone());
+    for ev in events {
+        match ev {
+            Event::Text(t) => {
+                let t: String = t.chars().filter(|c| !c.is_control()).collect();
+                if !t.is_empty() {
+                    w.type_text(&t, now);
+                }
+            }
+            Event::Paste(s) => {
+                if std::mem::take(&mut w.paste_plain) {
+                    w.paste_plain(&s, now);
+                } else {
+                    w.paste_text(&s, now);
+                }
+            }
+            Event::Copy => w.run(Cmd::Copy, sh, &ctx),
+            Event::Cut => w.run(Cmd::Cut, sh, &ctx),
+            Event::Ime(e) => w.ime(&e, now),
+            Event::Key { key, pressed: true, modifiers, .. } => {
+                w.key(key, modifiers, sh, &ctx);
+            }
+            _ => {}
+        }
+    }
+}

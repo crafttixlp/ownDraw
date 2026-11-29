@@ -34,7 +34,7 @@ pub struct NewParams {
     pub format: PageFormat,
     pub landscape: bool,
     pub bg: PageBg,
-    /// Textdokument (Textverarbeitung) statt Board.
+    /// Textdokument (OwnWrite) statt Board.
     pub text: bool,
 }
 
@@ -69,7 +69,7 @@ pub fn new_document(p: &NewParams) -> Document {
             std::mem::swap(&mut w, &mut h);
         }
         let mut d = Document::new_text(&p.name);
-        let mut td = d.text.as_ref().map(owndraw_core::writer::Doc::from_json).unwrap_or_default();
+        let mut td = d.text.as_ref().map(owndraw_core::ownwrite::Doc::from_json).unwrap_or_default();
         if let Some(ps) = td.styles.page_style_mut("Standard") {
             ps.p.w = w;
             ps.p.h = h;

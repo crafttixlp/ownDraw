@@ -524,7 +524,7 @@ pub fn emf(ops: &[VOp], w: f32, h: f32) -> Vec<u8> {
                     continue;
                 }
                 // PS_GEOMETRIC | Endkappe | PS_JOIN_ROUND (0); gestrichelt: PS_DASH (Muster relativ zur Breite) –
-                // PS_USERSTYLE wäre exakt, aber LibreOffice verliert dabei die Strichbreite
+                // PS_USERSTYLE wäre exakt, aber manche Programme verlieren dabei die Strichbreite
                 let mut style = 0x0001_0000u32 | if *round_cap { 0 } else { 0x200 };
                 if matches!(dash, Some((a, b)) if *a > 0.0 && *b > 0.0) {
                     style |= 1;

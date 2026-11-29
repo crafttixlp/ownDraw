@@ -1,0 +1,467 @@
+//! Kleine Dialoge: Name und Beschreibung, Beschriftung, Galerie („Aus Galerie“) und Steuerelement-Eigenschaften.
+
+use super::dw;
+use crate::app::Shared;
+use crate::style::{c, fs, pal};
+use crate::ui::ownwrite::widgets::{self as wd, Done};
+use crate::ui::ownwrite::{Dialog, Writer};
+use egui::{pos2, vec2, Pos2, Sense, Stroke, StrokeKind};
+use owndraw_core::tiny_skia::PathSegment;
+use owndraw_core::ownwrite::{frames, notes, objects, Control, ControlKind, Doc, Field, FrameKind, Inline, Pos, ShapeKind};
+
+// ------------------------------------------------------------------------------------------------ Name und Beschreibung
+
+/// „Name und Beschreibung“ eines Objekts.
+pub struct NameDlg {
+    id: u32,
+    name: String,
+    alt: String,
+    desc: String,
+    taken: Vec<String>,
+}
+
+impl NameDlg {
+    /// Öffnet mit den Werten des Rahmens `id`.
+    pub fn new(w: &Writer, id: u32) -> Self {
+        let f = w.d.frames.get(&id).cloned().unwrap_or_default();
+        let taken = w.d.frames.iter().filter(|(k, _)| **k != id).map(|(_, x)| x.name.clone()).filter(|n| !n.is_empty()).collect();
+        NameDlg { id, name: f.name, alt: f.alt, desc: f.title, taken }
+    }
+}
+
+impl Dialog for NameDlg {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        let n = self.name.trim().to_string();
+        let taken = !n.is_empty() && self.taken.contains(&n);
+        let r = wd::Dlg::new("w-frame-name", "Name und Beschreibung").width(dw(ctx, 500.0)).ok_enabled(!taken).enter_ok(false).show(ctx, |ui| {
+            wd::group(ui, "Objekt", |ui| {
+                wd::row(ui, "Name", |ui| {
+                    wd::text(ui, &mut self.name, "z. B. Logo");
+                });
+                if taken {
+                    ui.label(egui::RichText::new("Diesen Namen trägt schon ein anderes Objekt.").size(fs::SMALL).color(c(pal().danger_text)));
+                }
+                wd::row(ui, "Alternativtext", |ui| {
+                    wd::text(ui, &mut self.alt, "für Screenreader");
+                });
+                wd::row(ui, "Beschreibung", |ui| {
+                    wd::text_multi(ui, &mut self.desc, "", 4);
+                });
+            });
+            wd::hint(ui, "Der Alternativtext ersetzt das Objekt für Menschen, die es nicht sehen können.");
+        });
+        match r {
+            Done::Ok => {
+                let (id, alt, desc) = (self.id, self.alt.trim().to_string(), self.desc.trim().to_string());
+                w.apply(sh.now, |d| {
+                    if let Some(f) = d.frames.get_mut(&id) {
+                        f.name = n;
+                        f.alt = alt;
+                        f.title = desc;
+                    }
+                });
+                false
+            }
+            Done::Cancel => false,
+            _ => true,
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ Beschriftung
+
+enum Target {
+    Frame(u32),
+    Table(u32, usize),
+}
+
+/// Trenner zwischen Nummer und Text.
+const SEPS: [(usize, &str, &str); 4] = [(0, ": ", "Doppelpunkt"), (1, " – ", "Gedankenstrich"), (2, ". ", "Punkt"), (3, " ", "Leerzeichen")];
+
+/// Ersetzt den Trenner „: “ hinter der Nummer; liefert die verschobene Textposition.
+fn fix_sep(d: &mut Doc, p: Pos, sep: &str) -> Pos {
+    if sep == ": " {
+        return p;
+    }
+    let Some(para) = d.para_mut(p) else { return p };
+    for r in &mut para.runs {
+        if r.a.inl.is_none() && r.t.starts_with(": ") {
+            r.t = format!("{sep}{}", &r.t[2..]);
+            return Pos::new(p.s, p.b, p.o + sep.chars().count() - 2);
+        }
+    }
+    p
+}
+
+/// „Beschriftung“ für ein Objekt oder eine Tabelle.
+pub struct CaptionDlg {
+    target: Target,
+    text: String,
+    cat: String,
+    sep: usize,
+    above: bool,
+    num: usize,
+    cats: Vec<String>,
+    counts: Vec<(String, usize)>,
+}
+
+impl CaptionDlg {
+    /// Öffnet für das ausgewählte Objekt, sonst für die Tabelle an der Schreibmarke.
+    pub fn new(w: &mut Writer) -> Option<Self> {
+        let (target, cat, above) = if let Some(id) = w.sel_frame() {
+            let cat = match w.d.frames.get(&id).map(|f| &f.kind) {
+                Some(FrameKind::Shape { .. }) | Some(FrameKind::Drawing { .. }) => "Zeichnung",
+                _ => "Abbildung",
+            };
+            (Target::Frame(id), cat, false)
+        } else if let Some((s, b, ..)) = w.table_ctx() {
+            (Target::Table(s, b), "Tabelle", true)
+        } else {
+            return None;
+        };
+        let mut counts: Vec<(String, usize)> = Vec::new();
+        for (_, i) in notes::inlines_in_order(&w.d) {
+            if let Inline::Field(Field::Seq { cat }) = i {
+                match counts.iter_mut().find(|(k, _)| *k == cat) {
+                    Some(e) => e.1 += 1,
+                    None => counts.push((cat, 1)),
+                }
+            }
+        }
+        let mut cats: Vec<String> = ["Abbildung", "Tabelle", "Text", "Zeichnung"].iter().map(|s| s.to_string()).collect();
+        for (k, _) in &counts {
+            if !cats.contains(k) {
+                cats.push(k.clone());
+            }
+        }
+        Some(CaptionDlg { target, text: String::new(), cat: cat.into(), sep: 0, above, num: 0, cats, counts })
+    }
+}
+
+impl Dialog for CaptionDlg {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        let n = self.counts.iter().find(|(k, _)| *k == self.cat.trim()).map_or(0, |e| e.1) + 1;
+        let r = wd::Dlg::new("w-caption", "Beschriftung").width(dw(ctx, 520.0)).ok_enabled(!self.cat.trim().is_empty()).show(ctx, |ui| {
+            wd::group(ui, "Beschriftung", |ui| {
+                wd::row(ui, "Text", |ui| {
+                    wd::text(ui, &mut self.text, "z. B. Umsatz nach Quartalen");
+                });
+                wd::row(ui, "Kategorie", |ui| {
+                    wd::combo_edit(ui, "w-cap-cat", &mut self.cat, &self.cats, 200.0);
+                });
+                wd::row(ui, "Nummerierung", |ui| {
+                    ui.add_enabled_ui(false, |ui| {
+                        wd::seg(ui, &mut self.num, &[(0, "1, 2, 3"), (1, "a, b, c"), (2, "A, B, C"), (3, "i, ii, iii"), (4, "I, II, III")]);
+                    });
+                });
+                wd::row(ui, "Trenner", |ui| {
+                    let items: Vec<(usize, &str)> = SEPS.iter().map(|(i, _, l)| (*i, *l)).collect();
+                    wd::combo(ui, "w-cap-sep", &mut self.sep, &items);
+                });
+                wd::row(ui, "Position", |ui| {
+                    wd::seg(ui, &mut self.above, &[(true, "Oberhalb"), (false, "Unterhalb")]);
+                });
+            });
+            wd::group(ui, "Vorschau", |ui| {
+                let (rect, p) = wd::preview(ui, vec2(ui.available_width(), 44.0));
+                let t = self.text.trim();
+                let s = format!("{} {}{}{}", self.cat.trim(), n, if t.is_empty() { "" } else { SEPS[self.sep.min(3)].1 }, t);
+                p.text(pos2(rect.left() + 12.0, rect.center().y), egui::Align2::LEFT_CENTER, s, egui::FontId::proportional(fs::BODY), c(pal().text));
+            });
+            wd::hint(ui, "Die Nummer zählt automatisch weiter. Andere Zählarten (a, b, c …) kennt der Textsatz noch nicht.");
+        });
+        match r {
+            Done::Ok => {
+                let (cat, text, above) = (self.cat.trim().to_string(), self.text.trim().to_string(), self.above);
+                let sep = SEPS[self.sep.min(3)].1;
+                let pos = match self.target {
+                    Target::Frame(id) => w.apply(sh.now, |d| frames::add_caption(d, id, &cat, &text, above).map(|p| fix_sep(d, p, sep))),
+                    Target::Table(s, b) => w.apply(sh.now, |d| frames::add_table_caption(d, s, b, &cat, &text, above).map(|p| fix_sep(d, p, sep))),
+                };
+                if let Some(p) = pos {
+                    w.goto(p);
+                }
+                false
+            }
+            Done::Cancel => false,
+            _ => true,
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ Galerie
+
+/// Alle eingebauten Formen mit Namen (für Galerie-Dialog und Seitenleiste), geordnet nach Gruppen.
+pub fn gallery_items() -> Vec<(&'static str, Vec<(ShapeKind, &'static str)>)> {
+    let all = ShapeKind::ALL;
+    let grp = |r: std::ops::Range<usize>| all[r].iter().map(|k| (*k, k.label())).collect::<Vec<_>>();
+    vec![("Grundformen", grp(0..11)), ("Linien und Pfeile", grp(11..17)), ("Sprechblase und Klammern", grp(17..20))]
+}
+
+/// Zeichnet den Umriss einer Form in `rect` (für Vorschaubilder).
+pub fn paint_shape(p: &egui::Painter, rect: egui::Rect, kind: ShapeKind, color: egui::Color32) {
+    let Some(path) = objects::shape_path(kind, rect.width().max(1.0), rect.height().max(1.0)) else { return };
+    let at = |q: owndraw_core::tiny_skia::Point| pos2(rect.left() + q.x, rect.top() + q.y);
+    let mut subs: Vec<Vec<Pos2>> = Vec::new();
+    let mut cur: Vec<Pos2> = Vec::new();
+    let mut last = pos2(0.0, 0.0);
+    let flush = |subs: &mut Vec<Vec<Pos2>>, cur: &mut Vec<Pos2>| {
+        if cur.len() > 1 {
+            subs.push(std::mem::take(cur));
+        } else {
+            cur.clear();
+        }
+    };
+    for s in path.segments() {
+        match s {
+            PathSegment::MoveTo(q) => {
+                flush(&mut subs, &mut cur);
+                last = at(q);
+                cur.push(last);
+            }
+            PathSegment::LineTo(q) => {
+                last = at(q);
+                cur.push(last);
+            }
+            PathSegment::QuadTo(a, b) => {
+                let (a, b, p0) = (at(a), at(b), last);
+                for i in 1..=10 {
+                    let t = i as f32 / 10.0;
+                    let u = 1.0 - t;
+                    cur.push(pos2(u * u * p0.x + 2.0 * u * t * a.x + t * t * b.x, u * u * p0.y + 2.0 * u * t * a.y + t * t * b.y));
+                }
+                last = b;
+            }
+            PathSegment::CubicTo(a, b, d) => {
+                let (a, b, d, p0) = (at(a), at(b), at(d), last);
+                for i in 1..=14 {
+                    let t = i as f32 / 14.0;
+                    let u = 1.0 - t;
+                    let (w0, w1, w2, w3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+                    cur.push(pos2(w0 * p0.x + w1 * a.x + w2 * b.x + w3 * d.x, w0 * p0.y + w1 * a.y + w2 * b.y + w3 * d.y));
+                }
+                last = d;
+            }
+            PathSegment::Close => {
+                if let Some(f) = cur.first().copied() {
+                    cur.push(f);
+                    last = f;
+                }
+                flush(&mut subs, &mut cur);
+            }
+        }
+    }
+    flush(&mut subs, &mut cur);
+    for pts in subs {
+        p.add(egui::Shape::line(pts, Stroke::new(1.6, color)));
+    }
+}
+
+/// Fügt eine Form aus der Galerie an der Schreibmarke ein und wählt sie aus. Rückgabe: ID des Rahmens (0 = nicht möglich).
+pub fn insert_gallery_shape(w: &mut Writer, kind: ShapeKind, now: f64) -> u32 {
+    if w.read_only() {
+        return 0;
+    }
+    let at = w.sel().1;
+    let id = w.apply(now, |d| frames::insert_shape(d, at, kind));
+    if id != 0 {
+        w.select_frame(id);
+    }
+    id
+}
+
+/// „Aus Galerie“: Raster aller Formen; ein Klick fügt ein.
+pub struct GalleryDlg;
+
+impl GalleryDlg {
+    /// Neuer Galerie-Dialog.
+    pub fn new() -> Self {
+        GalleryDlg
+    }
+}
+
+impl Dialog for GalleryDlg {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        let mut pick = None;
+        let cols = if super::super::super::narrow(ctx) { 3 } else { 5 };
+        let r = wd::Dlg::new("w-gallery", "Aus Galerie einfügen").width(dw(ctx, 560.0)).ok("").cancel("Schließen").show(ctx, |ui| {
+            for (title, items) in gallery_items() {
+                wd::group(ui, title, |ui| {
+                    let gap = 6.0;
+                    let cw = ((ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+                    for chunk in items.chunks(cols) {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            for (kind, label) in chunk {
+                                let (r, resp) = ui.allocate_exact_size(vec2(cw, 64.0), Sense::click());
+                                let pl = pal();
+                                ui.painter().rect_filled(r, 8.0, c(if resp.hovered() { pl.hover } else { pl.sunken }));
+                                ui.painter().rect_stroke(r, 8.0, Stroke::new(1.0, c(if resp.hovered() { pl.accent } else { pl.line })), StrokeKind::Inside);
+                                let inner = egui::Rect::from_center_size(r.center(), vec2((cw - 20.0).min(64.0), 40.0));
+                                paint_shape(ui.painter(), inner, *kind, c(pl.text));
+                                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, *label));
+                                if resp.on_hover_text(*label).clicked() {
+                                    pick = Some(*kind);
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+            wd::hint(ui, "Ein Klick fügt die Form an der Schreibmarke ein. Farben und Größe änderst du danach über die Rahmeneigenschaften.");
+        });
+        if let Some(k) = pick {
+            insert_gallery_shape(w, k, sh.now);
+            return false;
+        }
+        !matches!(r, Done::Cancel)
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ Steuerelement
+
+const KINDS: [(ControlKind, &str); 9] = [
+    (ControlKind::Text, "Textfeld"),
+    (ControlKind::Check, "Markierfeld"),
+    (ControlKind::Radio, "Optionsfeld"),
+    (ControlKind::List, "Listenfeld"),
+    (ControlKind::Combo, "Kombinationsfeld"),
+    (ControlKind::Button, "Schaltfläche"),
+    (ControlKind::Label, "Beschriftungsfeld"),
+    (ControlKind::Date, "Datumsfeld"),
+    (ControlKind::Number, "Numerisches Feld"),
+];
+
+/// Ändert das Steuerelement an `pos` (das Zeichen muss eins sein).
+fn put_control(d: &mut Doc, pos: Pos, ctl: Control) {
+    let Some(p) = d.para_mut(pos) else { return };
+    let mut off = 0;
+    for r in &mut p.runs {
+        let n = r.len();
+        if pos.o >= off && pos.o < off + n {
+            if matches!(r.a.inl, Some(Inline::Control(_))) {
+                r.a.inl = Some(Inline::Control(ctl));
+            }
+            return;
+        }
+        off += n;
+    }
+}
+
+/// „Steuerelement-Eigenschaften“ für das Formularfeld an der Schreibmarke.
+pub struct ControlDlg {
+    pos: Pos,
+    ctl: Control,
+    orig: Control,
+    items_text: String,
+    others: Vec<String>,
+}
+
+impl ControlDlg {
+    /// Öffnet für das Feld an der Schreibmarke (None, wenn dort keins steht).
+    pub fn new(w: &Writer) -> Option<Self> {
+        // das Feld an der Schreibmarke – steht dort etwas anderes, zählt auch das Feld direkt davor
+        let before = || {
+            let c = w.cur;
+            let p = Pos::new(c.s, c.b, c.o.checked_sub(1)?);
+            match w.d.para(p)?.inline_at(p.o)? {
+                Inline::Control(k) => Some((p, k.clone())),
+                _ => None,
+            }
+        };
+        let (pos, ctl) = match w.inline_near() {
+            Some((p, Inline::Control(c))) => (p, c.clone()),
+            _ => before()?,
+        };
+        let others = notes::inlines_in_order(&w.d).into_iter().filter(|(p, _)| *p != pos).filter_map(|(_, i)| if let Inline::Control(c) = i { Some(c.name) } else { None }).collect();
+        Some(ControlDlg { pos, items_text: ctl.items.join("\n"), orig: ctl.clone(), ctl, others })
+    }
+}
+
+impl Dialog for ControlDlg {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        let r = wd::Dlg::new("w-control", "Steuerelement-Eigenschaften").width(dw(ctx, 520.0)).extra(&["Zurücksetzen"]).enter_ok(false).show(ctx, |ui| {
+            let k = self.ctl.kind;
+            wd::group(ui, "Allgemein", |ui| {
+                wd::row(ui, "Art", |ui| {
+                    wd::combo(ui, "w-ctl-kind", &mut self.ctl.kind, &KINDS);
+                });
+                wd::row(ui, "Name", |ui| {
+                    wd::text(ui, &mut self.ctl.name, "z. B. Vorname");
+                });
+                if !self.ctl.name.is_empty() && self.others.contains(&self.ctl.name) {
+                    ui.label(egui::RichText::new("Ein anderes Feld heißt schon so.").size(fs::SMALL).color(c(pal().danger_text)));
+                }
+                if matches!(k, ControlKind::Check | ControlKind::Radio | ControlKind::Button | ControlKind::Label) {
+                    wd::row(ui, "Beschriftung", |ui| {
+                        wd::text(ui, &mut self.ctl.label, "");
+                    });
+                }
+                if k == ControlKind::Radio {
+                    wd::row(ui, "Gruppe", |ui| {
+                        wd::text(ui, &mut self.ctl.group, "Gruppe1");
+                    });
+                    wd::hint(ui, "Optionsfelder mit derselben Gruppe schließen sich gegenseitig aus.");
+                }
+                if !matches!(k, ControlKind::Check | ControlKind::Radio) {
+                    wd::row(ui, "Breite", |ui| {
+                        wd::len(ui, &mut self.ctl.w, 0.0..=1000.0);
+                        ui.label(egui::RichText::new("0 = automatisch").size(fs::SMALL).color(c(pal().dim)));
+                    });
+                }
+            });
+            match k {
+                ControlKind::Check | ControlKind::Radio => wd::group(ui, "Vorgabe", |ui| {
+                    let mut on = self.ctl.value == "1";
+                    if wd::check(ui, &mut on, "Angekreuzt") {
+                        self.ctl.value = if on { "1" } else { "0" }.into();
+                    }
+                }),
+                ControlKind::Text | ControlKind::Number | ControlKind::Date => wd::group(ui, "Vorgabe", |ui| {
+                    wd::row(ui, "Vorgabewert", |ui| {
+                        wd::text(ui, &mut self.ctl.value, match k {
+                            ControlKind::Number => "z. B. 0",
+                            ControlKind::Date => "z. B. 24.12.2026",
+                            _ => "",
+                        });
+                    });
+                }),
+                ControlKind::List | ControlKind::Combo => wd::group(ui, "Einträge", |ui| {
+                    wd::text_multi(ui, &mut self.items_text, "Ein Eintrag pro Zeile", 5);
+                    let items: Vec<String> = self.items_text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+                    wd::row(ui, "Vorgabewert", |ui| {
+                        if k == ControlKind::List {
+                            wd::combo_str(ui, "w-ctl-val", &mut self.ctl.value, &items, 200.0);
+                        } else {
+                            wd::combo_edit(ui, "w-ctl-val", &mut self.ctl.value, &items, 200.0);
+                        }
+                    });
+                }),
+                ControlKind::Button | ControlKind::Label => {}
+            }
+            wd::hint(ui, "Pflichtfeld und Hilfetext kennt der Textsatz noch nicht.");
+        });
+        match r {
+            Done::Ok => {
+                let mut ctl = self.ctl.clone();
+                ctl.items = if matches!(ctl.kind, ControlKind::List | ControlKind::Combo) { self.items_text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect() } else { Vec::new() };
+                if ctl.kind == ControlKind::List && !ctl.items.contains(&ctl.value) {
+                    ctl.value = ctl.items.first().cloned().unwrap_or_default();
+                }
+                if ctl.kind == ControlKind::Radio && ctl.group.trim().is_empty() {
+                    ctl.group = "Gruppe1".into();
+                }
+                let pos = self.pos;
+                w.apply(sh.now, |d| put_control(d, pos, ctl));
+                false
+            }
+            Done::Extra(_) => {
+                self.ctl = self.orig.clone();
+                self.items_text = self.ctl.items.join("\n");
+                true
+            }
+            Done::Cancel => false,
+            Done::Open => true,
+        }
+    }
+}

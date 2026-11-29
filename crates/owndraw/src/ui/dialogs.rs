@@ -168,7 +168,7 @@ pub fn show(ctx: &egui::Context, sh: &mut Shared) -> Option<Outcome> {
                     }
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = style::sp::S;
-                        let cards: &[(u8, &str, &str)] = &[(0, "Unendlich", "Frei zeichnen, beliebig groß"), (1, "Seiten", "Feste Seiten wie Papier"), (2, "Textdokument", "Schreiben wie in Word")];
+                        let cards: &[(u8, &str, &str)] = &[(0, "Unendlich", "Frei zeichnen, beliebig groß"), (1, "Seiten", "Feste Seiten wie Papier"), (2, "OwnWrite", "Textdokument schreiben")];
                         let cards = if office { cards } else { &cards[..2] };
                         let nc = cards.len() as f32;
                         let cw = (ui.available_width() - style::sp::S * (nc - 1.0)) / nc;

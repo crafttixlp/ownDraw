@@ -1,0 +1,479 @@
+//! Tests für Word-Import und -Export.
+
+use super::*;
+use crate::ownwrite::model::*;
+use crate::ownwrite::props::*;
+use crate::ownwrite::style::*;
+use std::collections::{BTreeSet, HashMap};
+use std::io::{Cursor, Read, Write};
+
+fn png() -> Vec<u8> {
+    let img = image::RgbaImage::from_pixel(8, 6, image::Rgba([200, 30, 30, 255]));
+    let mut c = Cursor::new(Vec::new());
+    img.write_to(&mut c, image::ImageFormat::Png).unwrap();
+    c.into_inner()
+}
+
+fn story_with(doc: &mut Doc, text: &str) -> u32 {
+    let s = doc.new_story("Standard");
+    doc.story_mut(s).blocks = vec![Block::para(Para::with_text("Standard", text))];
+    s
+}
+
+fn cell(doc: &mut Doc, text: &str) -> Cell {
+    Cell { story: story_with(doc, text), ..Default::default() }
+}
+
+fn covered(doc: &mut Doc) -> Cell {
+    Cell { story: story_with(doc, ""), covered: true, ..Default::default() }
+}
+
+fn plain(t: &str) -> Run {
+    Run::plain(t)
+}
+
+fn inl(i: Inline) -> Run {
+    Run::inline(i, Attr::default())
+}
+
+fn bold() -> Attr {
+    Attr { p: CharProps { bold: Some(true), ..Default::default() }, ..Default::default() }
+}
+
+/// Alle Absätze aller Textflüsse.
+fn all_paras(doc: &Doc) -> Vec<&Para> {
+    doc.stories.values().flat_map(|s| s.blocks.iter().filter_map(Block::as_para)).collect()
+}
+
+fn all_inlines(doc: &Doc) -> Vec<Inline> {
+    all_paras(doc).iter().flat_map(|p| p.runs.iter().filter_map(|r| r.a.inl.clone())).collect()
+}
+
+fn all_text(doc: &Doc) -> String {
+    all_paras(doc).iter().map(|p| p.text()).collect::<Vec<_>>().join("\n")
+}
+
+fn rich_doc() -> (Doc, Images) {
+    let mut doc = Doc::new();
+    let mut imgs = Images::new();
+    imgs.insert("img/test.png".into(), png());
+
+    // Seitenvorlagen mit Kopf-/Fußzeile, Querformat und Spalten
+    let head = {
+        let s = doc.new_story("Standard");
+        doc.story_mut(s).blocks = vec![Block::para(Para { style: "Standard".into(), runs: vec![plain("Kopf "), inl(Inline::Field(Field::PageNumber { offset: 0 })), plain(" von "), inl(Inline::Field(Field::PageCount))], ..Default::default() })];
+        s
+    };
+    let foot = story_with(&mut doc, "Fuß");
+    {
+        let std_page = doc.styles.page_style_mut("Standard").unwrap();
+        std_page.p.header.on = true;
+        std_page.p.header.story = head;
+        std_page.p.footer.on = true;
+        std_page.p.footer.story = foot;
+    }
+    let mut land = doc.styles.page_or_default("Standard");
+    land.name = "Querformat".into();
+    land.p.w = 841.89;
+    land.p.h = 595.28;
+    land.p.header.on = false;
+    land.p.footer.on = false;
+    doc.styles.page.push(land);
+    let mut cols = doc.styles.page_or_default("Standard");
+    cols.name = "Zweispaltig".into();
+    cols.p.cols.n = 2;
+    cols.p.header.on = false;
+    cols.p.footer.on = false;
+    doc.styles.page.push(cols);
+
+    // Änderungen, Kommentar, Fußnote
+    let rev_ins = doc.id();
+    let rev_del = doc.id();
+    doc.revs.push(Rev { id: rev_ins, author: "Anna".into(), time: "2024-05-01T10:20".into(), comment: String::new() });
+    doc.revs.push(Rev { id: rev_del, author: "Anna".into(), time: "2024-05-01T10:21".into(), comment: String::new() });
+    let cmt = doc.id();
+    doc.comments.push(Comment { id: cmt, author: "Berta".into(), time: "2024-05-02T08:00".into(), text: "Bitte prüfen".into(), replies: vec![], done: false });
+    let note_story = story_with(&mut doc, "Das ist die Fußnote.");
+    let note = doc.id();
+    doc.notes.insert(note, Note { end: false, story: note_story, label: String::new() });
+
+    // Bild und Textfeld
+    let img_id = doc.id();
+    doc.frames.insert(img_id, Frame { kind: FrameKind::Image(Image { file: "img/test.png".into(), crop: [0.0; 4], nat_w: 6.0, nat_h: 4.5, flip_h: false, flip_v: false }), w: 120.0, h: 90.0, anchor: Anchor::Para, wrap: Wrap::Parallel, halign: HAlign::Right, alt: "Ein rotes Bild".into(), ..Default::default() });
+    let tb_story = story_with(&mut doc, "Text im Kasten");
+    let tb_id = doc.id();
+    doc.frames.insert(tb_id, Frame { kind: FrameKind::Text { story: tb_story, cols: Columns::default() }, w: 150.0, h: 60.0, anchor: Anchor::Para, wrap: Wrap::Parallel, halign: HAlign::From, x: 20.0, bg: 0xFFFFFF99, ..Default::default() });
+
+    // Tabelle mit verbundenen Zellen und verschachtelter Tabelle
+    let inner = {
+        let c1 = cell(&mut doc, "i1");
+        let c2 = cell(&mut doc, "i2");
+        Table { p: TableProps::default(), cols: vec![40.0, 40.0], rows: vec![Row { h: RowHeight::Auto, cells: vec![c1, c2], no_split: false, bg: 0 }], sec: 0, id: 0 }
+    };
+    let nested_story = doc.new_story("Standard");
+    doc.story_mut(nested_story).blocks = vec![Block::para(Para::with_text("Standard", "außen")), Block::table(inner), Block::para(Para::with_text("Standard", ""))];
+    let row0 = vec![Cell { cs: 2, ..cell(&mut doc, "A1 breit") }, covered(&mut doc), cell(&mut doc, "C1")];
+    let row1 = vec![Cell { rs: 2, ..cell(&mut doc, "A2 hoch") }, Cell { story: nested_story, ..Default::default() }, cell(&mut doc, "C2")];
+    let row2 = vec![covered(&mut doc), cell(&mut doc, "B3"), cell(&mut doc, "C3")];
+    let table = Table { p: TableProps::default(), cols: vec![100.0, 100.0, 100.0], rows: vec![Row { h: RowHeight::Auto, cells: row0, no_split: false, bg: 0 }, Row { h: RowHeight::Auto, cells: row1, no_split: false, bg: 0 }, Row { h: RowHeight::Auto, cells: row2, no_split: false, bg: 0 }], sec: 0, id: 0 };
+
+    let mut blocks: Vec<Block> = Vec::new();
+    blocks.push(Block::para(Para::with_text("Überschrift", "Reicher Titel")));
+    blocks.push(Block::para(Para {
+        style: "Textkörper".into(),
+        p: ParaProps { align: Some(Align::Center), indent_left: Some(10.0), space_before: Some(6.0), ..Default::default() },
+        runs: vec![
+            plain("Normal, "),
+            Run::new("fett", bold()),
+            plain(", "),
+            Run::new("farbig", Attr { p: CharProps { color: Some(0xFFCC0000), italic: Some(true), size: Some(14.0), ..Default::default() }, ..Default::default() }),
+            plain(" und "),
+            Run::new("Link", Attr { link: "https://example.org/".into(), ..Default::default() }),
+            plain(". "),
+            inl(Inline::Bookmark("Marke1".into())),
+            plain("Markiert"),
+            inl(Inline::BookmarkEnd("Marke1".into())),
+            inl(Inline::Note(note)),
+            plain(" "),
+            Run::new("kommentiert", Attr { cmt, ..Default::default() }),
+            plain(" "),
+            Run::new("eingefügt", Attr { ins: rev_ins, ..Default::default() }),
+            Run::new("gelöscht", Attr { del: rev_del, ..Default::default() }),
+        ],
+        ..Default::default()
+    }));
+    blocks.push(Block::para(Para {
+        style: "Standard".into(),
+        runs: vec![
+            plain("Seite "),
+            inl(Inline::Field(Field::PageNumber { offset: 0 })),
+            plain(" / "),
+            inl(Inline::Field(Field::PageCount)),
+            plain(" Datum "),
+            inl(Inline::Field(Field::Date { fixed: None, fmt: "TT.MM.JJJJ".into() })),
+            plain(" Verweis "),
+            inl(Inline::Field(Field::Ref { target: RefTarget::Bookmark("Marke1".into()), show: RefShow::Text })),
+            plain(" Abbildung "),
+            inl(Inline::Field(Field::Seq { cat: "Abbildung".into() })),
+            inl(Inline::Frame(img_id)),
+            inl(Inline::Frame(tb_id)),
+        ],
+        ..Default::default()
+    }));
+    blocks.push(Block::para(Para { style: "Standard".into(), p: ParaProps { list: Some(LIST_BULLET.into()), ..Default::default() }, runs: vec![plain("Punkt eins")], ..Default::default() }));
+    blocks.push(Block::para(Para { style: "Standard".into(), p: ParaProps { list: Some(LIST_BULLET.into()), ..Default::default() }, level: 1, runs: vec![plain("Unterpunkt")], ..Default::default() }));
+    blocks.push(Block::para(Para { style: "Standard".into(), p: ParaProps { list: Some(LIST_NUMBER.into()), ..Default::default() }, runs: vec![plain("Erstens")], ..Default::default() }));
+    blocks.push(Block::table(table));
+    blocks.push(Block::para(Para::with_text("Standard", "Nach der Tabelle")));
+    blocks.push(Block::para(Para { style: "Standard".into(), p: ParaProps { break_before: Some(Break::Page), page_style: Some("Querformat".into()), ..Default::default() }, runs: vec![plain("Querformat-Seite")], ..Default::default() }));
+    blocks.push(Block::para(Para { style: "Standard".into(), p: ParaProps { break_before: Some(Break::Page), page_style: Some("Zweispaltig".into()), ..Default::default() }, runs: vec![plain("Zweispaltiger Text")], ..Default::default() }));
+    doc.stories.insert(BODY, Story { blocks });
+    doc.meta.title = "Probe".into();
+    doc.meta.author = "Anna".into();
+    doc.repair();
+    (doc, imgs)
+}
+
+fn zip_parts(bytes: &[u8]) -> HashMap<String, Vec<u8>> {
+    let mut z = zip::ZipArchive::new(Cursor::new(bytes)).expect("gültiges Paket");
+    let mut m = HashMap::new();
+    for i in 0..z.len() {
+        let mut f = z.by_index(i).unwrap();
+        let name = f.name().unwrap().to_string();
+        let mut b = Vec::new();
+        f.read_to_end(&mut b).unwrap();
+        m.insert(name, b);
+    }
+    m
+}
+
+fn mk_docx(document: &str, extra: &[(&str, &str)]) -> Vec<u8> {
+    let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let opt = zip::write::SimpleFileOptions::default();
+    let mut put = |name: &str, data: &str| {
+        z.start_file(name, opt).unwrap();
+        z.write_all(data.as_bytes()).unwrap();
+    };
+    put("[Content_Types].xml", r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#);
+    put("_rels/.rels", r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#);
+    put("word/document.xml", document);
+    for (n, d) in extra {
+        put(n, d);
+    }
+    z.finish().unwrap().into_inner()
+}
+
+const W_NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape""#;
+
+fn body(inner: &str) -> String {
+    format!(r#"<?xml version="1.0" encoding="UTF-8"?><w:document {W_NS}><w:body>{inner}</w:body></w:document>"#)
+}
+
+#[test]
+fn reiche_runde_hin_und_zurueck() {
+    let (doc, imgs) = rich_doc();
+    let bytes = export(&doc, &imgs).expect("Export");
+    let (back, back_imgs) = import(&bytes).expect("Import");
+    let text = all_text(&back);
+    for s in ["Reicher Titel", "Normal, ", "fett", "farbig", "Link", "Markiert", "kommentiert", "eingefügt", "Punkt eins", "Unterpunkt", "Erstens", "A1 breit", "A2 hoch", "C3", "Nach der Tabelle", "Querformat-Seite", "Zweispaltiger Text", "Text im Kasten", "Das ist die Fußnote.", "außen", "i1", "i2"] {
+        assert!(text.contains(s), "Text fehlt: {s}\n{text}");
+    }
+    // Direkte Formatierung
+    let runs: Vec<&Run> = all_paras(&back).iter().flat_map(|p| p.runs.iter()).collect();
+    assert!(runs.iter().any(|r| r.t.contains("fett") && r.a.p.bold == Some(true)), "fett fehlt");
+    assert!(runs.iter().any(|r| r.t.contains("farbig") && r.a.p.italic == Some(true) && r.a.p.color == Some(0xFFCC0000)), "Farbe/kursiv fehlt");
+    assert!(runs.iter().any(|r| r.t.contains("Link") && r.a.link == "https://example.org/"), "Link fehlt");
+    let para = all_paras(&back).into_iter().find(|p| p.text().contains("Normal, ")).unwrap();
+    assert_eq!(para.p.align, Some(Align::Center));
+    assert!(para.p.indent_left.is_some_and(|v| (v - 10.0).abs() < 0.6));
+    // Vorlage
+    assert!(all_paras(&back).iter().any(|p| p.style == "Überschrift" && p.text() == "Reicher Titel"));
+    // Textmarke, Fußnote, Kommentar, Änderungen
+    let inls = all_inlines(&back);
+    assert!(inls.iter().any(|i| matches!(i, Inline::Bookmark(n) if n == "Marke1")));
+    assert_eq!(back.notes.len(), 1);
+    assert!(back.comments.iter().any(|c| c.text == "Bitte prüfen" && c.author == "Berta"));
+    assert!(runs.iter().any(|r| r.t.contains("kommentiert") && r.a.cmt != 0));
+    assert!(runs.iter().any(|r| r.t.contains("eingefügt") && r.a.ins != 0));
+    assert!(runs.iter().any(|r| r.t.contains("gelöscht") && r.a.del != 0));
+    assert!(back.revs.iter().any(|r| r.author == "Anna"));
+    // Felder
+    assert!(inls.iter().any(|i| matches!(i, Inline::Field(Field::PageNumber { .. }))));
+    assert!(inls.iter().any(|i| matches!(i, Inline::Field(Field::PageCount))));
+    assert!(inls.iter().any(|i| matches!(i, Inline::Field(Field::Date { .. }))));
+    assert!(inls.iter().any(|i| matches!(i, Inline::Field(Field::Ref { .. }))));
+    assert!(inls.iter().any(|i| matches!(i, Inline::Field(Field::Seq { cat }) if cat == "Abbildung")));
+    // Listen
+    let li = all_paras(&back).into_iter().filter(|p| p.text() == "Unterpunkt").collect::<Vec<_>>();
+    assert_eq!(li.len(), 1);
+    assert_eq!(li[0].level, 1);
+    assert!(li[0].p.list.as_ref().is_some_and(|l| !l.is_empty()));
+    // Tabelle: verbundene Zellen und verschachtelte Tabelle
+    let t = back.body().blocks.iter().find_map(Block::as_table).expect("Tabelle");
+    assert_eq!(t.ncols(), 3);
+    assert_eq!(t.nrows(), 3);
+    assert_eq!(t.cell(0, 0).unwrap().cs, 2);
+    assert_eq!(t.cell(1, 0).unwrap().rs, 2);
+    let nested = back.stories.values().any(|s| s.blocks.iter().any(Block::is_table) && s.blocks.iter().any(|b| b.as_para().is_some_and(|p| p.text() == "außen")));
+    assert!(nested, "verschachtelte Tabelle fehlt");
+    // Rahmen
+    let img = back.frames.values().find(|f| matches!(f.kind, FrameKind::Image(_))).expect("Bild");
+    assert_eq!(img.anchor, Anchor::Para);
+    assert_eq!(img.wrap, Wrap::Parallel);
+    assert!((img.w - 120.0).abs() < 0.5 && (img.h - 90.0).abs() < 0.5);
+    assert_eq!(img.alt, "Ein rotes Bild");
+    assert!(!back_imgs.is_empty());
+    let tb = back.frames.values().find(|f| matches!(f.kind, FrameKind::Text { .. })).expect("Textfeld");
+    assert!((tb.w - 150.0).abs() < 0.5);
+    assert_eq!(tb.bg, 0xFFFFFF99);
+    // Kopf-/Fußzeile
+    let std_page = back.styles.page_or_default("Standard");
+    let first_page = back.body().blocks.first().and_then(Block::as_para).map(|p| p.p.page_style.clone());
+    let _ = first_page;
+    assert!(back.styles.page.iter().any(|p| p.p.header.on), "Kopfzeile fehlt");
+    assert!(back.styles.page.iter().any(|p| p.p.footer.on), "Fußzeile fehlt");
+    let _ = std_page;
+    // Abschnitte: Querformat und zwei Spalten
+    assert!(back.styles.page.iter().any(|p| p.p.landscape()), "Querformat fehlt");
+    assert!(back.styles.page.iter().any(|p| p.p.cols.n == 2), "Spalten fehlen");
+    // Eigenschaften
+    assert_eq!(back.meta.title, "Probe");
+    assert_eq!(back.meta.author, "Anna");
+    // erneuter Export ist stabil (wieder lesbar)
+    let again = export(&back, &back_imgs).expect("zweiter Export");
+    let (third, _) = import(&again).expect("zweiter Import");
+    assert!(all_text(&third).contains("A1 breit"));
+}
+
+#[test]
+fn alle_teile_sind_wohlgeformt_und_deklariert() {
+    let (doc, imgs) = rich_doc();
+    let bytes = export(&doc, &imgs).unwrap();
+    let parts = zip_parts(&bytes);
+    for must in ["[Content_Types].xml", "_rels/.rels", "word/document.xml", "word/styles.xml", "word/numbering.xml", "word/settings.xml", "word/_rels/document.xml.rels", "docProps/core.xml", "docProps/app.xml"] {
+        assert!(parts.contains_key(must), "Teil fehlt: {must}");
+    }
+    assert!(parts.keys().any(|k| k.starts_with("word/media/")));
+    assert!(parts.keys().any(|k| k.starts_with("word/header")));
+    assert!(parts.keys().any(|k| k.starts_with("word/footer")));
+    let ct_xml = String::from_utf8(parts["[Content_Types].xml"].clone()).unwrap();
+    let ct = roxmltree::Document::parse(&ct_xml).expect("Content_Types");
+    let defaults: BTreeSet<String> = ct.descendants().filter(|n| n.has_tag_name("Default")).filter_map(|n| n.attribute("Extension")).map(|s| s.to_ascii_lowercase()).collect();
+    let overrides: BTreeSet<String> = ct.descendants().filter(|n| n.has_tag_name("Override")).filter_map(|n| n.attribute("PartName")).map(String::from).collect();
+    for (name, data) in &parts {
+        if name.ends_with(".xml") || name.ends_with(".rels") {
+            let s = String::from_utf8(data.clone()).unwrap_or_else(|_| panic!("{name} ist kein UTF-8"));
+            roxmltree::Document::parse(&s).unwrap_or_else(|e| panic!("{name} ist nicht wohlgeformt: {e}"));
+        }
+        if name == "[Content_Types].xml" {
+            continue;
+        }
+        let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+        assert!(overrides.contains(&format!("/{name}")) || defaults.contains(&ext), "{name} ist in [Content_Types].xml nicht deklariert");
+    }
+    // Beziehungen: jede Kennung im Teil verweist auf ein vorhandenes Ziel
+    for (name, data) in &parts {
+        if !name.ends_with(".xml") || name.starts_with("[") || name.starts_with("docProps") {
+            continue;
+        }
+        let (dir, file) = name.rsplit_once('/').unwrap_or(("", name));
+        let rels_path = if dir.is_empty() { format!("_rels/{file}.rels") } else { format!("{dir}/_rels/{file}.rels") };
+        let xml = String::from_utf8(data.clone()).unwrap();
+        let d = roxmltree::Document::parse(&xml).unwrap();
+        let mut used: Vec<String> = Vec::new();
+        for n in d.descendants().filter(|n| n.is_element()) {
+            for a in n.attributes() {
+                if a.namespace().is_some_and(|ns| ns.ends_with("/relationships")) {
+                    used.push(a.value().to_string());
+                }
+            }
+        }
+        if used.is_empty() {
+            continue;
+        }
+        let rels_xml = String::from_utf8(parts.get(&rels_path).unwrap_or_else(|| panic!("{rels_path} fehlt")).clone()).unwrap();
+        let rd = roxmltree::Document::parse(&rels_xml).unwrap();
+        let ids: HashMap<&str, (&str, bool)> = rd.descendants().filter(|n| n.has_tag_name("Relationship")).map(|n| (n.attribute("Id").unwrap(), (n.attribute("Target").unwrap_or(""), n.attribute("TargetMode") == Some("External")))).collect();
+        for u in used {
+            let (target, ext) = ids.get(u.as_str()).unwrap_or_else(|| panic!("{name}: Beziehung {u} fehlt"));
+            if !ext {
+                let path = if let Some(a) = target.strip_prefix('/') { a.to_string() } else { format!("{dir}/{target}") };
+                assert!(parts.contains_key(&path), "{name}: Ziel {path} fehlt");
+            }
+        }
+    }
+}
+
+#[test]
+fn leeres_dokument_laesst_sich_schreiben_und_lesen() {
+    let doc = Doc::new();
+    let bytes = export(&doc, &Images::new()).unwrap();
+    let (back, _) = import(&bytes).unwrap();
+    assert!(!back.body().blocks.is_empty());
+}
+
+#[test]
+fn word_komplexe_felder_werden_gelesen() {
+    let xml = body(
+        r#"<w:p><w:r><w:t xml:space="preserve">Seite </w:t></w:r>
+<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE \* MERGEFORMAT </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>7</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>
+<w:r><w:t xml:space="preserve"> von </w:t></w:r>
+<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> NUMPAGES </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>9</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>
+<w:r><w:t xml:space="preserve"> am </w:t></w:r>
+<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> DATE \@ "dd.MM.yyyy" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>01.01.2024</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>
+<w:r><w:t xml:space="preserve"> </w:t></w:r>
+<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> = </w:instrText></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:instrText xml:space="preserve"> + 1 </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>2</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>
+<w:r><w:t xml:space="preserve"> </w:t></w:r>
+<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> HYPERLINK "https://example.org/x" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Beispiel</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>
+<w:r><w:t xml:space="preserve"> </w:t></w:r>
+<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> IF 1 = 1 "ja" "nein" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>ja</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>
+<w:fldSimple w:instr=" SEQ Abbildung \* ARABIC "><w:r><w:t>3</w:t></w:r></w:fldSimple></w:p>"#,
+    );
+    let (doc, _) = import(&mk_docx(&xml, &[])).unwrap();
+    let inls = all_inlines(&doc);
+    assert!(inls.iter().any(|i| matches!(i, Inline::Field(Field::PageNumber { offset: 0 }))));
+    assert!(inls.iter().any(|i| matches!(i, Inline::Field(Field::PageCount))));
+    assert!(inls.iter().any(|i| matches!(i, Inline::Field(Field::Date { fmt, .. }) if fmt == "TT.MM.JJJJ")));
+    assert!(inls.iter().any(|i| matches!(i, Inline::Field(Field::PageNumber { offset: 1 }))), "{inls:?}");
+    assert!(inls.iter().any(|i| matches!(i, Inline::Field(Field::Seq { cat }) if cat == "Abbildung")));
+    let text = all_text(&doc);
+    assert!(!text.contains("PAGE"), "Feldbefehl darf nicht im Text stehen: {text}");
+    assert!(text.contains("Beispiel") && text.contains("ja"));
+    assert!(!text.contains("01.01.2024"), "Ergebnis des Datumsfelds wird ersetzt: {text}");
+    let runs: Vec<&Run> = all_paras(&doc).iter().flat_map(|p| p.runs.iter()).collect();
+    assert!(runs.iter().any(|r| r.t.contains("Beispiel") && r.a.link == "https://example.org/x"));
+}
+
+#[test]
+fn word_senkrecht_verbundene_zellen() {
+    let xml = body(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>
+<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>oben</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>B1</w:t></w:r></w:p></w:tc></w:tr>
+<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:vMerge/></w:tcPr><w:p/></w:tc><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>B2</w:t></w:r></w:p></w:tc></w:tr>
+<w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>breit</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t>danach</w:t></w:r></w:p>"#,
+    );
+    let (doc, _) = import(&mk_docx(&xml, &[])).unwrap();
+    let t = doc.body().blocks.iter().find_map(Block::as_table).expect("Tabelle");
+    assert_eq!((t.nrows(), t.ncols()), (3, 2));
+    assert_eq!(t.cell(0, 0).unwrap().rs, 2);
+    assert!(t.cell(1, 0).unwrap().covered);
+    assert_eq!(t.cell(2, 0).unwrap().cs, 2);
+    assert!(all_text(&doc).contains("danach"));
+}
+
+#[test]
+fn word_alternativer_inhalt_und_seitenumbruch() {
+    let xml = body(
+        r#"<w:p><w:r><w:t>vor</w:t></w:r><w:r><w:br w:type="page"/></w:r><w:r><w:t>nach</w:t></w:r></w:p>
+<w:p><mc:AlternateContent><mc:Choice Requires="wps"><w:r><w:t>Wahl</w:t></w:r></mc:Choice><mc:Fallback><w:r><w:t>Ersatz</w:t></w:r></mc:Fallback></mc:AlternateContent></w:p>
+<w:p><w:r><w:t>unbekannt: </w:t></w:r><w:r><w:foo/><w:t>bleibt</w:t></w:r></w:p>"#,
+    );
+    let (doc, _) = import(&mk_docx(&xml, &[])).unwrap();
+    let text = all_text(&doc);
+    assert!(text.contains("Wahl"), "{text}");
+    assert!(!text.contains("Ersatz"), "{text}");
+    assert!(text.contains("bleibt"), "{text}");
+    let nach = all_paras(&doc).into_iter().find(|p| p.text().contains("nach")).expect("Absatz nach dem Umbruch");
+    assert_eq!(nach.p.break_before, Some(Break::Page));
+    let vor = all_paras(&doc).into_iter().find(|p| p.text().contains("vor")).unwrap();
+    assert!(vor.p.break_before.is_none() || vor.p.break_before == Some(Break::None));
+}
+
+#[test]
+fn word_formatvorlagen_werden_zugeordnet() {
+    let styles = r#"<?xml version="1.0"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="32"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Eigene"><w:name w:val="Meine Vorlage"/><w:basedOn w:val="Normal"/><w:rPr><w:i/></w:rPr></w:style></w:styles>"#;
+    let xml = body(r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Kapitel</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val="Eigene"/></w:pPr><w:r><w:t>Text</w:t></w:r></w:p>"#);
+    let rels = r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#;
+    let (doc, _) = import(&mk_docx(&xml, &[("word/styles.xml", styles), ("word/_rels/document.xml.rels", rels)])).unwrap();
+    let kap = all_paras(&doc).into_iter().find(|p| p.text() == "Kapitel").unwrap();
+    assert_eq!(kap.style, "Überschrift 1");
+    let eig = all_paras(&doc).into_iter().find(|p| p.text() == "Text").unwrap();
+    assert_eq!(eig.style, "Meine Vorlage");
+    assert!(doc.styles.para_style("Meine Vorlage").is_some());
+}
+
+#[test]
+fn ungueltige_eingaben_fuehren_zu_fehlern_nicht_zu_abstuerzen() {
+    assert_eq!(import(b"").unwrap_err(), "Das ist keine Word-Datei (.docx oder .dotx).");
+    assert!(import(b"kein zip").is_err());
+    let good = export(&Doc::new(), &Images::new()).unwrap();
+    assert!(import(&good[..good.len() / 2]).is_err());
+    // kaputtes XML
+    assert!(import(&mk_docx("<w:document", &[])).is_err());
+    // Dokument ohne Text
+    let e = import(&mk_docx(r#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#, &[])).unwrap_err();
+    assert!(!e.is_empty());
+    // wilde Verschachtelung bricht nicht ab
+    let deep = "<w:tbl><w:tr><w:tc>".repeat(200) + "<w:p/>" + &"</w:tc></w:tr></w:tbl>".repeat(200);
+    let _ = import(&mk_docx(&body(&deep), &[]));
+    // Text mit Sonderzeichen übersteht Hin- und Rückweg
+    let mut doc = Doc::new();
+    doc.stories.insert(BODY, Story { blocks: vec![Block::para(Para::with_text("Standard", "a < b & \"c\" > 'd' \u{1F600} ä"))] });
+    let (back, _) = import(&export(&doc, &Images::new()).unwrap()).unwrap();
+    assert!(all_text(&back).contains("a < b & \"c\" > 'd' \u{1F600} ä"));
+}
+
+#[test]
+fn objekte_ohne_bild_werden_als_bild_geschrieben() {
+    let mut doc = Doc::new();
+    let id = doc.id();
+    doc.frames.insert(id, Frame { kind: FrameKind::Formula { src: "x^2".into() }, w: 60.0, h: 30.0, anchor: Anchor::AsChar, ..Default::default() });
+    doc.stories.insert(BODY, Story { blocks: vec![Block::para(Para { style: "Standard".into(), runs: vec![plain("vor "), inl(Inline::Frame(id)), plain(" nach")], ..Default::default() })] });
+    doc.repair();
+    let bytes = export(&doc, &Images::new()).unwrap();
+    let parts = zip_parts(&bytes);
+    let xml = String::from_utf8(parts["word/document.xml"].clone()).unwrap();
+    assert!(xml.contains("<pic:pic") || xml.contains("<wps:wsp>"), "Objekt fehlt");
+    assert!(parts.keys().any(|k| k.starts_with("word/media/")), "gezeichnetes Objekt fehlt");
+    let (back, _) = import(&bytes).unwrap();
+    assert!(all_text(&back).contains("vor") && all_text(&back).contains("nach"));
+}
+
+/// Von Hand: schreibt die reiche Probe nach `$DOCX_OUT` (z. B. zur Prüfung mit `soffice --convert-to pdf`).
+#[test]
+#[ignore]
+fn von_hand_probe_schreiben() {
+    let (doc, imgs) = rich_doc();
+    let path = std::env::var("DOCX_OUT").unwrap_or_else(|_| "probe.docx".into());
+    std::fs::write(path, export(&doc, &imgs).unwrap()).unwrap();
+}

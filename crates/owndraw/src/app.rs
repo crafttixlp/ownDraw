@@ -12,7 +12,7 @@ use crate::ui::dialogs::{self, Dialog, Outcome};
 use crate::ui::editor::{drop as drops, Editor};
 use crate::ui::settings::SettingsAction;
 use crate::ui::start::StartState;
-use crate::ui::writer::Writer;
+use crate::ui::ownwrite::Writer;
 use egui::{Align2, Color32, CornerRadius, Vec2};
 use owndraw_core::doc::Document;
 use std::collections::HashMap;
@@ -28,8 +28,8 @@ pub enum PickPurpose {
     SaveCopy,
     ExportXopp,
     ImportImage,
-    /// Textdokument: Datei-Dialoge der Textverarbeitung (Export, Einfügen, Bilder, Vergleichen …).
-    Writer(crate::ui::writer::files::Pick),
+    /// Textdokument: Datei-Dialoge von OwnWrite (Export, Einfügen, Bilder, Vergleichen …).
+    Writer(crate::ui::ownwrite::files::Pick),
     OpenDoc,
     NewDoc,
     /// Standard-Ort der Einstellungen.
@@ -85,7 +85,7 @@ impl Shared {
 pub enum Screen {
     Start,
     Editor,
-    /// Textverarbeitung (Textdokument).
+    /// OwnWrite (Textdokument).
     Writer,
     Settings,
     Tutorial,
@@ -204,10 +204,10 @@ impl App {
         self.title(ctx);
     }
 
-    /// Textdokument öffnen; gesperrt, wenn der Admin die Textverarbeitung ausgeschaltet hat.
+    /// Textdokument öffnen; gesperrt, wenn der Admin OwnWrite ausgeschaltet hat.
     fn open_writer(&mut self, ctx: &egui::Context, doc: Document, f: Option<FileRef>, save_now: bool) {
         if crate::locks::locked(owndraw_core::features::OFFICE) {
-            self.sh.toast_for("Die Textverarbeitung wurde vom Administrator ausgeschaltet.", 4.0);
+            self.sh.toast_for("OwnWrite wurde vom Administrator ausgeschaltet.", 4.0);
             return;
         }
         let ro = doc.meta.read_only;
@@ -315,9 +315,9 @@ impl App {
             self.screen = Screen::Writer;
             return;
         }
-        // Fremde Textformate (Word, LibreOffice, RTF, HTML, Markdown, Text) werden zu einem Textdokument
-        let ext = crate::ui::writer::files::ext_of(&f.display_name());
-        let docx = crate::ui::writer::files::TextFmt::from_ext(&ext).filter(|t| crate::ui::writer::files::TextFmt::IMPORT.contains(t));
+        // Fremde Textformate (Word, ODT, RTF, HTML, Markdown, Text) werden zu einem Textdokument
+        let ext = crate::ui::ownwrite::files::ext_of(&f.display_name());
+        let docx = crate::ui::ownwrite::files::TextFmt::from_ext(&ext).filter(|t| crate::ui::ownwrite::files::TextFmt::IMPORT.contains(t));
         if docx.is_some_and(|t| t.locked() || crate::locks::locked(owndraw_core::features::OFFICE)) {
             self.sh.toast_for(crate::locks::HINT, 4.0);
             return;
@@ -326,7 +326,7 @@ impl App {
         let opened = if docx {
             let name = f.display_name();
             let name = name[..name.len() - ext.len() - 1].to_string();
-            self.sh.platform.read(&f).map_err(|e| format!("Datei konnte nicht gelesen werden: {e}")).and_then(|b| crate::ui::writer::files::doc_from_bytes(&b, &name, &ext).map_err(|e| format!("Die Datei konnte nicht geöffnet werden: {e}")))
+            self.sh.platform.read(&f).map_err(|e| format!("Datei konnte nicht gelesen werden: {e}")).and_then(|b| crate::ui::ownwrite::files::doc_from_bytes(&b, &name, &ext).map_err(|e| format!("Die Datei konnte nicht geöffnet werden: {e}")))
         } else {
             session::open_document(&*self.sh.platform, &f)
         };
@@ -975,7 +975,7 @@ mod tests {
         assert_eq!(app.screen, Screen::Writer);
         let w = app.writer.as_ref().unwrap();
         let (id, fr) = w.d.frames.iter().next().expect("Bild im Dokument");
-        let owndraw_core::writer::FrameKind::Image(im) = &fr.kind else { panic!("kein Bild") };
+        let owndraw_core::ownwrite::FrameKind::Image(im) = &fr.kind else { panic!("kein Bild") };
         assert!(w.doc.images.files.contains_key(&im.file));
         assert!((fr.w - 30.0).abs() < 0.01 && (fr.h - 15.0).abs() < 0.01, "96 dpi → pt");
         assert_eq!(w.sel_frame(), Some(*id));

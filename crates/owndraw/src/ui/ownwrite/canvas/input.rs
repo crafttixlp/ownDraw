@@ -5,6 +5,7 @@ use super::paint::{self, Handles};
 use super::{Drag, State};
 use crate::app::Shared;
 use crate::style::{self, c};
+use crate::ui::ownwrite::auswahl::Block;
 use crate::ui::ownwrite::{Cmd, DrawTool, Edit, Writer};
 use egui::{CursorIcon, Event, Pos2, Rect, Sense, Stroke, Vec2};
 use owndraw_core::ownwrite::layout::{Hit, RegionKind};
@@ -249,7 +250,7 @@ fn pointer(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Shared, r
         if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
             ui.memory_mut(|m| m.request_focus(id));
             let (t, lp, n) = st.clicks;
-            let count = if now - t < 0.45 && (p - lp).length() < 6.0 { n % 3 + 1 } else { 1 };
+            let count = if now - t < 0.45 && (p - lp).length() < 6.0 { n % 4 + 1 } else { 1 };
             st.clicks = (now, p, count);
             press(w, st, sh, &ctx, p, count, mods, ro, k);
         }
@@ -299,6 +300,8 @@ fn pointer(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Shared, r
         Some(Drag::Col { .. }) => Some(CursorIcon::ResizeColumn),
         Some(Drag::Row { .. }) => Some(CursorIcon::ResizeRow),
         Some(Drag::Move { .. }) => Some(CursorIcon::Grabbing),
+        Some(Drag::DropText { moving: true, copy, .. }) => Some(if *copy { CursorIcon::Copy } else { CursorIcon::Grabbing }),
+        Some(Drag::Block { .. }) => Some(CursorIcon::Crosshair),
         Some(Drag::Resize { h, .. }) | Some(Drag::Crop { h, .. }) => Some(handle_cursor(*h)),
         Some(Drag::Draw { .. }) => Some(CursorIcon::Crosshair),
         Some(Drag::Text { .. }) => Some(CursorIcon::Text),
@@ -403,6 +406,28 @@ fn press(w: &mut Writer, st: &mut State, sh: &mut Shared, ctx: &egui::Context, p
     if count == 1 && h.on_text && !mods.shift && toggle_control(w, h.pos, now) {
         return;
     }
+    // Blockauswahl: Rechteck aufziehen
+    if w.sel_mode == 3 && count == 1 {
+        w.clear_multi();
+        w.set_cur(h.pos, false);
+        w.zu.block = Some(Block { page: pg, x0: x, y0: y, x1: x, y1: y });
+        st.drag = Some(Drag::Block { page: pg, x, y });
+        return;
+    }
+    // markierten Text anfassen: ziehen verschiebt (Strg: kopiert), einfaches Loslassen setzt die Schreibmarke
+    if count == 1 && !ro && !mods.shift && h.on_text && w.sel_mode == 0 && w.has_text_sel() && w.zu.extra.is_empty() {
+        let (a, b) = w.sel();
+        if h.pos.s == a.s && h.pos >= a && h.pos <= b {
+            st.drag = Some(Drag::DropText { start: p, moving: false, copy: mods.command });
+            return;
+        }
+    }
+    // Ergänzen: die bisherige Auswahl bleibt, eine neue beginnt; sonst fällt jede Mehrfachauswahl weg
+    if w.sel_mode == 2 {
+        w.add_range_start();
+    } else {
+        w.clear_multi();
+    }
     let base = match count {
         1 => {
             w.set_cur(h.pos, mods.shift);
@@ -413,13 +438,24 @@ fn press(w: &mut Writer, st: &mut State, sh: &mut Shared, ctx: &egui::Context, p
             w.select(a, b);
             (a, b)
         }
+        3 => {
+            let (a, b) = nav::sentence_at(&w.d, h.pos);
+            w.select(a, b);
+            (a, b)
+        }
         _ => {
             let (a, b) = nav::para_bounds(&w.d, h.pos);
             w.select(a, b);
             (a, b)
         }
     };
-    st.drag = Some(Drag::Text { unit: count.saturating_sub(1).min(2), base });
+    let unit = match count {
+        1 => 0,
+        2 => 1,
+        3 => 3,
+        _ => 2,
+    };
+    st.drag = Some(Drag::Text { unit, base });
 }
 
 /// Ein Schritt beim Ziehen (Zeiger bei `p`).
@@ -436,7 +472,11 @@ fn drag_step(w: &mut Writer, st: &mut State, ui: &egui::Ui, sh: &mut Shared, d: 
                         }
                     }
                     _ => {
-                        let (a, b) = if unit == 1 { nav::word_at(&w.d, h.pos) } else { nav::para_bounds(&w.d, h.pos) };
+                        let (a, b) = match unit {
+                            1 => nav::word_at(&w.d, h.pos),
+                            3 => nav::sentence_at(&w.d, h.pos),
+                            _ => nav::para_bounds(&w.d, h.pos),
+                        };
                         let back = h.pos.s == base.0.s && (h.pos.b, h.pos.o) < (base.0.b, base.0.o);
                         if back {
                             w.set_cur(base.1, false);
@@ -584,6 +624,25 @@ fn drag_step(w: &mut Writer, st: &mut State, ui: &egui::Ui, sh: &mut Shared, d: 
             w.changed(now);
             w.reveal = false;
         }
+        Drag::Block { page, x, y } => {
+            if let Some((pg2, x2, y2, _)) = hit_at(w, p) {
+                if pg2 == page {
+                    w.set_block(Block { page, x0: x, y0: y, x1: x2, y1: y2 });
+                }
+            }
+            edge_scroll(st, ui, p);
+        }
+        Drag::DropText { start, moving, .. } => {
+            if !moving && (p - start).length() < 4.0 {
+                return;
+            }
+            if let Some((_, _, _, h)) = hit_at(w, p) {
+                w.zu.drop = Some(h.pos);
+            }
+            st.drag = Some(Drag::DropText { start, moving: true, copy: mods.command });
+            ui.ctx().request_repaint();
+            edge_scroll(st, ui, p);
+        }
         Drag::Col { story, b, edge, last } => {
             let (_, x, _) = w.geo.to_page(p);
             if (x - last).abs() > 0.05 {
@@ -643,6 +702,24 @@ fn drag_end(w: &mut Writer, st: &mut State, sh: &mut Shared, d: Drag, p: Option<
                 w.select_frame(id);
             }
         }
+        Drag::DropText { start, moving, copy } => {
+            w.zu.drop = None;
+            let target = p.and_then(|p| hit_at(w, p)).map(|(_, _, _, h)| h.pos);
+            match (moving, target) {
+                (true, Some(t)) => {
+                    if !w.move_text(t, copy, now) {
+                        sh.toast("Hierhin lässt sich der Text nicht ziehen");
+                    }
+                }
+                _ => {
+                    // nur geklickt: Schreibmarke dorthin
+                    if let Some((_, _, _, h)) = hit_at(w, start) {
+                        w.set_cur(h.pos, false);
+                    }
+                }
+            }
+        }
+        Drag::Block { .. } => {}
         Drag::Draw { page, x, y, start } => {
             let Some(tool) = w.draw_tool.take() else { return };
             let p = p.unwrap_or(start);

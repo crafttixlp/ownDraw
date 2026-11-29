@@ -353,7 +353,8 @@ fn build(w: &mut Writer, st: &mut State) {
     for id in notes::comments_in_order(d) {
         let Some(cm) = d.comments.iter().find(|x| x.id == id) else { continue };
         let (a, z) = notes::comment_range(d, id).unwrap_or_default();
-        let t = if cm.text.trim().is_empty() { "(leer)".to_string() } else { clip(&cm.text, 50) };
+        let plain = owndraw_core::ownwrite::richtext::plain(&cm.text);
+        let t = if plain.trim().is_empty() { "(leer)".to_string() } else { clip(&plain, 50) };
         cats[C_COMMENT].push(mk(Kind::Comment(id), format!("{}: {}", cm.author, t), if cm.done { "erledigt".into() } else { String::new() }, 0, a, z));
     }
     // Fuß- und Endnoten

@@ -235,7 +235,7 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
     };
     let lang = w.fmt().ch.lang.clone().filter(|l| !l.is_empty()).unwrap_or_else(|| w.d.set.lang.clone());
     let lang_txt = lang_name(&lang);
-    let mode_txt = ["Standard", "Erweitern", "Ergänzen"][w.sel_mode.clamp(0, 2) as usize];
+    let mode_txt = ["Standard", "Erweitern", "Ergänzen", "Block"][w.sel_mode.clamp(0, 3) as usize];
     let place_txt = place(w);
     let track = exec::checked(w, Cmd::TrackRecord);
     let zoom_pct = (w.view.zoom * 100.0).round();
@@ -263,7 +263,7 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
                     (style.clone(), "Seitenvorlage und Seitenformat ändern", Cmd::PageDialog, false),
                     (lang_txt.clone(), "Sprache der Auswahl ändern", Cmd::LangSelection, false),
                     (if w.overwrite { "Über" } else { "Einfg" }.to_string(), "Einfügemodus: Klick wechselt zwischen Einfügen und Überschreiben", Cmd::Overwrite, w.overwrite),
-                    (mode_txt.to_string(), "Auswahlmodus: Klick schaltet weiter (Standard, Erweitern, Ergänzen)", Cmd::SelMode((w.sel_mode + 1).rem_euclid(3)), w.sel_mode != 0),
+                    (mode_txt.to_string(), "Auswahlmodus: Klick schaltet weiter (Standard, Erweitern, Ergänzen, Block)", Cmd::SelMode((w.sel_mode + 1).rem_euclid(4)), w.sel_mode != 0),
                 ]
             };
             for (t, tip, cmd, act) in &items {

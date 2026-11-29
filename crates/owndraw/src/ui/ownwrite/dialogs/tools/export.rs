@@ -3,6 +3,7 @@
 use super::*;
 use super::files::TextFmt;
 use super::cmd::M;
+use owndraw_core::ownwrite::io::textenc::{Encoding, Eol};
 use owndraw_core::ownwrite::layout::Item;
 use owndraw_core::ownwrite::{io, Pos};
 
@@ -16,6 +17,7 @@ pub struct ExportDlg {
     pages: usize,
     page: i32,
     has_comments: bool,
+    has_forms: bool,
 }
 
 impl ExportDlg {
@@ -23,13 +25,14 @@ impl ExportDlg {
     pub fn new(w: &mut Writer, save_as: bool) -> Self {
         let pages = w.layout().pages.len().max(1);
         let page = (w.cur_page() + 1).min(pages) as i32;
-        ExportDlg { save_as, fmt: Some(if save_as { TextFmt::Odt } else { TextFmt::Pdf }), pages, page, has_comments: !w.d.comments.is_empty() }
+        ExportDlg { save_as, fmt: Some(if save_as { TextFmt::Odt } else { TextFmt::Pdf }), pages, page, has_comments: !w.d.comments.is_empty(), has_forms: super::druck::has_forms(w) }
     }
 }
 
 impl Dialog for ExportDlg {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
         let (title, ok) = if self.save_as { ("Speichern unter", "Weiter …") } else { ("Exportieren", "Exportieren …") };
+        let mut xo = w.zu.xo.clone();
         let done = widgets::Dlg::new(if self.save_as { "w-saveas" } else { "w-export" }, title).width(560.0).ok(ok).show(ctx, |ui| {
             widgets::group(ui, "Format", |ui| {
                 if self.save_as {
@@ -42,27 +45,37 @@ impl Dialog for ExportDlg {
                 }
             });
             match self.fmt {
-                Some(TextFmt::Pdf) => widgets::group(ui, "PDF", |ui| {
-                    widgets::hint(ui, "Das PDF enthält alle Seiten. Für einzelne Seiten nimm „Drucken“ und wähle dort den Seitenbereich.");
-                    if self.has_comments {
-                        let mut off = false;
-                        ui.add_enabled_ui(false, |ui| widgets::check(ui, &mut off, "Kommentare als Randnotizen (noch nicht möglich)"));
-                    }
-                }),
-                Some(TextFmt::Png) => widgets::group(ui, "Bild", |ui| {
+                Some(TextFmt::Pdf) => super::druck::pdf_options(ui, &mut xo, self.pages, self.has_comments, self.has_forms),
+                Some(TextFmt::Png | TextFmt::Jpg | TextFmt::Svg) => widgets::group(ui, "Bild", |ui| {
                     widgets::row(ui, "Seite", |ui| widgets::int(ui, &mut self.page, 1..=self.pages as i32));
-                    widgets::hint(ui, "Die Schreibmarke springt dafür auf diese Seite. Das Bild hat die doppelte Bildschirmauflösung (etwa 144 dpi).");
+                    if self.fmt == Some(TextFmt::Jpg) {
+                        let mut q = xo.jpg as i32;
+                        widgets::row(ui, "JPEG-Qualität", |ui| widgets::int(ui, &mut q, 1..=100));
+                        xo.jpg = q.clamp(1, 100) as u8;
+                    }
+                    widgets::hint(ui, "Die Schreibmarke springt dafür auf diese Seite. Pixelbilder haben die doppelte Bildschirmauflösung (etwa 144 dpi).");
                 }),
-                Some(TextFmt::Txt) => widgets::group(ui, "Text", |ui| widgets::hint(ui, "Kodierung: UTF-8")),
+                Some(TextFmt::Txt) => widgets::group(ui, "Text", |ui| {
+                    widgets::row(ui, "Kodierung", |ui| {
+                        let items: Vec<(Encoding, &str)> = Encoding::ALL.iter().map(|e| (*e, e.label())).collect();
+                        widgets::combo(ui, "txt-enc", &mut xo.enc, &items)
+                    });
+                    widgets::row(ui, "Zeilenende", |ui| {
+                        let items: Vec<(Eol, &str)> = Eol::ALL.iter().map(|e| (*e, e.label())).collect();
+                        widgets::combo(ui, "txt-eol", &mut xo.eol, &items)
+                    });
+                    widgets::hint(ui, "Zeichen, die die Kodierung nicht kennt, werden durch ein Fragezeichen ersetzt.");
+                }),
                 _ => {}
             }
         });
+        w.zu.xo = xo;
         match done {
             widgets::Done::Ok => {
                 match self.fmt {
                     None => w.run(Cmd::SaveCopy, sh, ctx),
                     Some(f) => {
-                        if f == TextFmt::Png {
+                        if matches!(f, TextFmt::Png | TextFmt::Jpg | TextFmt::Svg) {
                             let lay = w.layout();
                             let target = lay.pages.get(self.page as usize - 1).and_then(|p| p.items.iter().find_map(|it| if let Item::Line(l) = it { (l.root == 0).then(|| Pos::new(l.story, l.b, l.start)) } else { None }));
                             if let Some(p) = target {

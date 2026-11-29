@@ -183,7 +183,12 @@ pub fn item(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared, c: Cmd) -> bool 
     let nar = narrow(ui.ctx());
     let en = exec::enabled(w, c);
     let ck = exec::checked(w, c);
-    let r = row(ui, nar, Row { icon: i.icon, check: ck, label: i.label, keys: i.keys, enabled: en, ..Row::new(i.label) });
+    // Zuletzt benutzte Dokumente tragen ihren Namen
+    let text: String = match c {
+        Cmd::OpenRecent(n) => w.recent_docs.get(n.max(0) as usize).map(|e| e.0.clone()).unwrap_or_else(|| i.label.to_string()),
+        _ => i.label.to_string(),
+    };
+    let r = row(ui, nar, Row { icon: i.icon, check: ck, label: &text, keys: i.keys, enabled: en, ..Row::new(&text) });
     if r.clicked() && en {
         w.menu.remember(c);
         ui.close();
@@ -196,6 +201,9 @@ pub fn item(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared, c: Cmd) -> bool 
 
 /// Ein Befehl im Menü sichtbar? Gesperrte nie; nicht mögliche nur, wenn `hide` nicht gesetzt ist.
 fn shown(w: &Writer, c: Cmd, hide: bool) -> bool {
+    if let Cmd::OpenRecent(n) = c {
+        return !exec::locked(c) && (n.max(0) as usize) < w.recent_docs.len();
+    }
     !exec::locked(c) && (!hide || exec::enabled(w, c))
 }
 

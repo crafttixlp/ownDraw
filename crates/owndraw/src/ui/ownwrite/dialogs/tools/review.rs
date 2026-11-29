@@ -234,6 +234,9 @@ pub struct TrackManageDlg {
     date: u8,
     sel: Option<usize>,
     cache: Option<(u64, Vec<Change>)>,
+    /// Kommentar zur gewählten Änderung (Eingabe) und die Änderung, zu der er gehört.
+    rc: String,
+    rc_rev: u32,
 }
 
 fn kind_label(k: ChangeKind) -> &'static str {
@@ -284,6 +287,7 @@ impl Dialog for TrackManageDlg {
         let ro = w.read_only();
         let mut act = None;
         let mut jump = None;
+        let mut save_note: Option<(u32, String)> = None;
         let closed = float(ctx, "trackmanage", "Änderungen verwalten", 460.0, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = sp::S;
@@ -312,7 +316,9 @@ impl Dialog for TrackManageDlg {
                         ChangeKind::Fmt => p.dim,
                     };
                     ui.label(RichText::new(kind_label(ch.kind)).size(fs::SMALL).strong().color(c(col)));
-                    ui.add(egui::Label::new(RichText::new(format!("{}  {}", if who.is_empty() { "–" } else { &who }, fmt_time(&when))).size(fs::SMALL).color(c(p.dim))).truncate());
+                    let note = track::rev_comment(&w.d, ch.rev);
+                    let note = if note.is_empty() { String::new() } else { format!("  „{}“", note.replace('\n', " ")) };
+                    ui.add(egui::Label::new(RichText::new(format!("{}  {}{}", if who.is_empty() { "–" } else { &who }, fmt_time(&when), note)).size(fs::SMALL).color(c(p.dim))).truncate());
                 });
                 let t = ch.text.replace('\n', " ");
                 let t = if t.trim().is_empty() { "(Absatzwechsel oder Format)".to_string() } else { t };
@@ -321,6 +327,18 @@ impl Dialog for TrackManageDlg {
                 if resp.clicked() {
                     self.sel = Some(i);
                     jump = Some(i);
+                }
+            }
+            // Kommentar zur gewählten Änderung
+            if let Some(ch) = self.sel.and_then(|i| shown.get(i)) {
+                if self.rc_rev != ch.rev {
+                    self.rc_rev = ch.rev;
+                    self.rc = track::rev_comment(&w.d, ch.rev);
+                }
+                ui.add_space(sp::S);
+                widgets::text_multi(ui, &mut self.rc, "Kommentar zur Änderung (Warum?)", 2);
+                if btn(ui, "Kommentar speichern", false, !ro && self.rc.trim() != track::rev_comment(&w.d, ch.rev)) {
+                    save_note = Some((ch.rev, self.rc.clone()));
                 }
             }
             ui.add_space(sp::S);
@@ -341,6 +359,9 @@ impl Dialog for TrackManageDlg {
                 }
             });
         });
+        if let Some((rev, text)) = save_note {
+            w.apply(now, |d| track::set_rev_comment(d, rev, &text));
+        }
         if let Some(i) = jump {
             if let Some(ch) = shown.get(i) {
                 w.select(ch.a, ch.b);

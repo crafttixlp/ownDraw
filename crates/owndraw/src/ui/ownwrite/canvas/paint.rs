@@ -490,7 +490,11 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
     let k = w.geo.k;
     // Überlagerungen einmal berechnen
     let mut ov = Over::default();
-    if w.has_text_sel() {
+    if !w.zu.extra.is_empty() {
+        for (a, b) in w.multi_ranges() {
+            ov.sel.extend(lay.sel_rects(a, b));
+        }
+    } else if w.has_text_sel() {
         let (a, b) = w.sel();
         ov.sel = lay.sel_rects(a, b);
     }
@@ -502,7 +506,7 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
             }
         }
     }
-    if w.find.open {
+    if w.find.open || w.find.mark_all {
         for (i, (a, b)) in w.find.hits.iter().enumerate().take(3000) {
             for (pg, r) in lay.sel_rects(*a, *b) {
                 ov.find.push((pg, r, i == w.find.at));
@@ -689,6 +693,15 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
                 }
                 let wait = if show { 0.53 - t } else { 1.06 - t };
                 ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(wait.max(0.02)));
+            }
+        }
+    }
+    // Ziel beim Ziehen von Text
+    if let Some(t) = w.zu.drop {
+        if let Some(cr) = lay.caret(t) {
+            if let Some(pr) = w.geo.pages.get(cr.page) {
+                let a = Pos2::new(pr.min.x + cr.x * k, pr.min.y + cr.y * k);
+                base.rect_filled(Rect::from_min_size(a, Vec2::new(2.0, (cr.h * k).max(4.0))), CornerRadius::ZERO, c(pal.accent));
             }
         }
     }
@@ -896,10 +909,10 @@ pub(super) fn comments(w: &Writer, ui: &mut egui::Ui, out: &mut Out, gap: f32) {
                     ui.label(egui::RichText::new(&cm.author).strong().size(style::fs::SMALL));
                     ui.label(egui::RichText::new(cm.time.replace('T', " ").chars().take(16).collect::<String>()).size(style::fs::CAPTION).color(c(pal.dim)));
                 });
-                ui.label(egui::RichText::new(&cm.text).size(style::fs::SMALL));
+                super::super::widgets::rich_label(ui, &cm.text, style::fs::SMALL, ui.visuals().text_color());
                 for r in &cm.replies {
                     ui.add_space(style::sp::XS);
-                    ui.label(egui::RichText::new(format!("{}: {}", r.author, r.text)).size(style::fs::CAPTION).color(c(pal.dim)));
+                    ui.label(egui::RichText::new(format!("{}: {}", r.author, owndraw_core::ownwrite::richtext::plain(&r.text))).size(style::fs::CAPTION).color(c(pal.dim)));
                 }
                 if cm.done {
                     ui.label(egui::RichText::new("Erledigt").size(style::fs::CAPTION).color(c(pal.dim)));

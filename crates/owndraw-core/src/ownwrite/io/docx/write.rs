@@ -12,6 +12,7 @@ use zip::write::SimpleFileOptions;
 
 pub(super) const RT: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
 const CT_MAIN: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
+const CT_TEMPLATE: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml";
 const CT_WML: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.";
 
 /// Beziehungen eines Pakets-Teils.
@@ -62,6 +63,8 @@ pub(super) struct Sect {
 pub(super) struct W<'a> {
     pub doc: &'a Doc,
     pub imgs: &'a Images,
+    /// Als Dokumentvorlage (.dotx) schreiben.
+    pub as_template: bool,
     pub rels: Rels,
     pub media: Vec<(String, Vec<u8>)>,
     pub media_of: HashMap<String, String>,
@@ -137,6 +140,7 @@ impl<'a> W<'a> {
         let mut w = W {
             doc,
             imgs,
+            as_template: false,
             rels: Rels::default(),
             media: Vec::new(),
             media_of: HashMap::new(),
@@ -731,7 +735,8 @@ impl<'a> W<'a> {
                 let ini: String = author.split_whitespace().filter_map(|w| w.chars().next()).take(3).collect();
                 let d = if time.is_empty() { String::new() } else { format!(r#" w:date="{}""#, esc(&w3c(time))) };
                 o.push_str(&format!(r#"<w:comment w:id="{wid}" w:author="{}"{d} w:initials="{}">"#, esc(author), esc(&ini)));
-                let lines: Vec<&str> = text.split('\n').collect();
+                let plain = crate::ownwrite::richtext::plain(text);
+                let lines: Vec<&str> = plain.split('\n').collect();
                 let mut lead = true;
                 for (li, line) in lines.iter().enumerate() {
                     let last = li + 1 == lines.len();
@@ -884,7 +889,7 @@ impl<'a> W<'a> {
         if sources.is_some() {
             rels.add(&format!("{RT}customXml"), "../customXml/item1.xml", false);
         }
-        self.parts.push(Part { path: "word/document.xml".into(), ct: Some(CT_MAIN.into()), data: document.into_bytes(), rels: Some(rels) });
+        self.parts.push(Part { path: "word/document.xml".into(), ct: Some((if self.as_template { CT_TEMPLATE } else { CT_MAIN }).into()), data: document.into_bytes(), rels: Some(rels) });
         self.add_part("word/styles.xml", Some(&format!("{CT_WML}styles+xml")), styles);
         self.add_part("word/numbering.xml", Some(&format!("{CT_WML}numbering+xml")), numbering);
         self.add_part("word/settings.xml", Some(&format!("{CT_WML}settings+xml")), settings);
@@ -1075,4 +1080,11 @@ pub(super) fn rpr_inner(p: &CharProps) -> String {
 /// Schreibt ein Textdokument als Word-Datei (.docx).
 pub(super) fn export(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
     W::new(doc, imgs).finish()
+}
+
+/// Schreibt ein Textdokument als Word-Dokumentvorlage (.dotx).
+pub(super) fn export_template(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
+    let mut w = W::new(doc, imgs);
+    w.as_template = true;
+    w.finish()
 }

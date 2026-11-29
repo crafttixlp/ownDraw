@@ -32,6 +32,11 @@ pub fn export(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
     write::export(doc, imgs)
 }
 
+/// Schreibt ein Textdokument als Word-Dokumentvorlage (.dotx).
+pub fn export_template(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
+    write::export_template(doc, imgs)
+}
+
 /// Zeichnet ein Objekt ohne Bilddatei (Diagramm, Formel, Zeichnung, Schriftgrafik) als PNG für den Export.
 fn object_png(doc: &Doc, frame: &Frame, imgs: &Images) -> Option<Vec<u8>> {
     crate::ownwrite::objects::frame_png(doc, frame, 2.0, imgs)

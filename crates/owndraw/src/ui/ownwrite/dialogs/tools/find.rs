@@ -2,6 +2,7 @@
 
 use super::*;
 use owndraw_core::ownwrite::find as core_find;
+use owndraw_core::ownwrite::{CharProps, LineKind};
 
 /// Dialog „Suchen und Ersetzen“.
 pub struct ReplaceDlg {
@@ -11,6 +12,19 @@ pub struct ReplaceDlg {
     style: String,
     msg: String,
     focus: bool,
+    /// Ähnlichkeitssuche an, Abstand.
+    sim_on: bool,
+    sim: i32,
+    /// Format als Suchbedingung: Schriftname, Größe.
+    font: String,
+    size_on: bool,
+    size: f32,
+    /// Format beim Ersetzen.
+    rep_on: bool,
+    rep: CharProps,
+    rep_bold: Option<bool>,
+    rep_italic: Option<bool>,
+    rep_underline: Option<bool>,
 }
 
 impl ReplaceDlg {
@@ -23,7 +37,25 @@ impl ReplaceDlg {
             }
         }
         let style = w.find.o.para_style.clone().or_else(|| w.d.styles.para.first().map(|s| s.name.clone())).unwrap_or_default();
-        ReplaceDlg { back: false, sel_only: w.find.o.range.is_some(), use_style: w.find.o.para_style.is_some(), style, msg: String::new(), focus: true }
+        let o = &w.find.o;
+        ReplaceDlg {
+            back: false,
+            sel_only: o.range.is_some(),
+            use_style: o.para_style.is_some(),
+            style,
+            msg: String::new(),
+            focus: true,
+            sim_on: o.similar.is_some_and(|n| n > 0),
+            sim: o.similar.unwrap_or(1).clamp(1, 9) as i32,
+            font: o.attrs.font.clone().unwrap_or_default(),
+            size_on: o.attrs.size.is_some(),
+            size: o.attrs.size.unwrap_or(12.0),
+            rep_on: o.replace_fmt.is_some(),
+            rep: o.replace_fmt.clone().unwrap_or_default(),
+            rep_bold: o.replace_fmt.as_ref().and_then(|f| f.bold),
+            rep_italic: o.replace_fmt.as_ref().and_then(|f| f.italic),
+            rep_underline: o.replace_fmt.as_ref().and_then(|f| f.underline).map(|u| u != LineKind::None),
+        }
     }
 }
 
@@ -53,6 +85,13 @@ impl Dialog for ReplaceDlg {
                 widgets::check(ui, &mut w.find.o.case, "Groß-/Kleinschreibung beachten");
                 widgets::check(ui, &mut w.find.o.whole_word, "Nur ganze Wörter");
                 widgets::check(ui, &mut w.find.o.regex, "Regulärer Ausdruck");
+                ui.add_enabled_ui(!w.find.o.regex, |ui| widgets::check(ui, &mut w.find.o.wildcards, "Platzhalter: * für beliebig viele, ? für ein Zeichen"));
+                ui.horizontal(|ui| {
+                    widgets::check(ui, &mut self.sim_on, "Ähnlichkeitssuche, bis zu");
+                    ui.add_enabled_ui(self.sim_on, |ui| widgets::int(ui, &mut self.sim, 1..=9));
+                    dim(ui, "Abweichungen");
+                });
+                w.find.o.similar = self.sim_on.then_some(self.sim.clamp(1, 9) as usize);
                 if w.find.o.regex && !core_find::regex_ok(&w.find.q) {
                     ui.label(RichText::new("Dieser Ausdruck ist ungültig.").size(fs::SMALL).color(c(pal().danger_text)));
                 }
@@ -70,8 +109,35 @@ impl Dialog for ReplaceDlg {
                     ui.add_enabled_ui(self.use_style, |ui| widgets::combo_str(ui, "find-style", &mut self.style, &styles, 0.0));
                 });
                 w.find.o.para_style = self.use_style.then(|| self.style.clone());
-                widgets::hint(ui, "Mit leerem Suchtext und gewählter Vorlage findest du ganze Absätze dieser Vorlage. Suchen nach Schrift-Formaten (fett, kursiv, Farbe) ist noch nicht möglich.");
+                widgets::hint(ui, "Mit leerem Suchtext und gewählter Vorlage findest du ganze Absätze dieser Vorlage. Mit leerem Suchtext und einem Format unten findest du alle Stellen mit diesem Format.");
             });
+            ui.collapsing("Nur Text mit diesem Format", |ui| {
+                widgets::tri(ui, &mut w.find.o.attrs.bold, "Fett");
+                widgets::tri(ui, &mut w.find.o.attrs.italic, "Kursiv");
+                widgets::tri(ui, &mut w.find.o.attrs.underline, "Unterstrichen");
+                widgets::tri(ui, &mut w.find.o.attrs.strike, "Durchgestrichen");
+                widgets::row(ui, "Schrift", |ui| widgets::text(ui, &mut self.font, "beliebig"));
+                w.find.o.attrs.font = Some(self.font.trim().to_string()).filter(|f| !f.is_empty());
+                ui.horizontal(|ui| {
+                    widgets::check(ui, &mut self.size_on, "Größe");
+                    ui.add_enabled_ui(self.size_on, |ui| widgets::num(ui, &mut self.size, 4.0..=200.0, 0.5, 1, " pt"));
+                });
+                w.find.o.attrs.size = self.size_on.then_some(self.size);
+                widgets::row(ui, "Schriftfarbe", |ui| widgets::color_btn(ui, "find-color", &mut w.find.o.attrs.color, "Beliebig"));
+                widgets::row(ui, "Hervorhebung", |ui| widgets::color_btn(ui, "find-hl", &mut w.find.o.attrs.highlight, "Beliebig"));
+            });
+            ui.collapsing("Beim Ersetzen formatieren", |ui| {
+                widgets::check(ui, &mut self.rep_on, "Treffer zusätzlich formatieren");
+                ui.add_enabled_ui(self.rep_on, |ui| {
+                    widgets::tri(ui, &mut self.rep_bold, "Fett");
+                    widgets::tri(ui, &mut self.rep_italic, "Kursiv");
+                    widgets::tri(ui, &mut self.rep_underline, "Unterstrichen");
+                    widgets::row(ui, "Schriftfarbe", |ui| widgets::color_btn(ui, "rep-color", &mut self.rep.color, "Unverändert"));
+                    widgets::row(ui, "Hervorhebung", |ui| widgets::color_btn(ui, "rep-hl", &mut self.rep.highlight, "Unverändert"));
+                });
+                widgets::hint(ui, "Mit leerem Ersatztext wird nur das Format geändert, der Text bleibt.");
+            });
+            w.find.o.replace_fmt = self.rep_on.then(|| CharProps { bold: self.rep_bold, italic: self.rep_italic, underline: self.rep_underline.map(|u| if u { LineKind::Single } else { LineKind::None }), ..self.rep.clone() });
             w.update_find();
             let n = w.find.hits.len();
             let status = if w.find.q.is_empty() && w.find.o.para_style.is_none() {
@@ -118,8 +184,12 @@ impl Dialog for ReplaceDlg {
                     w.find_step(dir);
                 }
                 Some(2) => {
+                    // alle Treffer markieren, der erste ist die Auswahl
                     w.find_step(1);
-                    self.msg = format!("{n} Treffer gefunden");
+                    w.find.mark_all = true;
+                    w.zu.extra = w.find.hits.clone();
+                    w.zu.block = None;
+                    self.msg = format!("{n} Treffer gefunden und markiert");
                 }
                 Some(3) => {
                     w.replace_one(now);

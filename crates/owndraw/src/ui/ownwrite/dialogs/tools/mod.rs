@@ -5,6 +5,7 @@
 //! `review` (Schutz, Versionen, Änderungen verwalten), `export` (Speichern unter, Export, Inhalte einfügen,
 //! Tastenkürzel, Über), `templates` (Neu aus Vorlage, Als Vorlage speichern), `mail` (Seriendruck, Umschlag, Etiketten).
 
+mod druck;
 mod export;
 mod find;
 mod mail;
@@ -12,6 +13,7 @@ mod review;
 mod spell;
 mod stats;
 mod templates;
+mod versand;
 
 use super::super::{cmd, files, narrow, widgets, Cmd, Dialog, Edit, Writer};
 use crate::app::Shared;
@@ -40,6 +42,13 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
         Cmd::MergeRun => Box::new(mail::MergeRunDlg::new(w)),
         Cmd::Envelope => Box::new(mail::EnvelopeDlg::new(w)),
         Cmd::Labels => Box::new(mail::LabelsDlg::new(w)),
+        Cmd::Print => Box::new(druck::PrintDlg::new(w)),
+        Cmd::ExportPdf => Box::new(druck::PdfOptDlg::new(w)),
+        Cmd::SendMail => Box::new(versand::SendMailDlg::new(w)),
+        Cmd::AutoAbstract => Box::new(versand::AutoAbstractDlg::default()),
+        Cmd::HtmlDocs => Box::new(versand::HtmlDocsDlg::default()),
+        Cmd::CommentsDeleteBy => Box::new(versand::DeleteByAuthorDlg::new(w)),
+        Cmd::RevComment => Box::new(versand::RevCommentDlg::new(w)?),
         _ => return None,
     };
     Some(d)
@@ -143,7 +152,7 @@ mod tests {
         let mut app = App::new(Box::new(crate::platform::stub::StubPlatform::with_base(base.path().to_path_buf())), Settings::default(), None);
         let cmds = [
             Cmd::Replace, Cmd::WordCount, Cmd::DocProps, Cmd::Spelling, Cmd::Protect, Cmd::SaveVersion, Cmd::Versions, Cmd::TrackManage, Cmd::Shortcuts, Cmd::About, Cmd::SaveAs, Cmd::Export, Cmd::PasteSpecial, Cmd::NewFromTemplate,
-            Cmd::SaveAsTemplate, Cmd::MergeData, Cmd::MergeRun, Cmd::Envelope, Cmd::Labels,
+            Cmd::SaveAsTemplate, Cmd::MergeData, Cmd::MergeRun, Cmd::Envelope, Cmd::Labels, Cmd::Print, Cmd::ExportPdf, Cmd::SendMail, Cmd::AutoAbstract, Cmd::HtmlDocs, Cmd::CommentsDeleteBy,
         ];
         for narrow_screen in [false, true] {
             for cm in cmds {

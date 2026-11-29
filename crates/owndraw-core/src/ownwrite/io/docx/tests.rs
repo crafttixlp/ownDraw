@@ -477,3 +477,17 @@ fn von_hand_probe_schreiben() {
     let path = std::env::var("DOCX_OUT").unwrap_or_else(|_| "probe.docx".into());
     std::fs::write(path, export(&doc, &imgs).unwrap()).unwrap();
 }
+
+#[test]
+fn dotx_hat_vorlagen_typ_und_laesst_sich_lesen() {
+    let mut d = Doc::default();
+    d.story_mut(BODY).blocks = vec![Block::para(Para::with_text("Standard", "Muster"))];
+    let b = export_template(&d, &Default::default()).unwrap();
+    let mut z = zip::ZipArchive::new(Cursor::new(&b[..])).unwrap();
+    let mut ct = String::new();
+    z.by_name("[Content_Types].xml").unwrap().read_to_string(&mut ct).unwrap();
+    assert!(ct.contains("wordprocessingml.template.main+xml"));
+    assert!(!ct.contains("wordprocessingml.document.main+xml"));
+    let (r, _) = import(&b).unwrap();
+    assert_eq!(r.body().para(0).unwrap().text(), "Muster");
+}

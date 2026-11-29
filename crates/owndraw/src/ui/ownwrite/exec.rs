@@ -31,7 +31,7 @@ fn passive(c: Cmd) -> bool {
     use Cmd::*;
     super::extra::passive(c) || matches!(
         c,
-        NewDoc | NewFromTemplate | Open | Close | Save | SaveAs | SaveCopy | SaveAsTemplate | Export | ExportPdf | ExportDocx | ExportOdt | Share | PrintPreview | Print | DocProps | Copy | SelectAll | SelMode(_) | Find | GotoPage | TrackShow | TrackNext | TrackPrev | TrackManage | EditMode | ViewNormal | ViewWeb | ViewHideWhitespace | CalcSel | BarStandard | BarFormat | BarTable | BarFrame | BarDraw | BarTrack | BarForm | StatusBar | Rulers | RulerV | TextBounds | TableBounds | ShowImages | ShowComments | Marks | FieldShading | FieldNames | HiddenParas | Sidebar | DeckProps | DeckStyles | DeckGallery | DeckNavigator | DeckPage | DeckInspector | FullScreen | ZoomPage | ZoomWidth | ZoomOptimal | Zoom(_) | ZoomIn | ZoomOut | ZoomDialog | PageView(_) | SaveImage | SelCell | SelRow | SelCol | SelTable | AutoSpell | WordCount | AutoCorrect | MergePreview | Protect | Shortcuts | Palette | Help | WhatsThis | About | Back | NextPage | PrevPage | GotoHeader | GotoFooter | GotoNoteAnchor | FindNext | FindPrev | ManageStyles | Versions | Rename | Spelling
+        NewDoc | NewFromTemplate | Open | Close | Save | SaveAs | SaveCopy | SaveAsTemplate | Export | ExportPdf | ExportDocx | ExportOdt | Share | PrintPreview | Print | DocProps | Copy | SelectAll | SelMode(_) | Find | GotoPage | TrackShow | TrackNext | TrackPrev | TrackManage | EditMode | ViewNormal | ViewWeb | BarStandard | BarFormat | BarTable | BarFrame | BarDraw | BarTrack | BarForm | StatusBar | Rulers | RulerV | TextBounds | TableBounds | ShowImages | ShowComments | Marks | FieldShading | FieldNames | HiddenParas | Sidebar | DeckProps | DeckStyles | DeckGallery | DeckNavigator | DeckPage | DeckInspector | FullScreen | ZoomPage | ZoomWidth | ZoomOptimal | Zoom(_) | ZoomIn | ZoomOut | ZoomDialog | PageView(_) | SaveImage | SelCell | SelRow | SelCol | SelTable | AutoSpell | WordCount | AutoCorrect | MergePreview | Protect | Shortcuts | Palette | Help | WhatsThis | About | Back | NextPage | PrevPage | GotoHeader | GotoFooter | GotoNoteAnchor | FindNext | FindPrev | ManageStyles | Versions | Rename | Spelling | Reload | OpenRecent(_) | PreviewBrowser | SendMail | OutlineClip | AutoAbstract | HtmlDocs | ViewHideWhitespace | CalcSel
     )
 }
 
@@ -251,7 +251,11 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
         EditIndexMark => matches!(w.inline_near(), Some((_, Inline::IndexMark { .. }))),
         ControlProps => matches!(w.inline_near(), Some((_, Inline::Control(_)))),
         CommentReply | CommentDone | CommentDelete => w.cur_comment().is_some(),
-        CommentDeleteAll => !w.d.comments.is_empty(),
+        CommentDeleteAll | CommentsDoneAll | CommentsDeleteBy => !w.d.comments.is_empty(),
+        RevComment => !w.d.revs.is_empty(),
+        Reload => w.file().is_some(),
+        OpenRecent(n) => (n.max(0) as usize) < w.recent_docs.len(),
+        OutlineClip | AutoAbstract => !lists::headings(&w.d).is_empty(),
         TrackNext | TrackPrev | TrackAccept | TrackReject | TrackAcceptAll | TrackRejectAll => !w.d.revs.is_empty(),
         NoList | ListRestart | ListNoNumber | ListItemUp | ListItemDown | ListContinue => w.fmt().list.is_some(),
         ListAddTo => true,
@@ -487,6 +491,13 @@ pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) {
         dialogs::tools::explain(w, c);
         return;
     }
+    // Name des Befehls als Beschreibung des Rückgängig-Schritts
+    w.zu.label = cmd::label(c).trim_end_matches('…').trim().to_string();
+    run_inner(w, c, sh, ctx);
+    w.zu.label.clear();
+}
+
+fn run_inner(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) {
     if locked(c) {
         sh.toast(crate::locks::HINT);
         return;
@@ -541,7 +552,12 @@ fn view(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool {
             }
         }
         SelectAll => w.select_all(),
-        SelMode(n) => w.sel_mode = if w.sel_mode == n { 0 } else { n },
+        SelMode(n) => {
+            w.sel_mode = if w.sel_mode == n { 0 } else { n };
+            if w.sel_mode < 2 {
+                w.clear_multi();
+            }
+        }
         Overwrite => tog(&mut w.overwrite),
         DelWord => w.backspace(true, now),
         Find => {
@@ -883,6 +899,17 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
         SoftHyphen => w.type_text("\u{AD}", now),
         NarrowNbsp => w.type_text("\u{202F}", now),
         InsertTab => w.type_text("\t", now),
+        ZeroWidthSpace => w.type_text("\u{200B}", now),
+        WordJoiner => w.type_text("\u{2060}", now),
+        Lrm => w.type_text("\u{200E}", now),
+        Rlm => w.type_text("\u{200F}", now),
+        UnicodeToggle => w.unicode_toggle(now),
+        DelSentenceEnd => w.delete_sentence(true, now),
+        DelSentenceStart => w.delete_sentence(false, now),
+        CommentsDoneAll => {
+            let n = w.apply(now, |d| notes::set_all_done(d, true));
+            sh.toast(&if n == 0 { "Alle Kommentare sind schon erledigt".to_string() } else { format!("{n} Kommentare als erledigt markiert") });
+        }
         HRule => {
             w.begin(Edit::Other, now);
             w.delete_sel();

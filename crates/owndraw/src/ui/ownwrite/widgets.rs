@@ -1717,3 +1717,23 @@ mod tests {
         );
     }
 }
+
+/// Text mit den Marken `[b]`, `[i]`, `[u]` (Kommentare) als formatierter Text. Fett wird durch Farbe und etwas weiteren
+/// Abstand angedeutet, weil die Oberflächenschrift keinen Fettschnitt hat.
+pub fn rich_label(ui: &mut Ui, text: &str, size: f32, color: Color32) -> Response {
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = ui.available_width();
+    for sp in owndraw_core::ownwrite::richtext::parse(text) {
+        let col = if sp.bold { ui.visuals().strong_text_color() } else { color };
+        let mut f = egui::TextFormat::simple(egui::FontId::proportional(size), col);
+        f.italics = sp.italic;
+        if sp.underline {
+            f.underline = egui::Stroke::new(1.0, col);
+        }
+        if sp.bold {
+            f.extra_letter_spacing = 0.35;
+        }
+        job.append(&sp.text, 0.0, f);
+    }
+    ui.label(job)
+}

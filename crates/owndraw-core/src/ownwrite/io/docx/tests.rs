@@ -534,3 +534,17 @@ fn zeicheneffekte_relief_betonung_blinken_rand_rundreise() {
     assert_eq!(rc.char_border.map(|b| b.color), Some(0xFF112233));
     assert_eq!(rc.char_border_pad, Some(2.0));
 }
+
+#[test]
+fn dotx_hat_vorlagen_typ_und_laesst_sich_lesen() {
+    let mut d = Doc::default();
+    d.story_mut(BODY).blocks = vec![Block::para(Para::with_text("Standard", "Muster"))];
+    let b = export_template(&d, &Default::default()).unwrap();
+    let mut z = zip::ZipArchive::new(Cursor::new(&b[..])).unwrap();
+    let mut ct = String::new();
+    z.by_name("[Content_Types].xml").unwrap().read_to_string(&mut ct).unwrap();
+    assert!(ct.contains("wordprocessingml.template.main+xml"));
+    assert!(!ct.contains("wordprocessingml.document.main+xml"));
+    let (r, _) = import(&b).unwrap();
+    assert_eq!(r.body().para(0).unwrap().text(), "Muster");
+}

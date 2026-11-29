@@ -7,7 +7,11 @@ use crate::session;
 use owndraw_core::doc::Document;
 use owndraw_core::export::formats::Fmt;
 use owndraw_core::ownwrite::edit::{self, Fragment};
-use owndraw_core::ownwrite::io::{self, Images};
+use owndraw_core::ownwrite::io::textenc::{Encoding, Eol};
+use owndraw_core::ownwrite::io::{self, web, Images};
+use owndraw_core::ownwrite::pdfout::PdfExport;
+use owndraw_core::ownwrite::printing::{self, CommentPrint, Plan};
+use owndraw_core::ownwrite::{abstracts, layout};
 use owndraw_core::ownwrite::styleops::{self, StyleKind};
 use owndraw_core::ownwrite::{nav, render, track, Doc, FrameKind, Pos, BODY};
 
@@ -23,11 +27,41 @@ pub enum TextFmt {
     Txt,
     /// Aktuelle Seite als Bild.
     Png,
+    /// Aktuelle Seite als JPEG.
+    Jpg,
+    /// Aktuelle Seite als SVG.
+    Svg,
+    /// OpenDocument-Vorlage.
+    Ott,
+    /// Flaches OpenDocument (eine XML-Datei).
+    Fodt,
+    /// Word-Vorlage.
+    Dotx,
+    Xhtml,
+    Epub,
+    DocBook,
 }
 
 impl TextFmt {
     /// Formate für „Speichern unter“ und „Exportieren“.
-    pub const ALL: [TextFmt; 8] = [TextFmt::Odt, TextFmt::Docx, TextFmt::Pdf, TextFmt::Rtf, TextFmt::Html, TextFmt::Md, TextFmt::Txt, TextFmt::Png];
+    pub const ALL: [TextFmt; 16] = [
+        TextFmt::Odt,
+        TextFmt::Docx,
+        TextFmt::Pdf,
+        TextFmt::Rtf,
+        TextFmt::Html,
+        TextFmt::Md,
+        TextFmt::Txt,
+        TextFmt::Png,
+        TextFmt::Jpg,
+        TextFmt::Svg,
+        TextFmt::Ott,
+        TextFmt::Fodt,
+        TextFmt::Dotx,
+        TextFmt::Xhtml,
+        TextFmt::Epub,
+        TextFmt::DocBook,
+    ];
     /// Formate, die geöffnet und eingefügt werden können.
     pub const IMPORT: [TextFmt; 6] = [TextFmt::Odt, TextFmt::Docx, TextFmt::Rtf, TextFmt::Html, TextFmt::Md, TextFmt::Txt];
 
@@ -41,6 +75,14 @@ impl TextFmt {
             TextFmt::Md => "md",
             TextFmt::Txt => "txt",
             TextFmt::Png => "png",
+            TextFmt::Jpg => "jpg",
+            TextFmt::Svg => "svg",
+            TextFmt::Ott => "ott",
+            TextFmt::Fodt => "fodt",
+            TextFmt::Dotx => "dotx",
+            TextFmt::Xhtml => "xhtml",
+            TextFmt::Epub => "epub",
+            TextFmt::DocBook => "xml",
         }
     }
 
@@ -54,6 +96,14 @@ impl TextFmt {
             TextFmt::Md => "Markdown (.md)",
             TextFmt::Txt => "Reiner Text (.txt)",
             TextFmt::Png => "Bild der aktuellen Seite (.png)",
+            TextFmt::Jpg => "Bild der aktuellen Seite (.jpg)",
+            TextFmt::Svg => "Vektorbild der aktuellen Seite (.svg)",
+            TextFmt::Ott => "OpenDocument-Vorlage (.ott)",
+            TextFmt::Fodt => "Flaches OpenDocument (.fodt)",
+            TextFmt::Dotx => "Word-Vorlage (.dotx)",
+            TextFmt::Xhtml => "XHTML (.xhtml)",
+            TextFmt::Epub => "E-Book (EPUB 3, .epub)",
+            TextFmt::DocBook => "DocBook-XML (.xml)",
         }
     }
 
@@ -68,6 +118,14 @@ impl TextFmt {
             TextFmt::Md => "Schlichter Text mit Auszeichnung, z. B. für Wikis.",
             TextFmt::Txt => "Nur der Text, ohne Formate.",
             TextFmt::Png => "Die Seite, auf der die Schreibmarke steht, als Bild.",
+            TextFmt::Jpg => "Die Seite, auf der die Schreibmarke steht, als JPEG (kleiner, mit einstellbarer Qualität).",
+            TextFmt::Svg => "Die Seite, auf der die Schreibmarke steht, als Vektorgrafik.",
+            TextFmt::Ott => "Als Vorlage für neue OpenDocument-Texte.",
+            TextFmt::Fodt => "Alles in einer lesbaren XML-Datei, gut für Versionsverwaltung.",
+            TextFmt::Dotx => "Als Vorlage für neue Word-Dokumente.",
+            TextFmt::Xhtml => "Webseite als strenges XML in einer Datei.",
+            TextFmt::Epub => "Für E-Book-Leser; Überschriften werden zum Inhaltsverzeichnis.",
+            TextFmt::DocBook => "Technische Dokumentation als DocBook-XML.",
         }
     }
 
@@ -89,8 +147,8 @@ impl TextFmt {
     pub fn locked(self) -> bool {
         use owndraw_core::features as f;
         match self {
-            TextFmt::Docx => crate::locks::locked(f::OFFICE_WORD),
-            TextFmt::Pdf | TextFmt::Png => false,
+            TextFmt::Docx | TextFmt::Dotx => crate::locks::locked(f::OFFICE_WORD),
+            TextFmt::Pdf | TextFmt::Png | TextFmt::Jpg | TextFmt::Svg => false,
             _ => crate::locks::locked(f::OFFICE_FORMATS),
         }
     }
@@ -100,6 +158,8 @@ impl TextFmt {
             TextFmt::Pdf => FileKind::Export(Fmt::Pdf),
             TextFmt::Docx => FileKind::Export(Fmt::Docx),
             TextFmt::Png => FileKind::Png,
+            TextFmt::Jpg => FileKind::Export(Fmt::Jpeg),
+            TextFmt::Svg => FileKind::Export(Fmt::Svg),
             TextFmt::Html => FileKind::Export(Fmt::Html),
             _ => FileKind::Any,
         }
@@ -136,10 +196,45 @@ pub enum Pick {
     FormData,
     /// Bild als Aufzählungszeichen (Dialog „Aufzählung und Nummerierung“).
     BulletImage,
+    /// Dokument zusammenführen: dessen Änderungen übernehmen.
+    MergeDoc,
+    /// HTML-Dokument aus Kapiteln (ZIP), Gliederungsebene der Dateiteilung.
+    HtmlDocs(u8),
+}
+
+/// Zuletzt gewählte Einstellungen für Export und Druck.
+#[derive(Clone, Debug)]
+pub struct ExportOpts {
+    pub pdf: PdfExport,
+    /// Seitenbereich für PDF („1-3,5“), leer = alle.
+    pub pdf_range: String,
+    pub enc: Encoding,
+    pub eol: Eol,
+    /// JPEG-Qualität der Seitenbilder (1–100).
+    pub jpg: u8,
+}
+
+impl Default for ExportOpts {
+    fn default() -> Self {
+        ExportOpts { pdf: PdfExport::default(), pdf_range: String::new(), enc: Encoding::Utf8, eol: Eol::Lf, jpg: 85 }
+    }
+}
+
+/// Auftrag an den Druck (aus dem Druckdialog).
+#[derive(Clone, Debug, Default)]
+pub struct PrintJob {
+    pub plan: Plan,
+    pub comments: CommentPrint,
+    /// Ausgeblendeten Text mitdrucken.
+    pub hidden: bool,
+    /// Platzhalter-Felder mitdrucken.
+    pub placeholders: bool,
+    /// Endfassung: alle Änderungen angenommen, ohne Markierungen (Vorgabe aus den Optionen).
+    pub final_draft: bool,
 }
 
 /// Datei-Befehle. `true` = erledigt.
-pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, _ctx: &egui::Context) -> bool {
+pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool {
     let open = |sh: &mut Shared, p: Pick, kinds: Vec<FileKind>| sh.reqs.push(Req::PickOpen { purpose: PickPurpose::Writer(p), kinds });
     match c {
         Cmd::NewDoc => {
@@ -168,7 +263,6 @@ pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, _ctx: &egui::Context) -> boo
             }
         }
         Cmd::SaveCopy => sh.reqs.push(Req::PickSave { purpose: PickPurpose::SaveCopy, name: format!("{} (Kopie).owndraw", crate::app::safe_file_name(w.name())), kind: FileKind::Owndraw }),
-        Cmd::ExportPdf => pick_export(w, sh, TextFmt::Pdf),
         Cmd::ExportDocx => pick_export(w, sh, TextFmt::Docx),
         Cmd::ExportOdt => pick_export(w, sh, TextFmt::Odt),
         Cmd::PrintPreview => {
@@ -177,7 +271,6 @@ pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, _ctx: &egui::Context) -> boo
                 w.view.page_view = w.view.page_view.max(1);
             }
         }
-        Cmd::Print => print(w, sh, None),
         Cmd::Share => {
             let name = format!("{}.pdf", crate::app::safe_file_name(w.name()));
             match export_bytes(w, TextFmt::Pdf).and_then(|b| sh.platform.share_file(&name, "application/pdf", &b)) {
@@ -198,6 +291,22 @@ pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, _ctx: &egui::Context) -> boo
         }
         Cmd::LoadStyles | Cmd::LoadStylesFile => open(sh, Pick::LoadStyles, vec![FileKind::Any]),
         Cmd::Compare => open(sh, Pick::Compare, vec![FileKind::Any]),
+        Cmd::MergeDoc => open(sh, Pick::MergeDoc, vec![FileKind::Any]),
+        Cmd::Reload => reload(w, sh),
+        Cmd::OpenRecent(n) => match w.recent_docs.get(n.max(0) as usize) {
+            Some((_, f)) => sh.reqs.push(Req::OpenFile(f.clone())),
+            None => sh.toast("Dieses Dokument ist nicht mehr in der Liste."),
+        },
+        Cmd::PreviewBrowser => preview_browser(w, sh),
+        Cmd::OutlineClip => {
+            let t = abstracts::outline_text(&w.d, 10);
+            if t.trim().is_empty() {
+                sh.toast("Das Dokument hat keine Überschriften.");
+            } else {
+                ctx.copy_text(t);
+                sh.toast("Gliederung in die Zwischenablage kopiert");
+            }
+        }
         _ => return false,
     }
     true
@@ -250,49 +359,166 @@ pub fn pick_merge_data(sh: &mut Shared) {
     sh.reqs.push(Req::PickOpen { purpose: PickPurpose::Writer(Pick::MergeData), kinds: vec![FileKind::Any] });
 }
 
-/// Druckt das Dokument (`pages` = nur diese Seiten, 0-basiert).
-pub fn print(w: &mut Writer, sh: &mut Shared, pages: Option<&[usize]>) {
-    let name = format!("{}.pdf", crate::app::safe_file_name(w.name()));
-    // Voreinstellungen aus den Optionen: Endfassung (Änderungen angenommen) und nur ungerade oder gerade Seiten
-    let (d, lay) = if w.opts.print_final {
-        let mut d = w.d.clone();
+/// Erzeugt das PDF für einen Druckauftrag (Seitenbereich, Anordnung, Kommentare, versteckter Text, Platzhalter).
+pub fn print_pdf_bytes(w: &mut Writer, job: &PrintJob) -> Vec<u8> {
+    // Immer der Seitensatz (auch im Weblayout); Objekte mit „Nicht drucken“ behalten ihren Platz, werden aber nicht gezeichnet
+    let mut cx = owndraw_core::ownwrite::Cx { print: true, ..w.cx() };
+    cx.show_hidden = job.hidden;
+    let mut d = printing::prepare_doc(&w.d, job.placeholders);
+    if job.final_draft {
         track::accept(&mut d, track::Which::All);
-        let lay = owndraw_core::ownwrite::layout::layout(&d, &owndraw_core::ownwrite::Cx { print: true, ..w.cx() });
-        (d, lay)
-    } else {
-        (w.d.clone(), w.print_layout())
-    };
-    let chosen: Option<Vec<usize>> = match (pages, w.opts.print_pages) {
-        (Some(p), _) => Some(p.to_vec()),
-        (None, 1) => Some((0..lay.pages.len()).step_by(2).collect()),
-        (None, 2) => Some((1..lay.pages.len()).step_by(2).collect()),
-        _ => None,
-    };
-    let pdf = match &chosen {
-        Some(p) => render::pdf_pages(&d, &lay, w.name(), &w.doc.images.files, p),
-        None => render::pdf(&d, &lay, w.name(), &w.doc.images.files),
-    };
+    }
+    let lay = layout::layout(&d, &cx);
+    let o = PdfExport { bookmarks: false, links: true, ..PdfExport::default() };
+    owndraw_core::ownwrite::pdfout::render_pdf(&d, &lay, w.name(), &w.doc.images.files, &o, Some(&job.plan), job.comments)
+}
+
+/// Druckt mit den Einstellungen des Druckdialogs.
+pub fn print_job(w: &mut Writer, sh: &mut Shared, job: &PrintJob) {
+    let name = format!("{}.pdf", crate::app::safe_file_name(w.name()));
+    let pdf = print_pdf_bytes(w, job);
     match sh.platform.print_pdf(&name, &pdf) {
         Ok(m) => sh.toast(&m),
         Err(e) => sh.toast_for(&e, 4.0),
     }
 }
 
-/// Dokument in einem fremden Format.
+/// „Neu laden“: das Dokument aus der Datei lesen und die jetzige Fassung ersetzen (Rückgängig bringt sie zurück).
+fn reload(w: &mut Writer, sh: &mut Shared) {
+    let Some(f) = w.file().cloned() else {
+        sh.toast("Das Dokument ist noch nicht gespeichert – es gibt nichts neu zu laden.");
+        return;
+    };
+    match read_any(sh, &f) {
+        Ok((d, imgs)) => {
+            let now = sh.now;
+            w.begin(Edit::Other, now);
+            w.d = d;
+            w.doc.images.files = imgs;
+            let p = nav::story_start(&w.d, BODY);
+            w.place(p);
+            w.changed(now);
+            sh.toast("Neu geladen");
+        }
+        Err(e) => sh.toast_for(&format!("Neu laden fehlgeschlagen: {e}"), 4.5),
+    }
+}
+
+/// Vorschau im Webbrowser: HTML-Seite ablegen und öffnen (im Browser-Betrieb als Download).
+fn preview_browser(w: &mut Writer, sh: &mut Shared) {
+    let name = format!("{}.html", crate::app::safe_file_name(w.name()));
+    let bytes = io::html::export(&w.d, &w.doc.images.files, w.name()).into_bytes();
+    if crate::platform::WEB {
+        match sh.platform.share_file(&name, "text/html", &bytes) {
+            Ok(()) => {}
+            Err(e) => sh.toast_for(&e, 4.0),
+        }
+        return;
+    }
+    let dir = sh.platform.cache_dir().join("vorschau");
+    let p = dir.join(&name);
+    match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&p, &bytes)) {
+        Ok(()) => {
+            sh.platform.open_url(&p.display().to_string());
+            sh.toast("Vorschau im Webbrowser geöffnet");
+        }
+        Err(e) => sh.toast_for(&format!("Vorschau fehlgeschlagen: {e}"), 4.0),
+    }
+}
+
+/// Dokument als Anhang einer E-Mail senden (Teilen-Dialog des Systems, sonst Mailprogramm mit Anhang oder `mailto:`).
+pub fn send_mail(w: &mut Writer, sh: &mut Shared, f: TextFmt, to: &str, subject: &str) {
+    if f.locked() {
+        sh.toast(crate::locks::HINT);
+        return;
+    }
+    let bytes = match export_bytes(w, f) {
+        Ok(b) => b,
+        Err(e) => {
+            sh.toast_for(&e, 4.0);
+            return;
+        }
+    };
+    let name = format!("{}.{}", crate::app::safe_file_name(w.name()), f.ext());
+    let mime = match f {
+        TextFmt::Pdf => "application/pdf",
+        TextFmt::Docx => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        _ => "application/vnd.oasis.opendocument.text",
+    };
+    if sh.platform.share_file(&name, mime, &bytes).is_ok() {
+        return;
+    }
+    let dir = sh.platform.cache_dir().join("senden");
+    let p = dir.join(&name);
+    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&p, &bytes)) {
+        sh.toast_for(&format!("Senden fehlgeschlagen: {e}"), 4.0);
+        return;
+    }
+    #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+    {
+        let mut cmd = std::process::Command::new("xdg-email");
+        cmd.arg("--subject").arg(subject).arg("--attach").arg(&p);
+        if !to.trim().is_empty() {
+            cmd.arg(to.trim());
+        }
+        if cmd.spawn().is_ok() {
+            sh.toast("E-Mail mit Anhang wird vorbereitet");
+            return;
+        }
+    }
+    sh.platform.open_url(&mailto_url(to, subject, &format!("Der Anhang liegt hier: {}", p.display())));
+    sh.toast_for(&format!("Mailprogramm geöffnet – bitte die Datei „{}“ selbst anhängen.", p.display()), 6.0);
+}
+
+/// `mailto:`-Adresse mit Prozent-Kodierung.
+pub fn mailto_url(to: &str, subject: &str, body: &str) -> String {
+    fn enc(s: &str) -> String {
+        let mut o = String::new();
+        for b in s.bytes() {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                o.push(b as char);
+            } else {
+                o.push_str(&format!("%{b:02X}"));
+            }
+        }
+        o
+    }
+    format!("mailto:{}?subject={}&body={}", enc(to.trim()).replace("%40", "@"), enc(subject), enc(body))
+}
+
+/// Dokument in einem fremden Format (Einstellungen: `w.zu.xo`).
 pub fn export_bytes(w: &mut Writer, f: TextFmt) -> Result<Vec<u8>, String> {
     let name = w.name().to_string();
     let page = w.cur_page();
     let lay = w.print_layout();
+    let xo = w.zu.xo.clone();
     let imgs = &w.doc.images.files;
     match f {
         TextFmt::Odt => io::odt::export(&w.d, imgs),
+        TextFmt::Ott => io::odt::export_template(&w.d, imgs),
+        TextFmt::Fodt => io::odt::export_flat(&w.d, imgs),
         TextFmt::Docx => io::docx::export(&w.d, imgs),
+        TextFmt::Dotx => io::docx::export_template(&w.d, imgs),
         TextFmt::Rtf => Ok(io::rtf::export(&w.d, imgs)),
         TextFmt::Html => Ok(io::html::export(&w.d, imgs, &name).into_bytes()),
+        TextFmt::Xhtml => Ok(web::export_xhtml(&w.d, imgs, &name).into_bytes()),
+        TextFmt::Epub => web::export_epub(&w.d, imgs, &name),
+        TextFmt::DocBook => Ok(web::export_docbook(&w.d, imgs).into_bytes()),
         TextFmt::Md => Ok(io::text::export_markdown(&w.d, imgs).into_bytes()),
-        TextFmt::Txt => Ok(io::text::export_text(&w.d).into_bytes()),
-        TextFmt::Pdf => Ok(render::pdf(&w.d, &lay, &name, imgs)),
+        TextFmt::Txt => Ok(io::textenc::export(&w.d, xo.enc, xo.eol)),
+        TextFmt::Pdf => {
+            let pages = if xo.pdf_range.trim().is_empty() { Vec::new() } else { printing::parse_pages(&xo.pdf_range, lay.pages.len())? };
+            let plan = Plan { pages, ..Plan::default() };
+            Ok(owndraw_core::ownwrite::pdfout::render_pdf(&w.d, &lay, &name, imgs, &xo.pdf, Some(&plan), CommentPrint::None))
+        }
         TextFmt::Png => render::page_png(&w.d, &lay, page, 2.0, imgs).ok_or_else(|| "Die Seite konnte nicht gezeichnet werden".to_string()),
+        TextFmt::Jpg => render::page_jpg(&w.d, &lay, page, 2.0, imgs, xo.jpg).ok_or_else(|| "Die Seite konnte nicht gezeichnet werden".to_string()),
+        TextFmt::Svg => {
+            if page >= lay.pages.len() {
+                return Err("Die Seite konnte nicht gezeichnet werden".to_string());
+            }
+            Ok(render::svg_page(&w.d, &lay, page, imgs).into_bytes())
+        }
     }
 }
 
@@ -475,6 +701,17 @@ pub fn apply_pick(w: &mut Writer, sh: &mut Shared, purpose: PickPurpose, f: File
                 let (text, _) = owndraw_core::ownwrite::forms::export(&w.d);
                 write(sh, text.as_bytes()).map(|_| "Formulardaten gespeichert".into())
             }
+            Pick::MergeDoc => read_any(sh, &f).map(|(other, _)| {
+                let time = session::rfc3339_now();
+                let author = w.author.clone();
+                w.begin(Edit::Other, now);
+                let (d, n) = track::merge_document(&w.d, &other, &author, &time);
+                w.d = d;
+                w.view.show_changes = true;
+                w.changed(now);
+                if n == 0 { "Das andere Dokument bringt keine Änderungen mit".into() } else { format!("{n} Änderungen übernommen – unter „Änderungen verwalten“ annehmen oder ablehnen") }
+            }),
+            Pick::HtmlDocs(level) => web::export_html_chapters(&w.d, &w.doc.images.files, level).and_then(|b| write(sh, &b).map_err(|e| e.to_string())).map(|_| "HTML-Dokument gespeichert".into()),
             Pick::MergeData => sh.platform.read(&f).map_err(|e| e.to_string()).map(|b| {
                 let data = owndraw_core::ownwrite::MergeData::from_csv(&io::text::decode_text(&b));
                 let (rows, cols) = (data.rows.len(), data.head.len());

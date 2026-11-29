@@ -16,6 +16,7 @@
 //!   `w.apply(now, |d| …)`. Dann stimmen Rückgängig, Satz, Speichern und Auswahl.
 //! - Befehle immer über `w.run(Cmd::…, sh, ctx)` auslösen; anzeigen mit `exec::enabled`/`exec::checked`.
 
+pub mod auswahl;
 pub mod canvas;
 pub mod cmd;
 pub mod demo;
@@ -183,6 +184,8 @@ pub struct Find {
     pub hits: Vec<(Pos, Pos)>,
     /// Aktueller Treffer.
     pub at: usize,
+    /// „Alle suchen“: alle Treffer bleiben hervorgehoben, solange die Suche gleich bleibt.
+    pub mark_all: bool,
     pub(crate) rev: u64,
     pub(crate) key: String,
 }
@@ -386,6 +389,10 @@ pub struct Writer {
     pub(crate) demo_side: Option<bool>,
     started: bool,
 
+    /// Zusatzzustand: Mehrfachauswahl, Blockauswahl, Name des laufenden Befehls.
+    pub zu: auswahl::Zusatz,
+    /// Zuletzt benutzte Dokumente (Name, Datei); die App hält sie aktuell.
+    pub recent_docs: Vec<(String, crate::platform::FileRef)>,
     pub canvas: canvas::State,
     pub side: sidebar::State,
     pub menu: menubar::State,
@@ -466,6 +473,8 @@ impl Writer {
             cell_watch: None,
             notice: None,
             started: false,
+            zu: Default::default(),
+            recent_docs: Vec::new(),
             canvas: Default::default(),
             side: Default::default(),
             menu: Default::default(),

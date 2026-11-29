@@ -1,6 +1,6 @@
 //! Tests für ODT: Rundreise, Standard-Stil, Paketaufbau, Robustheit.
 
-use super::{export, import};
+use super::{export, export_flat, export_template, import};
 use crate::ownwrite::io::Images;
 use crate::ownwrite::model::*;
 use crate::ownwrite::props::*;
@@ -722,4 +722,45 @@ fn rundreise_zeicheneffekte_absatzextras_und_objekte() {
     assert!(f.no_print && f.wrap_first);
     assert_eq!((f.line, f.arrow_end, f.content_valign), (StrokeStyle::Dashed, Arrow::Circle, Some(VAlign::Bottom)));
     assert_ne!(f.group, 0);
+}
+
+fn lesen_text(d: &Doc) -> Vec<String> {
+    d.body().blocks.iter().filter_map(|b| b.as_para().map(|p| p.text())).collect()
+}
+
+#[test]
+fn vorlage_ott_hat_eigenen_typ_und_laesst_sich_lesen() {
+    let (d, imgs) = rich();
+    let b = export_template(&d, &imgs).unwrap();
+    let mut z = zip::ZipArchive::new(Cursor::new(&b[..])).unwrap();
+    let mut mt = String::new();
+    z.by_name("mimetype").unwrap().read_to_string(&mut mt).unwrap();
+    assert_eq!(mt, "application/vnd.oasis.opendocument.text-template");
+    let mut man = String::new();
+    z.by_name("META-INF/manifest.xml").unwrap().read_to_string(&mut man).unwrap();
+    assert!(man.contains("text-template"));
+    let (r, _) = import(&b).unwrap();
+    assert_eq!(lesen_text(&r), lesen_text(&import(&export(&d, &imgs).unwrap()).unwrap().0));
+}
+
+#[test]
+fn flaches_odt_rundreise_mit_bild() {
+    let (d, imgs) = rich();
+    let b = export_flat(&d, &imgs).unwrap();
+    assert!(b.starts_with(b"<?xml"));
+    assert!(std::str::from_utf8(&b).unwrap().contains("office:mimetype=\"application/vnd.oasis.opendocument.text\""));
+    let opt = roxmltree::ParsingOptions { allow_dtd: false, nodes_limit: 8_000_000 };
+    roxmltree::Document::parse_with_options(std::str::from_utf8(&b).unwrap(), opt).expect("gültiges XML");
+    let (r, ri) = import(&b).unwrap();
+    let (r2, _) = import(&export(&d, &imgs).unwrap()).unwrap();
+    assert_eq!(lesen_text(&r), lesen_text(&r2));
+    assert_eq!(r.frames.len(), r2.frames.len());
+    assert_eq!(ri.len(), import(&export(&d, &imgs).unwrap()).unwrap().1.len(), "Bilder bleiben erhalten");
+    assert_eq!(r.styles.para.len(), r2.styles.para.len(), "Vorlagen bleiben erhalten");
+}
+
+#[test]
+fn flaches_odt_leeres_dokument() {
+    let b = export_flat(&Doc::default(), &Images::new()).unwrap();
+    assert!(import(&b).is_ok());
 }

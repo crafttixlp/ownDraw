@@ -80,8 +80,16 @@ struct W<'a> {
     first_done: bool,
 }
 
-/// Schreibt das Paket.
-pub(super) fn run(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
+/// Teile des Dokuments als XML und die Bilder.
+struct Parts {
+    styles: String,
+    content: String,
+    meta: String,
+    settings: String,
+    pics: Vec<(String, Vec<u8>)>,
+}
+
+fn build(doc: &Doc, imgs: &Images) -> Parts {
     let mut w = W {
         doc,
         imgs,
@@ -111,8 +119,23 @@ pub(super) fn run(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
     let content = w.content_xml();
     let meta = w.meta_xml();
     let settings = w.settings_xml();
-    let mut manifest = String::from(r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="application/vnd.oasis.opendocument.text"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="settings.xml" manifest:media-type="text/xml"/>"#);
-    for (n, b) in &w.pics {
+    Parts { styles, content, meta, settings, pics: w.pics }
+}
+
+/// Medientyp normaler Textdokumente und der Vorlagen.
+pub(super) const MIME_TEXT: &str = "application/vnd.oasis.opendocument.text";
+pub(super) const MIME_TEMPLATE: &str = "application/vnd.oasis.opendocument.text-template";
+
+/// Schreibt das Paket.
+pub(super) fn run(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
+    run_as(doc, imgs, MIME_TEXT)
+}
+
+/// Schreibt das Paket mit dem Medientyp `mime` (Dokument oder Vorlage).
+pub(super) fn run_as(doc: &Doc, imgs: &Images, mime: &str) -> Result<Vec<u8>, String> {
+    let Parts { styles, content, meta, settings, pics } = build(doc, imgs);
+    let mut manifest = format!(r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="{mime}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="settings.xml" manifest:media-type="text/xml"/>"#);
+    for (n, b) in &pics {
         manifest.push_str(&format!(r#"<manifest:file-entry manifest:full-path="{}" manifest:media-type="{}"/>"#, esc(n), sniff(b).0));
     }
     manifest.push_str("</manifest:manifest>");
@@ -123,16 +146,49 @@ pub(super) fn run(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
         z.start_file(name, opt).map_err(|e| e.to_string())?;
         z.write_all(data).map_err(|e| e.to_string())
     };
-    put("mimetype", b"application/vnd.oasis.opendocument.text", stored)?;
+    put("mimetype", mime.as_bytes(), stored)?;
     put("META-INF/manifest.xml", manifest.as_bytes(), deflated)?;
     put("content.xml", content.as_bytes(), deflated)?;
     put("styles.xml", styles.as_bytes(), deflated)?;
     put("meta.xml", meta.as_bytes(), deflated)?;
     put("settings.xml", settings.as_bytes(), deflated)?;
-    for (n, b) in &w.pics {
+    for (n, b) in &pics {
         put(n, b, stored)?;
     }
     Ok(z.finish().map_err(|e| e.to_string())?.into_inner())
+}
+
+/// Inneres eines Elements `<tag>…</tag>` (leer bei `<tag/>` oder wenn es fehlt).
+fn inner<'a>(xml: &'a str, tag: &str) -> &'a str {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    match (xml.find(&open), xml.rfind(&close)) {
+        (Some(a), Some(b)) if a + open.len() <= b => &xml[a + open.len()..b],
+        _ => "",
+    }
+}
+
+/// Schreibt eine flache XML-Datei (.fodt): alles in einem Dokument, Bilder als Base64.
+pub(super) fn run_flat(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
+    let Parts { styles, content, meta, settings, pics } = build(doc, imgs);
+    // Schriften: die des Inhalts (zuletzt gesammelt, enthalten die der Vorlagen)
+    let fonts = inner(&content, "office:font-face-decls");
+    let auto = format!("{}{}", inner(&styles, "office:automatic-styles"), inner(&content, "office:automatic-styles"));
+    let mut body = inner(&content, "office:body").to_string();
+    // Bilder einbetten: <draw:image xlink:href="Pictures/x" …/> → <draw:image><office:binary-data>…
+    for (name, bytes) in &pics {
+        let key = format!("<draw:image xlink:href=\"{}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/>", esc(name));
+        let b64 = crate::ownwrite::io::text::b64_enc(bytes);
+        body = body.replace(&key, &format!("<draw:image><office:binary-data>{b64}</office:binary-data></draw:image>"));
+    }
+    let out = format!(
+        "{HEAD}<office:document {NS} office:version=\"1.3\" office:mimetype=\"{MIME_TEXT}\"><office:meta>{}</office:meta><office:settings>{}</office:settings><office:font-face-decls>{fonts}</office:font-face-decls><office:styles>{}</office:styles><office:automatic-styles>{auto}</office:automatic-styles><office:master-styles>{}</office:master-styles><office:body>{body}</office:body></office:document>",
+        inner(&meta, "office:meta"),
+        inner(&settings, "office:settings"),
+        inner(&styles, "office:styles"),
+        inner(&styles, "office:master-styles"),
+    );
+    Ok(out.into_bytes())
 }
 
 const HEAD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>"#;
@@ -619,9 +675,9 @@ impl<'a> W<'a> {
         let paras = |t: &str| -> String { t.split('\n').map(|l| format!("<text:p text:style-name=\"Standard\">{}</text:p>", self.plain_text(l))).collect() };
         let name = format!("__Annotation__{id}");
         let date = |t: &str| if t.is_empty() { String::new() } else { format!("<dc:date>{}</dc:date>", esc(&iso_out(t))) };
-        let mut o = format!("<office:annotation office:name=\"{name}\"{}><dc:creator>{}</dc:creator>{}{}</office:annotation>", if c.done { " loext:resolved=\"true\"" } else { "" }, esc(&c.author), date(&c.time), paras(&c.text));
+        let mut o = format!("<office:annotation office:name=\"{name}\"{}><dc:creator>{}</dc:creator>{}{}</office:annotation>", if c.done { " loext:resolved=\"true\"" } else { "" }, esc(&c.author), date(&c.time), paras(&crate::ownwrite::richtext::plain(&c.text)));
         for (i, r) in c.replies.iter().enumerate() {
-            o.push_str(&format!("<office:annotation office:name=\"{name}_r{i}\" loext:parent=\"{name}\"><dc:creator>{}</dc:creator>{}{}</office:annotation>", esc(&r.author), date(&r.time), paras(&r.text)));
+            o.push_str(&format!("<office:annotation office:name=\"{name}_r{i}\" loext:parent=\"{name}\"><dc:creator>{}</dc:creator>{}{}</office:annotation>", esc(&r.author), date(&r.time), paras(&crate::ownwrite::richtext::plain(&r.text))));
         }
         o
     }

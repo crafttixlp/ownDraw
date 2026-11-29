@@ -600,7 +600,7 @@ pub fn page_ops(doc: &Doc, lay: &Layout, page: usize, imgs: &Images) -> Vec<VOp>
 }
 
 /// Seite mit weißem Papier als Befehlsliste.
-fn paper_ops(doc: &Doc, lay: &Layout, i: usize, imgs: &Images) -> Option<(Vec<VOp>, f32, f32)> {
+pub(crate) fn paper_ops(doc: &Doc, lay: &Layout, i: usize, imgs: &Images) -> Option<(Vec<VOp>, f32, f32)> {
     let pg = lay.pages.get(i)?;
     let mut ops = Vec::new();
     rect_op(&mut ops, 0.0, 0.0, pg.w, pg.h, 0xFFFF_FFFF);
@@ -724,6 +724,16 @@ pub fn raster_page(doc: &Doc, lay: &Layout, page: usize, k: f32, imgs: &Images) 
 /// Seite als PNG mit `k` Pixel je pt.
 pub fn page_png(doc: &Doc, lay: &Layout, page: usize, k: f32, imgs: &Images) -> Option<Vec<u8>> {
     raster_page(doc, lay, page, k, imgs)?.encode_png().ok()
+}
+
+/// Seite als JPEG (Qualität 1–100) mit `k` Pixel je pt.
+pub fn page_jpg(doc: &Doc, lay: &Layout, page: usize, k: f32, imgs: &Images, quality: u8) -> Option<Vec<u8>> {
+    use image::ImageEncoder;
+    let pm = raster_page(doc, lay, page, k, imgs)?;
+    let rgb: Vec<u8> = pm.data().chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100)).write_image(&rgb, pm.width(), pm.height(), image::ExtendedColorType::Rgb8).ok()?;
+    Some(out)
 }
 
 /// Vorschaubild (PNG) der ersten Seite, höchstens 512 px hoch bzw. breit.
@@ -1001,5 +1011,19 @@ mod tests {
         control_ops(&d, &mut o, &c, &Rect::new(0.0, 0.0, 50.0, 16.0), &Images::new());
         assert!(o.is_empty());
         d.set.watermark.text.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests_jpg {
+    use super::*;
+
+    #[test]
+    fn seite_als_jpeg_hat_jpeg_kennung() {
+        let d = crate::ownwrite::io::text::import_text("Hallo Welt");
+        let lay = crate::ownwrite::layout::layout(&d, &crate::ownwrite::layout::Cx::default());
+        let j = page_jpg(&d, &lay, 0, 1.0, &Images::new(), 80).expect("JPEG");
+        assert_eq!(&j[..2], &[0xFF, 0xD8]);
+        assert!(page_jpg(&d, &lay, 9, 1.0, &Images::new(), 80).is_none());
     }
 }

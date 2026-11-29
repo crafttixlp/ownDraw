@@ -26,8 +26,12 @@ const PX_PER_PT: f32 = 96.0 / 72.0;
 /// Laufendes Ziehen mit Maus oder Finger.
 #[derive(Clone, Debug)]
 pub(crate) enum Drag {
-    /// Text markieren; `unit` 0 = Zeichen, 1 = Wort, 2 = Absatz; `base` = zuerst markierter Bereich.
+    /// Text markieren; `unit` 0 = Zeichen, 1 = Wort, 2 = Absatz, 3 = Satz; `base` = zuerst markierter Bereich.
     Text { unit: u8, base: (Pos, Pos) },
+    /// Blockauswahl aufziehen (Seite und Startpunkt in pt).
+    Block { page: usize, x: f32, y: f32 },
+    /// Markierten Text ziehen (verschieben, mit Strg kopieren); `moving` erst nach ein paar Punkten Bewegung.
+    DropText { start: Pos2, moving: bool, copy: bool },
     /// Objekt verschieben (startet erst nach ein paar Punkten Bewegung). `base` = Rahmen-x/y bei Versatz 0.
     Move { id: u32, start: Pos2, moving: bool, base: Option<(f32, f32)>, as_char: bool },
     /// Größe ändern an Griff `h` (0..8: Ecken oben links, oben rechts, unten rechts, unten links, dann Kanten oben,

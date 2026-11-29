@@ -26,6 +26,8 @@ pub struct Snap {
     anchor: Pos,
     cells: Option<CellSel>,
     frame: Option<u32>,
+    /// Beschreibung des Schritts (für die Rückgängig-Liste).
+    desc: String,
 }
 
 /// Ausgewählter Zellbereich: von der Ankerzelle (`ar`, `ac`) bis zur Zelle der Schreibmarke (`r`, `c`).
@@ -115,7 +117,7 @@ impl Writer {
 
     /// Irgendetwas ausgewählt (Text, Zellen oder Objekt)?
     pub fn has_sel(&self) -> bool {
-        self.cells.is_some() || self.frame.is_some() || self.anchor != self.cur
+        self.cells.is_some() || self.frame.is_some() || self.anchor != self.cur || !self.zu.extra.is_empty()
     }
 
     /// Ausgewähltes Objekt (Bild, Rahmen, Form …).
@@ -155,6 +157,10 @@ impl Writer {
             self.anchor = p;
             self.origin = p;
             self.cells = None;
+            if self.sel_mode != 2 {
+                self.zu.extra.clear();
+                self.zu.block = None;
+            }
             return;
         }
         let o = self.origin;
@@ -267,6 +273,9 @@ impl Writer {
                 _ => Vec::new(),
             };
         }
+        if !self.zu.extra.is_empty() {
+            return self.multi_ranges();
+        }
         vec![self.sel()]
     }
 
@@ -301,14 +310,53 @@ impl Writer {
     // ------------------------------------------------------------ Verlauf
 
     fn snap(&self) -> Snap {
-        Snap { d: self.d.clone(), cur: self.cur, anchor: self.anchor, cells: self.cells, frame: self.frame }
+        Snap { d: self.d.clone(), cur: self.cur, anchor: self.anchor, cells: self.cells, frame: self.frame, desc: String::new() }
+    }
+
+    /// Beschreibung einer Änderung: Name des laufenden Befehls, sonst nach Art.
+    fn describe(&self, kind: Edit) -> String {
+        if !self.zu.label.is_empty() {
+            return self.zu.label.clone();
+        }
+        match kind {
+            Edit::Type => "Eingeben",
+            Edit::Delete => "Löschen",
+            Edit::Other => "Änderung",
+        }
+        .to_string()
+    }
+
+    /// Beschreibungen der Rückgängig-Schritte, der jüngste zuerst.
+    pub fn undo_steps(&self) -> Vec<String> {
+        self.undo.iter().rev().map(|s| s.desc.clone()).collect()
+    }
+
+    /// Beschreibungen der Wiederherstellen-Schritte, der nächste zuerst.
+    pub fn redo_steps(&self) -> Vec<String> {
+        self.redo.iter().rev().map(|s| s.desc.clone()).collect()
+    }
+
+    /// Macht `n` Schritte auf einmal rückgängig.
+    pub fn undo_n(&mut self, n: usize, now: f64) {
+        for _ in 0..n.min(self.undo.len()) {
+            self.step(false, now);
+        }
+    }
+
+    /// Stellt `n` Schritte auf einmal wieder her.
+    pub fn redo_n(&mut self, n: usize, now: f64) {
+        for _ in 0..n.min(self.redo.len()) {
+            self.step(true, now);
+        }
     }
 
     /// Vor einer Änderung: Stand für Rückgängig sichern. Tippen/Löschen kurz hintereinander zählt als ein Schritt.
     pub fn begin(&mut self, kind: Edit, now: f64) {
         let merge = kind != Edit::Other && self.last.0 == kind && now - self.last.1 < 2.0 && self.last.2 == self.cur && !self.undo.is_empty() && self.redo.is_empty();
         if !merge {
-            self.undo.push(self.snap());
+            let mut sn = self.snap();
+            sn.desc = self.describe(kind);
+            self.undo.push(sn);
             if self.undo.len() > 300 {
                 self.undo.remove(0);
             }
@@ -322,6 +370,8 @@ impl Writer {
         self.fix_sel();
         self.fix_folds();
         self.fix_numbers();
+        self.multi_fix();
+        self.find.mark_all = false;
         self.last.1 = now;
         self.last.2 = self.cur;
         self.reveal = true;
@@ -353,9 +403,10 @@ impl Writer {
     }
 
     fn step(&mut self, redo: bool, now: f64) {
-        let cur = self.snap();
+        let mut cur = self.snap();
         let (from, to) = if redo { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
         let Some(s) = from.pop() else { return };
+        cur.desc = s.desc.clone();
         to.push(cur);
         self.d = s.d;
         self.cur = s.cur;
@@ -386,6 +437,8 @@ impl Writer {
     }
 
     pub(crate) fn place(&mut self, p: Pos) {
+        self.zu.extra.clear();
+        self.zu.block = None;
         self.cur = p;
         self.anchor = p;
         self.origin = p;
@@ -405,6 +458,9 @@ impl Writer {
             let (r0, c0, r1, c1) = cs.rect();
             table::clear_cells(&mut self.d, cs.story, cs.b, r0, c0, r1, c1);
             return true;
+        }
+        if !self.zu.extra.is_empty() {
+            return self.delete_multi();
         }
         let (a, b) = self.sel();
         if a == b {
@@ -788,8 +844,10 @@ impl Writer {
                     self.brush_para = None;
                 } else if self.find.open {
                     self.find.open = false;
-                } else if self.sel_mode != 0 {
+                } else if self.sel_mode != 0 || !self.zu.extra.is_empty() {
                     self.sel_mode = 0;
+                    self.zu.extra.clear();
+                    self.zu.block = None;
                 } else if self.has_sel() {
                     let p = self.cur;
                     self.set_cur(p, false);
@@ -922,6 +980,10 @@ impl Writer {
             let t = f.to_text();
             return Some((t, f));
         }
+        if !self.zu.extra.is_empty() {
+            let t = self.sel_text();
+            return Some((t.clone(), Fragment::from_text(&t)));
+        }
         let (a, b) = self.sel();
         if a == b {
             return None;
@@ -935,6 +997,9 @@ impl Writer {
         let (a, b) = self.sel();
         if self.cells.is_some() || self.frame.is_some() {
             return self.sel_fragment().map(|x| x.0).unwrap_or_default();
+        }
+        if !self.zu.extra.is_empty() {
+            return self.multi_ranges().iter().map(|(x, y)| edit::text_of(&self.d, *x, *y)).collect::<Vec<_>>().join("\n");
         }
         edit::text_of(&self.d, a, b)
     }
@@ -1274,7 +1339,7 @@ impl Writer {
 
     fn find_key(&self) -> String {
         let o = &self.find.o;
-        format!("{}\u{1}{}{}{}{}\u{1}{:?}\u{1}{:?}", self.find.q, o.case as u8, o.whole_word as u8, o.regex as u8, o.all_stories as u8, o.para_style, o.range)
+        format!("{}\u{1}{}{}{}{}{}\u{1}{:?}\u{1}{:?}\u{1}{:?}{:?}", self.find.q, o.case as u8, o.whole_word as u8, o.regex as u8, o.all_stories as u8, o.wildcards as u8, o.para_style, o.range, o.similar, o.attrs)
     }
 
     /// Trefferliste auf den Stand von Suchtext und Dokument bringen.
@@ -1283,7 +1348,10 @@ impl Writer {
         if self.find.rev == self.rev && self.find.key == key {
             return;
         }
-        self.find.hits = if self.find.q.is_empty() && self.find.o.para_style.is_none() { Vec::new() } else { find::find_all(&self.d, &self.find.q, &self.find.o) };
+        if self.find.key != key {
+            self.find.mark_all = false;
+        }
+        self.find.hits = if self.find.q.is_empty() && self.find.o.para_style.is_none() && self.find.o.attrs.is_empty() { Vec::new() } else { find::find_all(&self.d, &self.find.q, &self.find.o) };
         self.find.rev = self.rev;
         self.find.key = key;
         self.find.at = self.find.at.min(self.find.hits.len().saturating_sub(1));

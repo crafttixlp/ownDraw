@@ -7,7 +7,7 @@ use super::{caption, now_iso, snippet, width};
 use crate::app::Shared;
 use crate::style::{c, fs, pal};
 use owndraw_core::ownwrite::numbering::Numbers;
-use owndraw_core::ownwrite::{notes, Pos};
+use owndraw_core::ownwrite::{notes, richtext, Pos};
 
 /// Dialog „Fuß- oder Endnote“ (einfügen) bzw. „Fuß-/Endnote bearbeiten“.
 pub struct NoteDlg {
@@ -132,13 +132,15 @@ pub struct CommentDlg {
     text: String,
     author: String,
     time: String,
+    /// Markierung im Eingabefeld (Zeichenstellen).
+    sel: (usize, usize),
 }
 
 impl CommentDlg {
     /// `reply`: Antwort auf den Kommentar an der Schreibmarke.
     pub fn new(w: &Writer, sh: &Shared, reply: bool) -> CommentDlg {
         let id = w.cur_comment();
-        let mut d = CommentDlg { reply, id: if reply { id } else { None }, text: String::new(), author: author(sh), time: now_iso() };
+        let mut d = CommentDlg { reply, id: if reply { id } else { None }, text: String::new(), author: author(sh), time: now_iso(), sel: (0, 0) };
         if !reply {
             if let Some(id) = id {
                 d.id = Some(id);
@@ -160,11 +162,11 @@ impl Dialog for CommentDlg {
             if let Some(o) = &orig {
                 widgets::group(ui, "Ursprünglicher Kommentar", |ui| {
                     ui.label(egui::RichText::new(format!("{} · {}", o.author, show_time(&o.time))).size(fs::SMALL).color(c(pal().dim)));
-                    ui.label(egui::RichText::new(&o.text).size(fs::BODY).color(c(pal().text)));
+                    widgets::rich_label(ui, &o.text, fs::BODY, c(pal().text));
                     for r in &o.replies {
                         ui.add_space(4.0);
                         ui.label(egui::RichText::new(format!("{} · {}", r.author, show_time(&r.time))).size(fs::SMALL).color(c(pal().dim)));
-                        ui.label(egui::RichText::new(&r.text).size(fs::BODY).color(c(pal().text)));
+                        widgets::rich_label(ui, &r.text, fs::BODY, c(pal().text));
                     }
                 });
             }
@@ -178,6 +180,20 @@ impl Dialog for CommentDlg {
                 if !r.has_focus() && self.text.is_empty() {
                     r.request_focus();
                 }
+                // Auszeichnung der markierten Stelle: fett, kursiv, unterstrichen
+                let sel = egui::text_edit::TextEditState::load(ui.ctx(), r.id).and_then(|st| st.cursor.char_range()).map(|cr| (cr.primary.index.0, cr.secondary.index.0));
+                if let Some(s) = sel {
+                    self.sel = s;
+                }
+                ui.horizontal(|ui| {
+                    for (label, kind) in [("Fett", 0u8), ("Kursiv", 1), ("Unterstrichen", 2)] {
+                        if crate::style::outline_btn(ui, label, 30.0).clicked() {
+                            let (a, b) = (richtext::plain_index(&self.text, self.sel.0.min(self.sel.1)), richtext::plain_index(&self.text, self.sel.0.max(self.sel.1)));
+                            self.text = richtext::toggle(&self.text, a, b, kind);
+                        }
+                    }
+                });
+                caption(ui, "Markierten Text auszeichnen: erscheint als [b]fett[/b], [i]kursiv[/i], [u]unterstrichen[/u] und wird im Kommentar so angezeigt.");
                 caption(ui, &format!("{} · {}", self.author, show_time(&self.time)));
             });
         });

@@ -6,6 +6,7 @@
 
 pub mod access;
 pub mod mailout;
+pub mod abstracts;
 pub mod edit;
 pub mod fields;
 pub mod find;
@@ -25,9 +26,12 @@ pub mod notes;
 pub mod numfmt;
 pub mod numbering;
 pub mod objects;
+pub mod pdfout;
+pub mod printing;
 pub mod props;
 pub mod redact;
 pub mod render;
+pub mod richtext;
 pub mod stats;
 pub mod style;
 pub mod styleops;

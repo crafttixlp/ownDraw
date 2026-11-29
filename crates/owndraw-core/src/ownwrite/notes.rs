@@ -264,6 +264,40 @@ pub fn delete_all_comments(doc: &mut Doc) {
     strip_comment_marks(doc, None);
 }
 
+/// Alle Kommentare als erledigt markieren (`done`) bzw. wieder öffnen; liefert die Zahl der geänderten.
+pub fn set_all_done(doc: &mut Doc, done: bool) -> usize {
+    let mut n = 0;
+    for c in doc.comments.iter_mut().filter(|c| c.done != done) {
+        c.done = done;
+        n += 1;
+    }
+    n
+}
+
+/// Autoren der Kommentare (ohne Doppelte, in Reihenfolge des Auftretens; Antworten zählen nicht).
+pub fn comment_authors(doc: &Doc) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for c in &doc.comments {
+        if !v.contains(&c.author) {
+            v.push(c.author.clone());
+        }
+    }
+    v
+}
+
+/// Löscht alle Kommentare eines Autors samt Markierung im Text; liefert die Anzahl. Antworten anderer Autoren an
+/// gelöschten Kommentaren gehen mit verloren, Antworten des Autors an fremden Kommentaren werden ebenfalls entfernt.
+pub fn delete_comments_by(doc: &mut Doc, author: &str) -> usize {
+    let ids: Vec<u32> = doc.comments.iter().filter(|c| c.author == author).map(|c| c.id).collect();
+    for id in &ids {
+        delete_comment(doc, *id);
+    }
+    for c in doc.comments.iter_mut() {
+        c.replies.retain(|r| r.author != author);
+    }
+    ids.len()
+}
+
 /// Bereich eines Kommentars (Anfang, Ende); bei Punktkommentaren beide gleich.
 pub fn comment_range(doc: &Doc, id: u32) -> Option<(Pos, Pos)> {
     let mut start: Option<Pos> = None;
@@ -872,5 +906,26 @@ mod tests {
         d.styles.page_style_mut("Standard").unwrap().p.footer.story = 4242;
         let ft2 = ensure_footer(&mut d, "Standard", HfSlot::All).unwrap();
         assert!(d.stories.contains_key(&ft2));
+    }
+
+    #[test]
+    fn kommentare_alle_erledigt_und_nach_autor_loeschen() {
+        let mut d = doc_with(&["Hallo Welt und mehr"]);
+        let a = add_comment(&mut d, Pos::body(0, 0), Pos::body(0, 5), "Anna", "t", "eins");
+        let b = add_comment(&mut d, Pos::body(0, 6), Pos::body(0, 10), "Ben", "t", "zwei");
+        add_comment(&mut d, Pos::body(0, 11), Pos::body(0, 11), "Anna", "t", "drei");
+        reply(&mut d, b, "Anna", "t", "Antwort");
+        assert_eq!(comment_authors(&d), vec!["Anna".to_string(), "Ben".to_string()]);
+        assert_eq!(set_all_done(&mut d, true), 3);
+        assert_eq!(set_all_done(&mut d, true), 0);
+        assert!(d.comments.iter().all(|c| c.done));
+        assert_eq!(set_all_done(&mut d, false), 3);
+        assert_eq!(delete_comments_by(&mut d, "Anna"), 2);
+        assert_eq!(d.comments.len(), 1);
+        assert!(d.comments[0].replies.is_empty());
+        assert!(comment_range(&d, a).is_none());
+        assert!(comment_range(&d, b).is_some());
+        assert_eq!(delete_comments_by(&mut d, "Niemand"), 0);
+        check(&d);
     }
 }

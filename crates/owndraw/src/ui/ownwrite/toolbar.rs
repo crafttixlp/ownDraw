@@ -61,6 +61,8 @@ enum X {
     ObjProps,
     /// Art wählen und zum vorherigen/nächsten Element springen.
     Nav,
+    /// Rückgängig (false) bzw. Wiederherstellen (true) mit Liste der Schritte.
+    History(bool),
 }
 
 /// Zeile eines Aufklappmenüs.
@@ -225,8 +227,8 @@ const STANDARD: &[It] = &[
     M(&PASTE),
     C(Cmd::CloneFormat),
     Sep,
-    C(Cmd::Undo),
-    C(Cmd::Redo),
+    Xi(X::History(false)),
+    Xi(X::History(true)),
     Sep,
     C(Cmd::Find),
     C(Cmd::Spelling),
@@ -838,6 +840,7 @@ fn items_row(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, bar: &str, items: &[I
                 }
                 X::Color(i) => color_btn(w, ui, sh, i),
                 X::TableGrid => table_grid(w, ui, sh),
+                X::History(redo) => history(w, ui, sh, redo),
                 X::Shapes => shapes(w, ui, sh),
                 X::Underline => underline(w, ui, sh),
                 X::Borders => borders(w, ui, sh),
@@ -1236,6 +1239,49 @@ fn insert_grid(w: &mut Writer, rows: usize, cols: usize, now: f64) {
     w.changed(now);
     w.set_cur(first, false);
     w.reveal = true;
+}
+
+/// Rückgängig/Wiederherstellen ▾: Klick macht einen Schritt, der Pfeil zeigt die letzten Schritte mit Beschreibung;
+/// Auswahl macht alle bis dorthin auf einmal.
+fn history(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, redo: bool) {
+    let cmd = if redo { Cmd::Redo } else { Cmd::Undo };
+    let Some(i) = cmd::info(cmd) else { return };
+    let en = exec::enabled(w, cmd);
+    let id = if redo { "w-pop-redo" } else { "w-pop-undo" };
+    let (main, arr) = split(ui, id, i.icon, "", None, &tip(i), true, false, en);
+    if main.is_some_and(|r| r.clicked()) {
+        w.run(cmd, sh, ui.ctx());
+    }
+    let steps = if redo { w.redo_steps() } else { w.undo_steps() };
+    let ctx = ui.ctx().clone();
+    let hov_id = egui::Id::unique((id, "hov"));
+    let hov: Option<usize> = ctx.data(|d| d.get_temp::<Option<usize>>(hov_id)).flatten();
+    let mut now_hov: Option<usize> = None;
+    let mut pick: Option<usize> = None;
+    widgets::popup(ui, &arr, id, |ui| {
+        ui.set_width(MENU_W);
+        for (n, label) in steps.iter().enumerate().take(40) {
+            let r = row_raw(ui, label, Icon::None, hov.is_some_and(|h| n <= h), true, "");
+            if r.hovered() {
+                now_hov = Some(n);
+            }
+            if r.clicked() {
+                pick = Some(n + 1);
+            }
+        }
+        let k = hov.map_or(0, |h| h + 1);
+        let what = if redo { "wiederhergestellt" } else { "rückgängig gemacht" };
+        ui.label(style::hint(&if k == 0 { "Schritte wählen".to_string() } else { format!("{k} {} {what}", if k == 1 { "Schritt" } else { "Schritte" }) }));
+    });
+    ctx.data_mut(|d| d.insert_temp(hov_id, now_hov));
+    if let Some(n) = pick {
+        if redo {
+            w.redo_n(n, sh.now);
+        } else {
+            w.undo_n(n, sh.now);
+        }
+        widgets::close_popup(&ctx);
+    }
 }
 
 /// Tabelle ▾: Raster 10 × 8 zum Überfahren, darunter „Weitere Optionen …“.

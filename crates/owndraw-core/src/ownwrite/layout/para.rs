@@ -411,6 +411,8 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
                 LINE_BREAK | '\n' | '\r' => Atom { clear: if c == LINE_BREAK { f.break_clear } else { BreakClear::None }, ..Atom::new(K::Break, c, 0.0, st) },
                 '\u{AD}' => Atom { brk: true, hyph: true, ..Atom::new(K::Soft, c, 0.0, st) },
                 '\u{200B}' => Atom { brk: true, ..Atom::new(K::Zero, c, 0.0, st) },
+                // Wortverbinder und Schreibrichtungsmarken: ohne Breite, ohne Umbruchmöglichkeit
+                '\u{2060}' | '\u{200E}' | '\u{200F}' => Atom::new(K::Zero, c, 0.0, st),
                 OBJ => Atom::new(K::Zero, c, 0.0, st),
                 _ if c.is_control() => Atom::new(K::Zero, c, 0.0, st),
                 _ => {

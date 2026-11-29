@@ -802,6 +802,14 @@ impl App {
                 }
             }
         }
+        if let Some(w) = self.writer.as_mut() {
+            // Liste „Zuletzt benutzte Dokumente“ im Datei-Menü (ohne das gerade offene)
+            let cur = w.file().cloned();
+            let list: Vec<(String, FileRef)> = self.recent.list().iter().filter(|e| Some(&e.file) != cur.as_ref()).take(6).map(|e| (e.name.clone(), e.file.clone())).collect();
+            if w.recent_docs != list {
+                w.recent_docs = list;
+            }
+        }
         if let Some(w) = &self.writer {
             if let (AutosaveStatus::Saved(t), Some(f)) = (w.autosave.status(), w.file().filter(|f| Self::in_recent(f))) {
                 if *t != self.last_saved {

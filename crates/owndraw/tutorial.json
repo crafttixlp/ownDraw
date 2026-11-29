@@ -998,6 +998,50 @@
           "text": "Bildeinstellungen verändern die eingebettete Bilddatei nicht: sie werden beim Zeichnen und Exportieren angewendet und lassen sich jederzeit zurücknehmen.",
           "how": ["Bild ▸ Eigenschaften ▸ Karte „Farbe und Filter“: Helligkeit, Kontrast, Gamma, Rot/Grün/Blau.", "Bildmodus: Standard, Graustufen, Schwarzweiß oder Wasserzeichen; Filter: Invertieren, Weichzeichnen, Schärfen, Rauschen entfernen, Mosaik, Relief, Pop-Art, Altern, Holzschnitt, Poster (auch in der Bildleiste und im Menü „Bildfilter“).", "„Bildeinstellungen zurücksetzen“ entfernt alle Korrekturen und Filter.", "„Bild komprimieren“ verkleinert Auflösung und Qualität der eingebetteten Bilder, für das gewählte oder alle Bilder."],
           "covers": ["ownwrite:Bild komprimieren", "ownwrite:Bildmodus Standard", "ownwrite:Bildmodus Graustufen", "ownwrite:Bildmodus Schwarzweiß", "ownwrite:Bildmodus Wasserzeichen", "ownwrite:Bildfilter Invertieren", "ownwrite:Bildfilter Weichzeichnen", "ownwrite:Bildfilter Schärfen", "ownwrite:Bildfilter Rauschen entfernen", "ownwrite:Bildfilter Mosaik", "ownwrite:Bildfilter Relief", "ownwrite:Bildfilter Pop-Art", "ownwrite:Bildfilter Altern", "ownwrite:Bildfilter Holzschnitt", "ownwrite:Bildfilter Poster", "ownwrite:Bildeinstellungen zurücksetzen"]
+        },
+        {
+          "id": "tx-datei-mehr",
+          "title": "Neu laden, zuletzt benutzt, Vorschau und Senden",
+          "text": "Im Menü „Datei“ findest du dazu weitere Wege: ein Dokument von der Platte neu lesen, die zuletzt benutzten Dokumente, eine Vorschau im Webbrowser und das Verschicken per E-Mail. Aus den Überschriften lässt sich eine Gliederung oder eine Kurzfassung (AutoAbstract) machen, und ein langes Dokument kann als Webseiten-Satz (je Kapitel eine HTML-Datei) ausgegeben werden.",
+          "how": ["Datei ▸ Neu laden liest die Datei erneut ein und ersetzt den jetzigen Stand, zum Beispiel nach einer Änderung in einem anderen Programm. Mit Rückgängig holst du die vorige Fassung zurück.", "Datei ▸ Zuletzt benutzte Dokumente zeigt die sechs jüngsten Dokumente zum Öffnen.", "Datei ▸ Vorschau im Webbrowser öffnet das Dokument als Webseite im Browser (im Browser-Betrieb wird sie heruntergeladen).", "Datei ▸ Senden ▸ E-Mail … verschickt das Dokument als ODT, DOCX oder PDF: über das Teilen-Menü des Geräts, sonst über dein Mailprogramm.", "Datei ▸ Senden ▸ Gliederung in Zwischenablage kopiert alle Überschriften, eingerückt nach Ebene.", "Datei ▸ Senden ▸ AutoAbstract … macht aus den Überschriften bis zu einer Ebene und den ersten Absätzen darunter ein neues Dokument oder einen Text in der Zwischenablage.", "Datei ▸ Senden ▸ HTML-Dokument erzeugen … schreibt je Kapitel (ab einer wählbaren Überschrift-Ebene) eine HTML-Datei samt Inhaltsverzeichnis in eine ZIP-Datei."],
+          "covers": ["ownwrite:Neu laden", "ownwrite:Zuletzt benutztes Dokument 1", "ownwrite:Zuletzt benutztes Dokument 2", "ownwrite:Zuletzt benutztes Dokument 3", "ownwrite:Zuletzt benutztes Dokument 4", "ownwrite:Zuletzt benutztes Dokument 5", "ownwrite:Zuletzt benutztes Dokument 6", "ownwrite:Vorschau im Webbrowser", "ownwrite:Senden: E-Mail", "ownwrite:Gliederung in die Zwischenablage", "ownwrite:AutoAbstract", "ownwrite:HTML-Dokument erzeugen"]
+        },
+        {
+          "id": "tx-druck-pdf",
+          "title": "Drucken und PDF mit allen Optionen",
+          "text": "Der Druckdialog und der PDF-Export haben die üblichen Büro-Einstellungen: Seitenbereich, gerade und ungerade Seiten, Exemplare, mehrere Seiten je Blatt, Broschüre und Kommentare. Das PDF bekommt auf Wunsch Lesezeichen, Links, Formularfelder und Anmerkungen.",
+          "how": ["Datei ▸ Drucken: Seiten (alle, aktuelle, „1-3,5“ oder die Auswahl), nur gerade oder ungerade Seiten, Exemplare, umgekehrte Reihenfolge, 1, 2, 4, 6, 9 oder 16 Seiten je Blatt und Broschüre (zum Falten; erst die Vorder-, dann die Rückseiten drucken).", "Im Druckdialog legst du außerdem fest, ob Kommentare am Rand oder am Ende gedruckt werden und ob ausgeblendeter Text und Platzhalter-Felder mitkommen.", "Datei ▸ Exportieren ▸ PDF: Seitenbereich, Bildqualität (JPEG) und höchste Auflösung, Lesezeichen aus Überschriften, Verknüpfungen und Querverweise als PDF-Links, Formularfelder als PDF-Formular, Kommentare als Anmerkungen, Randnotizen oder Liste am Ende.", "Unter „Beim Öffnen“ stellst du die erste Seite, die Vergrößerung, das Seitenlayout und die Lesezeichen-Leiste ein.", "Die Vorgaben für „nur ungerade oder gerade Seiten“ und „Änderungen als Endfassung drucken“ kommen aus Extras ▸ OwnWrite-Optionen; im Druckdialog lassen sie sich für jeden Auftrag ändern. Objekte mit „Nicht drucken“ fehlen im Ausdruck und im PDF, und im Weblayout wird trotzdem mit Seiten gedruckt."],
+          "covers": ["extra:textdokument-druck", "extra:textdokument-pdf"]
+        },
+        {
+          "id": "tx-export-mehr",
+          "title": "Weitere Exportformate",
+          "text": "Neben ODT, DOCX, PDF, RTF, HTML und Markdown kann OwnWrite weitere Formate schreiben. Nicht alle brauchst du oft – sie stehen im Dialog „Exportieren“.",
+          "how": ["Bild: die aktuelle Seite als PNG, JPG (mit Qualität) oder SVG (Vektorgrafik).", "Reiner Text: Kodierung UTF-8 (auch mit Signatur), UTF-16, Windows-1252 oder ISO-8859-1 und Zeilenende (LF, CR+LF, CR) wählbar.", "Vorlagen: OpenDocument-Vorlage (.ott) und Word-Vorlage (.dotx).", "Flaches OpenDocument (.fodt): alles in einer lesbaren XML-Datei.", "XHTML, E-Book (EPUB 3, Überschriften werden zum Inhaltsverzeichnis) und DocBook-XML."],
+          "covers": ["extra:textdokument-export"]
+        },
+        {
+          "id": "tx-bearbeiten-mehr",
+          "title": "Rückgängig-Liste, Kommentare, Änderungen und Suchen",
+          "text": "Bearbeiten und Überarbeiten haben mehr Möglichkeiten, als der erste Blick zeigt.",
+          "how": ["Rückgängig und Wiederherstellen haben einen Pfeil: Er zeigt die letzten Schritte mit Namen. Ein Klick auf einen Eintrag macht alle Schritte bis dorthin auf einmal.", "Bearbeiten ▸ Kommentar ▸ Alle als erledigt markieren hakt alle Kommentare ab; „Alle Kommentare eines Autors löschen …“ räumt nach Verfasser auf.", "Im Kommentarfenster formatieren die Knöpfe Fett, Kursiv und Unterstrichen den markierten Text; die Kommentare zeigen das dann so an.", "Bearbeiten ▸ Änderungen ▸ Änderungskommentar … hält fest, warum etwas geändert wurde. Dasselbe geht in „Änderungen verwalten“ unter der Liste.", "Bearbeiten ▸ Änderungen ▸ Dokument zusammenführen … übernimmt die Fassung eines anderen Dokuments als Änderungen, die du annehmen oder ablehnen kannst.", "Suchen und Ersetzen: Platzhalter (* für beliebig viele, ? für ein Zeichen), Ähnlichkeitssuche mit wählbarer Abweichung, Suche nach Formaten (fett, kursiv, Farbe, Schrift, Größe …) auch ohne Suchtext und Ersetzen mit zusätzlichem Format. „Alle suchen“ markiert alle Treffer und wählt sie aus, sodass du sie gemeinsam formatieren kannst."],
+          "covers": ["ownwrite:Alle Kommentare erledigt", "ownwrite:Kommentare eines Autors löschen", "ownwrite:Änderungskommentar", "ownwrite:Dokument zusammenführen"]
+        },
+        {
+          "id": "tx-auswahl-mehr",
+          "title": "Auswahl: Ergänzen, Block, Ziehen und Mehrfachklick",
+          "text": "Text lässt sich auf mehr Arten auswählen als nur mit gedrückter Maustaste.",
+          "how": ["Bearbeiten ▸ Auswahlmodus ▸ Ergänzen (Umschalt+F8): Jede neue Auswahl kommt zur bisherigen hinzu; Formatieren, Kopieren und Löschen wirken auf alle Teile. Esc beendet den Modus.", "Bearbeiten ▸ Auswahlmodus ▸ Block (Strg+Umschalt+F8): Ein Rechteck über den Text ziehen wählt aus jeder Zeile den Abschnitt darin, etwa eine Spalte.", "Markierten Text mit der Maus anfassen und ziehen verschiebt ihn; mit gedrückter Strg-Taste wird er kopiert.", "Doppelklick wählt ein Wort, Dreifachklick den Satz, Vierfachklick den Absatz.", "Bearbeiten ▸ Bis Satzende löschen (Strg+Umschalt+Entf) und Bis Satzanfang löschen (Strg+Umschalt+Rücktaste) entfernen den Rest des Satzes ab der Schreibmarke."],
+          "keys": ["Umschalt+F8", "Strg+Umschalt+F8"],
+          "covers": ["ownwrite:Auswahlmodus Block", "ownwrite:Bis Satzende löschen", "ownwrite:Bis Satzanfang löschen"]
+        },
+        {
+          "id": "tx-zeichen-eingabe",
+          "title": "Unsichtbare Zeichen und Unicode eingeben",
+          "text": "Für feine Satzsteuerung gibt es Zeichen ohne Breite. Sie stehen im Menü Einfügen ▸ Formatierungszeichen.",
+          "how": ["Leerzeichen ohne Breite erlaubt einen Zeilenumbruch, ohne etwas zu zeigen – nützlich in langen Wörtern und Adressen.", "Wortverbinder verbietet an dieser Stelle einen Umbruch.", "Links-nach-rechts-Marke und Rechts-nach-links-Marke legen die Schreibrichtung an Stellen fest, an denen Zeichen unterschiedlicher Schriften aufeinandertreffen.", "Alt+X wandelt die Unicode-Hexzahl vor der Schreibmarke in das Zeichen um (20AC wird zu €, auch mit „U+“ davor); steht keine Hexzahl da, wird das Zeichen vor der Schreibmarke in seine Hexzahl verwandelt."],
+          "keys": ["Alt+X"],
+          "covers": ["ownwrite:Leerzeichen ohne Breite", "ownwrite:Wortverbinder", "ownwrite:Links-nach-rechts-Marke", "ownwrite:Rechts-nach-links-Marke", "ownwrite:Unicode umwandeln"]
         }
       ]
     },

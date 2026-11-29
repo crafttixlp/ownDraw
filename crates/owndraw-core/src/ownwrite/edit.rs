@@ -750,6 +750,11 @@ pub fn set_link(doc: &mut Doc, a: Pos, b: Pos, url: &str) {
     restyle(doc, a, b, &|x| x.link = url.to_string());
 }
 
+/// Setzt den Zielrahmen eines Hyperlinks („_blank“, „_self“; leer = Standard).
+pub fn set_link_target(doc: &mut Doc, a: Pos, b: Pos, target: &str) {
+    restyle(doc, a, b, &|x| x.link_target = target.to_string());
+}
+
 // ---------------------------------------------------------------- Absatzformat
 
 fn repara(doc: &mut Doc, a: Pos, b: Pos, f: &dyn Fn(&mut Para)) {

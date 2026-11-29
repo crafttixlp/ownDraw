@@ -305,6 +305,10 @@ pub enum Cmd {
     FindPrev,
     Overwrite,
     DelWord,
+    EditCite,
+    ViewBookmarks,
+    AutoCaption,
+    UserData,
 }
 
 /// Icon eines Befehls (gezeichnet in `icons.rs`).
@@ -860,6 +864,10 @@ pub const CMDS: &[Info] = &[
     c(Cmd::FindPrev, "Vorheriger Suchtreffer", "Vorheriger Suchtreffer", "Strg+Umschalt+F3", Icon::FindPrev, "", ""),
     c(Cmd::Overwrite, "Einfügemodus umschalten", "Einfügemodus umschalten", "Einfg", Icon::None, "", "überschreiben"),
     c(Cmd::DelWord, "Ganzes Wort löschen", "Ganzes Wort löschen", "Strg+Rücktaste", Icon::None, "", ""),
+    c(Cmd::EditCite, "Literaturverweis bearbeiten…", "Literaturverweis bearbeiten", "", Icon::None, f::OFFICE_REFS, "zitat quelle ändern"),
+    c(Cmd::ViewBookmarks, "Textmarken", "Textmarken anzeigen", "", Icon::None, "", "lesezeichen fähnchen klammern"),
+    c(Cmd::AutoCaption, "Automatische Beschriftung…", "Automatische Beschriftung", "", Icon::None, f::OFFICE_OBJECTS, "autobeschriftung bildunterschrift tabelle"),
+    c(Cmd::UserData, "Benutzerdaten…", "Benutzerdaten", "", Icon::None, "", "absender name anschrift firma"),
 ];
 
 /// Eintrag im Menübaum.
@@ -992,6 +1000,7 @@ pub const MENUS: &[(&str, &[M])] = &[
         M::C(Cmd::FieldShading),
         M::C(Cmd::FieldNames),
         M::C(Cmd::HiddenParas),
+        M::C(Cmd::ViewBookmarks),
         M::Sep,
         M::C(Cmd::Sidebar),
         M::C(Cmd::DeckProps),
@@ -1069,6 +1078,7 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::FrameDraw),
         ]),
         M::C(Cmd::Caption),
+        M::C(Cmd::AutoCaption),
         M::Sep,
         M::C(Cmd::Link),
         M::C(Cmd::Bookmark),
@@ -1093,6 +1103,7 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::Index),
             M::C(Cmd::IndexMark),
             M::C(Cmd::Cite),
+            M::C(Cmd::EditCite),
         ]),
         M::C(Cmd::PageNumbers),
         M::Sub("Feldbefehl", &[
@@ -1370,6 +1381,7 @@ pub const MENUS: &[(&str, &[M])] = &[
         M::Sep,
         M::C(Cmd::Shortcuts),
         M::C(Cmd::Palette),
+        M::C(Cmd::UserData),
     ]),
     ("Hilfe", &[
         M::C(Cmd::Help),

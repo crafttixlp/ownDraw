@@ -234,12 +234,16 @@ impl<'a> R<'a> {
             "REF" | "PAGEREF" | "NOTEREF" => {
                 let Some(bm) = first_arg(&w) else { return Out::Keep };
                 if cmd == "REF" && self.vars.contains(&bm) {
-                    return fld(Field::GetVar { name: bm });
+                    return fld(Field::GetVar { name: bm, fmt: String::new() });
                 }
                 let show = if cmd == "PAGEREF" {
                     RefShow::Page
-                } else if cmd == "NOTEREF" || f.switch("\\n") || f.switch("\\r") || f.switch("\\w") {
+                } else if cmd == "NOTEREF" || f.switch("\\r") {
                     RefShow::Number
+                } else if f.switch("\\n") {
+                    RefShow::NumberNoContext
+                } else if f.switch("\\w") {
+                    RefShow::NumberFull
                 } else if f.switch("\\p") {
                     RefShow::AboveBelow
                 } else {
@@ -264,15 +268,17 @@ impl<'a> R<'a> {
             }
             "XE" => {
                 let t = first_arg(&w).unwrap_or_default();
-                let (key, entry) = match t.split_once(':') {
-                    Some((k, e)) => (k.trim().to_string(), e.trim().to_string()),
-                    None => (String::new(), t),
+                let parts: Vec<String> = t.split(':').map(|x| x.trim().to_string()).collect();
+                let (key, key2, entry) = match parts.as_slice() {
+                    [k, k2, e, ..] => (k.clone(), k2.clone(), e.clone()),
+                    [k, e] => (k.clone(), String::new(), e.clone()),
+                    _ => (String::new(), String::new(), t.clone()),
                 };
-                Out::Inline(Inline::IndexMark { entry, key, index: String::new(), level: 0 })
+                Out::Inline(Inline::IndexMark { entry, key, index: String::new(), level: 0, key2, main: f.switch("\\b") })
             }
             "TC" => {
                 let level = f.switch_arg("\\l").and_then(|l| l.parse::<u8>().ok()).unwrap_or(1).clamp(1, 9) - 1;
-                Out::Inline(Inline::IndexMark { entry: first_arg(&w).unwrap_or_default(), key: String::new(), index: "toc".into(), level })
+                Out::Inline(Inline::IndexMark { entry: first_arg(&w).unwrap_or_default(), key: String::new(), index: "toc".into(), level, key2: String::new(), main: false })
             }
             "CITATION" => {
                 let key = first_arg(&w).unwrap_or_default();
@@ -288,18 +294,18 @@ impl<'a> R<'a> {
                     return Out::Keep;
                 }
                 self.vars.insert(name.clone());
-                fld(Field::SetVar { name, value, show: false })
+                fld(Field::SetVar { name, value, show: false, fmt: String::new() })
             }
             "FILLIN" | "ASK" => {
                 let args: Vec<&String> = w.iter().skip(1).filter(|x| !x.starts_with('\\')).collect();
                 let hint = if cmd == "ASK" { args.get(1) } else { args.first() }.map(|s| s.to_string()).unwrap_or_default();
                 let default = f.switch_arg("\\d").unwrap_or_else(|| text.to_string());
-                fld(Field::Input { hint, text: default })
+                fld(Field::Input { hint, text: default, var: String::new() })
             }
             "MACROBUTTON" => {
                 if w.get(1).is_some_and(|m| m.eq_ignore_ascii_case("NoMacro")) {
                     let hint = if text.is_empty() { w.iter().skip(2).cloned().collect::<Vec<_>>().join(" ") } else { text.to_string() };
-                    fld(Field::Placeholder { hint })
+                    fld(Field::Placeholder { hint, kind: PlaceholderKind::Text })
                 } else {
                     Out::Keep
                 }
@@ -351,7 +357,7 @@ impl<'a> R<'a> {
         if e.is_empty() || e.contains('\u{2}') {
             return Out::Keep;
         }
-        Out::Inline(Inline::Field(Field::Formula { expr: formula_from_word(e) }))
+        Out::Inline(Inline::Field(Field::Formula { expr: formula_from_word(e), fmt: String::new() }))
     }
 }
 

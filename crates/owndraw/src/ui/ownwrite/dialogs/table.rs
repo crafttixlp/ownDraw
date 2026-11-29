@@ -832,7 +832,7 @@ impl FormulaDlg {
         let cr = w.cell()?;
         let t = w.d.table(cr.story, cr.b)?;
         let (mut expr, mut old) = (String::new(), None);
-        if let Some((p, Inline::Field(Field::Formula { expr: e }))) = w.inline_near() {
+        if let Some((p, Inline::Field(Field::Formula { expr: e, .. }))) = w.inline_near() {
             expr = e.trim_start_matches('=').to_string();
             old = Some(p);
         }
@@ -948,7 +948,7 @@ impl Dialog for FormulaDlg {
                     } else if del {
                         at = edit::delete(d, sel.0, sel.1);
                     }
-                    edit::insert_inline(d, at, Inline::Field(Field::Formula { expr: e }), &Attr::default());
+                    edit::insert_inline(d, at, Inline::Field(Field::Formula { expr: e, fmt: String::new() }), &Attr::default());
                     at
                 });
                 w.goto(Pos::new(at.s, at.b, at.o + 1));

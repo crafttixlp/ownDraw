@@ -83,11 +83,13 @@ pub struct Cx {
     pub field_names: bool,
     /// Seriendruck: diesen Datensatz in die Felder einsetzen.
     pub merge_row: Option<usize>,
+    /// Benutzerdaten der App für das Absender-Feld: (Schlüssel wie „name“, „email“, „firma“ …, Wert).
+    pub user: Vec<(String, String)>,
 }
 
 impl Default for Cx {
     fn default() -> Self {
-        Cx { today: "2026-01-01".into(), now: "12:00:00".into(), file_name: String::new(), show_changes: true, show_hidden: false, field_names: false, merge_row: None }
+        Cx { today: "2026-01-01".into(), now: "12:00:00".into(), file_name: String::new(), show_changes: true, show_hidden: false, field_names: false, merge_row: None, user: Vec::new() }
     }
 }
 

@@ -7,7 +7,8 @@ use crate::ui::ownwrite::widgets::{self as wd, Done};
 use crate::ui::ownwrite::{Dialog, Writer};
 use egui::{pos2, vec2, Pos2, Sense, Stroke, StrokeKind};
 use owndraw_core::tiny_skia::PathSegment;
-use owndraw_core::ownwrite::{frames, notes, objects, Control, ControlKind, Doc, Field, FrameKind, Inline, Pos, ShapeKind};
+use owndraw_core::ownwrite::numbering::format_num;
+use owndraw_core::ownwrite::{frames, notes, objects, Control, ControlKind, Doc, Field, FrameKind, Inline, NumKind, Pos, SeqDecl, ShapeKind};
 
 // ------------------------------------------------------------------------------------------------ Name und Beschreibung
 
@@ -93,6 +94,25 @@ fn fix_sep(d: &mut Doc, p: Pos, sep: &str) -> Pos {
     p
 }
 
+/// Zählarten der Beschriftung.
+pub const CAP_NUMS: [(NumKind, &str); 5] = [(NumKind::Arabic, "1, 2, 3"), (NumKind::AlphaLower, "a, b, c"), (NumKind::AlphaUpper, "A, B, C"), (NumKind::RomanLower, "i, ii, iii"), (NumKind::RomanUpper, "I, II, III")];
+
+/// Nummerierung einer Kategorie im Dokument (Zählart, Kapitelebene, Trenner).
+pub fn seq_decl(d: &Doc, cat: &str) -> SeqDecl {
+    let k = cat.trim().to_lowercase();
+    d.set.seq.iter().find(|x| x.cat.trim().to_lowercase() == k).cloned().unwrap_or_else(|| SeqDecl { cat: cat.trim().to_string(), ..SeqDecl::default() })
+}
+
+/// Speichert die Nummerierung einer Kategorie (Standardwerte ohne Eintrag).
+pub fn set_seq_decl(d: &mut Doc, decl: SeqDecl) {
+    let k = decl.cat.trim().to_lowercase();
+    d.set.seq.retain(|x| x.cat.trim().to_lowercase() != k);
+    let plain = decl.chapter == 0 && matches!(decl.num, NumKind::Arabic);
+    if !plain && !k.is_empty() {
+        d.set.seq.push(decl);
+    }
+}
+
 /// „Beschriftung“ für ein Objekt oder eine Tabelle.
 pub struct CaptionDlg {
     target: Target,
@@ -100,7 +120,8 @@ pub struct CaptionDlg {
     cat: String,
     sep: usize,
     above: bool,
-    num: usize,
+    decl: SeqDecl,
+    decl_cat: String,
     cats: Vec<String>,
     counts: Vec<(String, usize)>,
 }
@@ -134,13 +155,28 @@ impl CaptionDlg {
                 cats.push(k.clone());
             }
         }
-        Some(CaptionDlg { target, text: String::new(), cat: cat.into(), sep: 0, above, num: 0, cats, counts })
+        let decl = seq_decl(&w.d, cat);
+        Some(CaptionDlg { target, text: String::new(), cat: cat.into(), sep: 0, above, decl, decl_cat: cat.into(), cats, counts })
     }
 }
 
 impl Dialog for CaptionDlg {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        // andere Kategorie: deren Nummerierung laden
+        if self.cat.trim() != self.decl_cat {
+            self.decl_cat = self.cat.trim().to_string();
+            self.decl = seq_decl(&w.d, &self.decl_cat);
+        }
         let n = self.counts.iter().find(|(k, _)| *k == self.cat.trim()).map_or(0, |e| e.1) + 1;
+        let num = {
+            let own = format_num(&self.decl.num, n as u32);
+            if self.decl.chapter > 0 {
+                let chap = vec!["1"; self.decl.chapter as usize].join(".");
+                format!("{chap}{}{own}", self.decl.sep)
+            } else {
+                own
+            }
+        };
         let r = wd::Dlg::new("w-caption", "Beschriftung").width(dw(ctx, 520.0)).ok_enabled(!self.cat.trim().is_empty()).show(ctx, |ui| {
             wd::group(ui, "Beschriftung", |ui| {
                 wd::row(ui, "Text", |ui| {
@@ -150,10 +186,25 @@ impl Dialog for CaptionDlg {
                     wd::combo_edit(ui, "w-cap-cat", &mut self.cat, &self.cats, 200.0);
                 });
                 wd::row(ui, "Nummerierung", |ui| {
-                    ui.add_enabled_ui(false, |ui| {
-                        wd::seg(ui, &mut self.num, &[(0, "1, 2, 3"), (1, "a, b, c"), (2, "A, B, C"), (3, "i, ii, iii"), (4, "I, II, III")]);
-                    });
+                    let mut k = self.decl.num.clone();
+                    let items: Vec<(usize, &str)> = CAP_NUMS.iter().enumerate().map(|(i, (_, l))| (i, *l)).collect();
+                    let mut i = CAP_NUMS.iter().position(|(x, _)| *x == k).unwrap_or(0);
+                    if wd::combo(ui, "w-cap-num", &mut i, &items) {
+                        k = CAP_NUMS[i.min(4)].0.clone();
+                        self.decl.num = k;
+                    }
                 });
+                wd::row(ui, "Kapitelnummer bis Ebene", |ui| {
+                    let mut l = self.decl.chapter as i32;
+                    if wd::int(ui, &mut l, 0..=10).changed() {
+                        self.decl.chapter = l.clamp(0, 10) as u8;
+                    }
+                });
+                if self.decl.chapter > 0 {
+                    wd::row(ui, "Trenner nach Kapitel", |ui| {
+                        wd::text(ui, &mut self.decl.sep, ".");
+                    });
+                }
                 wd::row(ui, "Trenner", |ui| {
                     let items: Vec<(usize, &str)> = SEPS.iter().map(|(i, _, l)| (*i, *l)).collect();
                     wd::combo(ui, "w-cap-sep", &mut self.sep, &items);
@@ -165,15 +216,21 @@ impl Dialog for CaptionDlg {
             wd::group(ui, "Vorschau", |ui| {
                 let (rect, p) = wd::preview(ui, vec2(ui.available_width(), 44.0));
                 let t = self.text.trim();
-                let s = format!("{} {}{}{}", self.cat.trim(), n, if t.is_empty() { "" } else { SEPS[self.sep.min(3)].1 }, t);
+                let s = format!("{} {}{}{}", self.cat.trim(), num, if t.is_empty() { "" } else { SEPS[self.sep.min(3)].1 }, t);
                 p.text(pos2(rect.left() + 12.0, rect.center().y), egui::Align2::LEFT_CENTER, s, egui::FontId::proportional(fs::BODY), c(pal().text));
             });
-            wd::hint(ui, "Die Nummer zählt automatisch weiter. Andere Zählarten (a, b, c …) kennt der Textsatz noch nicht.");
+            wd::hint(ui, "Die Nummer zählt automatisch weiter. Zählart und Kapitelnummer gelten für alle Beschriftungen dieser Kategorie; mit Kapitelnummer beginnt die Zählung in jedem Kapitel neu (0 = ohne Kapitelnummer).");
         });
         match r {
             Done::Ok => {
                 let (cat, text, above) = (self.cat.trim().to_string(), self.text.trim().to_string(), self.above);
                 let sep = SEPS[self.sep.min(3)].1;
+                let mut decl = self.decl.clone();
+                decl.cat = cat.clone();
+                if decl.sep.is_empty() {
+                    decl.sep = ".".into();
+                }
+                w.apply(sh.now, |d| set_seq_decl(d, decl));
                 let pos = match self.target {
                     Target::Frame(id) => w.apply(sh.now, |d| frames::add_caption(d, id, &cat, &text, above).map(|p| fix_sep(d, p, sep))),
                     Target::Table(s, b) => w.apply(sh.now, |d| frames::add_table_caption(d, s, b, &cat, &text, above).map(|p| fix_sep(d, p, sep))),

@@ -57,6 +57,8 @@ pub(super) struct Cache {
 pub(super) struct Prev {
     pub pages: u32,
     pub targets: HashMap<String, String>,
+    /// Seitennummer jedes Felds „Seitenvariable setzen“.
+    pub pv: HashMap<Pos, u32>,
 }
 
 /// Satzmaschine mit Zwischenspeicher: unveränderte Absätze (gleicher `Arc`, gleiche Breite) werden nicht neu
@@ -66,6 +68,9 @@ pub struct Engine {
     styles: Option<StyleSheet>,
     set: Option<Settings>,
     view: Option<(bool, bool, bool, Option<usize>)>,
+    user: Vec<(String, String)>,
+    /// Textmarken-Eigenschaften und Benutzerfelder (ändern sie sich, gilt der Zwischenspeicher nicht mehr).
+    marks: Option<(std::collections::BTreeMap<String, BookmarkProps>, Vec<UserField>)>,
     pub(super) cache: Cache,
     prev: Prev,
 }
@@ -105,8 +110,10 @@ impl Engine {
     /// Setzt das ganze Dokument.
     pub fn layout(&mut self, doc: &Doc, cx: &Cx) -> Layout {
         let view = Some((cx.show_changes, cx.show_hidden, cx.field_names, cx.merge_row));
-        if self.styles.as_ref() != Some(&doc.styles) || self.set.as_ref() != Some(&doc.set) || self.view != view {
+        if self.styles.as_ref() != Some(&doc.styles) || self.set.as_ref() != Some(&doc.set) || self.view != view || self.user != cx.user || self.marks.as_ref().is_none_or(|m| m.0 != doc.bookmark_props || m.1 != doc.user_fields) {
             self.cache.map.clear();
+            self.user = cx.user.clone();
+            self.marks = Some((doc.bookmark_props.clone(), doc.user_fields.clone()));
             self.styles = Some(doc.styles.clone());
             self.set = Some(doc.set.clone());
             self.view = view;
@@ -120,6 +127,7 @@ impl Engine {
             let lay = pass.run();
             let used_pages = pass.used_pages.get();
             let used: Vec<RefTarget> = pass.used_targets.take();
+            let pv = pass.pv_pages.take();
             drop(pass);
             let n = lay.pages.len() as u32;
             let mut targets = HashMap::new();
@@ -134,8 +142,8 @@ impl Engine {
                     }
                 }
             }
-            let stable = (!used_pages || prev.pages == n) && used.iter().all(|t| prev.targets.get(&tkey(t)) == targets.get(&tkey(t)));
-            prev = Prev { pages: n, targets };
+            let stable = (!used_pages || prev.pages == n) && used.iter().all(|t| prev.targets.get(&tkey(t)) == targets.get(&tkey(t))) && pass_pv_ok(&prev.pv, &pv);
+            prev = Prev { pages: n, targets, pv };
             out = lay;
             if stable {
                 break;
@@ -146,6 +154,11 @@ impl Engine {
         self.cache.map.retain(|_, e| e.gen == gen);
         out
     }
+}
+
+/// Haben sich die Seiten der Seitenvariablen gegenüber dem vorigen Durchlauf nicht geändert?
+fn pass_pv_ok(old: &HashMap<Pos, u32>, new: &HashMap<Pos, u32>) -> bool {
+    new.is_empty() || old == new
 }
 
 /// Einmaliger Satz ohne Zwischenspeicher (Export, Tests).
@@ -190,11 +203,15 @@ pub(super) struct Pass<'a> {
     pub notes_memo: HashMap<u32, (u32, Sink, f32)>,
     pub used_pages: StdCell<bool>,
     pub used_targets: RefCell<Vec<RefTarget>>,
+    /// Seiten der Felder „Seitenvariable setzen“ in diesem Durchlauf.
+    pub pv_pages: RefCell<HashMap<Pos, u32>>,
+    /// Bereiche, die ihre Fuß-/Endnoten am Ende sammeln: (Bereich, Fußnoten, Endnoten, gesammelte Noten).
+    pub collect: Vec<(u32, bool, bool, Vec<u32>)>,
 }
 
 impl<'a> Pass<'a> {
     pub(super) fn new(doc: &'a Doc, cx: &'a Cx, nums: &'a Numbers, cache: &'a mut Cache, prev: &'a Prev) -> Pass<'a> {
-        Pass { doc, cx, nums, cache, prev, pages: Vec::new(), visiting: vec![BODY], frame_refs: HashSet::new(), placed: HashSet::new(), endnotes: Vec::new(), end_seen: HashSet::new(), notes_memo: HashMap::new(), used_pages: StdCell::new(false), used_targets: RefCell::new(Vec::new()) }
+        Pass { doc, cx, nums, cache, prev, pages: Vec::new(), visiting: vec![BODY], frame_refs: HashSet::new(), placed: HashSet::new(), endnotes: Vec::new(), end_seen: HashSet::new(), notes_memo: HashMap::new(), used_pages: StdCell::new(false), used_targets: RefCell::new(Vec::new()), pv_pages: RefCell::new(HashMap::new()), collect: Vec::new() }
     }
 
     /// Ganzer Durchlauf.
@@ -240,8 +257,75 @@ impl<'a> Pass<'a> {
             self.used_targets.borrow_mut().push(t.clone());
             self.prev.targets.get(&tkey(t)).cloned()
         };
+        match f {
+            Field::PageVarSet { .. } => {
+                self.pv_pages.borrow_mut().insert(pos, page);
+                return String::new();
+            }
+            Field::PageVarGet => {
+                self.used_pages.set(true);
+                return match self.nums.page_var_before(pos) {
+                    Some((at, true, offset)) => {
+                        let set = self.pv_pages.borrow().get(&at).copied().or_else(|| self.prev.pv.get(&at).copied()).unwrap_or(page);
+                        (page as i64 - set as i64 + 1 + offset as i64).to_string()
+                    }
+                    _ => String::new(),
+                };
+            }
+            _ => {}
+        }
         let fx = FieldCx { doc: self.doc, nums: self.nums, cx: self.cx, pos, page, page_label: label, pages, page_of: &page_of };
         fields::field_text(f, &fx)
+    }
+
+    /// Sammelt ein Bereich mit „Noten am Bereichsende“ diese Note? Dann wird sie dort gemerkt.
+    pub(super) fn collect_note(&mut self, id: u32) -> bool {
+        let Some(i) = self.collecting(id) else { return false };
+        let c = &mut self.collect[i];
+        if !c.3.contains(&id) {
+            c.3.push(id);
+        }
+        true
+    }
+
+    /// Welcher offene Bereich (Index in `collect`) sammelt diese Note?
+    fn collecting(&self, id: u32) -> Option<usize> {
+        let end = self.doc.notes.get(&id)?.end;
+        self.collect.iter().rposition(|c| (end && c.2) || (!end && c.1))
+    }
+
+    /// Setzt Noten als normalen Text in den Fluss (am Bereichs- bzw. Dokumentende).
+    pub(super) fn place_note_list(&mut self, fl: &mut Flow, ids: &[u32]) {
+        let doc = self.doc;
+        let root = fl.root;
+        for &id in ids.iter().take(10_000) {
+            let Some(note) = doc.notes.get(&id) else { continue };
+            if self.visiting.contains(&note.story) {
+                continue;
+            }
+            fl.root = note.story;
+            fl.note_label = Some(id);
+            fl.track = Some((id, note.story, Vec::new()));
+            fl.prev_after = 0.0;
+            fl.prev_style = None;
+            self.visiting.push(note.story);
+            let n = doc.story(note.story).blocks.len();
+            self.place_blocks(fl, note.story, 0, n);
+            self.visiting.pop();
+            self.end_deco(fl);
+            if let Some((nid, story, rects)) = fl.track.take() {
+                for (pi, r) in rects {
+                    let reg = Region { r, story, kind: RegionKind::Note(nid), depth: 1 };
+                    if pi == fl.page {
+                        fl.sink.regions.push(reg);
+                    } else if let Some(pb) = self.pages.get_mut(pi) {
+                        pb.sink.regions.push(reg);
+                    }
+                }
+            }
+        }
+        fl.root = root;
+        fl.note_label = None;
     }
 
     // ------------------------------------------------------------ Seiten
@@ -427,7 +511,7 @@ impl<'a> Pass<'a> {
         let (pno, label) = (fl.page_no, fl.page_label.clone());
         let mut sum = 0.0;
         for &id in ids {
-            if self.doc.notes.get(&id).is_none_or(|n| n.end) || seen.contains(&id) {
+            if self.doc.notes.get(&id).is_none_or(|n| n.end) || seen.contains(&id) || self.collecting(id).is_some() {
                 continue;
             }
             let placed = self.pages.get(fl.page).and_then(|pb| pb.notes.get(fl.col));
@@ -445,6 +529,9 @@ impl<'a> Pass<'a> {
 
     /// Ein Notenanker wurde gesetzt.
     pub(super) fn note_ref(&mut self, fl: &mut Flow, id: u32, y: f32) {
+        if self.collect_note(id) {
+            return;
+        }
         let Some(n) = self.doc.notes.get(&id) else { return };
         if n.end {
             if self.end_seen.insert(id) {
@@ -461,6 +548,9 @@ impl<'a> Pass<'a> {
 
     /// Fußnote in die aktuelle Spalte aufnehmen (der Textbereich schrumpft).
     pub(super) fn add_note(&mut self, fl: &mut Flow, id: u32) {
+        if self.collect_note(id) {
+            return;
+        }
         if self.doc.notes.get(&id).is_none_or(|n| n.end) {
             if self.doc.notes.get(&id).is_some_and(|n| n.end) && self.end_seen.insert(id) {
                 self.endnotes.push(id);
@@ -1381,5 +1471,83 @@ mod tests {
         eprintln!("{lines} Zeilen, {segs} Textstücke");
         eprintln!("3000 Absätze, {} Seiten: erster Satz {first:?}, nach Tippen {again:?}", l.pages.len());
         assert_eq!(l2.pages.len(), l.pages.len());
+    }
+
+    fn seg_texts(l: &Layout, b: usize) -> Vec<String> {
+        l.lines_of(BODY, b).iter().flat_map(|(_, ln)| ln.segs.iter().map(|s| s.text.clone())).collect()
+    }
+
+    #[test]
+    fn versteckter_absatz_und_bereich_mit_bedingung() {
+        let mut d = doc_with(vec![Para::with_text("Standard", "A"), Para::with_text("Standard", "B"), Para::with_text("Standard", "C")]);
+        d.story_mut(BODY).para_mut(1).unwrap().insert_inline(0, Inline::Field(Field::HiddenPara { cond: String::new() }), &Attr::default());
+        let l = layout(&d, &cx());
+        assert!(l.lines_of(BODY, 1).is_empty() && !l.lines_of(BODY, 2).is_empty());
+        let l = layout(&d, &Cx { show_hidden: true, ..cx() });
+        assert!(!l.lines_of(BODY, 1).is_empty());
+        // Bedingung nicht erfüllt: Absatz bleibt
+        d.story_mut(BODY).para_mut(1).unwrap().insert_inline(0, Inline::Field(Field::HiddenPara { cond: "1 > 2".into() }), &Attr::default());
+        let mut d2 = d.clone();
+        d2.story_mut(BODY).para_mut(1).unwrap().delete(1, 2);
+        let l = layout(&d2, &cx());
+        assert!(!l.lines_of(BODY, 1).is_empty());
+        // Bereich mit Bedingung
+        let mut d = doc_with(vec![Para::with_text("Standard", "A"), Para::with_text("Standard", "B"), Para::with_text("Standard", "C")]);
+        d.story_mut(BODY).para_mut(1).unwrap().sec = 5;
+        d.sections.insert(5, Section { name: "S".into(), cond: "1 == 1".into(), ..Default::default() });
+        let l = layout(&d, &cx());
+        assert!(l.lines_of(BODY, 1).is_empty() && !l.lines_of(BODY, 2).is_empty());
+        d.sections.get_mut(&5).unwrap().cond = "1 == 2".into();
+        let l = layout(&d, &cx());
+        assert!(!l.lines_of(BODY, 1).is_empty());
+    }
+
+    #[test]
+    fn bereich_sammelt_fussnoten_am_ende() {
+        let mut d = doc_with(vec![Para::with_text("Standard", "Vor"), Para::with_text("Standard", "Im Bereich"), Para::with_text("Standard", "Nach")]);
+        d.story_mut(BODY).para_mut(1).unwrap().sec = 9;
+        d.sections.insert(9, Section { name: "N".into(), foot_end: true, ..Default::default() });
+        let id = add_note(&mut d, 1, 2, "Notentext im Bereich", false);
+        let l = layout(&d, &cx());
+        check_lines(&l);
+        let ns = d.notes[&id].story;
+        let p = &l.pages[0];
+        let ln = p.lines().find(|ln| ln.story == ns).expect("Notenzeile");
+        let after = l.lines_of(BODY, 2)[0].1;
+        assert!(ln.y < after.y, "Note nicht am Bereichsende");
+        assert!(ln.y > l.lines_of(BODY, 1)[0].1.y);
+    }
+
+    #[test]
+    fn seitenvariable_kombinierte_zeichen_versteckte_textmarke() {
+        let mut d = footer_doc(3);
+        let fs = d.styles.page_style("Standard").unwrap().p.footer.story;
+        let n = d.story(fs).para(0).unwrap().len();
+        d.story_mut(fs).para_mut(0).unwrap().insert_inline(n, Inline::Field(Field::PageVarGet), &Attr::default());
+        d.story_mut(BODY).para_mut(0).unwrap().insert_inline(0, Inline::Field(Field::PageVarSet { on: true, offset: 0 }), &Attr::default());
+        let l = layout(&d, &cx());
+        let got: Vec<String> = l.pages.iter().map(|p| p.lines().find(|ln| ln.story == fs).unwrap().segs.iter().filter(|s| s.field).last().unwrap().text.clone()).collect();
+        assert_eq!(got, ["1", "2", "3"]);
+        // Kombinierte Zeichen: zwei Zeilen übereinander
+        let mut d = doc_with(vec![Para::with_text("Standard", "x")]);
+        d.story_mut(BODY).para_mut(0).unwrap().insert_inline(1, Inline::Field(Field::Combined { text: "abcd".into() }), &Attr::default());
+        let l = layout(&d, &cx());
+        let segs: Vec<&Seg> = l.lines_of(BODY, 0)[0].1.segs.iter().collect();
+        let top = segs.iter().find(|s| s.text == "ab").expect("obere Hälfte");
+        let bot = segs.iter().find(|s| s.text == "cd").expect("untere Hälfte");
+        assert!(top.dy < bot.dy && (top.size - bot.size).abs() < 0.01);
+        // Ausgeblendete Textmarke
+        let mut d = doc_with(vec![Para::with_text("Standard", "offen ")]);
+        let p = d.story_mut(BODY).para_mut(0).unwrap();
+        p.insert_inline(6, Inline::Bookmark("m".into()), &Attr::default());
+        p.insert(7, "geheim", &Attr::default());
+        p.insert_inline(13, Inline::BookmarkEnd("m".into()), &Attr::default());
+        p.insert(14, " Ende", &Attr::default());
+        assert!(seg_texts(&layout(&d, &cx()), 0).concat().contains("geheim"));
+        d.bookmark_props.insert("m".into(), BookmarkProps { hidden: true, cond: String::new() });
+        let t = seg_texts(&layout(&d, &cx()), 0).concat();
+        assert!(!t.contains("geheim") && t.contains("Ende"), "{t}");
+        d.bookmark_props.insert("m".into(), BookmarkProps { hidden: true, cond: "1 == 2".into() });
+        assert!(seg_texts(&layout(&d, &cx()), 0).concat().contains("geheim"));
     }
 }

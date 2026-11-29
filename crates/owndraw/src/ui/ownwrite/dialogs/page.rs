@@ -624,29 +624,64 @@ impl Dialog for ColumnsDialog {
 
 // ------------------------------------------------------------------------------------------------ Bereiche
 
+/// Wunsch aus dem Bereichsformular, der den Dialog braucht.
+#[derive(Clone, Copy, PartialEq)]
+enum SecAct {
+    None,
+    /// Datei für die Verknüpfung wählen.
+    PickLink,
+    /// Verknüpfte Datei neu einlesen.
+    UpdateLink,
+}
+
 /// Formular eines Bereichs: Karten Bereich, Spalten, Einzüge, Hintergrund, Noten.
-fn section_form(ui: &mut Ui, sec: &mut Section, tab: &mut usize, id: &str) {
+fn section_form(ui: &mut Ui, sec: &mut Section, tab: &mut usize, id: &str) -> SecAct {
+    let mut act = SecAct::None;
     widgets::tabs(ui, tab, &["Bereich", "Spalten", "Einzüge", "Hintergrund", "Noten"]);
     match *tab {
         0 => {
             widgets::group(ui, "Bereich", |ui| {
                 widgets::row(ui, "Name", |ui| widgets::text(ui, &mut sec.name, "z. B. Zusammenfassung"));
             });
-            widgets::group(ui, "Schreibschutz", |ui| {
-                widgets::check(ui, &mut sec.protect, "Vor Änderungen schützen");
-                ui.add_enabled_ui(false, |ui| {
-                    let mut v = false;
-                    widgets::check(ui, &mut v, "Mit Kennwort schützen");
+            widgets::group(ui, "Verknüpfung", |ui| {
+                widgets::row(ui, "Datei", |ui| widgets::text(ui, &mut sec.link, "keine – Inhalt steht im Dokument"));
+                ui.horizontal_wrapped(|ui| {
+                    if style::outline_btn(ui, "Datei wählen …", 30.0).clicked() {
+                        act = SecAct::PickLink;
+                    }
+                    if ui.add_enabled_ui(!sec.link.trim().is_empty(), |ui| style::outline_btn(ui, "Aktualisieren", 30.0)).inner.clicked() {
+                        act = SecAct::UpdateLink;
+                    }
                 });
-                missing(ui, "Ein Kennwort für Bereiche gibt es noch nicht.");
+                super::insert::caption(ui, "Der Bereich zeigt den Text der Datei; „Aktualisieren“ liest sie neu ein und ersetzt den Inhalt. Bilder der Datei werden nicht übernommen.");
+            });
+            widgets::group(ui, "Schreibschutz", |ui| {
+                let key = egui::Id::unique((id, "w-sec-pw"));
+                let mut pw: String = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+                let locked = !sec.password.is_empty() && owndraw_core::office::objects::protect_hash(&pw) != sec.password;
+                ui.add_enabled_ui(!(locked && sec.protect), |ui| widgets::check(ui, &mut sec.protect, "Vor Änderungen schützen"));
+                if sec.password.is_empty() {
+                    widgets::row(ui, "Kennwort", |ui| widgets::text(ui, &mut pw, "leer = ohne Kennwort"));
+                    if ui.add_enabled_ui(!pw.is_empty(), |ui| style::outline_btn(ui, "Mit Kennwort schützen", 30.0)).inner.clicked() {
+                        sec.password = owndraw_core::office::objects::protect_hash(&pw);
+                        sec.protect = true;
+                        pw.clear();
+                    }
+                } else {
+                    widgets::row(ui, "Kennwort", |ui| widgets::text(ui, &mut pw, "zum Aufheben eingeben"));
+                    if locked {
+                        widgets::hint(ui, "Der Schutz hat ein Kennwort. Gib es ein, um den Schutz aufzuheben.");
+                    } else if style::outline_btn(ui, "Kennwort entfernen", 30.0).clicked() {
+                        sec.password.clear();
+                        pw.clear();
+                    }
+                }
+                ui.data_mut(|d| d.insert_temp(key, pw));
             });
             widgets::group(ui, "Ausblenden", |ui| {
                 widgets::check(ui, &mut sec.hidden, "Bereich ausblenden");
-                ui.add_enabled_ui(false, |ui| {
-                    let mut t = String::new();
-                    widgets::row(ui, "Bedingung", |ui| widgets::text(ui, &mut t, "z. B. Variable = 1"));
-                });
-                missing(ui, "Bedingungen zum Ausblenden gibt es noch nicht.");
+                widgets::row(ui, "Bedingung", |ui| widgets::text(ui, &mut sec.cond, "z. B. Kunde == \"Firma\""));
+                super::insert::caption(ui, "Ist die Bedingung erfüllt, wird der Bereich ausgeblendet. Namen sind Variablen, Benutzerfelder, Eingabefelder und im Seriendruck die Spalten; z. B. Anzahl > 3 AND Ort == \"Bonn\".");
             });
         }
         1 => cols_card(ui, &format!("{id}-cols"), &mut sec.cols, true),
@@ -663,15 +698,13 @@ fn section_form(ui: &mut Ui, sec: &mut Section, tab: &mut usize, id: &str) {
         }
         _ => {
             widgets::group(ui, "Fuß- und Endnoten", |ui| {
-                ui.add_enabled_ui(false, |ui| {
-                    let (mut a, mut b) = (false, false);
-                    widgets::check(ui, &mut a, "Fußnoten am Ende des Bereichs sammeln");
-                    widgets::check(ui, &mut b, "Endnoten am Ende des Bereichs sammeln");
-                });
-                missing(ui, "Noten am Bereichsende gibt es noch nicht; sie stehen weiter auf der Seite bzw. am Dokumentende.");
+                widgets::check(ui, &mut sec.foot_end, "Fußnoten am Ende des Bereichs sammeln");
+                widgets::check(ui, &mut sec.end_end, "Endnoten am Ende des Bereichs sammeln");
+                super::insert::caption(ui, "Gesammelte Noten stehen unter einer kurzen Linie direkt hinter dem letzten Absatz des Bereichs.");
             });
         }
     }
+    act
 }
 
 /// Dialog „Bereich einfügen“: macht die markierten Absätze zu einem Bereich.
@@ -686,12 +719,24 @@ impl Dialog for SectionDialog {
         let name = self.sec.name.trim().to_string();
         let dup = !name.is_empty() && self.names.contains(&name);
         let Self { sec, tab, .. } = self;
+        let mut act = SecAct::None;
         let res = widgets::Dlg::new("w-section", "Bereich einfügen").width(dlg_w(ctx, 560.0)).ok("Einfügen").ok_enabled(!dup).show(ctx, |ui| {
-            section_form(ui, sec, tab, "sec");
+            act = section_form(ui, sec, tab, "sec");
             if dup {
                 widgets::hint(ui, "Diesen Namen gibt es schon.");
             }
         });
+        if act != SecAct::None && !dup {
+            // Verknüpfen: erst den Bereich anlegen, dann die Datei wählen bzw. einlesen
+            let mut s = sec.clone();
+            s.name = name;
+            let (a, b) = w.sel();
+            let id = w.apply(sh.now, |d| notes::insert_section(d, a, b, s));
+            if id != 0 {
+                section_link(w, sh, id, act);
+            }
+            return false;
+        }
         match res {
             Done::Ok => {
                 let mut s = sec.clone();
@@ -754,8 +799,10 @@ impl Dialog for SectionsDialog {
         let narrow = super::super::narrow(ctx);
         let Self { items, removed, deleted, sel, tab } = self;
         let mut act = 0;
+        let mut link_act = SecAct::None;
         let res = widgets::Dlg::new("w-sections", "Bereiche bearbeiten").width(dlg_w(ctx, 760.0)).ok_enabled(bad.is_none()).show(ctx, |ui| {
             let names: Vec<String> = items.iter().map(|(_, s)| s.name.clone()).collect();
+            let prot: Vec<bool> = items.iter().map(|(_, s)| s.protect).collect();
             let list = |ui: &mut Ui, sel: &mut usize, act: &mut i32| {
                 widgets::list_box(ui, "w-sections-list", &names, sel, if narrow { 110.0 } else { 260.0 });
                 ui.horizontal_wrapped(|ui| {
@@ -766,13 +813,16 @@ impl Dialog for SectionsDialog {
                         *act = 2;
                     }
                 });
+                if prot.get(*sel).copied().unwrap_or(false) && *act != 0 {
+                    *act = 3;
+                }
             };
             let sel_i = (*sel).min(items.len().saturating_sub(1));
             *sel = sel_i;
             if narrow {
                 list(ui, sel, &mut act);
                 if let Some((_, s)) = items.get_mut(sel_i) {
-                    section_form(ui, s, tab, "secs");
+                    link_act = section_form(ui, s, tab, "secs");
                 }
             } else {
                 ui.horizontal_top(|ui| {
@@ -782,7 +832,7 @@ impl Dialog for SectionsDialog {
                     });
                     ui.vertical(|ui| {
                         if let Some((_, s)) = items.get_mut(sel_i) {
-                            section_form(ui, s, tab, "secs");
+                            link_act = section_form(ui, s, tab, "secs");
                         }
                     });
                 });
@@ -794,6 +844,20 @@ impl Dialog for SectionsDialog {
                 widgets::hint(ui, "Keine Bereiche mehr.");
             }
         });
+        if act == 3 {
+            sh.toast("Der Bereich ist geschützt. Hebe zuerst den Schreibschutz auf.");
+            act = 0;
+        }
+        if link_act != SecAct::None && bad.is_none() {
+            // Verknüpfen: Änderungen übernehmen, dann die Datei wählen bzw. einlesen
+            let id = items.get(*sel).map(|(id, _)| *id);
+            let (items, removed, deleted) = (items.clone(), removed.clone(), deleted.clone());
+            w.apply(sh.now, |d| apply_sections(d, &items, &removed, &deleted));
+            if let Some(id) = id {
+                section_link(w, sh, id, link_act);
+            }
+            return false;
+        }
         if act != 0 && *sel < items.len() {
             let (id, _) = items.remove(*sel);
             if act == 1 {
@@ -811,6 +875,18 @@ impl Dialog for SectionsDialog {
             Done::Cancel => false,
             _ => true,
         }
+    }
+}
+
+/// Bereichsverknüpfung: Datei wählen oder neu einlesen.
+fn section_link(w: &mut Writer, sh: &mut Shared, id: u32, act: SecAct) {
+    match act {
+        SecAct::PickLink => sh.reqs.push(crate::app::Req::PickOpen { purpose: crate::app::PickPurpose::Writer(super::super::files::Pick::SectionLink(id)), kinds: vec![crate::platform::FileKind::Any] }),
+        SecAct::UpdateLink => match super::super::files::update_section_link(w, sh, id) {
+            Ok(()) => sh.toast("Bereich aktualisiert"),
+            Err(e) => sh.toast_for(&e, 5.0),
+        },
+        SecAct::None => {}
     }
 }
 

@@ -309,10 +309,32 @@ impl Writer {
         }
         self.redo.clear();
         self.last = (kind, now, self.cur);
+        self.began = true;
     }
 
     /// Nach einer Änderung: Auswahl prüfen, neu setzen, speichern, Schreibmarke zeigen.
     pub fn changed(&mut self, now: f64) {
+        // Geschützte Bereiche: Änderung zurücknehmen (außer beim Aktualisieren von Verzeichnissen und Verknüpfungen)
+        let began = std::mem::take(&mut self.began);
+        if !std::mem::take(&mut self.prot_ok) && began {
+            let viol = self.undo.last().and_then(|s| owndraw_core::ownwrite::notes::protected_changed(&s.d, &self.d, s.cur));
+            if let Some(id) = viol {
+                if let Some(s) = self.undo.pop() {
+                    self.d = s.d;
+                    self.cur = s.cur;
+                    self.anchor = s.anchor;
+                    self.origin = s.anchor;
+                    self.cells = s.cells;
+                    self.frame = s.frame;
+                    self.last = (Edit::Other, now, self.cur);
+                    let name = self.d.sections.get(&id).map(|x| x.name.clone()).unwrap_or_default();
+                    self.prot_hint = Some(format!("Der Bereich „{name}“ ist geschützt und kann nicht geändert werden (Format ▸ Bereiche …)."));
+                    self.fix_sel();
+                    self.touch(now);
+                    return;
+                }
+            }
+        }
         self.fix_sel();
         self.last.1 = now;
         self.last.2 = self.cur;
@@ -358,6 +380,10 @@ impl Writer {
         self.pend = None;
         self.preedit = None;
         self.last = (Edit::Other, now, self.cur);
+        self.prot_ok = true;
+        if self.ac_seen.is_some() {
+            self.ac_seen = Some(u32::MAX);
+        }
         self.changed(now);
     }
 

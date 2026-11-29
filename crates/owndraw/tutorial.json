@@ -788,6 +788,62 @@
           "text": "Wer die Tastatur mag, kommt schneller voran. Wenn du den Menüpfad nicht kennst, findest du jede Funktion über die Befehlssuche.",
           "how": ["Extras ▸ Befehle suchen (Umschalt+Esc) öffnet die Suche: Wort eintippen, Befehl wählen.", "Extras ▸ Tastenkürzel zeigt alle Kürzel und lässt sie ändern.", "Hilfe ▸ Anleitung & Tipps (F1) öffnet diese Seite.", "Hilfe ▸ Direkthilfe (Umschalt+F1) erklärt, was du anklickst.", "Hilfe ▸ Über OwnWrite zeigt die Programmversion."],
           "covers": ["extra:befehlssuche", "ownwrite:Befehle suchen", "ownwrite:Tastenkürzel", "ownwrite:Anleitung & Tipps", "ownwrite:Direkthilfe", "ownwrite:Über OwnWrite"]
+        },
+        {
+          "id": "tx-feldfunktionen",
+          "title": "Bedingungen, Variablen und weitere Felder",
+          "text": "Feldbefehle können rechnen und entscheiden: Bedingter Text zeigt je nach Bedingung den einen oder anderen Text, versteckter Text und versteckte Absätze verschwinden, solange ihre Bedingung erfüllt ist. Variablen, Benutzerfelder und Eingabefelder liefern die Werte dafür.",
+          "how": ["Einfügen ▸ Feldbefehl ▸ Weitere Felder ▸ Funktionen: Bedingter Text, Versteckter Text und Versteckter Absatz mit Bedingung, z. B. Anzahl > 3 AND Ort == \"Bonn\" (Vergleiche == != < > <= >=, verknüpft mit AND, OR, NOT).", "Eingabeliste: ein Klick auf das Feld im Text öffnet die Auswahl. Kombinierte Zeichen setzt bis zu 6 Zeichen in zwei Zeilen übereinander.", "Platzhalter gibt es für Text, Tabelle, Bild, Rahmen und Objekt; ein Klick darauf wählt ihn zum Überschreiben aus bzw. fügt das Gewählte ein.", "Karte Variablen: Variable setzen und anzeigen, Benutzerfeld (ein Wert für das ganze Dokument), Seitenvariable setzen und anzeigen; Zahlen erscheinen im gewählten Zahlenformat (z. B. #.##0,00 €). Ein Eingabefeld mit Variablennamen setzt die Variable.", "Karte Dokumentinfo: Bearbeitungszeit, Gedruckt, Versionsnummer, Dokumentvorlage und eigene (benutzerdefinierte) Eigenschaften.", "Karte Dokument ▸ Absender zeigt Name, Anschrift und Kontakt aus Extras ▸ Benutzerdaten.", "Ansicht ▸ Ausgeblendete Absätze zeigt versteckte Absätze trotzdem an."],
+          "covers": ["ownwrite:Benutzerdaten"]
+        },
+        {
+          "id": "tx-seriendruckfelder",
+          "title": "Datenbankfelder im Serienbrief",
+          "text": "Neben den Seriendruckfeldern gibt es Felder, die den Ablauf des Serienbriefs steuern, z. B. für mehrere Adressen auf einer Seite.",
+          "how": ["Einfügen ▸ Feldbefehl ▸ Weitere Felder ▸ Datenbank: Datensatznummer, Nächster Datensatz (mit Bedingung), Beliebiger Datensatz (Bedingung und Nummer) und Datenbankname.", "Bedingungen im Serienbrief dürfen Spaltennamen verwenden, z. B. Land != \"Deutschland\"."],
+          "covers": ["extra:seriendruck-datenbankfelder"]
+        },
+        {
+          "id": "tx-beschriftung-auto",
+          "title": "Beschriftungen nummerieren und automatisch einfügen",
+          "text": "Beschriftungen zählen 1, 2, 3, a, b, c, A, B, C, i, ii, iii oder I, II, III, auf Wunsch mit Kapitelnummer davor (z. B. „Abbildung 2.3“). Neue Bilder, Tabellen, Diagramme und Formeln können sofort eine Beschriftung bekommen.",
+          "how": ["Einfügen ▸ Beschriftung: Nummerierung, Kapitelnummer bis Ebene und Trenner gelten für alle Beschriftungen der Kategorie.", "Einfügen ▸ Automatische Beschriftung: je Objektart einschalten, Kategorie und Position (oberhalb/unterhalb) wählen."],
+          "covers": ["ownwrite:Automatische Beschriftung"]
+        },
+        {
+          "id": "tx-verzeichnis-mehr",
+          "title": "Stichwort- und Objektverzeichnis, Eintragsaufbau",
+          "text": "Das Stichwortverzeichnis kennt Haupteinträge mit fetter Seitenzahl, einen 2. Schlüssel und eine Konkordanzdatei; das Objektverzeichnis listet Formeln, Diagramme und Zeichnungen. Der Aufbau jedes Eintrags lässt sich je Ebene festlegen.",
+          "how": ["Verzeichniseintrag: 1. und 2. Schlüssel sowie „Haupteintrag“.", "Verzeichnis ▸ Erzeugen aus: Groß-/Kleinschreibung unterscheiden, Haupteinträge fett und Konkordanzdatei (je Zeile Suchbegriff;Eintrag;1. Schlüssel;2. Schlüssel;Groß/Klein;Ganze Wörter).", "Karte Einträge: Bausteine E# (Kapitelnummer), E (Eintrag), T (Tabulator mit Füllzeichen), # (Seitenzahl), LS/LE (Hyperlink) und eigener Text.", "Karte Hintergrund färbt den Verzeichnisbereich. Ein geschütztes Verzeichnis lässt sich nicht von Hand ändern, nur aktualisieren."],
+          "covers": ["extra:verzeichnis-aufbau"]
+        },
+        {
+          "id": "tx-verweise-mehr",
+          "title": "Querverweise, Referenzen und Textmarken",
+          "text": "Querverweise zeigen auf Überschriften, Textmarken, Noten und Beschriftungen jeder Kategorie. Die Nummer gibt es in drei Formen: wie dort, ohne Kontext („3“) und mit vollständigem Kontext („2.1.3“).",
+          "how": ["Einfügen ▸ Querverweis ▸ Weitere Kategorien wählt einen beliebigen Nummernkreis.", "„Referenz setzen“ im Querverweis-Dialog markiert die Auswahl als neues Ziel.", "Textmarke ▸ Ausblenden versteckt den Text einer Textmarke, auf Wunsch nur bei erfüllter Bedingung.", "Ansicht ▸ Textmarken zeigt Klammern um Textmarken und Fähnchen an Stellen ohne Ende."],
+          "covers": ["ownwrite:Textmarken anzeigen"]
+        },
+        {
+          "id": "tx-bereiche-mehr",
+          "title": "Bereiche schützen, ausblenden und verknüpfen",
+          "text": "Ein geschützter Bereich lässt sich nicht ändern; mit Kennwort kann nur aufheben, wer es kennt. Bereiche lassen sich per Bedingung ausblenden, mit einer anderen Datei verknüpfen und sammeln auf Wunsch ihre Fuß- und Endnoten am Bereichsende.",
+          "how": ["Format ▸ Bereiche: Vor Änderungen schützen, Mit Kennwort schützen, Bedingung zum Ausblenden.", "Verknüpfung: „Datei wählen …“ übernimmt den Text einer Datei, „Aktualisieren“ liest sie neu ein (wo das Gerät den Pfad nicht erneut öffnen darf, bitte die Datei neu wählen).", "Karte Noten: Fußnoten bzw. Endnoten am Ende des Bereichs sammeln."],
+          "covers": ["extra:bereiche-schutz"]
+        },
+        {
+          "id": "tx-links-mehr",
+          "title": "Hyperlinks: Sprungziele, Zielrahmen und Schaltflächen",
+          "text": "Links springen zu Textmarken, Überschriften und Verzeichniseinträgen im Dokument oder öffnen Adressen. Beim Überfahren zeigt ein Hinweis das Ziel eines Links bzw. die Art eines Felds.",
+          "how": ["Strg+Klick öffnet einen Link, auch an Bildern und Objekten mit Hyperlink; beim Lesen genügt ein Klick.", "Hyperlink ▸ Neues Dokument setzt einen Link auf eine neue Datei und legt sie auf Wunsch gleich an.", "Hyperlink ▸ Weitere Einstellungen: Zielrahmen (_blank, _self) und Form „Schaltfläche“."],
+          "covers": ["extra:hyperlink-ziele"]
+        },
+        {
+          "id": "tx-literatur-mehr",
+          "title": "Literaturverweise bearbeiten",
+          "text": "Ein vorhandener Literaturverweis lässt sich auf eine andere Quelle umstellen, oder die Angaben der Quelle werden geändert.",
+          "how": ["Verzeichnis ▸ Literaturverweis bearbeiten (oder Doppelklick über Feldbefehl bearbeiten).", "Unter „Weitere Angaben“: Herausgeber, Zeitschrift, Reihe, Band, Monat, Auflage, Institution, ISBN, DOI und Anmerkung."],
+          "covers": ["ownwrite:Literaturverweis bearbeiten"]
         }
       ]
     },

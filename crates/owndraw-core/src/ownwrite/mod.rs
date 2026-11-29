@@ -4,6 +4,7 @@
 //!
 //! Aufbau siehe `docs/ownwrite.md`.
 
+pub mod cond;
 pub mod edit;
 pub mod fields;
 pub mod find;

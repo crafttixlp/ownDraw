@@ -1599,7 +1599,7 @@ impl Ev<'_> {
                 }
                 for run in &p.runs {
                     match &run.a.inl {
-                        Some(Inline::Field(Field::Formula { expr })) => {
+                        Some(Inline::Field(Field::Formula { expr, .. })) => {
                             if let Ok(x) = self.run(expr) {
                                 text.push_str(&fmt_de(x, 6));
                             }
@@ -2622,7 +2622,7 @@ pub(crate) mod tests {
         put(&mut d, 1, 0, "7");
         // Formelfeld in B3
         let s = t0(&d).cell(2, 1).unwrap().story;
-        d.story_mut(s).para_mut(0).unwrap().insert_inline(0, Inline::Field(Field::Formula { expr: "=sum(<A1:A2>)".into() }), &Attr::default());
+        d.story_mut(s).para_mut(0).unwrap().insert_inline(0, Inline::Field(Field::Formula { expr: "=sum(<A1:A2>)".into(), fmt: String::new() }), &Attr::default());
         check(&d);
         let pos = Pos::new(s, 0, 0);
         assert_eq!(formula_text(&d, pos, "=sum(<A1:A2>)"), "12");
@@ -2642,7 +2642,7 @@ pub(crate) mod tests {
         assert_eq!(formula_text(&d, Pos::new(999, 0, 0), "=2*3"), "6");
         // Formel in anderer Zelle wird mitgerechnet
         let s2 = t0(&d).cell(0, 1).unwrap().story;
-        d.story_mut(s2).para_mut(0).unwrap().insert_inline(0, Inline::Field(Field::Formula { expr: "=<A1>*2".into() }), &Attr::default());
+        d.story_mut(s2).para_mut(0).unwrap().insert_inline(0, Inline::Field(Field::Formula { expr: "=<A1>*2".into(), fmt: String::new() }), &Attr::default());
         assert_eq!(formula_text(&d, pos, "=<B1>+1"), "11");
         // Zellformel über CellProps
         if let Some(c) = d.table_mut(BODY, 0).and_then(|t| t.cell_mut(1, 1)) {

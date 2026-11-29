@@ -5,7 +5,7 @@ use super::super::super::{Dialog, Writer};
 use super::{pick_list, snippet, width};
 use crate::app::Shared;
 use owndraw_core::ownwrite::index::{cite_text, source_entry};
-use owndraw_core::ownwrite::{Field, Source};
+use owndraw_core::ownwrite::{fields, Field, Inline, Pos, Source};
 
 const KINDS: [&str; 8] = ["Buch", "Zeitschriftenartikel", "Aufsatz im Sammelband", "Konferenzbeitrag", "Bericht", "Abschlussarbeit", "Webseite", "Sonstiges"];
 
@@ -27,6 +27,18 @@ fn source_form(ui: &mut egui::Ui, s: &mut Source) {
         widgets::row(ui, "Ort", |ui| widgets::text(ui, &mut s.place, ""));
         widgets::row(ui, "Seiten", |ui| widgets::text(ui, &mut s.pages, "z. B. 12–18"));
         widgets::row(ui, "Adresse (URL)", |ui| widgets::text(ui, &mut s.url, "https://"));
+    });
+    egui::CollapsingHeader::new("Weitere Angaben").id_salt("w-src-more").default_open(!(s.editor.is_empty() && s.journal.is_empty() && s.isbn.is_empty() && s.doi.is_empty() && s.note.is_empty())).show(ui, |ui| {
+        widgets::row(ui, "Herausgeber", |ui| widgets::text(ui, &mut s.editor, ""));
+        widgets::row(ui, "Zeitschrift", |ui| widgets::text(ui, &mut s.journal, "Name der Zeitschrift"));
+        widgets::row(ui, "Reihe", |ui| widgets::text(ui, &mut s.series, ""));
+        widgets::row(ui, "Band", |ui| widgets::text(ui, &mut s.volume, "z. B. 12"));
+        widgets::row(ui, "Monat", |ui| widgets::text(ui, &mut s.month, "z. B. März"));
+        widgets::row(ui, "Auflage", |ui| widgets::text(ui, &mut s.edition, "z. B. 2"));
+        widgets::row(ui, "Institution", |ui| widgets::text(ui, &mut s.institution, "Hochschule, Behörde …"));
+        widgets::row(ui, "ISBN", |ui| widgets::text(ui, &mut s.isbn, "978-…"));
+        widgets::row(ui, "DOI", |ui| widgets::text(ui, &mut s.doi, "10.…"));
+        widgets::row(ui, "Anmerkung", |ui| widgets::text(ui, &mut s.note, ""));
     });
 }
 
@@ -160,6 +172,73 @@ impl Dialog for SourcesDlg {
             }
             Done::Cancel => false,
             Done::Open => true,
+        }
+    }
+}
+
+/// Dialog „Literaturverweis bearbeiten“: andere Quelle wählen oder die Angaben der Quelle ändern.
+pub struct EditCiteDlg {
+    pos: Pos,
+    tab: usize,
+    sel: Option<usize>,
+    filter: String,
+    src: Source,
+}
+
+impl EditCiteDlg {
+    /// `None`, wenn an der Schreibmarke kein Literaturverweis steht.
+    pub fn new(w: &Writer) -> Option<EditCiteDlg> {
+        let (pos, id) = match w.inline_near() {
+            Some((p, Inline::Field(Field::Cite { source }))) => (p, *source),
+            _ => return None,
+        };
+        let sel = w.d.sources.iter().position(|s| s.id == id);
+        let src = sel.and_then(|i| w.d.sources.get(i)).cloned().unwrap_or_else(|| Source { id, key: format!("Q{}", w.d.sources.len() + 1), kind: KINDS[0].into(), ..Source::default() });
+        Some(EditCiteDlg { pos, tab: if sel.is_some() { 1 } else { 0 }, sel, filter: String::new(), src })
+    }
+}
+
+impl Dialog for EditCiteDlg {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        let labels: Vec<String> = w.d.sources.iter().map(source_label).collect();
+        let before = self.sel;
+        let r = widgets::Dlg::new("w-editcite", "Literaturverweis bearbeiten").width(width(ctx, 560.0)).ok("Übernehmen").enter_ok(false).ok_enabled(self.tab == 1 || self.sel.is_some()).show(ctx, |ui| {
+            widgets::tabs(ui, &mut self.tab, &["Andere Quelle", "Quelle bearbeiten"]);
+            if self.tab == 0 {
+                widgets::group(ui, "Quelle wählen", |ui| {
+                    pick_list(ui, "w-editcite-list", &labels, &mut self.sel, &mut self.filter, 220.0);
+                });
+                if let Some(s) = self.sel.and_then(|i| w.d.sources.get(i)) {
+                    widgets::hint(ui, &source_entry(s));
+                }
+            } else {
+                source_form(ui, &mut self.src);
+                widgets::hint(ui, &format!("Im Text: {}", cite_text(&self.src)));
+            }
+        });
+        // andere Quelle gewählt: deren Angaben bearbeiten
+        if self.sel != before {
+            if let Some(s) = self.sel.and_then(|i| w.d.sources.get(i)) {
+                self.src = s.clone();
+            }
+        }
+        match r {
+            Done::Ok => {
+                let (pos, mut src) = (self.pos, self.src.clone());
+                if src.key.trim().is_empty() {
+                    src.key = format!("Q{}", w.d.sources.len() + 1);
+                }
+                w.apply(sh.now, |d| {
+                    match d.sources.iter_mut().find(|s| s.id == src.id) {
+                        Some(s) => *s = src.clone(),
+                        None => d.sources.push(src.clone()),
+                    }
+                    fields::set_field(d, pos, Field::Cite { source: src.id })
+                });
+                false
+            }
+            Done::Cancel => false,
+            _ => true,
         }
     }
 }

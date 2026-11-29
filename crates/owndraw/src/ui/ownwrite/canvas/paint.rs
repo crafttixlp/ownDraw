@@ -608,6 +608,9 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
                     if w.view.marks {
                         marks(w, &p, m, l, c(pal.accent));
                     }
+                    if w.view.bookmarks {
+                        bookmark_marks(w, &p, m, l, c(pal.accent));
+                    }
                 }
                 Item::Frame(fb) => frame(w, st, &p, m, fb),
                 Item::Inline(ib) => {
@@ -779,6 +782,43 @@ fn spell_line(w: &Writer, st: &mut State, p: &Painter, m: Map, l: &Line) {
 }
 
 /// Formatierungszeichen einer Zeile: · Leerzeichen, Pfeil für Tabulator, ↵ Zeilenumbruch, ¶ Absatzende.
+/// Textmarken in der Zeile: Klammern um Bereichsmarken, Fähnchen bei Marken ohne Ende (Ansicht ▸ Textmarken).
+fn bookmark_marks(w: &Writer, p: &Painter, m: Map, l: &Line, color: Color32) {
+    let Some(para) = w.d.para(Pos::new(l.story, l.b, 0)) else { return };
+    let top = m.p(0.0, l.y).y + 1.0;
+    let bot = m.p(0.0, l.y + l.h).y - 1.0;
+    let st = Stroke::new(1.2, color);
+    let has_end = |name: &str| {
+        let story = w.d.story(l.story);
+        (l.b..story.blocks.len().min(l.b + 200)).any(|b| story.para(b).is_some_and(|q| q.inlines().iter().any(|(_, i)| matches!(i, Inline::BookmarkEnd(n) if n == name))))
+    };
+    for (o, inl) in para.inlines() {
+        if o < l.start || o > l.end || (o == l.end && !l.last) {
+            continue;
+        }
+        let Some(x) = l.xs.get(o - l.start).map(|x| m.p(*x, 0.0).x) else { continue };
+        match inl {
+            Inline::Bookmark(name) if has_end(name) => {
+                p.line_segment([Pos2::new(x, top), Pos2::new(x, bot)], st);
+                p.line_segment([Pos2::new(x, top), Pos2::new(x + 3.0, top)], st);
+                p.line_segment([Pos2::new(x, bot), Pos2::new(x + 3.0, bot)], st);
+            }
+            Inline::Bookmark(_) => {
+                // Fähnchen
+                p.line_segment([Pos2::new(x, top), Pos2::new(x, bot)], st);
+                let f = (bot - top).clamp(6.0, 14.0) * 0.45;
+                p.add(egui::Shape::convex_polygon(vec![Pos2::new(x, top), Pos2::new(x + f * 1.2, top + f * 0.5), Pos2::new(x, top + f)], color, Stroke::NONE));
+            }
+            Inline::BookmarkEnd(_) => {
+                p.line_segment([Pos2::new(x, top), Pos2::new(x, bot)], st);
+                p.line_segment([Pos2::new(x - 3.0, top), Pos2::new(x, top)], st);
+                p.line_segment([Pos2::new(x - 3.0, bot), Pos2::new(x, bot)], st);
+            }
+            _ => {}
+        }
+    }
+}
+
 fn marks(w: &Writer, p: &Painter, m: Map, l: &Line, color: Color32) {
     let Some(para) = w.d.para(Pos::new(l.story, l.b, 0)) else { return };
     let size = l.segs.first().map(|s| s.size).unwrap_or(l.h * 0.8) * m.k;

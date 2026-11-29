@@ -243,6 +243,15 @@ fn lower(c: char) -> (char, Option<Box<str>>) {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: usize, fmt: &ParaFmt, dark: bool, field: &mut dyn FnMut(&Field, Pos) -> String) -> Prep {
     let base_c = doc.styles.para_style_char(&p.style);
+    // ausgeblendete Textmarken: ihre Zeichen wie verborgener Text behandeln
+    let masked;
+    let p = match hidden_marks(doc, cx, nums, p, s, b) {
+        Some(m) => {
+            masked = m;
+            &masked
+        }
+        None => p,
+    };
     let mut stys: Vec<Sty> = Vec::new();
     let mut atoms: Vec<Atom> = Vec::with_capacity(p.len());
     let mut orig: Vec<char> = Vec::with_capacity(p.len());
@@ -276,8 +285,24 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
                 let pos = Pos::new(s, b, atoms.len());
                 let a = match inl {
                     _ if inl.invisible() => Atom::new(K::Zero, c, 0.0, st),
+                    Inline::Field(Field::Combined { text }) if !cx.field_names => {
+                        // zweizeilig in halber Größe: obere Hälfte der Zeichen über der unteren
+                        let fs = intern(&mut stys, sty_of(doc, cx, &f, &run.a, dark, true, false, false));
+                        let full = stys[fs as usize].clone();
+                        let chars: Vec<char> = text.chars().take(6).collect();
+                        let k = chars.len().div_ceil(2);
+                        let (top, bot): (String, String) = (chars[..k].iter().collect(), chars[k..].iter().collect());
+                        let half = full.size * 0.5;
+                        let (ha, hd) = fonts::metrics(full.font, half);
+                        let up = Sty { size: half, asc: full.asc, desc: 0.0, dy: full.dy - (full.asc - ha) + full.asc * 0.02 - (ha + hd) * 0.5 + ha * 0.1, ..full.clone() };
+                        let down = Sty { size: half, asc: ha, desc: full.desc, dy: full.dy + hd * 0.2, ..full.clone() };
+                        let (iu, id) = (intern(&mut stys, up), intern(&mut stys, down));
+                        let w = stys[iu as usize].width(&top).max(stys[id as usize].width(&bot)).max(1.0);
+                        let alt = format!("\u{1}{id}\u{2}{top}\u{2}{bot}");
+                        Atom { alt: Some(alt.into_boxed_str()), ..Atom::new(K::Field, c, w, iu) }
+                    }
                     Inline::Field(fl) => {
-                        if matches!(fl, Field::PageNumber { .. } | Field::PageCount | Field::Ref { .. } | Field::Stat(Stat::Pages) | Field::Chapter { .. }) {
+                        if matches!(fl, Field::PageNumber { .. } | Field::PageCount | Field::Ref { .. } | Field::Stat(Stat::Pages) | Field::Chapter { .. } | Field::PageVarSet { .. } | Field::PageVarGet) {
                             page_fields = true;
                         }
                         let text = if cx.field_names { fields::field_name(fl).to_string() } else { field(fl, pos) };
@@ -440,6 +465,39 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
         }
     }
     Prep { atoms, stys, base, drop_n, drop_lines: if drop_n > 0 { dc.lines.min(20) } else { 0 }, drop_w, drop_lh, page_fields }
+}
+
+/// Absatz mit ausgeblendeten Textmarken-Bereichen als verborgenem Text; `None`, wenn nichts ausgeblendet ist.
+fn hidden_marks(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: usize) -> Option<Para> {
+    if cx.show_hidden || nums.prop_marks().is_empty() {
+        return None;
+    }
+    let n = p.len();
+    let mut rngs: Vec<(usize, usize)> = Vec::new();
+    for (name, a, e) in nums.prop_marks() {
+        if a.s != s || a.b > b || e.is_some_and(|e| e.b < b) || (e.is_none() && a.b != b) {
+            continue;
+        }
+        if !fields::bookmark_hidden(doc, nums, cx, name, *a) {
+            continue;
+        }
+        let from = if a.b == b { a.o + 1 } else { 0 };
+        let to = match e {
+            Some(e) if e.b == b => e.o,
+            _ => n,
+        };
+        if to > from {
+            rngs.push((from.min(n), to.min(n)));
+        }
+    }
+    if rngs.is_empty() {
+        return None;
+    }
+    let mut q = p.clone();
+    for (a, e) in rngs {
+        q.restyle(a, e, &mut |at| at.p.hidden = Some(true));
+    }
+    Some(q)
 }
 
 /// Zeilenhöhe und Grundlinie (ab Oberkante) aus Ober-/Unterlänge nach dem Zeilenabstand.
@@ -758,7 +816,20 @@ pub(super) fn line(pr: &Prep, g: &Geo, start: usize, li: usize, bounds: (f32, f3
             }
             K::Field | K::Note(_) => {
                 flush(&mut cur, &mut segs);
-                if let Some(t) = &a.alt {
+                if let Some(rest) = a.alt.as_deref().and_then(|t| t.strip_prefix('\u{1}')) {
+                    // kombinierte Zeichen: zwei Textstücke übereinander, jedes in der Mitte der Zeichenbreite
+                    let mut it = rest.split('\u{2}');
+                    let down: u16 = it.next().and_then(|v| v.parse().ok()).unwrap_or(a.st);
+                    let (top, bot) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
+                    let (su, sd) = (pr.sty(a.st), pr.sty(down));
+                    let (wt, wb) = (su.width(top), sd.width(bot));
+                    if !top.is_empty() {
+                        segs.push(su.seg(x + (w - wt) / 2.0, wt, top.to_string(), i, 1));
+                    }
+                    if !bot.is_empty() {
+                        segs.push(sd.seg(x + (w - wb) / 2.0, wb, bot.to_string(), i, 0));
+                    }
+                } else if let Some(t) = &a.alt {
                     if !t.is_empty() {
                         segs.push(pr.sty(a.st).seg(x, w, t.to_string(), i, 1));
                     }

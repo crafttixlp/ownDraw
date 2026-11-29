@@ -50,15 +50,42 @@ pub fn source_entry(src: &Source) -> String {
     if !title.is_empty() {
         parts.push(if title.ends_with(['.', '?', '!']) { title } else { format!("{title}.") });
     }
-    let place: Vec<String> = [t(&src.publisher), t(&src.place)].into_iter().filter(|s| !s.is_empty()).collect();
+    if !src.editor.trim().is_empty() {
+        parts.push(format!("Hrsg. {}.", src.editor.trim()));
+    }
+    // Zeitschrift bzw. Reihe mit Band und Monat
+    let mut inn = [t(&src.journal), t(&src.series)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+    if !src.volume.trim().is_empty() {
+        inn = [inn, format!("Bd. {}", src.volume.trim())].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+    }
+    if !src.month.trim().is_empty() {
+        inn = [inn, t(&src.month)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+    }
+    if !inn.is_empty() {
+        parts.push(format!("In: {inn}."));
+    }
+    if !src.edition.trim().is_empty() {
+        let e = src.edition.trim();
+        parts.push(if e.chars().all(|c| c.is_ascii_digit()) { format!("{e}. Aufl.") } else { format!("{e}.") });
+    }
+    let place: Vec<String> = [t(&src.publisher), t(&src.institution), t(&src.place)].into_iter().filter(|s| !s.is_empty()).collect();
     if !place.is_empty() {
         parts.push(format!("{}.", place.join(", ")));
     }
     if !src.pages.trim().is_empty() {
         parts.push(format!("S. {}.", src.pages.trim()));
     }
+    if !src.isbn.trim().is_empty() {
+        parts.push(format!("ISBN {}.", src.isbn.trim()));
+    }
+    if !src.doi.trim().is_empty() {
+        parts.push(format!("DOI {}.", src.doi.trim()));
+    }
     if !src.url.trim().is_empty() {
         parts.push(t(&src.url));
+    }
+    if !src.note.trim().is_empty() {
+        parts.push(format!("({})", src.note.trim()));
     }
     parts.join(" ")
 }
@@ -68,17 +95,21 @@ pub fn source_entry(src: &Source) -> String {
 /// Ein Eintrag des Verzeichnisses vor dem Erzeugen des Absatzes.
 struct Entry {
     text: String,
+    /// Kapitel- bzw. Listennummer (Baustein „E#“).
+    num: String,
     style: String,
+    /// Ebene 1..=10 (für den Aufbau je Ebene).
+    level: u8,
     /// Absatz, auf den der Eintrag zeigt (für Links).
     target: Option<(u32, usize)>,
-    /// Seitenangabe nach dem Tabulator.
-    page: Option<String>,
+    /// Seitenangabe nach dem Tabulator: Teile mit „fett“ (Haupteinträge).
+    page: Option<Vec<(String, bool)>>,
     indent: f32,
 }
 
 impl Entry {
     fn new(text: String, style: &str) -> Entry {
-        Entry { text, style: style.to_string(), target: None, page: None, indent: 0.0 }
+        Entry { text, num: String::new(), style: style.to_string(), level: 1, target: None, page: None, indent: 0.0 }
     }
 }
 
@@ -96,6 +127,16 @@ fn german_key(s: &str) -> String {
         .collect()
 }
 
+/// Sortier- und Gruppenschlüssel; mit `case` bleiben Groß- und Kleinschreibung getrennt (Kleinbuchstaben zuerst
+/// nur bei sonst gleichem Wort).
+fn sort_key(s: &str, case: bool) -> String {
+    if case {
+        format!("{}\u{0}{}", german_key(s), s.trim())
+    } else {
+        german_key(s)
+    }
+}
+
 /// Beschriftung der Seite mit Index `i` (ab 0).
 fn page_name(lay: &Layout, i: usize) -> String {
     lay.pages.get(i).map(|p| p.label.clone()).filter(|l| !l.is_empty()).unwrap_or_else(|| (i + 1).to_string())
@@ -107,28 +148,40 @@ fn page_of(lay: &Layout, s: u32, b: usize) -> String {
 }
 
 /// Seitenliste „3, 7–9“: Folgen ab drei aufeinanderfolgenden Seiten werden zum Bereich zusammengefasst.
+#[cfg(test)]
 fn page_list(lay: &Layout, pages: &[Option<usize>]) -> String {
-    let mut known: Vec<usize> = pages.iter().flatten().copied().collect();
-    known.sort_unstable();
-    known.dedup();
-    if known.is_empty() {
-        return "?".into();
+    page_parts(lay, &pages.iter().map(|p| (*p, false)).collect::<Vec<_>>()).into_iter().map(|(t, _)| t).collect::<Vec<_>>().join(", ")
+}
+
+/// Wie [`page_list`], aber je Teil mit „fett“ (eine Seite mit Haupteintrag; ein Bereich, wenn eine Seite darin einer ist).
+fn page_parts(lay: &Layout, pages: &[(Option<usize>, bool)]) -> Vec<(String, bool)> {
+    let mut known: Vec<(usize, bool)> = Vec::new();
+    for (p, m) in pages {
+        let Some(p) = p else { continue };
+        match known.iter_mut().find(|k| k.0 == *p) {
+            Some(k) => k.1 |= *m,
+            None => known.push((*p, *m)),
+        }
     }
-    let mut out: Vec<String> = Vec::new();
+    known.sort_unstable();
+    if known.is_empty() {
+        return vec![("?".into(), false)];
+    }
+    let mut out: Vec<(String, bool)> = Vec::new();
     let mut i = 0;
     while i < known.len() {
         let mut j = i;
-        while j + 1 < known.len() && known[j + 1] == known[j] + 1 {
+        while j + 1 < known.len() && known[j + 1].0 == known[j].0 + 1 {
             j += 1;
         }
         if j - i >= 2 {
-            out.push(format!("{}–{}", page_name(lay, known[i]), page_name(lay, known[j])));
+            out.push((format!("{}–{}", page_name(lay, known[i].0), page_name(lay, known[j].0)), known[i..=j].iter().any(|k| k.1)));
         } else {
-            out.extend(known[i..=j].iter().map(|p| page_name(lay, *p)));
+            out.extend(known[i..=j].iter().map(|p| (page_name(lay, p.0), p.1)));
         }
         i = j + 1;
     }
-    out.join(", ")
+    out
 }
 
 /// Absätze, die in Verzeichnisse eingehen: Lesereihenfolge, ohne Kopf-/Fußzeilen und ohne Verzeichnisabsätze.
@@ -146,10 +199,20 @@ fn counted_paras(doc: &Doc) -> Vec<(u32, usize)> {
     v
 }
 
+/// Gehört der Rahmen ins Objektverzeichnis (Formeln, Diagramme, Zeichnungen je nach Auswahl)?
+fn object_kind(f: &Frame, objs: &[bool; 3]) -> bool {
+    match &f.kind {
+        FrameKind::Formula { .. } => objs[0],
+        FrameKind::Chart { .. } => objs[1],
+        FrameKind::Shape { .. } | FrameKind::Drawing { .. } | FrameKind::Fontwork { .. } => objs[2],
+        _ => false,
+    }
+}
+
 fn collect(doc: &Doc, def: &IndexDef, lay: &Layout) -> Vec<Entry> {
     let nums = Numbers::new(doc);
     let paras = counted_paras(doc);
-    let page = |s: u32, b: usize| if def.page_numbers { Some(page_of(lay, s, b)) } else { None };
+    let page = |s: u32, b: usize| if def.page_numbers { Some(vec![(page_of(lay, s, b), false)]) } else { None };
     let mut out: Vec<Entry> = Vec::new();
     match def.kind {
         IndexKind::Toc => {
@@ -162,11 +225,10 @@ fn collect(doc: &Doc, def: &IndexDef, lay: &Layout) -> Vec<Entry> {
                     let lvl = if (1..=maxl).contains(&ol) { Some(ol) } else { def.from_styles.iter().find(|(n, _)| *n == p.style).map(|(_, l)| (*l).clamp(1, 10)) };
                     if let Some(l) = lvl {
                         let text = display_text(doc, &nums, s, b);
-                        let text = text.trim();
-                        let num = nums.number(s, b).unwrap_or("");
-                        let full = if num.is_empty() { text.to_string() } else { format!("{num} {text}").trim().to_string() };
-                        if !full.is_empty() {
-                            out.push(Entry { target: Some((s, b)), page: page(s, b), ..Entry::new(full, &style(l)) });
+                        let text = text.trim().to_string();
+                        let num = nums.number(s, b).unwrap_or("").to_string();
+                        if !text.is_empty() || !num.is_empty() {
+                            out.push(Entry { num, level: l, target: Some((s, b)), page: page(s, b), ..Entry::new(text, &style(l)) });
                         }
                     }
                 }
@@ -174,7 +236,7 @@ fn collect(doc: &Doc, def: &IndexDef, lay: &Layout) -> Vec<Entry> {
                     for (_, i) in p.inlines() {
                         if let Inline::IndexMark { entry, index, level, .. } = i {
                             if index == "toc" && !entry.trim().is_empty() {
-                                out.push(Entry { target: Some((s, b)), page: page(s, b), ..Entry::new(entry.trim().to_string(), &style((*level).max(1))) });
+                                out.push(Entry { level: (*level).clamp(1, 10), target: Some((s, b)), page: page(s, b), ..Entry::new(entry.trim().to_string(), &style((*level).max(1))) });
                             }
                         }
                     }
@@ -190,6 +252,19 @@ fn collect(doc: &Doc, def: &IndexDef, lay: &Layout) -> Vec<Entry> {
                 if p.inlines().iter().any(|(_, i)| matches!(i, Inline::Field(Field::Seq { cat }) if cat.trim().to_lowercase() == want)) {
                     let text = display_text(doc, &nums, s, b);
                     out.push(Entry { target: Some((s, b)), page: page(s, b), ..Entry::new(text.trim().to_string(), style) });
+                }
+            }
+        }
+        IndexKind::Objects => {
+            for (s, b) in paras {
+                let Some(p) = doc.story(s).para(b) else { continue };
+                for (_, i) in p.inlines() {
+                    let Inline::Frame(id) = i else { continue };
+                    let Some(f) = doc.frames.get(id) else { continue };
+                    if object_kind(f, &def.objects) {
+                        let name = if f.name.trim().is_empty() { f.label().to_string() } else { f.name.trim().to_string() };
+                        out.push(Entry { target: Some((s, b)), page: page(s, b), ..Entry::new(name, "Abbildungsverzeichnis 1") });
+                    }
                 }
             }
         }
@@ -222,52 +297,56 @@ fn collect(doc: &Doc, def: &IndexDef, lay: &Layout) -> Vec<Entry> {
             }
         }
         IndexKind::Alphabetical => {
+            /// Eine Marke: Pfad (1. Schlüssel, 2. Schlüssel, Eintrag), Seite, Haupteintrag.
             struct Mark {
-                main: String,
-                sub: Option<String>,
+                path: Vec<String>,
+                keys: Vec<String>,
                 page: Option<usize>,
+                main: bool,
             }
+            let case = def.case_sensitive;
             let mut marks: Vec<Mark> = Vec::new();
             for (s, b) in paras {
                 let Some(p) = doc.story(s).para(b) else { continue };
                 for (_, i) in p.inlines() {
-                    if let Inline::IndexMark { entry, key, index, .. } = i {
-                        let (e, k) = (entry.trim(), key.trim());
-                        if !index.is_empty() || (e.is_empty() && k.is_empty()) {
+                    if let Inline::IndexMark { entry, key, index, key2, main, .. } = i {
+                        if !index.is_empty() {
                             continue;
                         }
-                        let (main, sub) = if k.is_empty() { (e, None) } else { (k, Some(e).filter(|x| !x.is_empty())) };
-                        marks.push(Mark { main: main.to_string(), sub: sub.map(str::to_string), page: lay.page_of_block(s, b) });
+                        let path: Vec<String> = [key.trim(), key2.trim(), entry.trim()].into_iter().filter(|x| !x.is_empty()).map(str::to_string).collect();
+                        if path.is_empty() {
+                            continue;
+                        }
+                        let keys = path.iter().map(|x| sort_key(x, case)).collect();
+                        marks.push(Mark { path, keys, page: lay.page_of_block(s, b), main: *main && def.main_bold });
                     }
                 }
             }
-            marks.sort_by(|a, b| (german_key(&a.main), a.main.as_str(), a.sub.as_deref().map(german_key)).cmp(&(german_key(&b.main), b.main.as_str(), b.sub.as_deref().map(german_key))));
-            let pages = |ms: &[&Mark]| if def.page_numbers { Some(page_list(lay, &ms.iter().map(|m| m.page).collect::<Vec<_>>())) } else { None };
-            let (mut i, mut last) = (0, None);
+            marks.sort_by(|a, b| a.keys.cmp(&b.keys));
+            let mut last_letter = None;
+            let mut emitted: Vec<String> = Vec::new();
+            let mut i = 0;
             while i < marks.len() {
-                let k = german_key(&marks[i].main);
+                // alle Marken mit demselben Pfad
                 let mut j = i;
-                while j < marks.len() && german_key(&marks[j].main) == k {
+                while j < marks.len() && marks[j].keys == marks[i].keys {
                     j += 1;
                 }
-                let group = &marks[i..j];
-                let letter = k.chars().next().filter(|c| c.is_alphabetic()).map(|c| c.to_uppercase().next().unwrap_or(c)).unwrap_or('#');
-                if last != Some(letter) {
+                let m = &marks[i];
+                let letter = m.keys[0].chars().next().filter(|c| c.is_alphabetic()).map(|c| c.to_uppercase().next().unwrap_or(c)).unwrap_or('#');
+                if last_letter != Some(letter) {
                     out.push(Entry::new(letter.to_string(), "Stichwortverzeichnis Trenner"));
-                    last = Some(letter);
+                    last_letter = Some(letter);
+                    emitted.clear();
                 }
-                let own: Vec<&Mark> = group.iter().filter(|m| m.sub.is_none()).collect();
-                out.push(Entry { page: if own.is_empty() { None } else { pages(&own) }, ..Entry::new(group[0].main.clone(), "Stichwortverzeichnis 1") });
-                let subs: Vec<&Mark> = group.iter().filter(|m| m.sub.is_some()).collect();
-                let mut a = 0;
-                while a < subs.len() {
-                    let sk = german_key(subs[a].sub.as_deref().unwrap_or(""));
-                    let mut z = a;
-                    while z < subs.len() && german_key(subs[z].sub.as_deref().unwrap_or("")) == sk {
-                        z += 1;
-                    }
-                    out.push(Entry { page: pages(&subs[a..z]), indent: 14.0, ..Entry::new(subs[a].sub.clone().unwrap_or_default(), "Stichwortverzeichnis 1") });
-                    a = z;
+                // fehlende übergeordnete Ebenen ohne eigene Seiten
+                let depth = m.keys.len();
+                let same = emitted.iter().zip(&m.keys).take_while(|(a, b)| a == b).count();
+                emitted.truncate(same);
+                for d in same..depth {
+                    let pages = if d + 1 == depth && def.page_numbers { Some(page_parts(lay, &marks[i..j].iter().map(|x| (x.page, x.main)).collect::<Vec<_>>())) } else { None };
+                    out.push(Entry { page: pages, level: d as u8 + 1, indent: 14.0 * d as f32, ..Entry::new(m.path[d].clone(), "Stichwortverzeichnis 1") });
+                    emitted.push(m.keys[d].clone());
                 }
                 i = j;
             }
@@ -276,37 +355,139 @@ fn collect(doc: &Doc, def: &IndexDef, lay: &Layout) -> Vec<Entry> {
     out
 }
 
+/// Baustein des Eintragsaufbaus.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Token {
+    /// Kapitelnummer („E#“), Eintragstext („E“), Tabulator mit Füllzeichen („T.“), Seitenzahl („#“),
+    /// Hyperlink-Anfang/-Ende („LS“/„LE“), fester Text.
+    Chapter,
+    Entry,
+    Tab(Option<char>),
+    Page,
+    LinkStart,
+    LinkEnd,
+    Text(String),
+}
+
+/// Liest einen Eintragsaufbau („LS E# E T. # LE“, Text in Anführungszeichen); Unbekanntes wird zu Text.
+pub fn parse_structure(s: &str) -> Vec<Token> {
+    let ch: Vec<char> = s.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < ch.len() {
+        if ch[i].is_whitespace() {
+            i += 1;
+            continue;
+        }
+        if ch[i] == '"' {
+            let mut t = String::new();
+            i += 1;
+            while i < ch.len() && ch[i] != '"' {
+                t.push(ch[i]);
+                i += 1;
+            }
+            i += 1;
+            out.push(Token::Text(t));
+            continue;
+        }
+        let st = i;
+        while i < ch.len() && !ch[i].is_whitespace() && ch[i] != '"' {
+            i += 1;
+        }
+        let w: String = ch[st..i].iter().collect();
+        out.push(match w.as_str() {
+            "E#" => Token::Chapter,
+            "E" => Token::Entry,
+            "#" => Token::Page,
+            "LS" => Token::LinkStart,
+            "LE" => Token::LinkEnd,
+            "T" => Token::Tab(None),
+            _ if w.starts_with('T') && w.chars().count() == 2 => Token::Tab(w.chars().nth(1)),
+            _ => Token::Text(w),
+        });
+    }
+    out
+}
+
+/// Schreibt einen Eintragsaufbau zurück (Gegenstück zu [`parse_structure`]).
+pub fn structure_text(t: &[Token]) -> String {
+    t.iter()
+        .map(|x| match x {
+            Token::Chapter => "E#".to_string(),
+            Token::Entry => "E".into(),
+            Token::Tab(None) => "T".into(),
+            Token::Tab(Some(c)) => format!("T{c}"),
+            Token::Page => "#".into(),
+            Token::LinkStart => "LS".into(),
+            Token::LinkEnd => "LE".into(),
+            Token::Text(s) => format!("\"{s}\""),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Standardaufbau eines Eintrags.
+pub fn default_structure(def: &IndexDef) -> Vec<Token> {
+    let mut v = Vec::new();
+    let link = def.links && def.kind != IndexKind::Alphabetical && def.kind != IndexKind::Bibliography;
+    if link {
+        v.push(Token::LinkStart);
+    }
+    if def.kind == IndexKind::Toc {
+        v.push(Token::Chapter);
+    }
+    v.push(Token::Entry);
+    if def.page_numbers && def.kind != IndexKind::Bibliography {
+        let fill = if def.leader == ' ' || def.leader == '\0' { None } else { Some(def.leader) };
+        v.push(Token::Tab(fill));
+        v.push(Token::Page);
+    }
+    if link {
+        v.push(Token::LinkEnd);
+    }
+    v
+}
+
+/// Aufbau für Ebene `level` (1..=10): eigener Eintrag aus [`IndexDef::structure`] oder der Standard.
+pub fn structure_for(def: &IndexDef, level: u8) -> Vec<Token> {
+    let i = (level.clamp(1, 10) - 1) as usize;
+    match def.structure.get(i).filter(|s| !s.trim().is_empty()) {
+        Some(s) => parse_structure(s),
+        None => default_structure(def),
+    }
+}
+
 /// Erzeugt Titel- und Eintragsabsätze (vergibt dabei Kennungen für Linkziele).
 fn build(doc: &mut Doc, sec: u32, def: &IndexDef, lay: &Layout) -> Vec<Para> {
     let entries = collect(doc, def, lay);
     let width = doc.styles.page_or_default("Standard").p.content_w();
+    let uses_link = |l: u8| structure_for(def, l).contains(&Token::LinkStart);
     // Linkziele bekommen eine Kennung
     let mut ids: HashMap<(u32, usize), u32> = HashMap::new();
-    if def.links {
-        for t in entries.iter().filter_map(|e| e.target) {
-            if ids.contains_key(&t) {
-                continue;
-            }
-            let have = doc.story(t.0).para(t.1).map(|p| p.id).unwrap_or(0);
-            let id = if have != 0 {
-                have
-            } else {
-                let n = doc.id();
-                match doc.stories.get_mut(&t.0).and_then(|st| st.para_mut(t.1)) {
-                    Some(p) => {
-                        p.id = n;
-                        n
-                    }
-                    None => 0,
-                }
-            };
-            ids.insert(t, id);
+    for e in entries.iter().filter(|e| uses_link(e.level)) {
+        let Some(t) = e.target else { continue };
+        if ids.contains_key(&t) {
+            continue;
         }
+        let have = doc.story(t.0).para(t.1).map(|p| p.id).unwrap_or(0);
+        let id = if have != 0 {
+            have
+        } else {
+            let n = doc.id();
+            match doc.stories.get_mut(&t.0).and_then(|st| st.para_mut(t.1)) {
+                Some(p) => {
+                    p.id = n;
+                    n
+                }
+                None => 0,
+            }
+        };
+        ids.insert(t, id);
     }
     let title_style = match def.kind {
         IndexKind::Toc => "Inhaltsverzeichnis Überschrift",
         IndexKind::Alphabetical => "Stichwortverzeichnis Überschrift",
-        IndexKind::Figures => "Abbildungsverzeichnis Überschrift",
+        IndexKind::Figures | IndexKind::Objects => "Abbildungsverzeichnis Überschrift",
         IndexKind::Tables => "Tabellenverzeichnis Überschrift",
         IndexKind::User => "Benutzerverzeichnis Überschrift",
         IndexKind::Bibliography => "Literaturverzeichnis Überschrift",
@@ -315,28 +496,168 @@ fn build(doc: &mut Doc, sec: u32, def: &IndexDef, lay: &Layout) -> Vec<Para> {
     if !def.title.trim().is_empty() {
         out.push(Para { sec, ..Para::with_text(title_style, &def.title) });
     }
-    let fill = if def.leader == ' ' || def.leader == '\0' { None } else { Some(def.leader) };
     for e in entries {
-        let mut text = e.text.clone();
+        // Trenner (Buchstaben) im Stichwortverzeichnis bleiben schlicht
+        let tokens = if e.style == "Stichwortverzeichnis Trenner" { vec![Token::Entry] } else { structure_for(def, e.level) };
         let mut props = ParaProps::default();
-        if let Some(pg) = e.page.as_ref().filter(|_| def.page_numbers) {
-            text.push('\t');
-            text.push_str(pg);
-            props.tabs = Some(vec![Tab { pos: width, kind: TabKind::Right, fill }]);
+        let mut runs: Vec<Run> = Vec::new();
+        let link = e.target.and_then(|t| ids.get(&t)).filter(|id| **id != 0).map(|id| format!("#p{id}"));
+        let mut in_link = false;
+        let mut tabs: Vec<Tab> = Vec::new();
+        let attr = |in_link: bool| Attr { link: if in_link { link.clone().unwrap_or_default() } else { String::new() }, ..Attr::default() };
+        for t in &tokens {
+            match t {
+                Token::LinkStart => in_link = link.is_some(),
+                Token::LinkEnd => in_link = false,
+                Token::Chapter => {
+                    if !e.num.is_empty() {
+                        runs.push(Run::new(&format!("{} ", e.num), attr(in_link)));
+                    }
+                }
+                Token::Entry => runs.push(Run::new(&e.text, attr(in_link))),
+                Token::Text(s) => runs.push(Run::new(s, attr(in_link))),
+                Token::Tab(fill) => {
+                    if e.page.is_none() && !tokens.iter().any(|x| matches!(x, Token::Text(_))) {
+                        continue;
+                    }
+                    runs.push(Run::new("\t", attr(in_link)));
+                    if tabs.is_empty() {
+                        tabs.push(Tab { pos: width, kind: TabKind::Right, fill: *fill });
+                    }
+                }
+                Token::Page => {
+                    if let Some(parts) = &e.page {
+                        for (k, (pg, bold)) in parts.iter().enumerate() {
+                            if k > 0 {
+                                runs.push(Run::new(", ", attr(in_link)));
+                            }
+                            let mut a = attr(in_link);
+                            if *bold {
+                                a.p.bold = Some(true);
+                            }
+                            runs.push(Run::new(pg, a));
+                        }
+                    }
+                }
+            }
+        }
+        // Tabulator am Ende ohne Seitenzahl entfernen
+        while runs.last().is_some_and(|r| r.t == "\t") {
+            runs.pop();
+        }
+        if runs.iter().any(|r| r.t.contains('\t')) && !tabs.is_empty() {
+            props.tabs = Some(tabs);
         }
         if e.indent > 0.0 {
             props.indent_left = Some(e.indent);
         }
-        let mut attr = Attr::default();
-        if let Some(id) = e.target.and_then(|t| ids.get(&t)).filter(|id| **id != 0) {
-            attr.link = format!("#p{id}");
+        if runs.is_empty() {
+            runs.push(Run::default());
         }
-        out.push(Para { style: e.style, p: props, runs: vec![Run::new(&text, attr)], sec, ..Para::default() });
+        let mut p = Para { style: e.style, p: props, runs, sec, ..Para::default() };
+        p.normalize();
+        out.push(p);
     }
     if out.is_empty() {
         out.push(Para { sec, ..Para::default() });
     }
     out
+}
+
+// ---------------------------------------------------------------- Konkordanzdatei
+
+/// Eine Zeile der Konkordanzdatei.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Concord {
+    pub search: String,
+    pub entry: String,
+    pub key: String,
+    pub key2: String,
+    pub case: bool,
+    pub word: bool,
+}
+
+/// Liest eine Konkordanzdatei: je Zeile „Suchbegriff;Eintrag;1. Schlüssel;2. Schlüssel;Groß/Klein;Ganze Wörter“
+/// (fehlende Spalten leer bzw. 0; Zeilen mit „#“ am Anfang sind Kommentare).
+pub fn parse_concordance(text: &str) -> Vec<Concord> {
+    let mut v = Vec::new();
+    for line in text.lines() {
+        let l = line.trim_end_matches('\r');
+        if l.trim().is_empty() || l.trim_start().starts_with('#') {
+            continue;
+        }
+        let c: Vec<&str> = l.split(';').collect();
+        let get = |i: usize| c.get(i).map(|s| s.trim().to_string()).unwrap_or_default();
+        let flag = |i: usize| matches!(get(i).as_str(), "1" | "ja" | "j" | "x" | "true" | "wahr");
+        let search = get(0);
+        if search.is_empty() {
+            continue;
+        }
+        let entry = get(1);
+        v.push(Concord { entry: if entry.is_empty() { search.clone() } else { entry }, search, key: get(2), key2: get(3), case: flag(4), word: flag(5) });
+    }
+    v
+}
+
+/// Fundstellen (Zeichenabstände) eines Suchbegriffs in einem Text.
+fn find_all(text: &[char], needle: &[char], case: bool, word: bool) -> Vec<usize> {
+    let mut v = Vec::new();
+    if needle.is_empty() || needle.len() > text.len() {
+        return v;
+    }
+    let eq = |a: char, b: char| if case { a == b } else { a.to_lowercase().eq(b.to_lowercase()) };
+    let mut i = 0;
+    while i + needle.len() <= text.len() {
+        if needle.iter().enumerate().all(|(k, c)| eq(text[i + k], *c)) {
+            // eingebettete Elemente (z. B. schon gesetzte Marken) trennen keine Wörter
+            let before = text[..i].iter().rev().find(|c| **c != OBJ).is_none_or(|c| !c.is_alphanumeric());
+            let after = text[i + needle.len()..].iter().find(|c| **c != OBJ).is_none_or(|c| !c.is_alphanumeric());
+            if !word || (before && after) {
+                v.push(i);
+                i += needle.len();
+                continue;
+            }
+        }
+        i += 1;
+    }
+    v
+}
+
+/// Markiert alle Fundstellen der Konkordanzdatei mit Stichwort-Marken (vor dem Fundwort); schon vorhandene gleiche
+/// Marken davor bleiben stehen. Liefert die Zahl neuer Marken.
+pub fn apply_concordance(doc: &mut Doc, text: &str) -> usize {
+    let rules = parse_concordance(text);
+    if rules.is_empty() {
+        return 0;
+    }
+    let mut n = 0;
+    for (s, b) in counted_paras(doc) {
+        let Some(p) = doc.story(s).para(b) else { continue };
+        let chars: Vec<char> = p.text().chars().collect();
+        // (Abstand, Marke) – Fundstellen in Elementen (OBJ) zählen nicht
+        let mut todo: Vec<(usize, Inline)> = Vec::new();
+        for r in &rules {
+            let needle: Vec<char> = r.search.chars().collect();
+            for at in find_all(&chars, &needle, r.case, r.word) {
+                let exists = (0..at).rev().take_while(|o| matches!(p.inline_at(*o), Some(Inline::IndexMark { .. }))).any(|o| matches!(p.inline_at(o), Some(Inline::IndexMark { entry, key, index, .. }) if *entry == r.entry && *key == r.key && index.is_empty()));
+                if !exists && !todo.iter().any(|(o, _)| *o == at) {
+                    todo.push((at, Inline::IndexMark { entry: r.entry.clone(), key: r.key.clone(), index: String::new(), level: 0, key2: r.key2.clone(), main: false }));
+                }
+            }
+        }
+        if todo.is_empty() {
+            continue;
+        }
+        todo.sort_by_key(|t| std::cmp::Reverse(t.0));
+        if let Some(pm) = doc.stories.get_mut(&s).and_then(|st| st.para_mut(b)) {
+            for (at, inl) in todo {
+                let a = pm.attr_at(at);
+                pm.insert_inline(at, inl, &a);
+                n += 1;
+            }
+        }
+    }
+    n
 }
 
 // ---------------------------------------------------------------- Verwalten
@@ -393,6 +714,9 @@ pub fn insert_index(doc: &mut Doc, pos: Pos, def: IndexDef, lay: &Layout) -> u32
 /// Erzeugt den Inhalt eines Verzeichnisses neu; `false`, wenn der Bereich kein Verzeichnis ist.
 pub fn update_index(doc: &mut Doc, sec: u32, lay: &Layout) -> bool {
     let Some(def) = doc.sections.get(&sec).and_then(|s| s.index.clone()) else { return false };
+    if def.kind == IndexKind::Alphabetical && !def.concordance.trim().is_empty() {
+        apply_concordance(doc, &def.concordance);
+    }
     let Some((s, a, b)) = section_range(doc, sec) else { return false };
     let paras = build(doc, sec, &def, lay);
     let st = doc.story_mut(s);
@@ -445,7 +769,7 @@ mod tests {
     use crate::ownwrite::style::LIST_OUTLINE;
 
     fn mark(entry: &str, key: &str, index: &str) -> Inline {
-        Inline::IndexMark { entry: entry.into(), key: key.into(), index: index.into(), level: 0 }
+        Inline::IndexMark { entry: entry.into(), key: key.into(), index: index.into(), level: 0, key2: String::new(), main: false }
     }
     fn text_para(style: &str, text: &str, inl: Vec<Inline>) -> Para {
         let mut p = Para::with_text(style, text);
@@ -526,6 +850,8 @@ mod tests {
         assert_eq!(source_entry(&d.sources[1]), "Kern, Eva (2021). Gärten.");
         assert_eq!(source_entry(&Source::default()), "");
         assert_eq!(source_entry(&Source { author: "Kern, E.".into(), title: "Wie?".into(), pages: "3–4".into(), ..Default::default() }), "Kern, E. Wie? S. 3–4.");
+        let s = Source { author: "Eva Kern".into(), title: "Böden".into(), journal: "Gartenwelt".into(), volume: "12".into(), edition: "2".into(), isbn: "978-3".into(), doi: "10.1/x".into(), note: "gekürzt".into(), ..Default::default() };
+        assert_eq!(source_entry(&s), "Eva Kern. Böden. In: Gartenwelt Bd. 12. 2. Aufl. ISBN 978-3. DOI 10.1/x. (gekürzt)");
     }
 
     #[test]
@@ -684,5 +1010,86 @@ mod tests {
         // Namen sind eindeutig
         let names: Vec<&str> = d.sections.values().map(|s| s.name.as_str()).collect();
         assert_ne!(names[0], names[1]);
+    }
+
+    fn mark2(entry: &str, key: &str, key2: &str, main: bool) -> Inline {
+        Inline::IndexMark { entry: entry.into(), key: key.into(), index: String::new(), level: 0, key2: key2.into(), main }
+    }
+
+    #[test]
+    fn stichwortverzeichnis_zweiter_schluessel_haupteintrag_und_schreibweise() {
+        let mut d = Doc::new();
+        let paras = vec![
+            text_para("Textkörper", "Eins ", vec![mark2("Dach", "Haus", "Teile", true), mark2("apfel", "", "", false)]),
+            text_para("Textkörper", "Zwei ", vec![mark2("Dach", "Haus", "Teile", false), mark2("Apfel", "", "", false)]),
+            Para::with_text("Textkörper", "Ende"),
+        ];
+        d.stories.insert(BODY, Story::from_paras(paras));
+        let e = d.end(BODY);
+        let sec = insert_index(&mut d, e, IndexDef { kind: IndexKind::Alphabetical, title: "S".into(), ..IndexDef::default() }, &Layout::default());
+        let lay = lay_for(&d, &[&["Eins"], &["Zwei"]]);
+        assert!(update_index(&mut d, sec, &lay));
+        let t = section_texts(&d, sec);
+        assert_eq!(t, ["S", "A", "apfel\t1, 2", "H", "Haus", "Teile", "Dach\t1, 2"]);
+        // Haupteintrag: Seite 1 fett, Seite 2 nicht
+        let dach = d.body().blocks.iter().filter(|b| b.sec() == sec).filter_map(|b| b.as_para()).find(|p| p.text().starts_with("Dach")).unwrap();
+        let bold_at = |o: usize| dach.attr_at(o + 1).p.bold == Some(true);
+        let tab = dach.text().find('\t').unwrap();
+        assert!(bold_at(tab + 1) && !bold_at(tab + 4));
+        // Groß-/Kleinschreibung unterscheiden
+        d.sections.get_mut(&sec).unwrap().index.as_mut().unwrap().case_sensitive = true;
+        let lay = lay_for(&d, &[&["Eins"], &["Zwei"]]);
+        update_index(&mut d, sec, &lay);
+        let t = section_texts(&d, sec);
+        assert!(t.contains(&"apfel\t1".to_string()) && t.contains(&"Apfel\t2".to_string()), "{t:?}");
+        // eigener Eintragsaufbau
+        let def = d.sections.get_mut(&sec).unwrap().index.as_mut().unwrap();
+        def.case_sensitive = false;
+        def.structure = vec!["E \" – S. \" #".into()];
+        update_index(&mut d, sec, &lay);
+        assert!(section_texts(&d, sec).contains(&"apfel – S. 1, 2".to_string()));
+    }
+
+    #[test]
+    fn konkordanzdatei_und_eintragsaufbau() {
+        let rules = parse_concordance("# Kommentar\nGarten;Gärten;Natur;;0;1\nHaus\n;leer\n");
+        assert_eq!(rules.len(), 2);
+        assert_eq!((rules[0].entry.as_str(), rules[0].key.as_str(), rules[0].word), ("Gärten", "Natur", true));
+        assert_eq!(rules[1].entry, "Haus");
+        let mut d = Doc::new();
+        d.stories.insert(BODY, Story::from_paras(vec![Para::with_text("Textkörper", "Im Garten steht ein Haus, im Gartenhaus nicht.")]));
+        assert_eq!(apply_concordance(&mut d, "Garten;Gärten;Natur;;0;1\nhaus"), 3);
+        // zweites Anwenden setzt keine doppelten Marken
+        assert_eq!(apply_concordance(&mut d, "Garten;Gärten;Natur;;0;1\nhaus"), 0);
+        assert_eq!(apply_concordance(&mut d, ""), 0);
+        // Eintragsaufbau lesen und schreiben
+        let t = parse_structure("LS E# E T. # LE \"(x)\" Tz");
+        assert_eq!(t, [Token::LinkStart, Token::Chapter, Token::Entry, Token::Tab(Some('.')), Token::Page, Token::LinkEnd, Token::Text("(x)".into()), Token::Tab(Some('z'))]);
+        assert_eq!(parse_structure(&structure_text(&t)), t);
+        assert!(parse_structure("").is_empty());
+        let _ = parse_structure("\"offen");
+        let def = IndexDef::default();
+        assert_eq!(structure_for(&def, 0), default_structure(&def));
+        assert_eq!(structure_for(&def, 200), default_structure(&def));
+    }
+
+    #[test]
+    fn objektverzeichnis() {
+        let mut d = Doc::new();
+        let mut p = Para::with_text("Textkörper", "Formel hier ");
+        let add = |d: &mut Doc, p: &mut Para, kind: FrameKind, name: &str| {
+            let id = d.id();
+            d.frames.insert(id, Frame { kind, name: name.into(), anchor: crate::ownwrite::props::Anchor::AsChar, ..Frame::default() });
+            let o = p.len();
+            p.insert_inline(o, Inline::Frame(id), &Attr::default());
+        };
+        add(&mut d, &mut p, FrameKind::Formula { src: "a+b".into() }, "Formel1");
+        add(&mut d, &mut p, FrameKind::Chart { kind: Default::default(), title: String::new(), data: vec![], legend: false }, "Diagramm1");
+        d.stories.insert(BODY, Story::from_paras(vec![p]));
+        let sec = insert_index(&mut d, Pos::body(0, 0), IndexDef { kind: IndexKind::Objects, title: "Objekte".into(), page_numbers: false, ..IndexDef::default() }, &Layout::default());
+        assert_eq!(section_texts(&d, sec), ["Objekte", "Formel1", "Diagramm1"]);
+        d.sections.get_mut(&sec).unwrap().index.as_mut().unwrap().objects = [false, true, false];
+        update_index(&mut d, sec, &Layout::default());
+        assert_eq!(section_texts(&d, sec), ["Objekte", "Diagramm1"]);
     }
 }

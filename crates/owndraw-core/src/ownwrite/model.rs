@@ -85,6 +85,10 @@ pub enum RefShow {
     Caption,
     /// „oben“/„unten“.
     AboveBelow,
+    /// Nur die eigene Nummer ohne übergeordnete Ebenen („1“ statt „2.1“).
+    NumberNoContext,
+    /// Nummer mit allen übergeordneten Ebenen („2.1.3“).
+    NumberFull,
 }
 
 /// Ziel eines Querverweises.
@@ -122,6 +126,11 @@ pub enum Info {
     Created,
     Modified,
     FileName,
+    /// Bearbeitungszeit (Summe), gedruckt am, Versionsnummer, Name der Dokumentvorlage.
+    EditTime,
+    Printed,
+    Revision,
+    Template,
 }
 
 /// Was das Kapitel-Feld zeigt.
@@ -154,21 +163,107 @@ pub enum Field {
     Ref { target: RefTarget, show: RefShow },
     /// Nummernkreis (Beschriftungen): Kategorie „Abbildung“, „Tabelle“, „Text“, „Zeichnung“ …
     Seq { cat: String },
-    /// Benutzerfeld: Variable setzen (unsichtbar, wenn `show` false) bzw. anzeigen.
-    SetVar { name: String, value: String, show: bool },
-    GetVar { name: String },
-    /// Eingabefeld.
-    Input { hint: String, text: String },
-    /// Platzhalter („<Hier klicken>“).
-    Placeholder { hint: String },
+    /// Benutzerfeld: Variable setzen (unsichtbar, wenn `show` false) bzw. anzeigen; `fmt` = Zahlenformat
+    /// ([`super::cond::NUM_FORMATS`], leer = Standard).
+    SetVar {
+        name: String,
+        value: String,
+        show: bool,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        fmt: String,
+    },
+    GetVar {
+        name: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        fmt: String,
+    },
+    /// Eingabefeld; `var` nicht leer = setzt diese Variable auf den eingegebenen Text.
+    Input {
+        hint: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        var: String,
+    },
+    /// Platzhalter („<Hier klicken>“); ein Klick wählt ihn aus bzw. fügt Tabelle, Bild, Rahmen oder Objekt ein.
+    Placeholder {
+        hint: String,
+        #[serde(default, skip_serializing_if = "PlaceholderKind::is_text")]
+        kind: PlaceholderKind,
+    },
     /// Seriendruckfeld (Spaltenname der Datenquelle).
     Merge { name: String },
     /// Literaturverweis auf [`Source::id`].
     Cite { source: u32 },
-    /// Formel („=sum(<A1:B2>)“, „=3*4“), in Tabellen mit Zellbezügen.
-    Formula { expr: String },
-    /// Bedingter/versteckter Text: zeigt `text`, wenn `hidden` false.
-    Hidden { text: String, hidden: bool },
+    /// Formel („=sum(<A1:B2>)“, „=3*4“), in Tabellen mit Zellbezügen; `fmt` = Zahlenformat.
+    Formula {
+        expr: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        fmt: String,
+    },
+    /// Versteckter Text: zeigt `text`, wenn `hidden` false. Ist `cond` gesetzt, entscheidet die Bedingung
+    /// ([`super::cond`]): erfüllt = verborgen.
+    Hidden {
+        text: String,
+        hidden: bool,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        cond: String,
+    },
+    /// Bedingter Text: `then`, wenn die Bedingung erfüllt ist, sonst `other`.
+    Cond { cond: String, then: String, other: String },
+    /// Versteckter Absatz: der ganze Absatz entfällt, wenn die Bedingung erfüllt ist (leer = immer);
+    /// Ansicht ▸ „Ausgeblendete Absätze“ zeigt ihn trotzdem.
+    HiddenPara { cond: String },
+    /// Eingabeliste: Auswahl aus `items` (Klick im Blatt öffnet die Auswahl).
+    DropDown { name: String, items: Vec<String>, value: String },
+    /// Kombinierte Zeichen: bis zu 6 Zeichen zweizeilig in der Breite eines Zeichens.
+    Combined { text: String },
+    /// Benutzerdefinierte Dokumenteigenschaft ([`Meta::custom`]).
+    CustomInfo { name: String },
+    /// Absender aus den Benutzerdaten der App: `part` = „name“, „vorname“, „nachname“, „firma“, „strasse“, „plz“,
+    /// „ort“, „land“, „telefon“, „email“, „position“, „kuerzel“.
+    Sender { part: String },
+    /// Benutzerfeld ([`Doc::user_fields`]).
+    User { name: String },
+    /// Seitenvariable setzen (unsichtbar): ab hier zählt die Seitenvariable mit Versatz `offset`; `on` false = aus.
+    PageVarSet { on: bool, offset: i32 },
+    /// Seitenvariable anzeigen: Seiten seit dem letzten „Seitenvariable setzen“ plus dessen Versatz.
+    PageVarGet,
+    /// Seriendruck: Nummer des aktuellen Datensatzes.
+    RecordNumber,
+    /// Seriendruck: ab hier den nächsten Datensatz verwenden (wenn die Bedingung leer oder erfüllt ist).
+    NextRecord { cond: String },
+    /// Seriendruck: ab hier Datensatz `num` (ab 1) verwenden, wenn die Bedingung leer oder erfüllt ist.
+    AnyRecord { cond: String, num: u32 },
+    /// Name der Datenquelle des Seriendrucks.
+    DbName,
+}
+
+/// Art eines Platzhalters: was ein Klick darauf einfügt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlaceholderKind {
+    #[default]
+    Text,
+    Table,
+    Image,
+    Frame,
+    Object,
+}
+
+impl PlaceholderKind {
+    pub const ALL: [PlaceholderKind; 5] = [PlaceholderKind::Text, PlaceholderKind::Table, PlaceholderKind::Image, PlaceholderKind::Frame, PlaceholderKind::Object];
+    pub fn is_text(&self) -> bool {
+        *self == PlaceholderKind::Text
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            PlaceholderKind::Text => "Text",
+            PlaceholderKind::Table => "Tabelle",
+            PlaceholderKind::Image => "Bild",
+            PlaceholderKind::Frame => "Rahmen",
+            PlaceholderKind::Object => "Objekt",
+        }
+    }
 }
 
 /// Art eines Formular-Steuerelements.
@@ -201,6 +296,9 @@ pub struct Control {
     pub group: String,
     /// Breite in pt (0 = automatisch).
     pub w: f32,
+    /// Schaltfläche: Hyperlink, den ein Klick öffnet (leer = keiner).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub link: String,
 }
 
 /// Eingebettetes Element; steht im Text als ein Zeichen [`OBJ`].
@@ -216,7 +314,17 @@ pub enum Inline {
     Bookmark(String),
     BookmarkEnd(String),
     /// Verzeichniseintrag (unsichtbar): `index` = „“ (Stichwort), „toc“ oder Name eines Benutzerverzeichnisses.
-    IndexMark { entry: String, key: String, index: String, level: u8 },
+    /// `key2` = zweiter Schlüssel, `main` = Haupteintrag (Seitenzahl fett) – beides nur im Stichwortverzeichnis.
+    IndexMark {
+        entry: String,
+        key: String,
+        index: String,
+        level: u8,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        key2: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        main: bool,
+    },
     /// Kommentar ohne markierten Bereich → [`Doc::comments`].
     Comment(u32),
     Control(Control),
@@ -225,7 +333,8 @@ pub enum Inline {
 impl Inline {
     /// Ohne Breite und nur bei „Formatierungszeichen“ sichtbar.
     pub fn invisible(&self) -> bool {
-        matches!(self, Inline::Bookmark(_) | Inline::BookmarkEnd(_) | Inline::IndexMark { .. } | Inline::Comment(_)) || matches!(self, Inline::Field(Field::SetVar { show: false, .. }))
+        matches!(self, Inline::Bookmark(_) | Inline::BookmarkEnd(_) | Inline::IndexMark { .. } | Inline::Comment(_))
+            || matches!(self, Inline::Field(Field::SetVar { show: false, .. } | Field::HiddenPara { .. } | Field::NextRecord { .. } | Field::AnyRecord { .. }))
     }
 }
 
@@ -242,6 +351,9 @@ pub struct Attr {
     /// Hyperlink-Ziel (leer = keiner): URL, „#Textmarke“ oder „#|Überschrift“.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub link: String,
+    /// Zielrahmen des Hyperlinks („_blank“ = neues Fenster, „_self“ = dasselbe; leer = Standard).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub link_target: String,
     /// Kommentar-ID des markierten Bereichs (0 = keiner).
     #[serde(skip_serializing_if = "is_zero")]
     pub cmt: u32,
@@ -1009,6 +1121,8 @@ pub enum IndexKind {
     /// Benutzerverzeichnis.
     User,
     Bibliography,
+    /// Objektverzeichnis (Formeln, Diagramme, Zeichnungen).
+    Objects,
 }
 
 /// Einstellungen eines Verzeichnisses (Dialog „Verzeichnis“).
@@ -1035,11 +1149,25 @@ pub struct IndexDef {
     pub protect: bool,
     /// Name des Benutzerverzeichnisses.
     pub name: String,
+    /// Objektverzeichnis: Formeln, Diagramme, Zeichnungen (Formen, Freihand, Schriftgrafik) aufnehmen.
+    pub objects: [bool; 3],
+    /// Stichwortverzeichnis: Groß-/Kleinschreibung unterscheiden; Seitenzahl von Haupteinträgen fett.
+    pub case_sensitive: bool,
+    pub main_bold: bool,
+    /// Stichwortverzeichnis: Inhalt der Konkordanzdatei (Zeilen „Suchbegriff;Eintrag;1. Schlüssel;2. Schlüssel;
+    /// Groß/Klein;Nur ganze Wörter“ – die letzten beiden 0/1); markiert beim Aktualisieren automatisch.
+    pub concordance: String,
+    /// Name der Konkordanzdatei (nur zur Anzeige).
+    pub concordance_name: String,
+    /// Aufbau der Einträge je Ebene (Index 0 = Ebene 1): Bausteine mit Leerzeichen getrennt –
+    /// „E#“ Kapitelnummer, „E“ Eintragstext, „T“ Tabulator (optional mit Füllzeichen: „T.“, „T-“, „T_“, „T “),
+    /// „#“ Seitenzahl, „LS“/„LE“ Hyperlink Anfang/Ende, sonstiger Text in Anführungszeichen. Leer = Standard.
+    pub structure: Vec<String>,
 }
 
 impl Default for IndexDef {
     fn default() -> Self {
-        IndexDef { kind: IndexKind::Toc, title: "Inhaltsverzeichnis".into(), levels: 10, from_outline: true, from_marks: true, from_styles: Vec::new(), cat: String::new(), page_numbers: true, leader: '.', links: true, protect: true, name: String::new() }
+        IndexDef { kind: IndexKind::Toc, title: "Inhaltsverzeichnis".into(), levels: 10, from_outline: true, from_marks: true, from_styles: Vec::new(), cat: String::new(), page_numbers: true, leader: '.', links: true, protect: true, name: String::new(), objects: [true; 3], case_sensitive: false, main_bold: true, concordance: String::new(), concordance_name: String::new(), structure: Vec::new() }
     }
 }
 
@@ -1058,6 +1186,20 @@ pub struct Section {
     /// Verzeichnis, dessen erzeugte Absätze in diesem Bereich stehen.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub index: Option<IndexDef>,
+    /// Kennwort-Hash für den Schutz (leer = ohne Kennwort; gleiches Verfahren wie beim Dokumentschutz).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub password: String,
+    /// Ausblenden, wenn diese Bedingung erfüllt ist ([`super::cond`]; leer = nur `hidden` zählt).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub cond: String,
+    /// Verknüpfung: Inhalt kommt aus dieser Datei (Pfad bzw. Name); „Aktualisieren“ lädt ihn neu.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub link: String,
+    /// Fußnoten bzw. Endnoten am Ende des Bereichs sammeln (statt am Seitenende bzw. Dokumentende).
+    #[serde(skip_serializing_if = "is_false")]
+    pub foot_end: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub end_end: bool,
 }
 
 /// Antwort auf einen Kommentar.
@@ -1107,6 +1249,16 @@ pub struct Source {
     pub place: String,
     pub pages: String,
     pub url: String,
+    pub editor: String,
+    pub edition: String,
+    pub isbn: String,
+    pub series: String,
+    pub volume: String,
+    pub month: String,
+    pub journal: String,
+    pub institution: String,
+    pub note: String,
+    pub doi: String,
 }
 
 /// Gespeicherte Version des Dokuments.
@@ -1124,6 +1276,9 @@ pub struct Version {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MergeData {
+    /// Name der Datenquelle (Dateiname ohne Endung).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
     pub head: Vec<String>,
     pub rows: Vec<Vec<String>>,
 }
@@ -1141,6 +1296,48 @@ pub struct Meta {
     pub modified: String,
     /// Benutzerdefinierte Eigenschaften.
     pub custom: Vec<(String, String)>,
+    /// Bearbeitungszeit in Sekunden (wächst beim Speichern), zuletzt gedruckt (ISO-Zeit), Versionsnummer
+    /// (zählt beim Speichern hoch), Name der Dokumentvorlage.
+    pub edit_secs: u64,
+    pub printed: String,
+    pub revision: u32,
+    pub template: String,
+}
+
+/// Benutzerfeld (Feldbefehle ▸ Variablen ▸ Benutzerfeld): dokumentweit ein Wert je Name.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UserField {
+    pub name: String,
+    pub value: String,
+    /// Wert ist eine Zahl (dann mit `fmt` formatiert und in Bedingungen als Zahl verglichen).
+    pub num: bool,
+    pub fmt: String,
+}
+
+/// Eigenschaften einer Textmarke: ausblenden (mit Bedingung).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BookmarkProps {
+    pub hidden: bool,
+    /// Bedingung; leer = `hidden` gilt.
+    pub cond: String,
+}
+
+/// Nummernkreis-Einstellung einer Beschriftungskategorie: Zählweise, Kapitelnummer davor (Ebene 0 = keine) und Trenner.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SeqDecl {
+    pub cat: String,
+    pub num: NumKind,
+    pub chapter: u8,
+    pub sep: String,
+}
+
+impl Default for SeqDecl {
+    fn default() -> Self {
+        SeqDecl { cat: String::new(), num: NumKind::Arabic, chapter: 0, sep: ".".into() }
+    }
 }
 
 /// Wasserzeichen (Format ▸ Wasserzeichen).
@@ -1200,6 +1397,9 @@ pub struct Settings {
     pub first_page_style: String,
     /// Kapitelnummerierung: Name der Listenvorlage für Überschriften (leer = keine Nummern).
     pub outline_list: String,
+    /// Zählweise der Beschriftungskategorien (Nummernkreise); fehlt eine Kategorie, zählt sie 1, 2, 3.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub seq: Vec<SeqDecl>,
 }
 
 impl Default for Settings {
@@ -1216,6 +1416,7 @@ impl Default for Settings {
             line_numbers_every: 5,
             first_page_style: "Standard".into(),
             outline_list: String::new(),
+            seq: Vec::new(),
         }
     }
 }
@@ -1264,6 +1465,12 @@ pub struct Doc {
     pub merge: Option<MergeData>,
     pub meta: Meta,
     pub set: Settings,
+    /// Benutzerfelder.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub user_fields: Vec<UserField>,
+    /// Eigenschaften der Textmarken (Name: ausblenden/Bedingung).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub bookmark_props: BTreeMap<String, BookmarkProps>,
     /// Zuletzt vergebene ID (Stories, Rahmen, Noten, Bereiche, Kommentare, Änderungen, Absätze teilen sich den Zähler).
     pub next_id: u32,
 }
@@ -1272,7 +1479,7 @@ impl Default for Doc {
     fn default() -> Self {
         let mut stories = BTreeMap::new();
         stories.insert(BODY, Story::default());
-        Doc { v: DOC_VERSION, styles: StyleSheet::default(), stories, frames: BTreeMap::new(), notes: BTreeMap::new(), sections: BTreeMap::new(), comments: Vec::new(), revs: Vec::new(), sources: Vec::new(), versions: Vec::new(), merge: None, meta: Meta::default(), set: Settings::default(), next_id: 0 }
+        Doc { v: DOC_VERSION, styles: StyleSheet::default(), stories, frames: BTreeMap::new(), notes: BTreeMap::new(), sections: BTreeMap::new(), comments: Vec::new(), revs: Vec::new(), sources: Vec::new(), versions: Vec::new(), merge: None, meta: Meta::default(), set: Settings::default(), user_fields: Vec::new(), bookmark_props: BTreeMap::new(), next_id: 0 }
     }
 }
 

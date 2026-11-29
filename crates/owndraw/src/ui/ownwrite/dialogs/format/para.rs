@@ -34,8 +34,8 @@ fn mask(card: usize) -> ParaProps {
         2 => ParaProps { hyphenate: some(), hyph_end: some(), hyph_start: some(), hyph_min_word: some(), hyph_max: some(), hyph_no_caps: some(), hyph_zone: some(), break_before: some(), break_after: some(), page_style: some(), page_number: some(), keep_next: some(), keep_together: some(), orphans: some(), widows: some(), ..Default::default() },
         3 => ParaProps { outline_level: some(), list: some(), line_count: some(), line_restart: some(), ..Default::default() },
         4 => ParaProps { tabs: some(), ..Default::default() },
-        5 => ParaProps { drop_cap: some(), ..Default::default() },
-        6 => ParaProps { borders: some(), ..Default::default() },
+        5 => ParaProps { drop_cap: some(), drop_text: some(), drop_style: some(), ..Default::default() },
+        6 => ParaProps { borders: some(), border_merge: some(), ..Default::default() },
         _ => ParaProps { bg: some(), ..Default::default() },
     }
 }
@@ -105,7 +105,7 @@ fn tabs_card(ui: &mut Ui, ed: &mut Ed<ParaProps>, st: &mut ParaState) {
         TabKind::Center => "zentriert",
         TabKind::Decimal => "dezimal",
     };
-    let items: Vec<String> = tabs.iter().map(|t| format!("{} – {}", widgets::fmt_len(t.pos, u), kind_l(t.kind))).collect();
+    let items: Vec<String> = tabs.iter().map(|t| format!("{} – {}{}{}", widgets::fmt_len(t.pos, u), kind_l(t.kind), t.dec.map(|d| format!(" „{d}“")).unwrap_or_default(), t.fill.map(|f| format!(", Füllzeichen „{f}“")).unwrap_or_default())).collect();
     st.tab_sel = st.tab_sel.min(tabs.len().saturating_sub(1));
     let mut changed = false;
     widgets::group(ui, "Tabulatoren", |ui| {
@@ -113,7 +113,28 @@ fn tabs_card(ui: &mut Ui, ed: &mut Ed<ParaProps>, st: &mut ParaState) {
         if let Some(t) = tabs.get_mut(st.tab_sel) {
             widgets::row(ui, "Position", |ui| changed |= widgets::len(ui, &mut t.pos, 0.0..=2000.0).changed());
             widgets::row(ui, "Art", |ui| changed |= widgets::seg(ui, &mut t.kind, &[(TabKind::Left, "Links"), (TabKind::Right, "Rechts"), (TabKind::Center, "Mitte"), (TabKind::Decimal, "Dezimal")]));
-            widgets::row(ui, "Füllzeichen", |ui| changed |= widgets::combo(ui, "pd-fill", &mut t.fill, &[(None, "Ohne"), (Some('.'), "Punkte ......"), (Some('-'), "Striche ------"), (Some('_'), "Linie ______")]));
+            let mut fills: Vec<(Option<char>, String)> = vec![(None, "Ohne".into()), (Some('.'), "Punkte ......".into()), (Some('-'), "Striche ------".into()), (Some('_'), "Linie ______".into())];
+            if let Some(ch) = t.fill.filter(|ch| !matches!(ch, '.' | '-' | '_')) {
+                fills.push((Some(ch), format!("Eigenes Zeichen „{ch}“")));
+            }
+            let fi: Vec<(Option<char>, &str)> = fills.iter().map(|(k, l)| (*k, l.as_str())).collect();
+            widgets::row(ui, "Füllzeichen", |ui| changed |= widgets::combo(ui, "pd-fill", &mut t.fill, &fi));
+            widgets::row(ui, "Eigenes Füllzeichen", |ui| {
+                let mut txt = t.fill.map(|ch| ch.to_string()).unwrap_or_default();
+                if widgets::text(ui, &mut txt, "Ein Zeichen, z. B. *").changed() {
+                    t.fill = txt.chars().rev().find(|ch| !ch.is_control());
+                    changed = true;
+                }
+            });
+            if t.kind == TabKind::Decimal {
+                widgets::row(ui, "Dezimalzeichen", |ui| {
+                    let mut txt = t.dec.map(|ch| ch.to_string()).unwrap_or_default();
+                    if widgets::text(ui, &mut txt, "Leer = Komma und Punkt").changed() {
+                        t.dec = txt.chars().rev().find(|ch| !ch.is_control() && !ch.is_whitespace());
+                        changed = true;
+                    }
+                });
+            }
         }
         ui.horizontal_wrapped(|ui| {
             if style::outline_btn(ui, "Neu", 30.0).clicked() {
@@ -284,11 +305,25 @@ pub fn para_card(ui: &mut Ui, card: usize, ed: &mut Ed<ParaProps>, names: &Names
                     }
                     ch
                 });
+                if ed.cur.drop_cap.is_some_and(|d| d.lines >= 2) {
+                    widgets::row(ui, "Text", |ui| fld!(ed, drop_text, String::new(), |v| {
+                        let ch = widgets::text(ui, &mut v, "Leer = erste Zeichen des Absatzes").changed();
+                        if v.chars().count() > 20 {
+                            v = v.chars().take(20).collect();
+                        }
+                        ch
+                    }));
+                    widgets::row(ui, "Zeichenvorlage", |ui| fld!(ed, drop_style, String::new(), |v| name_combo(ui, "pd-dcs", &mut v, &names.chr, "Keine")));
+                    widgets::hint(ui, "Ein frei gewählter Text ersetzt nur die Anzeige der ersten Zeichen; der Absatztext bleibt unverändert. Die Zeichenvorlage (z. B. „Initialen“) gilt für den vergrößerten Text.");
+                }
             });
         }
         6 => {
             fld!(ed, borders, Borders::default(), |v| widgets::borders_edit(ui, "pd-bord", &mut v, false));
-            super::unavailable(ui, "Mit nächstem Absatz verschmelzen");
+            widgets::group(ui, "Benachbarte Absätze", |ui| {
+                flag!(ui, ed, border_merge, "Mit nächstem Absatz verbinden");
+                widgets::hint(ui, "Aufeinanderfolgende Absätze mit gleicher Umrandung und gleichen Einzügen bilden einen gemeinsamen Kasten. Ohne Haken bekommt der Absatz einen eigenen Kasten.");
+            });
         }
         _ => {
             widgets::group(ui, "Hintergrund", |ui| {

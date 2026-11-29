@@ -8,10 +8,10 @@ use crate::ui::ownwrite::widgets::{self, Done};
 use crate::ui::ownwrite::{Dialog, Writer};
 use egui::{vec2, Ui};
 use owndraw_core::ownwrite::fonts::FontKey;
-use owndraw_core::ownwrite::{edit, Caps, CharFmt, CharProps, LineKind, Strike, VPos};
+use owndraw_core::ownwrite::{edit, Border, BorderStyle, Caps, CharFmt, CharProps, Emphasis, LineKind, Relief, Strike, VPos};
 
 /// Namen der Zeichen-Karten (Reihenfolge = `char_card`).
-pub const CHAR_TABS: [&str; 4] = ["Schrift", "Schrifteffekte", "Position", "Hervorhebung"];
+pub const CHAR_TABS: [&str; 5] = ["Schrift", "Schrifteffekte", "Position", "Hervorhebung", "Umrandung"];
 
 fn some<T: Default>() -> Option<T> {
     Some(T::default())
@@ -21,9 +21,10 @@ fn some<T: Default>() -> Option<T> {
 fn mask(card: usize) -> CharProps {
     match card {
         0 => CharProps { font: some(), size: some(), bold: some(), italic: some(), lang: some(), ..Default::default() },
-        1 => CharProps { color: some(), overline: some(), strike: some(), underline: some(), underline_color: some(), words_only: some(), caps: some(), outline: some(), shadow: some(), hidden: some(), ..Default::default() },
-        2 => CharProps { pos: some(), pos_raise: some(), pos_scale: some(), scale_w: some(), spacing: some(), kerning: some(), ..Default::default() },
-        _ => CharProps { highlight: some(), ..Default::default() },
+        1 => CharProps { color: some(), overline: some(), strike: some(), underline: some(), underline_color: some(), strike_color: some(), overline_color: some(), words_only: some(), caps: some(), outline: some(), shadow: some(), hidden: some(), relief: some(), emphasis: some(), emphasis_below: some(), transparency: some(), blink: some(), ..Default::default() },
+        2 => CharProps { pos: some(), pos_raise: some(), pos_scale: some(), scale_w: some(), spacing: some(), kerning: some(), rotate: some(), rotate_fit: some(), ..Default::default() },
+        3 => CharProps { highlight: some(), ..Default::default() },
+        _ => CharProps { char_border: some(), char_border_pad: some(), char_border_shadow: some(), char_border_shadow_color: some(), ..Default::default() },
     }
 }
 
@@ -44,6 +45,7 @@ pub fn char_card(ui: &mut Ui, card: usize, ed: &mut Ed<CharProps>, reset: &str) 
         1 => {
             widgets::group(ui, "Farbe", |ui| {
                 widgets::row(ui, "Schriftfarbe", |ui| fld!(ed, color, 0u32, |v| color0(ui, "cd-col", &mut v, "Automatisch")));
+                widgets::row(ui, "Transparenz", |ui| fld!(ed, transparency, 0.0f32, |v| widgets::num(ui, &mut v, 0.0..=100.0, 1.0, 0, "%").changed()));
             });
             widgets::group(ui, "Linien", |ui| {
                 let lines = [(LineKind::None, "Ohne"), (LineKind::Single, "Einfach"), (LineKind::Double, "Doppelt"), (LineKind::Bold, "Fett"), (LineKind::Dotted, "Gepunktet"), (LineKind::Dash, "Gestrichelt"), (LineKind::Wave, "Wellig")];
@@ -51,17 +53,28 @@ pub fn char_card(ui: &mut Ui, card: usize, ed: &mut Ed<CharProps>, reset: &str) 
                 widgets::row(ui, "Unterstreichung", |ui| fld!(ed, underline, LineKind::None, |v| widgets::combo(ui, "cd-under", &mut v, &lines)));
                 widgets::row(ui, "Farbe der Linie", |ui| fld!(ed, underline_color, 0u32, |v| color0(ui, "cd-ucol", &mut v, "Wie der Text")));
                 let strikes = [(Strike::None, "Ohne"), (Strike::Single, "Einfach"), (Strike::Double, "Doppelt"), (Strike::Bold, "Fett"), (Strike::Slash, "Mit „/“"), (Strike::Cross, "Mit „X“")];
+                widgets::row(ui, "Farbe der Überstreichung", |ui| fld!(ed, overline_color, 0u32, |v| color0(ui, "cd-ocol", &mut v, "Wie die Linie")));
                 widgets::row(ui, "Durchstreichung", |ui| fld!(ed, strike, Strike::None, |v| widgets::combo(ui, "cd-strike", &mut v, &strikes)));
+                widgets::row(ui, "Farbe der Durchstreichung", |ui| fld!(ed, strike_color, 0u32, |v| color0(ui, "cd-scol", &mut v, "Wie der Text")));
                 flag!(ui, ed, words_only, "Nur Wörter (Leerzeichen auslassen)");
             });
             widgets::group(ui, "Effekte", |ui| {
                 let caps = [(Caps::None, "Keine"), (Caps::Upper, "GROSSBUCHSTABEN"), (Caps::Lower, "kleinbuchstaben"), (Caps::Title, "Jedes Wort Groß"), (Caps::Small, "Kapitälchen")];
                 widgets::row(ui, "Schreibung", |ui| fld!(ed, caps, Caps::None, |v| widgets::combo(ui, "cd-caps", &mut v, &caps)));
+                widgets::row(ui, "Relief", |ui| fld!(ed, relief, Relief::None, |v| widgets::combo(ui, "cd-relief", &mut v, &[(Relief::None, "Ohne"), (Relief::Raised, "Erhaben"), (Relief::Engraved, "Vertieft")])));
+                widgets::row(ui, "Betonungszeichen", |ui| fld!(ed, emphasis, Emphasis::None, |v| widgets::combo(ui, "cd-emph", &mut v, &[(Emphasis::None, "Ohne"), (Emphasis::Dot, "Punkt"), (Emphasis::Circle, "Kreis"), (Emphasis::Disc, "Ausgefüllter Kreis"), (Emphasis::Accent, "Akzent")])));
+                if ed.cur.emphasis.unwrap_or(Emphasis::None) != Emphasis::None {
+                    widgets::row(ui, "Stellung", |ui| fld!(ed, emphasis_below, false, |v| widgets::seg(ui, &mut v, &[(false, "Über dem Text"), (true, "Unter dem Text")])));
+                }
                 ui.horizontal_wrapped(|ui| {
                     flag!(ui, ed, outline, "Kontur");
                     flag!(ui, ed, shadow, "Schatten");
                     flag!(ui, ed, hidden, "Verborgen");
+                    flag!(ui, ed, blink, "Blinkend");
                 });
+                if ed.cur.blink == Some(true) {
+                    widgets::hint(ui, "Blinkender Text blinkt nur am Bildschirm; im Druck und im PDF steht er normal.");
+                }
             });
         }
         2 => {
@@ -77,7 +90,49 @@ pub fn char_card(ui: &mut Ui, card: usize, ed: &mut Ed<CharProps>, reset: &str) 
                 widgets::row(ui, "Laufweite", |ui| fld!(ed, spacing, 0.0, |v| widgets::num(ui, &mut v, -10.0..=50.0, 0.1, 1, "pt").changed()));
                 flag!(ui, ed, kerning, "Paarweise Unterschneidung");
             });
-            super::unavailable(ui, "Drehung der Zeichen");
+            widgets::group(ui, "Drehung", |ui| {
+                widgets::row(ui, "Drehung", |ui| fld!(ed, rotate, 0u16, |v| widgets::seg(ui, &mut v, &[(0u16, "0°"), (90u16, "90°"), (270u16, "270°")])));
+                if ed.cur.rotate.unwrap_or(0) != 0 {
+                    flag!(ui, ed, rotate_fit, "An Zeile anpassen");
+                    widgets::hint(ui, "Gedrehte Wörter stehen senkrecht in der Zeile (90° von unten nach oben, 270° von oben nach unten). Ohne Anpassung wird die Zeile so hoch wie das Wort; mit Anpassung wird das Wort gestaucht. Linien fehlen bei gedrehtem Text.");
+                }
+            });
+        }
+        4 => {
+            widgets::group(ui, "Rand", |ui| {
+                let mut b = ed.cur.char_border.unwrap_or(Border::NONE);
+                let mut on = b.w > 0.0;
+                let mut ch = false;
+                if widgets::check(ui, &mut on, "Zeichen umranden") {
+                    b.w = if on { 0.5 } else { 0.0 };
+                    if on && b.color >> 24 == 0 {
+                        b.color = 0xFF000000;
+                    }
+                    ch = true;
+                }
+                ui.add_enabled_ui(on, |ui| {
+                    widgets::row(ui, "Art", |ui| ch |= widgets::line_style_combo(ui, "cd-bsty", &mut b.style));
+                    widgets::row(ui, "Breite", |ui| ch |= widgets::line_width_combo(ui, "cd-bw", &mut b.w));
+                    widgets::row(ui, "Farbe", |ui| {
+                        let mut col = b.color;
+                        if color0(ui, "cd-bcol", &mut col, "Schwarz") {
+                            b.color = if col == 0 { 0xFF000000 } else { col | 0xFF00_0000 };
+                            ch = true;
+                        }
+                    });
+                });
+                if ch {
+                    ed.cur.char_border = Some(b);
+                    ed.set.char_border = Some(b);
+                }
+                ui.add_enabled_ui(on, |ui| widgets::row(ui, "Abstand zum Text", |ui| fld!(ed, char_border_pad, 1.0f32, |v| widgets::len(ui, &mut v, 0.0..=20.0).changed())));
+            });
+            widgets::group(ui, "Schatten", |ui| {
+                widgets::row(ui, "Versatz", |ui| fld!(ed, char_border_shadow, 0.0f32, |v| widgets::len(ui, &mut v, 0.0..=20.0).changed()));
+                ui.add_enabled_ui(ed.cur.char_border_shadow.unwrap_or(0.0) > 0.0, |ui| widgets::row(ui, "Farbe", |ui| fld!(ed, char_border_shadow_color, 0xFF808080u32, |v| color0(ui, "cd-bscol", &mut v, "Grau"))));
+                widgets::hint(ui, "Der Schatten gehört zur Umrandung und erscheint nur, wenn die Zeichen umrandet sind.");
+            });
+            let _ = BorderStyle::Solid;
         }
         _ => {
             widgets::group(ui, "Hervorhebung", |ui| {
@@ -112,13 +167,33 @@ pub fn char_preview(ui: &mut Ui, p: &CharProps) {
         _ => base.to_string(),
     };
     let size = if f.caps == Caps::Small { size * 0.85 } else { size };
-    let col = if f.color == 0 { c(pal().text) } else { c(f.color | 0xFF00_0000) };
+    let a = 1.0 - (f.transparency / 100.0).clamp(0.0, 1.0);
+    let col = (if f.color == 0 { c(pal().text) } else { c(f.color | 0xFF00_0000) }).gamma_multiply(a);
     let fid = font_id(key, size);
-    let galley = pt.layout_no_wrap(text, fid, col);
+    let galley = pt.layout_no_wrap(text.clone(), fid, col);
     let sz = galley.size() * vec2((f.scale_w / 100.0).clamp(0.5, 1.5), 1.0);
     let at = rect.center() - sz / 2.0 + vec2(0.0, dy);
     if f.highlight != 0 {
         pt.rect_filled(egui::Rect::from_min_size(at, sz).expand2(vec2(2.0, 1.0)), 2.0, c(f.highlight | 0xFF00_0000));
+    }
+    if f.char_border.visible() {
+        let pad = f.char_border_pad.clamp(0.0, 20.0);
+        let r = egui::Rect::from_min_size(at, sz).expand(pad);
+        if f.char_border_shadow > 0.0 {
+            pt.rect_filled(r.translate(vec2(f.char_border_shadow.min(8.0), f.char_border_shadow.min(8.0))), 0.0, c(if f.char_border_shadow_color == 0 { 0xFF808080 } else { f.char_border_shadow_color | 0xFF00_0000 }));
+        }
+        pt.rect_stroke(r, 0.0, egui::Stroke::new(f.char_border.w.clamp(0.5, 4.0), c(f.char_border.color | 0xFF00_0000)), egui::StrokeKind::Middle);
+    }
+    match f.relief {
+        Relief::None => {}
+        Relief::Raised => {
+            pt.galley_with_override_text_color(at + vec2(1.0, 1.0), galley.clone(), c(0xFF808080));
+            pt.galley_with_override_text_color(at - vec2(1.0, 1.0), galley.clone(), egui::Color32::WHITE);
+        }
+        Relief::Engraved => {
+            pt.galley_with_override_text_color(at - vec2(1.0, 1.0), galley.clone(), c(0xFF808080));
+            pt.galley_with_override_text_color(at + vec2(1.0, 1.0), galley.clone(), egui::Color32::WHITE);
+        }
     }
     if f.shadow {
         pt.galley_with_override_text_color(at + vec2(1.5, 1.5), galley.clone(), c(0x80000000));
@@ -132,6 +207,25 @@ pub fn char_preview(ui: &mut Ui, p: &CharProps) {
         pt.galley_with_override_text_color(at, galley.clone(), c(pal().sunken));
     } else {
         pt.galley(at, galley.clone(), col);
+    }
+    if f.emphasis != Emphasis::None {
+        let n = base.chars().filter(|ch| !ch.is_whitespace()).count().max(1) as f32;
+        let _ = n;
+        let y = if f.emphasis_below { at.y + sz.y + 2.0 } else { at.y - 2.0 };
+        let mut x = at.x;
+        for ch in text.chars() {
+            let wch = sz.x / text.chars().count().max(1) as f32;
+            if !ch.is_whitespace() {
+                let p0 = egui::pos2(x + wch / 2.0, y);
+                match f.emphasis {
+                    Emphasis::Dot => { pt.circle_filled(p0, 1.4, col); }
+                    Emphasis::Disc => { pt.circle_filled(p0, 2.2, col); }
+                    Emphasis::Circle => { pt.circle_stroke(p0, 2.2, egui::Stroke::new(0.9, col)); }
+                    _ => { pt.line_segment([p0 + vec2(-1.5, 1.5), p0 + vec2(1.5, -1.5)], egui::Stroke::new(1.2, col)); }
+                }
+            }
+            x += wch;
+        }
     }
     let lc = if f.underline_color == 0 { col } else { c(f.underline_color | 0xFF00_0000) };
     let (x0, x1) = (at.x, at.x + sz.x);
@@ -147,17 +241,18 @@ pub fn char_preview(ui: &mut Ui, p: &CharProps) {
         _ => line(by, 1.0, lc),
     }
     if f.overline != LineKind::None {
-        line(at.y + 1.0, 1.0, col);
+        line(at.y + 1.0, 1.0, if f.overline_color == 0 { lc } else { c(f.overline_color | 0xFF00_0000) });
     }
     let my = at.y + sz.y * 0.55;
+    let sc = if f.strike_color == 0 { col } else { c(f.strike_color | 0xFF00_0000) };
     match f.strike {
         Strike::None => {}
         Strike::Double => {
-            line(my - 1.5, 1.0, col);
-            line(my + 1.5, 1.0, col);
+            line(my - 1.5, 1.0, sc);
+            line(my + 1.5, 1.0, sc);
         }
-        Strike::Bold => line(my, 2.2, col),
-        _ => line(my, 1.0, col),
+        Strike::Bold => line(my, 2.2, sc),
+        _ => line(my, 1.0, sc),
     }
 }
 
@@ -182,7 +277,7 @@ impl CharDlg {
 
 impl Dialog for CharDlg {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
-        let tabs = ["Schrift", "Schrifteffekte", "Position", "Hyperlink", "Hervorhebung"];
+        let tabs = ["Schrift", "Schrifteffekte", "Position", "Hyperlink", "Hervorhebung", "Umrandung"];
         let r = widgets::Dlg::new("w-char", "Zeichen").width(dw(ctx, 600.0)).extra(&["Zurücksetzen"]).show(ctx, |ui| {
             widgets::tabs(ui, &mut self.tab, &tabs);
             match self.tab {
@@ -199,7 +294,8 @@ impl Dialog for CharDlg {
                         }
                     });
                 }
-                _ => char_card(ui, 3, &mut self.ed, "Auf Vorlage zurücksetzen"),
+                4 => char_card(ui, 3, &mut self.ed, "Auf Vorlage zurücksetzen"),
+                _ => char_card(ui, 4, &mut self.ed, "Auf Vorlage zurücksetzen"),
             }
             ui.add_space(sp::M);
             let mut p = self.ed.cur.clone();

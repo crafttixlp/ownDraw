@@ -434,7 +434,7 @@ fn apply(w: &mut Writer, d: &mut Drag, ptr: Pos2, alt: bool, now: f64, unit: Uni
                     v.remove(i);
                 }
             } else if !away {
-                v.push(Tab { pos: a - o.il, kind: d.kind, fill: None });
+                v.push(Tab { pos: a - o.il, kind: d.kind, fill: None, dec: None });
             }
             v.sort_by(|a, b| a.pos.total_cmp(&b.pos));
             if v != o.tabs || d.begun {
@@ -1018,7 +1018,7 @@ mod tests {
             let kinds = [TabKind::Left, TabKind::Center, TabKind::Right, TabKind::Decimal];
             let mut tabs = Vec::new();
             for (i, kd) in kinds.iter().enumerate() {
-                tabs.push(Tab { pos: 100.0 + 90.0 * i as f32, kind: *kd, fill: None });
+                tabs.push(Tab { pos: 100.0 + 90.0 * i as f32, kind: *kd, fill: None, dec: None });
             }
             w.begin(Edit::Other, 0.0);
             put_para(&mut w, &ParaProps { tabs: Some(tabs), indent_left: Some(28.35), indent_first: Some(-14.0), indent_right: Some(20.0), ..Default::default() }, 0.0);

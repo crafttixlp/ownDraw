@@ -341,7 +341,7 @@ impl<'a> R<'a> {
             }
         }
         let mut fr = base.clone();
-        fr.kind = FrameKind::Image(Image { file, crop, nat_w: nw, nat_h: nh, flip_h: false, flip_v: false });
+        fr.kind = FrameKind::Image(Image { file, crop, nat_w: nw, nat_h: nh, flip_h: false, flip_v: false, ..Default::default() });
         let sp = ch(p, "spPr");
         Self::apply_xf(&mut fr, xf_of(sp));
         Self::set_borders(&mut fr, self.ln_of(sp));
@@ -528,7 +528,7 @@ impl<'a> R<'a> {
                 for (i, k) in ["cropleft", "croptop", "cropright", "cropbottom"].iter().enumerate() {
                     crop[i] = wa(im, k).map(|v| if let Some(x) = v.strip_suffix('f') { x.parse::<f32>().unwrap_or(0.0) / 65536.0 } else { v.parse::<f32>().unwrap_or(0.0) }).unwrap_or(0.0).clamp(0.0, 0.95);
                 }
-                fr.kind = FrameKind::Image(Image { file, crop, nat_w: nw, nat_h: nh, flip_h: st.get("flip").is_some_and(|f| f.contains('x')), flip_v: st.get("flip").is_some_and(|f| f.contains('y')) });
+                fr.kind = FrameKind::Image(Image { file, crop, nat_w: nw, nat_h: nh, flip_h: st.get("flip").is_some_and(|f| f.contains('x')), flip_v: st.get("flip").is_some_and(|f| f.contains('y')), ..Default::default() });
                 if fr.alt.is_empty() {
                     fr.alt = wa(s, "alt").unwrap_or("").to_string();
                 }

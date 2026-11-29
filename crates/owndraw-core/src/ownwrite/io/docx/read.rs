@@ -508,6 +508,50 @@ impl<'a> R<'a> {
                 "outline" => p.outline = Some(truthy(v)),
                 "shadow" => p.shadow = Some(truthy(v)),
                 "vanish" => p.hidden = Some(truthy(v)),
+                "emboss" => {
+                    if truthy(v) {
+                        p.relief = Some(Relief::Raised);
+                    }
+                }
+                "imprint" => {
+                    if truthy(v) {
+                        p.relief = Some(Relief::Engraved);
+                    }
+                }
+                "effect" => {
+                    if v == Some("blinkBackground") {
+                        p.blink = Some(true);
+                    }
+                }
+                "bdr" => {
+                    let (b, space) = border_of(c);
+                    if b.visible() {
+                        p.char_border = Some(b);
+                        p.char_border_pad = Some(space);
+                        if wa(c, "shadow").is_some_and(|s| truthy(Some(s))) {
+                            p.char_border_shadow = Some(2.0);
+                        }
+                    }
+                }
+                "em" => match v {
+                    Some("dot") => {
+                        p.emphasis = Some(Emphasis::Dot);
+                        p.emphasis_below = Some(false);
+                    }
+                    Some("underDot") => {
+                        p.emphasis = Some(Emphasis::Dot);
+                        p.emphasis_below = Some(true);
+                    }
+                    Some("circle") => {
+                        p.emphasis = Some(Emphasis::Circle);
+                        p.emphasis_below = Some(false);
+                    }
+                    Some("comma") => {
+                        p.emphasis = Some(Emphasis::Accent);
+                        p.emphasis_below = Some(false);
+                    }
+                    _ => {}
+                },
                 "color" => p.color = self.color_of(c),
                 "spacing" => p.spacing = an(c, "val").map(|t| pt_of_tw(t).clamp(-100.0, 400.0)),
                 "w" => p.scale_w = an(c, "val").map(|w| (w as f32).clamp(1.0, 600.0)),
@@ -694,7 +738,7 @@ impl<'a> R<'a> {
                             _ => None,
                         };
                         if let Some(pos) = an(t, "pos") {
-                            v.push(Tab { pos: pt_of_tw(pos), kind, fill });
+                            v.push(Tab { pos: pt_of_tw(pos), kind, fill, dec: None });
                         }
                     }
                     v.sort_by(|a, b| a.pos.partial_cmp(&b.pos).unwrap_or(std::cmp::Ordering::Equal));
@@ -1035,6 +1079,7 @@ impl<'a> R<'a> {
                 "right" | "end" => Align::Right,
                 _ => Align::Left,
             },
+            ..Default::default()
         }
     }
 
@@ -2248,7 +2293,7 @@ impl<'a> R<'a> {
             } else {
                 Vec::new()
             };
-            s.cols = Columns { n, gap, sep, widths };
+            s.cols = Columns { n, gap, sep, widths, ..Default::default() };
         }
         if let Some(p) = ch(sp, "pgNumType") {
             if let Some(f) = wa(p, "fmt") {

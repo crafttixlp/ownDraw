@@ -132,7 +132,7 @@ fn accent_headings(d: &mut Doc) {
 fn hf_story(d: &mut Doc, style: &str, runs: Vec<Run>, line: Option<(bool, u32)>) -> u32 {
     let w = text_w(d);
     let mut p = pr(style, runs);
-    p.p.tabs = Some(vec![Tab { pos: w, kind: TabKind::Right, fill: None }]);
+    p.p.tabs = Some(vec![Tab { pos: w, kind: TabKind::Right, fill: None, dec: None }]);
     if let Some((top, color)) = line {
         let b = Border::solid(0.5, color);
         p.p.borders = Some(if top { Borders { t: b, pad: [0.0, 0.0, 3.0, 0.0], ..Default::default() } } else { Borders { b, pad: [0.0, 0.0, 0.0, 3.0], ..Default::default() } });
@@ -419,7 +419,7 @@ fn hausarbeit(author: &str, today: &str) -> Doc {
     finish(&mut d, paras(v));
     let (footer_w, id) = (text_w(&d), d.id());
     let mut fp = pr("Fußzeile", vec![r("\t"), fld(Field::PageNumber { offset: 0 })]);
-    fp.p.tabs = Some(vec![Tab { pos: footer_w, kind: TabKind::Right, fill: None }]);
+    fp.p.tabs = Some(vec![Tab { pos: footer_w, kind: TabKind::Right, fill: None, dec: None }]);
     d.stories.insert(id, Story::from_paras(vec![fp]));
     page(&mut d, &|p| p.footer = HeaderFooter { on: true, story: id, ..HeaderFooter::default() });
     // Inhaltsverzeichnis zwischen Titelseite und Einleitung: zunächst ohne Seitenzahlen

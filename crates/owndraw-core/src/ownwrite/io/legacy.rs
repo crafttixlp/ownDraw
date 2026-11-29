@@ -473,7 +473,7 @@ impl<'a> Conv<'a> {
     fn image(&mut self, p: &OPara) -> Para {
         let Some(im) = &p.img else { return Para::new("Textkörper") };
         let (w, h) = self.fit(im.w, im.h);
-        let f = Frame { kind: FrameKind::Image(Image { file: im.file.clone(), crop: [0.0; 4], nat_w: im.w, nat_h: im.h, flip_h: false, flip_v: false }), w, h, keep_ratio: true, ..Frame::default() };
+        let f = Frame { kind: FrameKind::Image(Image { file: im.file.clone(), crop: [0.0; 4], nat_w: im.w, nat_h: im.h, flip_h: false, flip_v: false, ..Default::default() }), w, h, keep_ratio: true, ..Frame::default() };
         self.frame_para(f, p)
     }
 

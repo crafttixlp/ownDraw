@@ -134,6 +134,10 @@ impl Writer {
             self.origin = p;
         }
         self.frame = Some(id);
+        self.frame_extra.clear();
+        if self.d.frames.get(&id).is_none_or(|f| f.group != self.group_open) {
+            self.group_open = 0;
+        }
         self.cells = None;
         self.pend = None;
     }
@@ -142,6 +146,8 @@ impl Writer {
     pub fn set_cur(&mut self, p: Pos, extend: bool) {
         let p = nav::fix_pos(&self.d, self.d.clamp(p));
         self.frame = None;
+        self.frame_extra.clear();
+        self.group_open = 0;
         self.pend = None;
         self.goal_x = None;
         if !extend {
@@ -778,6 +784,8 @@ impl Writer {
             Key::Insert => self.overwrite = !self.overwrite,
             Key::Escape => {
                 if self.brush.take().is_some() || self.draw_tool.take().is_some() {
+                    self.brush_multi = false;
+                    self.brush_para = None;
                 } else if self.find.open {
                     self.find.open = false;
                 } else if self.sel_mode != 0 {
@@ -1227,7 +1235,11 @@ impl Writer {
 
     /// „Format übertragen“: aufgenommenes Format auf die Auswahl anwenden (ruft die Dokumentansicht nach dem Markieren).
     pub fn apply_brush(&mut self, now: f64) {
-        let Some((attr, style)) = self.brush.take() else { return };
+        let Some((attr, style)) = (if self.brush_multi { self.brush.clone() } else { self.brush.take() }) else { return };
+        let para = self.brush_para.clone();
+        if !self.brush_multi {
+            self.brush_para = None;
+        }
         if self.read_only() {
             return;
         }
@@ -1235,6 +1247,11 @@ impl Writer {
         let rs = self.char_ranges();
         match rs {
             Some(rs) => {
+                if let (Some(p), Some(first), Some(last)) = (&para, rs.first(), rs.last()) {
+                    edit::set_para_style(&mut self.d, first.0, last.1, &style);
+                    edit::clear_para_direct(&mut self.d, first.0, last.1);
+                    edit::set_para(&mut self.d, first.0, last.1, p);
+                }
                 for (a, b) in rs {
                     edit::clear_direct(&mut self.d, a, b);
                     edit::set_char(&mut self.d, a, b, &attr.p);
@@ -1244,6 +1261,10 @@ impl Writer {
             None => {
                 let cur = self.cur;
                 edit::set_para_style(&mut self.d, cur, cur, &style);
+                if let Some(p) = &para {
+                    edit::clear_para_direct(&mut self.d, cur, cur);
+                    edit::set_para(&mut self.d, cur, cur, p);
+                }
             }
         }
         self.changed(now);

@@ -445,11 +445,15 @@ pub struct Para {
     /// Kennung für Querverweise (0 = keine).
     #[serde(skip_serializing_if = "is_zero")]
     pub id: u32,
+    /// Listeninstanz (0 = die Liste ist der zusammenhängende Lauf gleicher Listenvorlage). Absätze mit gleicher
+    /// Nummer ≠ 0 und gleicher Vorlage zählen gemeinsam weiter, auch wenn andere Absätze dazwischen stehen.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub list_id: u32,
 }
 
 impl Default for Para {
     fn default() -> Self {
-        Para { style: "Standard".into(), p: ParaProps::default(), runs: vec![Run::default()], level: 0, restart: 0, no_num: false, sec: 0, id: 0 }
+        Para { style: "Standard".into(), p: ParaProps::default(), runs: vec![Run::default()], level: 0, restart: 0, no_num: false, sec: 0, id: 0, list_id: 0 }
     }
 }
 
@@ -894,6 +898,91 @@ pub struct Image {
     pub nat_h: f32,
     pub flip_h: bool,
     pub flip_v: bool,
+    /// Farbkorrektur, Bildmodus und Filter (nicht zerstörend: die Bilddatei bleibt unverändert).
+    #[serde(skip_serializing_if = "ImageFx::is_plain")]
+    pub fx: ImageFx,
+}
+
+/// Bildmodus.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageMode {
+    #[default]
+    Standard,
+    /// Graustufen.
+    Gray,
+    /// Schwarzweiß (Schwellwert).
+    BlackWhite,
+    /// Wasserzeichen (heller, kontrastarm).
+    Watermark,
+}
+
+/// Bildfilter (werden der Reihe nach angewendet).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageFilter {
+    Invert,
+    Blur,
+    Sharpen,
+    /// Rauschen entfernen (Medianfilter).
+    Denoise,
+    Mosaic,
+    Relief,
+    PopArt,
+    /// Altern (Sepia, Körnung).
+    Aging,
+    /// Holzschnitt (zweifarbig, hart).
+    Woodcut,
+    /// Poster (wenige Farbstufen).
+    Poster,
+}
+
+impl ImageFilter {
+    pub const ALL: [ImageFilter; 10] = [ImageFilter::Invert, ImageFilter::Blur, ImageFilter::Sharpen, ImageFilter::Denoise, ImageFilter::Mosaic, ImageFilter::Relief, ImageFilter::PopArt, ImageFilter::Aging, ImageFilter::Woodcut, ImageFilter::Poster];
+    pub fn label(self) -> &'static str {
+        match self {
+            ImageFilter::Invert => "Invertieren",
+            ImageFilter::Blur => "Weichzeichnen",
+            ImageFilter::Sharpen => "Schärfen",
+            ImageFilter::Denoise => "Rauschen entfernen",
+            ImageFilter::Mosaic => "Mosaik",
+            ImageFilter::Relief => "Relief",
+            ImageFilter::PopArt => "Pop-Art",
+            ImageFilter::Aging => "Altern",
+            ImageFilter::Woodcut => "Holzschnitt",
+            ImageFilter::Poster => "Poster",
+        }
+    }
+}
+
+/// Bildeinstellungen: Helligkeit, Kontrast, Gamma, Farbanteile, Modus, Filter.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ImageFx {
+    /// Helligkeit und Kontrast in % (−100..=100).
+    pub brightness: f32,
+    pub contrast: f32,
+    /// Gamma (0,1..=5; 1 = unverändert).
+    pub gamma: f32,
+    /// Rot-, Grün-, Blauanteil in % (−100..=100).
+    pub red: f32,
+    pub green: f32,
+    pub blue: f32,
+    pub mode: ImageMode,
+    pub filters: Vec<ImageFilter>,
+}
+
+impl Default for ImageFx {
+    fn default() -> Self {
+        ImageFx { brightness: 0.0, contrast: 0.0, gamma: 1.0, red: 0.0, green: 0.0, blue: 0.0, mode: ImageMode::Standard, filters: Vec::new() }
+    }
+}
+
+impl ImageFx {
+    /// Keine Änderung am Bild.
+    pub fn is_plain(&self) -> bool {
+        *self == ImageFx::default()
+    }
 }
 
 /// Form.
@@ -1048,6 +1137,71 @@ pub struct Frame {
     pub protect: [bool; 3],
     /// Stapelreihenfolge (größer = weiter vorn).
     pub z: i32,
+    /// Gruppe (0 = keine): Rahmen mit gleicher Nummer werden gemeinsam verschoben und in der Größe geändert.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub group: u32,
+    /// Nicht drucken (im PDF, beim Drucken und Rastern weglassen; am Bildschirm sichtbar).
+    #[serde(skip_serializing_if = "is_false")]
+    pub no_print: bool,
+    /// Umlauf nur um den ersten Absatz (danach läuft der Text unter dem Rahmen weiter).
+    #[serde(skip_serializing_if = "is_false")]
+    pub wrap_first: bool,
+    /// Senkrechte Ausrichtung des Inhalts (Textrahmen, Formen mit Text); `None` = Textrahmen oben, Formen mittig.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_valign: Option<VAlign>,
+    /// Linienart und Pfeilenden bei Formen (Linien, Pfeile).
+    #[serde(skip_serializing_if = "StrokeStyle::is_solid")]
+    pub line: StrokeStyle,
+    #[serde(skip_serializing_if = "Arrow::is_none")]
+    pub arrow_start: Arrow,
+    #[serde(skip_serializing_if = "Arrow::is_none")]
+    pub arrow_end: Arrow,
+}
+
+/// Linienart einer Form.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StrokeStyle {
+    #[default]
+    Solid,
+    Dashed,
+    Dotted,
+}
+
+impl StrokeStyle {
+    pub fn is_solid(&self) -> bool {
+        *self == StrokeStyle::Solid
+    }
+}
+
+/// Linienende (Pfeilspitze).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Arrow {
+    #[default]
+    None,
+    /// Gefüllte Spitze.
+    Arrow,
+    /// Offene Spitze.
+    Open,
+    Circle,
+    Diamond,
+}
+
+impl Arrow {
+    pub fn is_none(&self) -> bool {
+        *self == Arrow::None
+    }
+    pub const ALL: [Arrow; 5] = [Arrow::None, Arrow::Arrow, Arrow::Open, Arrow::Circle, Arrow::Diamond];
+    pub fn label(self) -> &'static str {
+        match self {
+            Arrow::None => "Ohne",
+            Arrow::Arrow => "Pfeil",
+            Arrow::Open => "Offener Pfeil",
+            Arrow::Circle => "Kreis",
+            Arrow::Diamond => "Raute",
+        }
+    }
 }
 
 impl Default for Frame {
@@ -1079,6 +1233,13 @@ impl Default for Frame {
             link: String::new(),
             protect: [false; 3],
             z: 0,
+            group: 0,
+            no_print: false,
+            wrap_first: false,
+            content_valign: None,
+            line: StrokeStyle::Solid,
+            arrow_start: Arrow::None,
+            arrow_end: Arrow::None,
         }
     }
 }

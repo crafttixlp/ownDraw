@@ -43,6 +43,14 @@ fn to_from(w: &mut Writer, id: u32) -> Option<(f32, f32)> {
     Some((f.x + r0.x - r1.x, f.y + r0.y - r1.y))
 }
 
+/// Die anderen Rahmen der Gruppe von `id`, die beim Ziehen mitgehen (leer, wenn die Gruppe betreten ist).
+fn group_mates(w: &Writer, id: u32) -> Vec<u32> {
+    match w.d.frames.get(&id) {
+        Some(f) if f.group != 0 && f.group != w.group_open => frames::group_members(&w.d, id).into_iter().filter(|m| *m != id).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Schaltet Kästchen/Optionsfeld an `pos` um. `true` = es war eins.
 pub(super) fn toggle_control(w: &mut Writer, pos: Pos, now: f64) -> bool {
     let Some(Inline::Control(ctl)) = w.d.para(pos).and_then(|p| p.inline_at(pos.o)).cloned() else { return false };
@@ -367,6 +375,15 @@ fn press(w: &mut Writer, st: &mut State, sh: &mut Shared, ctx: &egui::Context, p
             d < 5.0 / k
         });
         if !text || near_edge || mods.alt {
+            if mods.shift && !ro && w.sel_frame().is_some_and(|c| c != fid) {
+                // Umschalt+Klick: Objekt zur Auswahl hinzufügen oder daraus nehmen
+                if let Some(i) = w.frame_extra.iter().position(|x| *x == fid) {
+                    w.frame_extra.remove(i);
+                } else {
+                    w.frame_extra.push(fid);
+                }
+                return;
+            }
             w.select_frame(fid);
             if count == 2 && !text {
                 w.run(Cmd::EditObject, sh, ctx);
@@ -478,13 +495,23 @@ fn drag_step(w: &mut Writer, st: &mut State, ui: &egui::Ui, sh: &mut Shared, d: 
                 w.begin(Edit::Other, now);
                 if !as_char {
                     base = to_from(w, id);
+                    for m in group_mates(w, id) {
+                        to_from(w, m);
+                    }
                 }
             }
             if let (false, Some((bx, by))) = (as_char, base) {
                 let dv = (p - start) / k;
+                let alt = w.d.frames.get(&id).map(|f| [f.x, f.y, f.w, f.h]);
                 if let Some(f) = w.d.frames.get_mut(&id) {
                     f.x = bx + dv.x;
                     f.y = by + dv.y;
+                }
+                if let (Some(alt), Some(f)) = (alt, w.d.frames.get(&id)) {
+                    let neu = [f.x, f.y, f.w, f.h];
+                    if !group_mates(w, id).is_empty() {
+                        frames::group_follow(&mut w.d, id, alt, neu);
+                    }
                 }
                 w.changed(now);
                 w.reveal = false;
@@ -531,11 +558,22 @@ fn drag_step(w: &mut Writer, st: &mut State, ui: &egui::Ui, sh: &mut Shared, d: 
                     y0 = y1 - nh;
                 }
             }
+            let mates = if begun { Vec::new() } else { group_mates(w, id) };
+            for m in &mates {
+                to_from(w, *m);
+            }
+            let alt = [f.x, f.y, f.w, f.h];
             frames::resize(&mut w.d, id, nw, nh);
             if let Some((bx, by)) = base {
                 if let Some(f) = w.d.frames.get_mut(&id) {
                     f.x = bx + (x0 - r0.x);
                     f.y = by + (y0 - r0.y);
+                }
+            }
+            if !group_mates(w, id).is_empty() {
+                if let Some(f) = w.d.frames.get(&id) {
+                    let neu = [f.x, f.y, f.w, f.h];
+                    frames::group_follow(&mut w.d, id, alt, neu);
                 }
             }
             w.changed(now);

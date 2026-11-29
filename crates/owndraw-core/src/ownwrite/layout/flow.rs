@@ -255,6 +255,8 @@ pub(super) fn clear_below(excl: &[Excl], ax0: f32, ax1: f32, y: f32, h: f32, cle
 pub(super) struct Excl {
     pub r: Rect,
     pub wrap: Wrap,
+    /// Gilt nur für den Absatz (Story, Block), an dem der Rahmen verankert ist („Umlauf nur erster Absatz“).
+    pub para: Option<(u32, usize)>,
 }
 
 /// Gesperrter x-Bereich einer Sperrfläche im Bereich `ax0..ax1`.
@@ -317,6 +319,8 @@ pub(super) struct Deco {
     pub top: bool,
     pub used: bool,
     pub idx: usize,
+    /// Mit dem nächsten Absatz verbinden (Eigenschaft des Absatzes, der den Kasten eröffnet).
+    pub merge: bool,
 }
 
 /// Innenabstände eines Kastens (links, rechts, oben, unten) samt Linienbreiten.
@@ -527,6 +531,10 @@ fn label_hash(list: Option<&crate::ownwrite::numbering::ListLabel>, note: &Optio
         (l.level.align as u8).hash(&mut h);
         (l.level.follow as u8).hash(&mut h);
         l.level.char_style.hash(&mut h);
+        l.level.color.hash(&mut h);
+        l.level.rel_size.to_bits().hash(&mut h);
+        l.level.image.hash(&mut h);
+        l.level.tab_at.to_bits().hash(&mut h);
     }
     note.hash(&mut h);
     dark.hash(&mut h);
@@ -851,7 +859,8 @@ impl<'a> Pass<'a> {
             if sd.cols.sep.visible() {
                 for i in 0..used.saturating_sub(1) {
                     let x = fl.x + ws[i].0 + ws[i].1 + (ws[i + 1].0 - ws[i].0 - ws[i].1) / 2.0;
-                    fl.sink.back.push(Item::Stroke { x0: x, y0: fl.y, x1: x, y1: fl.y + hh.min(maxh.max(1.0)), w: sd.cols.sep.w, color: sd.cols.sep.color, style: sd.cols.sep.style });
+                    let (sy0, sy1) = sd.cols.sep_span(fl.y, fl.y + hh.min(maxh.max(1.0)));
+                    fl.sink.back.push(Item::Stroke { x0: x, y0: sy0, x1: x, y1: sy1, w: sd.cols.sep.w, color: sd.cols.sep.color, style: sd.cols.sep.style });
                 }
             }
             fl.fresh = false;
@@ -1006,6 +1015,14 @@ impl<'a> Pass<'a> {
 
     /// Setzt einen Absatz; liefert „mit dem nächsten zusammenhalten“.
     pub(super) fn place_para(&mut self, fl: &mut Flow, s: u32, b: usize, arc: &Arc<Para>) -> bool {
+        let r = self.place_para_inner(fl, s, b, arc);
+        if fl.excl.iter().any(|e| e.para == Some((s, b))) {
+            fl.excl.retain(|e| e.para != Some((s, b)));
+        }
+        r
+    }
+
+    fn place_para_inner(&mut self, fl: &mut Flow, s: u32, b: usize, arc: &Arc<Para>) -> bool {
         let doc = self.doc;
         let p: &Para = arc;
         let note = fl.note_label.take();
@@ -1024,7 +1041,7 @@ impl<'a> Pass<'a> {
                 ps = self.para_setup(fl, s, b, arc, note);
             }
         }
-        let same_box = ps.boxed && fl.deco.as_ref().is_some_and(|d| d.bg == fmt.bg && d.bd == fmt.borders && d.il == fmt.indent_left && d.ir == fmt.indent_right);
+        let same_box = ps.boxed && fl.deco.as_ref().is_some_and(|d| d.merge && d.bg == fmt.bg && d.bd == fmt.borders && d.il == fmt.indent_left && d.ir == fmt.indent_right);
         let same = fl.prev_style.as_deref() == Some(p.style.as_str());
         let gap = (if fmt.no_space_same && same { 0.0 } else { fin(fmt.space_before, 0.0).max(0.0) }) + if fl.prev_nss && same { 0.0 } else { fl.prev_after };
         // Zusammenhalten / mit dem nächsten zusammenhalten
@@ -1043,11 +1060,13 @@ impl<'a> Pass<'a> {
         }
         if !same_box {
             self.end_deco(fl);
+        } else if let Some(d) = fl.deco.as_mut() {
+            d.merge = fmt.border_merge;
         }
         let gap = if fl.paged && fl.fresh && !fl.doc_start { 0.0 } else { gap };
         fl.y += gap;
         if ps.boxed && !same_box {
-            fl.deco = Some(Deco { bg: fmt.bg, bd: fmt.borders, il: fmt.indent_left, ir: fmt.indent_right, x0: fl.x + fin(fmt.indent_left, 0.0), x1: fl.x + fl.w - fin(fmt.indent_right, 0.0), y0: fl.y, top: true, used: false, idx: fl.sink.back.len() });
+            fl.deco = Some(Deco { bg: fmt.bg, bd: fmt.borders, il: fmt.indent_left, ir: fmt.indent_right, x0: fl.x + fin(fmt.indent_left, 0.0), x1: fl.x + fl.w - fin(fmt.indent_right, 0.0), y0: fl.y, top: true, used: false, idx: fl.sink.back.len(), merge: fmt.border_merge });
             fl.y += ps.ins[2];
         }
         fl.doc_start = false;
@@ -1348,7 +1367,7 @@ impl<'a> Pass<'a> {
                         rf.inline = Some((ox + o.x, y + pl.base));
                     } else {
                         match f.anchor {
-                            Anchor::Para | Anchor::AsChar => continue,
+                            Anchor::Para | Anchor::AsChar | Anchor::Frame => continue,
                             Anchor::Char => rf.chr = Some((ox + o.x, y, pl.h)),
                             Anchor::Page => {}
                         }
@@ -1376,7 +1395,7 @@ impl<'a> Pass<'a> {
         let doc = self.doc;
         for (o, inl) in p.inlines() {
             let Inline::Frame(id) = inl else { continue };
-            if doc.frames.get(id).is_none_or(|f| f.anchor != Anchor::Para) {
+            if doc.frames.get(id).is_none_or(|f| !matches!(f.anchor, Anchor::Para | Anchor::Frame)) {
                 continue;
             }
             if p.attr_of(o).is_some_and(|a| a.del != 0 && !self.cx.show_changes) {
@@ -1397,6 +1416,16 @@ impl<'a> Pass<'a> {
     pub(super) fn place_frame(&mut self, id: u32, anchor: Pos, rf: &FrameRef, out: &mut Sink, excl: &mut Vec<Excl>) -> f32 {
         let doc = self.doc;
         let Some(f) = doc.frames.get(&id) else { return 0.0 };
+        // „Am Rahmen“: Bezug ist der umgebende Rahmen, sofern der Anker in einem steht
+        let host_rf;
+        let rf = match (f.anchor, self.hosts.last()) {
+            (Anchor::Frame, Some(&(hw, hh))) => {
+                let r = Rect::new(0.0, 0.0, hw, hh);
+                host_rf = FrameRef { page: Some((r, r)), ..rf.clone() };
+                &host_rf
+            }
+            _ => rf,
+        };
         self.placed.insert(id);
         let w = fin(f.w, 20.0).clamp(1.0, 20000.0);
         let mut h = fin(f.h, 20.0).clamp(1.0, 20000.0);
@@ -1408,17 +1437,31 @@ impl<'a> Pass<'a> {
             FrameKind::Text { story, cols } => {
                 let iw = (w - ins[0] - ins[1]).max(20.0);
                 let fixed = if f.auto_h { None } else { Some((h - ins[2] - ins[3]).max(1.0)) };
+                self.hosts.push((iw, fixed.unwrap_or(0.0)));
                 let (sk, ch) = self.layout_cols(*story, cols, iw, fixed, depth, is_dark(f.bg), rf.pno, &rf.plabel);
+                self.hosts.pop();
                 if f.auto_h {
                     h = h.max(ch + ins[2] + ins[3]).min(20000.0);
                 }
-                content = Some((*story, sk, ch, ins[0], ins[2]));
+                let inner_h = (h - ins[2] - ins[3]).max(0.0);
+                let dy = match f.content_valign {
+                    Some(VAlign::Center) => ((inner_h - ch) / 2.0).max(0.0),
+                    Some(VAlign::Bottom) => (inner_h - ch).max(0.0),
+                    _ => 0.0,
+                };
+                content = Some((*story, sk, ch, ins[0], ins[2] + dy));
             }
             FrameKind::Shape { story, .. } if *story != 0 => {
                 let pad = if ins.iter().all(|v| *v == 0.0) { 4.0 } else { ins[0].max(ins[1]) };
                 let iw = (w - 2.0 * pad).max(20.0);
+                self.hosts.push((iw, h));
                 let (sk, ch) = self.layout_story(*story, iw, *story, depth, is_dark(f.bg), rf.pno, &rf.plabel, None);
-                let yoff = ((h - ch) / 2.0).max(0.0);
+                self.hosts.pop();
+                let yoff = match f.content_valign {
+                    Some(VAlign::Top) => 0.0,
+                    Some(VAlign::Bottom) => (h - ch).max(0.0),
+                    _ => ((h - ch) / 2.0).max(0.0),
+                };
                 content = Some((*story, sk, ch, (w - iw) / 2.0, yoff));
             }
             _ => {}
@@ -1456,8 +1499,16 @@ impl<'a> Pass<'a> {
         let mut extra_regions = Vec::new();
         let mut extra_grids = Vec::new();
         let mut extra_notes = Vec::new();
+        let hidden = self.cx.print && f.no_print;
         {
-            let layer = if f.behind { &mut out.back } else { &mut out.front };
+            let mut scratch = Vec::new();
+            let layer = if hidden {
+                &mut scratch
+            } else if f.behind {
+                &mut out.back
+            } else {
+                &mut out.front
+            };
             if f.bg != 0 {
                 layer.push(Item::Fill { r, color: f.bg });
             }
@@ -1497,7 +1548,7 @@ impl<'a> Pass<'a> {
                 }
                 o => o,
             };
-            excl.push(Excl { r: er, wrap });
+            excl.push(Excl { r: er, wrap, para: if f.wrap_first && f.anchor != Anchor::Page { Some((anchor.s, anchor.b)) } else { None } });
             return er.bottom();
         }
         0.0
@@ -1557,7 +1608,8 @@ impl<'a> Pass<'a> {
         if cols.sep.visible() {
             for i in 0..n - 1 {
                 let x = ws[i].0 + ws[i].1 + (ws[i + 1].0 - ws[i].0 - ws[i].1) / 2.0;
-                out.back.push(Item::Stroke { x0: x, y0: 0.0, x1: x, y1: maxh, w: cols.sep.w, color: cols.sep.color, style: cols.sep.style });
+                let (sy0, sy1) = cols.sep_span(0.0, maxh);
+                out.back.push(Item::Stroke { x0: x, y0: sy0, x1: x, y1: sy1, w: cols.sep.w, color: cols.sep.color, style: cols.sep.style });
             }
         }
         out.breaks.clear();

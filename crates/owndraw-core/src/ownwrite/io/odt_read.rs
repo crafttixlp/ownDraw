@@ -657,6 +657,9 @@ impl<'a> Rd<'a> {
                 p.mt = at_len(pl, "margin-top").unwrap_or(p.mt);
                 p.mb = at_len(pl, "margin-bottom").unwrap_or(p.mb);
                 p.gutter = at_len(pl, "margin-gutter").unwrap_or(0.0);
+                if at(pl, "gutter-pos") == Some("top") {
+                    p.gutter_pos = GutterPos::Top;
+                }
                 p.layout = match at(pl, "page-usage") {
                     Some("mirrored") => PageLayout::Mirrored,
                     Some("left") => PageLayout::OnlyLeft,
@@ -681,6 +684,11 @@ impl<'a> Rd<'a> {
                     if let Some(r) = at(fs, "rel-width").and_then(pct) {
                         p.footnote.sep_len = r;
                     }
+                    p.footnote.sep_align = match at(fs, "adjustment") {
+                        Some("center") => Align::Center,
+                        Some("right") => Align::Right,
+                        _ => Align::Left,
+                    };
                     p.footnote.gap = at_len(fs, "distance-before-sep").unwrap_or(p.footnote.gap);
                     p.footnote.sep_gap = at_len(fs, "distance-after-sep").unwrap_or(p.footnote.sep_gap);
                 }

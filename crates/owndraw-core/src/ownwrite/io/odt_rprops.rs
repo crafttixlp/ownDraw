@@ -155,6 +155,8 @@ pub fn char_props(n: N, fonts: &HashMap<String, String>) -> CharProps {
     c.underline = line_kind(n, "underline");
     c.underline_color = line_color(n, "underline");
     c.overline = line_kind(n, "overline");
+    c.overline_color = line_color(n, "overline");
+    c.strike_color = line_color(n, "line-through");
     c.strike = match (at(n, "text-line-through-style"), at(n, "text-line-through-type")) {
         (None, None) => None,
         (Some("none"), _) | (_, Some("none")) => Some(Strike::None),
@@ -240,6 +242,47 @@ pub fn char_props(n: N, fonts: &HashMap<String, String>) -> CharProps {
     }
     if let Some(d) = at(n, "display") {
         c.hidden = Some(d == "none");
+    }
+    match at(n, "font-relief") {
+        Some("embossed") => c.relief = Some(Relief::Raised),
+        Some("engraved") => c.relief = Some(Relief::Engraved),
+        Some("none") => c.relief = Some(Relief::None),
+        _ => {}
+    }
+    if let Some(e) = at(n, "text-emphasize") {
+        let mut it = e.split_whitespace();
+        let kind = match it.next() {
+            Some("dot") => Emphasis::Dot,
+            Some("circle") => Emphasis::Circle,
+            Some("disc") => Emphasis::Disc,
+            Some("accent") => Emphasis::Accent,
+            _ => Emphasis::None,
+        };
+        c.emphasis = Some(kind);
+        if kind != Emphasis::None {
+            c.emphasis_below = Some(it.next() == Some("below"));
+        }
+    }
+    if let Some(b) = at_b(n, "text-blinking") {
+        c.blink = Some(b);
+    }
+    if let Some(a) = at(n, "text-rotation-angle").and_then(|v| v.parse::<f32>().ok()) {
+        let a = a.rem_euclid(360.0).round() as u16;
+        c.rotate = Some(if a == 90 || a == 270 { a } else { 0 });
+        if let Some(s) = at(n, "text-rotation-scale") {
+            c.rotate_fit = Some(s == "line-height");
+        }
+    }
+    if let Some(b) = at(n, "border").and_then(border) {
+        if b.visible() {
+            c.char_border = Some(b);
+            if let Some(p) = at_len(n, "padding") {
+                c.char_border_pad = Some(p);
+            }
+        }
+    }
+    if let Some(t) = at(n, "char-transparency").and_then(pct) {
+        c.transparency = Some(t.clamp(0.0, 100.0));
     }
     c.lang = lang_of(n);
     c
@@ -379,10 +422,14 @@ pub fn para_props(n: N, text_n: Option<N>) -> ParaProps {
                 Some("dash") | Some("long-dash") => Some('-'),
                 _ => None,
             });
-            tabs.push(Tab { pos, kind, fill });
+            let dec = at(t, "char").and_then(|s| s.chars().next()).filter(|c| *c != '.' && kind == TabKind::Decimal);
+            tabs.push(Tab { pos, kind, fill, dec });
         }
         tabs.sort_by(|a, b| a.pos.partial_cmp(&b.pos).unwrap_or(std::cmp::Ordering::Equal));
         p.tabs = Some(tabs);
+    }
+    if let Some(m) = at_b(n, "join-border") {
+        p.border_merge = Some(m);
     }
     if let Some(k) = at(n, "keep-with-next") {
         p.keep_next = Some(k == "always");
@@ -458,6 +505,14 @@ pub fn columns(n: N) -> Columns {
     if let Some(s) = child(n, "column-sep") {
         let st = at(s, "style").unwrap_or("solid");
         let w = at_len(s, "width").unwrap_or(0.0);
+        if let Some(h) = at(s, "height").and_then(pct) {
+            c.sep_h = h.clamp(0.0, 100.0);
+        }
+        c.sep_pos = match at(s, "vertical-align") {
+            Some("middle") => VAlign::Center,
+            Some("bottom") => VAlign::Bottom,
+            _ => VAlign::Top,
+        };
         if st != "none" && w > 0.0 {
             c.sep = Border { w, style: match st { "dotted" => BorderStyle::Dotted, "dashed" | "dash" => BorderStyle::Dashed, _ => BorderStyle::Solid }, color: at(s, "color").and_then(color).unwrap_or(0xFF000000) };
         }
@@ -495,6 +550,9 @@ pub fn list_level(n: N) -> (usize, ListLevel, String) {
             let ti = at_len(la, "text-indent").unwrap_or(0.0);
             l.label_at = ml + ti;
             l.text_at = ml;
+            if let Some(t) = at_len(la, "list-tab-stop-position").filter(|t| (*t - ml).abs() > 0.5) {
+                l.tab_at = t;
+            }
             l.follow = match at(la, "label-followed-by") {
                 Some("space") => Follow::Space,
                 Some("nothing") => Follow::Nothing,
@@ -511,6 +569,14 @@ pub fn list_level(n: N) -> (usize, ListLevel, String) {
             Some("center") => Align::Center,
             _ => Align::Left,
         };
+    }
+    if let Some(tp) = child(n, "text-properties") {
+        if let Some(c) = at(tp, "color").and_then(color) {
+            l.color = c;
+        }
+        if let Some(p) = at(tp, "font-size").and_then(pct).filter(|p| *p > 0.0) {
+            l.rel_size = p;
+        }
     }
     (level, l, cs)
 }

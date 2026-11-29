@@ -133,7 +133,41 @@ const ANCHOR: Menu = Menu {
     label: "Verankerung",
     tip: "Verankerung des Objekts",
     main: None,
-    rows: &[R::C(Cmd::AnchorTo(owndraw_core::ownwrite::Anchor::Page)), R::C(Cmd::AnchorTo(owndraw_core::ownwrite::Anchor::Para)), R::C(Cmd::AnchorTo(owndraw_core::ownwrite::Anchor::Char)), R::C(Cmd::AnchorTo(owndraw_core::ownwrite::Anchor::AsChar))],
+    rows: &[R::C(Cmd::AnchorTo(owndraw_core::ownwrite::Anchor::Page)), R::C(Cmd::AnchorTo(owndraw_core::ownwrite::Anchor::Para)), R::C(Cmd::AnchorTo(owndraw_core::ownwrite::Anchor::Char)), R::C(Cmd::AnchorTo(owndraw_core::ownwrite::Anchor::AsChar)), R::C(Cmd::AnchorTo(owndraw_core::ownwrite::Anchor::Frame))],
+};
+const IMGFX: Menu = Menu {
+    id: "w-pop-imgfx",
+    icon: Icon::None,
+    label: "Bildmodus",
+    tip: "Bildmodus: Standard, Graustufen, Schwarzweiß, Wasserzeichen",
+    main: None,
+    rows: &[
+        R::C(Cmd::ImageModeSet(owndraw_core::ownwrite::ImageMode::Standard)),
+        R::C(Cmd::ImageModeSet(owndraw_core::ownwrite::ImageMode::Gray)),
+        R::C(Cmd::ImageModeSet(owndraw_core::ownwrite::ImageMode::BlackWhite)),
+        R::C(Cmd::ImageModeSet(owndraw_core::ownwrite::ImageMode::Watermark)),
+    ],
+};
+const IMGFILTER: Menu = Menu {
+    id: "w-pop-imgfilter",
+    icon: Icon::None,
+    label: "Filter",
+    tip: "Bildfilter",
+    main: None,
+    rows: &[
+        R::C(Cmd::ImageFilterToggle(owndraw_core::ownwrite::ImageFilter::Invert)),
+        R::C(Cmd::ImageFilterToggle(owndraw_core::ownwrite::ImageFilter::Blur)),
+        R::C(Cmd::ImageFilterToggle(owndraw_core::ownwrite::ImageFilter::Sharpen)),
+        R::C(Cmd::ImageFilterToggle(owndraw_core::ownwrite::ImageFilter::Denoise)),
+        R::C(Cmd::ImageFilterToggle(owndraw_core::ownwrite::ImageFilter::Mosaic)),
+        R::C(Cmd::ImageFilterToggle(owndraw_core::ownwrite::ImageFilter::Relief)),
+        R::C(Cmd::ImageFilterToggle(owndraw_core::ownwrite::ImageFilter::PopArt)),
+        R::C(Cmd::ImageFilterToggle(owndraw_core::ownwrite::ImageFilter::Aging)),
+        R::C(Cmd::ImageFilterToggle(owndraw_core::ownwrite::ImageFilter::Woodcut)),
+        R::C(Cmd::ImageFilterToggle(owndraw_core::ownwrite::ImageFilter::Poster)),
+        R::Sep,
+        R::C(Cmd::ImageFxReset),
+    ],
 };
 const WRAP: Menu = Menu {
     id: "w-pop-wrap",
@@ -302,6 +336,14 @@ const FRAME: &[It] = &[
     I(Cmd::ObjAlign(0), Icon::AlignLeft),
     I(Cmd::ObjAlign(1), Icon::AlignCenter),
     I(Cmd::ObjAlign(2), Icon::AlignRight),
+    I(Cmd::ObjAlign(3), Icon::VTop),
+    I(Cmd::ObjAlign(4), Icon::VCenter),
+    I(Cmd::ObjAlign(5), Icon::VBottom),
+    Sep,
+    C(Cmd::ObjDistribute(0)),
+    C(Cmd::ObjDistribute(1)),
+    C(Cmd::ObjGroup),
+    C(Cmd::ObjUngroup),
     Sep,
     C(Cmd::ZFront),
     C(Cmd::ZForward),
@@ -316,6 +358,9 @@ const FRAME: &[It] = &[
     C(Cmd::Crop),
     C(Cmd::OriginalSize),
     C(Cmd::ReplaceImage),
+    C(Cmd::ImageCompress),
+    M(&IMGFX),
+    M(&IMGFILTER),
     Sep,
     C(Cmd::Caption),
     Xi(X::ObjProps),
@@ -905,7 +950,13 @@ fn cmd_btn(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, cmd: Cmd, icon: Option<
     let (act, en) = (exec::checked(w, cmd), exec::enabled(w, cmd));
     let icon = icon.unwrap_or(i.icon);
     let r = if icon != Icon::None { widgets::icon_btn(ui, icon, &tip(i), act, en) } else { text_btn(ui, short(i.label), &tip(i), act, en) };
-    if r.clicked() {
+    if cmd == Cmd::CloneFormat && r.double_clicked() {
+        // Doppelklick auf den Pinsel: Mehrfachmodus, bleibt bis Esc aktiv
+        if w.brush.is_none() {
+            w.run(cmd, sh, ui.ctx());
+        }
+        w.brush_multi = w.brush.is_some();
+    } else if r.clicked() {
         w.run(cmd, sh, ui.ctx());
     }
 }

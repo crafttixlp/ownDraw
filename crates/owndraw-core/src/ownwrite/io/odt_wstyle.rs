@@ -157,7 +157,7 @@ pub fn char_attrs(c: &CharProps, f: &mut Fonts) -> String {
         o.push_str(&a("fo:font-style", if i { "italic" } else { "normal" }));
     }
     o.push_str(&line_attrs("underline", c.underline, c.underline_color));
-    o.push_str(&line_attrs("overline", c.overline, None));
+    o.push_str(&line_attrs("overline", c.overline, c.overline_color));
     if let Some(s) = c.strike {
         let (style, ty, w, txt) = match s {
             Strike::None => ("none", "none", "auto", ""),
@@ -230,6 +230,46 @@ pub fn char_attrs(c: &CharProps, f: &mut Fonts) -> String {
     }
     if let Some(h) = c.hidden {
         o.push_str(&a("text:display", if h { "none" } else { "true" }));
+    }
+    if let Some(col) = c.strike_color {
+        o.push_str(&a("style:text-line-through-color", &if col == 0 { "font-color".to_string() } else { hex(col) }));
+    }
+    if let Some(r) = c.relief {
+        o.push_str(&a("style:font-relief", match r {
+            Relief::None => "none",
+            Relief::Raised => "embossed",
+            Relief::Engraved => "engraved",
+        }));
+    }
+    if c.emphasis.is_some() || c.emphasis_below.is_some() {
+        let e = match c.emphasis.unwrap_or(Emphasis::None) {
+            Emphasis::None => "none",
+            Emphasis::Dot => "dot",
+            Emphasis::Circle => "circle",
+            Emphasis::Disc => "disc",
+            Emphasis::Accent => "accent",
+        };
+        let v = if e == "none" { "none".to_string() } else { format!("{e} {}", if c.emphasis_below == Some(true) { "below" } else { "above" }) };
+        o.push_str(&a("style:text-emphasize", &v));
+    }
+    if let Some(b) = c.blink {
+        o.push_str(&a("style:text-blinking", if b { "true" } else { "false" }));
+    }
+    if let Some(r) = c.rotate {
+        o.push_str(&a("style:text-rotation-angle", &r.to_string()));
+        if let Some(fit) = c.rotate_fit {
+            o.push_str(&a("style:text-rotation-scale", if fit { "line-height" } else { "fixed" }));
+        }
+    }
+    if let Some(b) = &c.char_border {
+        o.push_str(&a("fo:border", &border_str(b)));
+        if let Some(p) = c.char_border_pad {
+            o.push_str(&a("fo:padding", &pts(p)));
+        }
+    }
+    if let Some(t) = c.transparency.filter(|t| *t > 0.0) {
+        // Erweiterung (kein ODF-Attribut): bleibt in OwnWrite-Dateien erhalten
+        o.push_str(&a("od:char-transparency", &format!("{}%", num(t, 1))));
     }
     if let Some(l) = c.lang.as_ref().filter(|l| !l.is_empty()) {
         if l == "zxx" {
@@ -425,6 +465,9 @@ pub fn para_props_xml(p: &ParaProps) -> String {
     if let Some(v) = p.hyph_zone {
         o.push_str(&a("loext:hyphenation-zone", &cm(v)));
     }
+    if let Some(m) = p.border_merge {
+        o.push_str(&a("style:join-border", if m { "true" } else { "false" }));
+    }
     let mut kids = String::new();
     if let Some(tabs) = &p.tabs {
         kids.push_str("<style:tab-stops>");
@@ -437,7 +480,7 @@ pub fn para_props_xml(p: &ParaProps) -> String {
             };
             let mut s = format!("<style:tab-stop style:position=\"{}\" style:type=\"{ty}\"", cm(t.pos));
             if t.kind == TabKind::Decimal {
-                s.push_str(" style:char=\".\"");
+                s.push_str(&format!(" style:char=\"{}\"", esc(&t.dec.unwrap_or('.').to_string())));
             }
             if let Some(fc) = t.fill {
                 let ls = match fc {
@@ -477,7 +520,7 @@ pub fn columns_xml(c: &Columns) -> String {
             BorderStyle::Dashed => "dashed",
             _ => "solid",
         };
-        o.push_str(&format!("<style:column-sep style:width=\"{}\" style:color=\"{}\" style:style=\"{st}\" style:height=\"100%\" style:vertical-align=\"top\"/>", pts(c.sep.w), hex(c.sep.color)));
+        o.push_str(&format!("<style:column-sep style:width=\"{}\" style:color=\"{}\" style:style=\"{st}\" style:height=\"{}%\" style:vertical-align=\"{}\"/>", pts(c.sep.w), hex(c.sep.color), num(if c.sep_h.is_finite() { c.sep_h.clamp(0.0, 100.0) } else { 100.0 }, 1), match c.sep_pos { VAlign::Top => "top", VAlign::Center => "middle", VAlign::Bottom => "bottom" }));
     }
     for (i, w) in widths.iter().enumerate() {
         let (sp, ep) = (if i == 0 { 0.0 } else { c.gap / 2.0 }, if i + 1 == n { 0.0 } else { c.gap / 2.0 });
@@ -513,14 +556,22 @@ pub fn list_level_xml(i: usize, l: &ListLevel, tag_override: Option<&str>, f: &d
         Follow::Space => "space",
         Follow::Nothing => "nothing",
     };
-    let tabpos = if l.follow == Follow::Tab { format!(" text:list-tab-stop-position=\"{}\"", cm(l.text_at)) } else { String::new() };
+    let tabpos = if l.follow == Follow::Tab { format!(" text:list-tab-stop-position=\"{}\"", cm(if l.tab_at > 0.0 { l.tab_at } else { l.text_at })) } else { String::new() };
+    let mut tp = String::new();
+    if l.color != 0 {
+        tp.push_str(&a("fo:color", &hex(l.color)));
+    }
+    if (l.rel_size - 100.0).abs() > 0.5 && l.rel_size > 0.0 {
+        tp.push_str(&a("fo:font-size", &format!("{}%", num(l.rel_size, 1))));
+    }
+    let tp = if tp.is_empty() { String::new() } else { format!("<style:text-properties{tp}/>") };
     let al = match l.align {
         Align::Right => " fo:text-align=\"end\"",
         Align::Center => " fo:text-align=\"center\"",
         _ => "",
     };
     format!(
-        "<{tag}{at}><style:list-level-properties text:list-level-position-and-space-mode=\"label-alignment\"{al}><style:list-level-label-alignment text:label-followed-by=\"{follow}\"{tabpos} fo:text-indent=\"{}\" fo:margin-left=\"{}\"/></style:list-level-properties></{tag}>",
+        "<{tag}{at}><style:list-level-properties text:list-level-position-and-space-mode=\"label-alignment\"{al}><style:list-level-label-alignment text:label-followed-by=\"{follow}\"{tabpos} fo:text-indent=\"{}\" fo:margin-left=\"{}\"/></style:list-level-properties>{tp}</{tag}>",
         cm(l.label_at - l.text_at),
         cm(l.text_at)
     )
@@ -564,6 +615,9 @@ pub fn page_layout_xml(name: &str, p: &PageProps) -> String {
     at.push_str(&a("fo:margin-right", &cm(p.mr)));
     if p.gutter != 0.0 {
         at.push_str(&a("loext:margin-gutter", &cm(p.gutter)));
+        if p.gutter_pos == GutterPos::Top {
+            at.push_str(&a("od:gutter-pos", "top"));
+        }
     }
     if p.bg != 0 {
         at.push_str(&a("fo:background-color", &hex(p.bg)));
@@ -591,11 +645,16 @@ pub fn page_layout_xml(name: &str, p: &PageProps) -> String {
     }
     let sep = &p.footnote.sep;
     let fs = format!(
-        "<style:footnote-sep style:width=\"{}\" style:distance-before-sep=\"{}\" style:distance-after-sep=\"{}\" style:line-style=\"{}\" style:adjustment=\"left\" style:rel-width=\"{}%\" style:color=\"{}\"/>",
+        "<style:footnote-sep style:width=\"{}\" style:distance-before-sep=\"{}\" style:distance-after-sep=\"{}\" style:line-style=\"{}\" style:adjustment=\"{}\" style:rel-width=\"{}%\" style:color=\"{}\"/>",
         pts(sep.w.max(0.0)),
         cm(p.footnote.gap),
         cm(p.footnote.sep_gap),
         if sep.w > 0.0 { "solid" } else { "none" },
+        match p.footnote.sep_align {
+            Align::Center => "center",
+            Align::Right => "right",
+            _ => "left",
+        },
         num(p.footnote.sep_len, 2),
         hex(sep.color)
     );

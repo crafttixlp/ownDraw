@@ -274,6 +274,20 @@ pub enum Pick {
     ConvertZip,
     /// Bild eines Rahmens mit dieser Datei verknüpfen (Dialog „Verknüpfungen“).
     ImageLink(u32),
+    /// Audio- oder Videodatei einfügen (Art als Vorgabe, die Datei entscheidet).
+    MediaInsert(owndraw_core::ownwrite::media::MediaKind),
+    /// Literatur (BibTeX, RIS) in die Literaturdatenbank des Dokuments laden bzw. dorthin speichern (`true` = RIS).
+    SourcesImport,
+    SourcesExport(bool),
+    /// Dasselbe für die globale Literaturdatenbank.
+    GlobalSourcesImport,
+    GlobalSourcesExport(bool),
+    /// AutoText-Bausteine aus Datei laden (JSON oder .docx) bzw. speichern (`true` = .docx).
+    AutoTextImport,
+    AutoTextExport(bool),
+    /// Adressbuch dauerhaft verknüpfen: eine vCard-Datei bzw. ein Ordner mit vCard-Dateien.
+    AddressFile,
+    AddressFolder,
 }
 
 /// Zuletzt gewählte Einstellungen für Export und Druck.
@@ -519,6 +533,7 @@ fn add_source(w: &mut Writer, sh: &mut Shared, f: &FileRef, book: bool) -> Resul
         } else {
             d.data_sources.push(data);
         }
+        owndraw_core::ownwrite::forms::sync_bound(d);
     });
     Ok(format!("Datenquelle geladen: {rows} Datensätze, {cols} Felder"))
 }
@@ -956,6 +971,13 @@ pub fn update_all_links(w: &mut Writer, sh: &mut Shared) -> (usize, Vec<String>)
             Err(e) => errs.push(e),
         }
     }
+    // Verknüpfte Adressbücher neu einlesen
+    for r in super::objekte::refresh_address(w, sh) {
+        match r {
+            Ok(_) => ok += 1,
+            Err(e) => errs.push(e),
+        }
+    }
     (ok, errs)
 }
 
@@ -1020,6 +1042,7 @@ pub fn apply_pick(w: &mut Writer, sh: &mut Shared, purpose: PickPurpose, f: File
                     format!("Gespeichert als {}", tf.ext().to_uppercase())
                 }
             }),
+            Pick::MediaInsert(_) | Pick::SourcesImport | Pick::SourcesExport(_) | Pick::GlobalSourcesImport | Pick::GlobalSourcesExport(_) | Pick::AutoTextImport | Pick::AutoTextExport(_) | Pick::AddressFile | Pick::AddressFolder => super::objekte::apply_pick(w, sh, p, &f),
             Pick::ConvertAdd => {
                 if !w.zu.sec.convert.contains(&f) {
                     w.zu.sec.convert.push(f.clone());

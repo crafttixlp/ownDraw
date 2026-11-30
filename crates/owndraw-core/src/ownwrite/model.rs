@@ -306,11 +306,13 @@ pub enum ControlKind {
     Rich,
     /// Tabellen-Steuerelement: Raster aus Spalten ([`Control::items`] = Spaltentitel), Zeilen als Tabulator-Text in `value`.
     Table,
+    /// Navigationsleiste für die Datensätze der Datenquelle (erster, vorheriger, nächster, letzter Datensatz).
+    NavBar,
 }
 
 impl ControlKind {
     /// Alle Arten mit deutscher Bezeichnung.
-    pub const ALLE: [(ControlKind, &'static str); 21] = [
+    pub const ALLE: [(ControlKind, &'static str); 22] = [
         (ControlKind::Text, "Textfeld"),
         (ControlKind::Check, "Markierfeld"),
         (ControlKind::Radio, "Optionsfeld"),
@@ -332,6 +334,7 @@ impl ControlKind {
         (ControlKind::File, "Dateiauswahl"),
         (ControlKind::Rich, "Rich-Text-Inhaltssteuerelement"),
         (ControlKind::Table, "Tabellen-Steuerelement"),
+        (ControlKind::NavBar, "Navigationsleiste"),
     ];
 
     /// Bezeichnung der Art.
@@ -427,6 +430,15 @@ pub struct Control {
     pub init: String,
     /// Rich-Text-Inhaltssteuerelement: formatierter Inhalt mit Marken (siehe `richtext`); `value` hält den Text ohne Marken.
     pub rich: String,
+    /// Altes Formularfeld (Word-Formularfeld: FORMTEXT, FORMCHECKBOX, FORMDROPDOWN) statt Inhaltssteuerelement.
+    #[serde(skip_serializing_if = "is_false")]
+    pub legacy: bool,
+    /// Tabellen-Steuerelement an eine Datenquelle gebunden: Spalten = Felder, Zeilen = Datensätze.
+    #[serde(skip_serializing_if = "is_false")]
+    pub bind: bool,
+    /// Name der gebundenen Datenquelle (leer = aktive Datenquelle).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub bind_src: String,
 }
 
 /// Eingebettetes Element; steht im Text als ein Zeichen [`OBJ`].
@@ -1254,6 +1266,76 @@ pub enum FrameKind {
     Path { nodes: Vec<super::gfx::PathNode>, closed: bool, fill: u32, stroke: u32, sw: f32 },
     /// Mitgelieferte Vektor-Clipart (`Thema/Name`).
     Clip { id: String },
+    /// Audio oder Video: Datei eingebettet (`file` = Schlüssel im Dateispeicher) oder verknüpft (`src` = Pfad/Adresse).
+    Media { kind: super::media::MediaKind, file: String, src: String, name: String, mime: String, dur: f32, opts: super::media::MediaOpts },
+    /// Eingebettetes Tabellendokument (Zellraster mit Formeln).
+    Sheet { sheet: super::sheet::Sheet },
+}
+
+/// Form der Schriftgrafik (Fontwork). `Plain` und `Arc` folgen dem Wert „Bogen“ der Schriftgrafik.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FwShape {
+    /// Bogen nach Wert „Bogen“ (0 = gerade).
+    #[default]
+    Plain,
+    /// Bogen unten (Text folgt der Unterseite eines Kreises).
+    ArcDown,
+    /// Voller Kreis.
+    Circle,
+    Wave,
+    DoubleWave,
+    /// Wölbung: Mitte höher.
+    Inflate,
+    /// Einbuchtung: Mitte niedriger.
+    Deflate,
+    TriangleUp,
+    TriangleDown,
+    /// Wird nach rechts kleiner.
+    FadeRight,
+    /// Steigt nach rechts an.
+    SlantUp,
+}
+
+impl FwShape {
+    pub const ALL: [FwShape; 11] = [FwShape::Plain, FwShape::ArcDown, FwShape::Circle, FwShape::Wave, FwShape::DoubleWave, FwShape::Inflate, FwShape::Deflate, FwShape::TriangleUp, FwShape::TriangleDown, FwShape::FadeRight, FwShape::SlantUp];
+    pub fn is_plain(&self) -> bool {
+        *self == FwShape::Plain
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            FwShape::Plain => "Gerade / Bogen oben",
+            FwShape::ArcDown => "Bogen unten",
+            FwShape::Circle => "Kreis",
+            FwShape::Wave => "Welle",
+            FwShape::DoubleWave => "Doppelwelle",
+            FwShape::Inflate => "Wölbung",
+            FwShape::Deflate => "Einbuchtung",
+            FwShape::TriangleUp => "Dreieck oben",
+            FwShape::TriangleDown => "Dreieck unten",
+            FwShape::FadeRight => "Abnehmend",
+            FwShape::SlantUp => "Ansteigend",
+        }
+    }
+    /// Kennung für Dateiformate.
+    pub fn id(self) -> &'static str {
+        match self {
+            FwShape::Plain => "plain",
+            FwShape::ArcDown => "arcdown",
+            FwShape::Circle => "circle",
+            FwShape::Wave => "wave",
+            FwShape::DoubleWave => "wave2",
+            FwShape::Inflate => "inflate",
+            FwShape::Deflate => "deflate",
+            FwShape::TriangleUp => "triup",
+            FwShape::TriangleDown => "tridown",
+            FwShape::FadeRight => "fade",
+            FwShape::SlantUp => "slant",
+        }
+    }
+    pub fn by_id(s: &str) -> FwShape {
+        FwShape::ALL.into_iter().find(|f| f.id() == s).unwrap_or_default()
+    }
 }
 
 /// Rahmen: verankertes Objekt (Bild, Textrahmen, Form, Diagramm, Formel, Zeichnung).
@@ -1298,6 +1380,9 @@ pub struct Frame {
     /// Diagrammoptionen (Achsentitel, Skalierung, Gitternetz, Beschriftung, Legende, Farben).
     #[serde(skip_serializing_if = "super::chart::ChartOpts::is_default")]
     pub chart: super::chart::ChartOpts,
+    /// Form der Schriftgrafik (nur bei [`FrameKind::Fontwork`]).
+    #[serde(skip_serializing_if = "FwShape::is_plain")]
+    pub fw: FwShape,
     /// Alternativtext / Titel (Barrierefreiheit).
     pub alt: String,
     pub title: String,
@@ -1420,6 +1505,7 @@ impl Default for Frame {
             opacity: 255,
             adj: None,
             chart: Default::default(),
+            fw: FwShape::Plain,
             alt: String::new(),
             title: String::new(),
             link: String::new(),
@@ -1466,6 +1552,8 @@ impl Frame {
             FrameKind::Path { closed: true, .. } => "Polygon",
             FrameKind::Path { .. } => "Kurve",
             FrameKind::Clip { .. } => "Clipart",
+            FrameKind::Media { kind, .. } => kind.label(),
+            FrameKind::Sheet { .. } => "Tabellendokument",
         }
     }
 }
@@ -1945,6 +2033,9 @@ pub struct Doc {
     pub comments: Vec<Comment>,
     pub revs: Vec<Rev>,
     pub sources: Vec<Source>,
+    /// Verknüpfungen zu Adressbüchern (vCard-Datei oder -Ordner) mit Feldzuordnung.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub address_links: Vec<super::vcard::AddressLink>,
     pub versions: Vec<Version>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub merge: Option<MergeData>,
@@ -1967,7 +2058,7 @@ impl Default for Doc {
     fn default() -> Self {
         let mut stories = BTreeMap::new();
         stories.insert(BODY, Story::default());
-        Doc { v: DOC_VERSION, styles: StyleSheet::default(), stories, frames: BTreeMap::new(), notes: BTreeMap::new(), sections: BTreeMap::new(), comments: Vec::new(), revs: Vec::new(), sources: Vec::new(), versions: Vec::new(), merge: None, data_sources: Vec::new(), meta: Meta::default(), set: Settings::default(), user_fields: Vec::new(), bookmark_props: BTreeMap::new(), next_id: 0 }
+        Doc { v: DOC_VERSION, styles: StyleSheet::default(), stories, frames: BTreeMap::new(), notes: BTreeMap::new(), sections: BTreeMap::new(), comments: Vec::new(), revs: Vec::new(), sources: Vec::new(), address_links: Vec::new(), versions: Vec::new(), merge: None, data_sources: Vec::new(), meta: Meta::default(), set: Settings::default(), user_fields: Vec::new(), bookmark_props: BTreeMap::new(), next_id: 0 }
     }
 }
 

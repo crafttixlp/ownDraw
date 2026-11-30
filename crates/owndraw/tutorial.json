@@ -1408,6 +1408,122 @@
           "text": "Bearbeiten ▸ Verknüpfungen listet alle Bereiche und Bilder, deren Inhalt aus einer Datei kommt. Je Eintrag: Aktualisieren (neu aus der Datei lesen), Ändern (andere Datei wählen) und Lösen (Inhalt bleibt, Verknüpfung entfällt). Ein ausgewähltes Bild lässt sich hier mit einer Bilddatei verknüpfen.",
           "how": ["Extras ▸ Aktualisieren ▸ Verknüpfungen bzw. Alles aktualisieren liest alle verknüpften Dateien neu ein."],
           "covers": ["ownwrite:Verknüpfungen bearbeiten"]
+        },
+        {
+          "id": "tx-medien",
+          "title": "Audio und Video einfügen",
+          "text": "Audio- und Videodateien (MP3, WAV, OGG, FLAC, M4A, MP4, WEBM, MOV u. a.) lassen sich als Objekt in den Text setzen. Bis 30 MB werden sie im Dokument gespeichert, größere Dateien nur verknüpft. Im Dokument zeigt ein Platzhalterbild Name und Dauer. Abgespielt wird über das System: im Browser direkt in der Seite mit Pause, Stopp, Lautstärke und Wiederholen, auf Computer und Handy im Wiedergabeprogramm des Systems. In HTML-Dateien werden sie zu audio/video-Elementen, in ODT zu Medienobjekten, in Word-Dateien bleiben sie als Bild mit Verknüpfung und verlustfrei erhalten.",
+          "how": [
+            "Einfügen ▸ Medien ▸ Audio bzw. Video wählen und die Datei auswählen.",
+            "Objekt anklicken und unter Einfügen ▸ Medien ▸ Abspielen, Pause oder Stopp wählen. Ein Doppelklick auf das Objekt spielt ab.",
+            "Einfügen ▸ Medien ▸ Wiederholen schaltet die Endlosschleife ein.",
+            "Einfügen ▸ Medien ▸ Medieneigenschaften: Name, Lautstärke, automatisch abspielen und Bedienleiste für die Webseite.",
+            "Ansicht ▸ Symbolleisten ▸ Medienwiedergabe zeigt alle Knöpfe als Leiste."
+          ],
+          "covers": [
+            "ownwrite:Audio einfügen",
+            "ownwrite:Video einfügen",
+            "ownwrite:Medium abspielen",
+            "ownwrite:Medium pausieren",
+            "ownwrite:Medium stoppen",
+            "ownwrite:Medium wiederholen",
+            "ownwrite:Medieneigenschaften",
+            "ownwrite:Symbolleiste Medienwiedergabe"
+          ]
+        },
+        {
+          "id": "tx-tabellendokument",
+          "title": "Eingebettetes Tabellendokument",
+          "text": "Ein Tabellendokument ist ein kleines Rechenblatt im Text: Zellen mit Zahlen, Text und Formeln wie =SUMME(D2:D4) oder =B2*C2. Gerechnet wird mit derselben Formelsprache wie in Texttabellen. Im Dokument erscheint das berechnete Blatt als Bild des Objekts; die Daten bleiben bearbeitbar, auch nach dem Speichern als ODT oder Word-Datei.",
+          "how": [
+            "Einfügen ▸ OLE-Objekt ▸ Tabellendokument legt ein Beispiel an.",
+            "Doppelklick auf das Objekt (oder Einfügen ▸ OLE-Objekt ▸ Tabellendokument bearbeiten) öffnet das Raster. Enter geht eine Zeile weiter, Tab eine Zelle nach rechts.",
+            "Im Raster: Zeilen und Spalten einfügen oder löschen, Spaltenbreite, Zahlenformat, Fett, Kopfzeile und Gitternetz.",
+            "Der Reiter „Als Text“ übernimmt Daten aus Tabellenkalkulationen (Zellen durch Tabulator getrennt)."
+          ],
+          "covers": [
+            "ownwrite:Tabellendokument einfügen",
+            "ownwrite:Tabellendokument bearbeiten"
+          ]
+        },
+        {
+          "id": "tx-schriftgrafik-formen",
+          "title": "Schriftgrafik mit Formen",
+          "text": "Neben dem Bogen kennt die Schriftgrafik Formen: Kreis, Welle, Doppelwelle, Wölbung, Einbuchtung, Dreieck, Abnehmend und Ansteigend. Die Form wird im Dialog „Schriftgrafik“ (Einfügen ▸ Schriftgrafik) im Feld „Form“ gewählt, die Galerie (Sterne und Banner) bietet fertige Beispiele. Sie bleibt in ODT-Dateien erhalten.",
+          "how": [
+            "Einfügen ▸ Schriftgrafik öffnen und unter „Farben und Bogen“ die Form wählen.",
+            "Oder in der Galerie unter „Sterne und Banner“ eine „Schrift: …“-Kachel anklicken."
+          ],
+          "covers": []
+        },
+        {
+          "id": "tx-literatur-austausch",
+          "title": "Literatur austauschen und global verwalten",
+          "text": "Quellen lassen sich aus BibTeX- und RIS-Dateien (zum Beispiel aus Literaturverwaltungen) importieren und wieder exportieren. Die globale Literaturdatenbank gehört zu deinem Programm, nicht zu einem Dokument: Dort gesammelte Quellen übernimmst du mit einem Klick in jedes Dokument.",
+          "how": [
+            "Extras ▸ Literatur importieren lädt eine .bib- oder .ris-Datei in die Literaturdatenbank des Dokuments. Gleiche Kurzbezeichnungen ersetzen vorhandene Quellen.",
+            "Extras ▸ Literatur exportieren speichert die Quellen als BibTeX; endet der Dateiname auf .ris, entsteht RIS.",
+            "Extras ▸ Globale Literaturdatenbank: Quellen anlegen, importieren, exportieren und ins Dokument übernehmen, oder Quellen des Dokuments hinzufügen.",
+            "Im Dialog „Literaturdatenbank“ gibt es dieselben Knöpfe unter „Austausch“."
+          ],
+          "covers": [
+            "ownwrite:Globale Literaturdatenbank",
+            "ownwrite:Literatur importieren",
+            "ownwrite:Literatur exportieren"
+          ]
+        },
+        {
+          "id": "tx-alte-formularfelder",
+          "title": "Alte Word-Formularfelder",
+          "text": "Alte Formularfelder (Textfeld, Kontrollkästchen, Dropdownliste) sind die Felder aus älteren Word-Vorlagen. OwnWrite schreibt sie beim Speichern als Word-Datei wieder als solche (FORMTEXT, FORMCHECKBOX, FORMDROPDOWN), sodass sie in Word weiter funktionieren.",
+          "how": [
+            "Formular ▸ Alte Formularfelder ▸ Altes Textfeld, Altes Kontrollkästchen oder Alte Dropdownliste.",
+            "Eigenschaften, Einträge und Namen änderst du wie bei anderen Steuerelementen (Formular ▸ Steuerelement-Eigenschaften)."
+          ],
+          "covers": [
+            "ownwrite:Altes Formularfeld Text",
+            "ownwrite:Altes Formularfeld Kontrollkästchen",
+            "ownwrite:Altes Formularfeld Dropdown"
+          ]
+        },
+        {
+          "id": "tx-navigationsleiste",
+          "title": "Navigationsleiste und Tabellen mit Datenquelle",
+          "text": "Die Navigationsleiste ist ein Steuerelement im Text mit den Knöpfen erster, vorheriger, nächster und letzter Datensatz und zeigt die Nummer des Datensatzes. Ein Tabellen-Steuerelement kann an eine Datenquelle gebunden werden: Spalten sind die Felder, Zeilen die Datensätze, und Änderungen in der Tabelle gehen zurück in die Datenquelle.",
+          "how": [
+            "Formular ▸ Weitere Steuerelemente ▸ Navigationsleiste einfügen; sie verdrängt die schwebende Datensatz-Leiste.",
+            "Tabellen-Steuerelement einfügen, Formular ▸ Steuerelement-Eigenschaften ▸ Gruppe „Datenbindung“: an die aktive oder eine benannte Datenquelle binden (höchstens 200 Zeilen)."
+          ],
+          "covers": [
+            "ownwrite:Navigationsleiste"
+          ]
+        },
+        {
+          "id": "tx-autotext-austausch",
+          "title": "AutoText importieren und exportieren",
+          "text": "Eigene AutoText-Bausteine lassen sich als Datei weitergeben, im eigenen JSON-Format (verlustfrei) oder als Word-Bausteine (.docx, Text mit Fett, Kursiv und Unterstrichen). Auch die Bausteine einer Word-Datei kannst du importieren.",
+          "how": [
+            "Extras ▸ AutoText exportieren: Dateiname mit .json oder .docx wählen.",
+            "Extras ▸ AutoText importieren: .json- oder .docx-Datei wählen; gleiche Kürzel ersetzen vorhandene Bausteine.",
+            "Im Dialog „AutoText“ gibt es dieselben Knöpfe."
+          ],
+          "covers": [
+            "ownwrite:AutoText importieren",
+            "ownwrite:AutoText exportieren"
+          ]
+        },
+        {
+          "id": "tx-adressbuch-verknuepfen",
+          "title": "Adressbuch dauerhaft verknüpfen",
+          "text": "Ein Adressbuch aus vCard-Dateien (.vcf) kann mit dem Dokument verknüpft werden – als einzelne Datei oder als Ordner mit vielen Karten. Du wählst, welche Angaben (Name, Anschrift, Telefon, E-Mail …) zu welchen Feldern der Datenquelle werden. Später liest „Adressbuch aktualisieren“ (und „Verknüpfungen aktualisieren“) alles neu ein. Ordner lassen sich auf Computern auslesen; Handy und Browser verknüpfen einzelne Dateien.",
+          "how": [
+            "Extras ▸ Serienbrief ▸ Adressbuch verknüpfen, Datei oder Ordner wählen, Felder zuordnen.",
+            "Extras ▸ Serienbrief ▸ Adressbuch aktualisieren liest die Karten neu ein; Auslassungen einzelner Empfänger bleiben, soweit die Zeilen noch da sind."
+          ],
+          "covers": [
+            "ownwrite:Adressbuch verknüpfen",
+            "ownwrite:Adressbuch aktualisieren"
+          ]
         }
       ]
     },

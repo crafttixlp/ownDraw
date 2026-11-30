@@ -28,6 +28,7 @@ pub mod fenster;
 pub mod files;
 pub mod icons;
 pub mod menubar;
+pub mod objekte;
 mod objgroup;
 pub mod ops;
 pub mod opts;
@@ -113,10 +114,12 @@ pub enum Bar {
     Fontwork = 14,
     FormDesign = 15,
     Redact = 16,
+    /// Medienwiedergabe (Audio, Video).
+    Media = 17,
 }
 
 /// Anzahl der Leisten.
-pub const BARS: usize = 17;
+pub const BARS: usize = 18;
 
 /// Ansichtseinstellungen (Menü „Ansicht“).
 #[derive(Clone, Debug)]
@@ -173,7 +176,7 @@ pub struct View {
 
 impl Default for View {
     fn default() -> View {
-        View { zoom: 1.0, zoom_mode: ZoomMode::Manual, page_view: 0, web: false, bars: [true, true, true, true, false, false, false, false, false, false, false, false, false, false, false, false, false], statusbar: true, rulers: true, ruler_v: false, text_bounds: true, table_bounds: true, show_images: true, show_comments: true, marks: false, field_shading: true, field_names: false, hidden_paras: false, sidebar: false, deck: Deck::Props, fullscreen: false, preview: false, read_only: false, auto_spell: true, auto_correct: true, show_changes: true, spot_para: false, spot_char: false, page_cols: 0, hide_ws: false, web_w: 0.0, design: false, bookmarks: false }
+        View { zoom: 1.0, zoom_mode: ZoomMode::Manual, page_view: 0, web: false, bars: [true, true, true, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false], statusbar: true, rulers: true, ruler_v: false, text_bounds: true, table_bounds: true, show_images: true, show_comments: true, marks: false, field_shading: true, field_names: false, hidden_paras: false, sidebar: false, deck: Deck::Props, fullscreen: false, preview: false, read_only: false, auto_spell: true, auto_correct: true, show_changes: true, spot_para: false, spot_char: false, page_cols: 0, hide_ws: false, web_w: 0.0, design: false, bookmarks: false }
     }
 }
 
@@ -366,6 +369,10 @@ pub struct Writer {
     pub merge_row: Option<usize>,
     /// Datensatz-Navigationsleiste im Formular: Nummer des gezeigten Datensatzes (`None` = Leiste aus).
     pub form_rec: Option<usize>,
+    /// Datensatz-Navigation läuft über eine Navigationsleiste im Text (die schwebende Leiste bleibt dann weg).
+    pub form_inline: bool,
+    /// Zwischenstand von Medien, Literatur und Adressbuch (siehe `objekte`).
+    pub objekt: objekte::State,
     /// Form, die als Nächstes auf der Seite aufgezogen wird („Rahmen aufziehen“, Formen).
     pub draw_tool: Option<ops::DrawTool>,
     /// Polygon/Kurve im Entstehen: Knoten in Seitenkoordinaten (pt) und Seite.
@@ -456,6 +463,8 @@ impl Writer {
         let mut doc = doc;
         let mut d = doc.text.take().map(|v| Doc::from_json(&v)).unwrap_or_default();
         d.repair();
+        // gebundene Tabellen-Steuerelemente zeigen den Stand der Datenquelle (still, ohne Dialog)
+        owndraw_core::ownwrite::forms::sync_bound(&mut d);
         let start = owndraw_core::ownwrite::nav::story_start(&d, owndraw_core::ownwrite::BODY);
         let mut autosave = Autosave::new(file);
         if doc.meta.read_only {
@@ -503,6 +512,8 @@ impl Writer {
             author: "Ich".into(),
             merge_row: None,
             form_rec: None,
+            form_inline: false,
+            objekt: Default::default(),
             draw_tool: None,
             poly: Vec::new(),
             poly_page: 0,

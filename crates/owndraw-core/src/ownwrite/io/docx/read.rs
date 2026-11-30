@@ -297,6 +297,8 @@ pub(super) struct R<'a> {
     dc_p: ParaProps,
     bg: u32,
     pub nodes: usize,
+    /// Eigene Objekte aus der Begleitdatei (Kennung → Name, Art).
+    pub ow_objs: Option<HashMap<String, (String, FrameKind)>>,
 }
 
 impl<'a> R<'a> {
@@ -338,6 +340,7 @@ impl<'a> R<'a> {
             dc_p: ParaProps::default(),
             bg: 0,
             nodes: 0,
+            ow_objs: None,
         }
     }
 

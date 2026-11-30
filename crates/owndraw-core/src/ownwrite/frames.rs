@@ -24,6 +24,8 @@ fn prefix_of(k: &FrameKind) -> &'static str {
         FrameKind::Signature { .. } => "Signaturzeile",
         FrameKind::Path { .. } => "Pfad",
         FrameKind::Clip { .. } => "Clipart",
+        FrameKind::Media { kind, .. } => kind.label(),
+        FrameKind::Sheet { .. } => "Tabellendokument",
     }
 }
 

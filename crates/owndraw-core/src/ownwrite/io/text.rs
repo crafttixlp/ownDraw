@@ -386,6 +386,8 @@ pub(crate) fn frame_text(f: &Frame) -> String {
         FrameKind::Path { .. } | FrameKind::Clip { .. } => "[Grafik]".into(),
         FrameKind::Shape { story: 0, .. } => "[Objekt]".into(),
         FrameKind::Shape { .. } => String::new(),
+        FrameKind::Media { kind, name, src, .. } => format!("[{}: {}]", kind.label(), if name.is_empty() { src } else { name }),
+        FrameKind::Sheet { sheet } => sheet.to_tsv(),
     }
 }
 
@@ -502,6 +504,23 @@ impl Build {
         let fr = Frame { kind: FrameKind::Image(Image { file, nat_w: nw, nat_h: nh, ..Default::default() }), w: fw.clamp(4.0, 5000.0), h: fh.clamp(4.0, 5000.0), alt: alt.to_string(), ..Default::default() };
         self.doc.frames.insert(id, fr);
         Some(id)
+    }
+    /// Fügt einen Medienrahmen ein (Audio/Video); `bytes` = eingebettete Datei, sonst Verknüpfung auf `src`.
+    pub fn add_media(&mut self, kind: crate::ownwrite::media::MediaKind, bytes: Option<Vec<u8>>, src: &str, name: &str) -> u32 {
+        use sha2::{Digest, Sha256};
+        let file = match &bytes {
+            Some(b) if !b.is_empty() => {
+                let ext = crate::ownwrite::media::ext_of_name(if name.is_empty() { src } else { name });
+                let key = format!("{}.{}", Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect::<String>(), ext);
+                self.imgs.entry(key.clone()).or_insert_with(|| b.clone());
+                key
+            }
+            _ => String::new(),
+        };
+        let fr = crate::ownwrite::media::frame(kind, &file, if file.is_empty() { src } else { "" }, name, bytes.as_deref());
+        let id = self.doc.id();
+        self.doc.frames.insert(id, fr);
+        id
     }
     /// Neue Fuß-/Endnote mit eigener Story (Absatzvorlage der Noten); liefert (Note-ID, Story).
     pub fn new_note(&mut self, end: bool) -> (u32, u32) {

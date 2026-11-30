@@ -55,6 +55,8 @@ pub enum Req {
     RemoveRecent(FileRef),
     PickOpen { purpose: PickPurpose, kinds: Vec<FileKind> },
     PickSave { purpose: PickPurpose, name: String, kind: FileKind },
+    /// Ordner wählen (Ergebnis wie bei den Dateidialogen).
+    PickFolder { purpose: PickPurpose },
     /// Neues Textdokument mit Inhalt (aus Dokumentvorlage, Umschlag, Etiketten) im Standard-Ort anlegen und öffnen.
     NewText(Box<Document>),
     /// Zu einem anderen offenen Textdokument wechseln (Fenster-Menü, Navigator).
@@ -687,6 +689,10 @@ impl App {
                 Req::PickSave { purpose, name, kind } => {
                     let tag = self.tag(purpose, None);
                     self.sh.platform.pick_save(&name, kind, tag);
+                }
+                Req::PickFolder { purpose } => {
+                    let tag = self.tag(purpose, None);
+                    self.sh.platform.pick_folder(tag);
                 }
                 Req::NewText(doc) => {
                     let fname = format!("{}.owndraw", safe_file_name(&doc.meta.name));

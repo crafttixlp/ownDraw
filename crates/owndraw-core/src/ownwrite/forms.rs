@@ -111,7 +111,7 @@ pub fn initial(c: &Control) -> String {
 
 /// Trägt die Art einen eingegebenen Wert?
 pub fn has_value(k: ControlKind) -> bool {
-    !matches!(k, ControlKind::Button | ControlKind::Label | ControlKind::Group | ControlKind::ImageButton)
+    !matches!(k, ControlKind::Button | ControlKind::Label | ControlKind::Group | ControlKind::ImageButton | ControlKind::NavBar)
 }
 
 /// Steuerelemente, die ausgefüllt werden müssen, aber leer sind (Namen bzw. Beschriftung).
@@ -340,6 +340,67 @@ pub fn table_height(c: &Control) -> f32 {
 pub fn table_set_exact(c: &mut Control, rows: &[Vec<String>]) {
     let v: Vec<String> = rows.iter().take(200).map(|r| r.iter().map(|x| x.replace(['\t', '\n', '\r'], " ")).collect::<Vec<_>>().join("\t")).collect();
     c.value = if v.is_empty() { String::new() } else { v.join("\n") };
+}
+
+/// Höchstzahl der Datensätze, die ein gebundenes Tabellen-Steuerelement zeigt.
+pub const BOUND_MAX_ROWS: usize = 200;
+
+/// Datenquelle für ein gebundenes Steuerelement: nach Name, sonst die aktive Datenquelle.
+pub fn bound_source<'a>(doc: &'a Doc, name: &str) -> Option<&'a super::model::MergeData> {
+    let name = name.trim();
+    if name.is_empty() {
+        return doc.merge.as_ref();
+    }
+    doc.merge.iter().chain(doc.data_sources.iter()).find(|m| m.name == name)
+}
+
+/// Überträgt die Datenquelle in die gebundenen Tabellen-Steuerelemente: Spaltentitel = Felder (bis zu 12), Zeilen =
+/// Datensätze (bis [`BOUND_MAX_ROWS`]). Rückgabe: Zahl der geänderten Steuerelemente.
+pub fn sync_bound(doc: &mut Doc) -> usize {
+    let found: Vec<Found> = controls(doc).into_iter().filter(|f| f.ctl.kind == ControlKind::Table && f.ctl.bind).collect();
+    let mut n = 0;
+    for f in found {
+        let Some(m) = bound_source(doc, &f.ctl.bind_src).cloned() else { continue };
+        let cols = m.head.len().clamp(1, 12);
+        let head: Vec<String> = m.head.iter().take(cols).cloned().collect();
+        let rows: Vec<Vec<String>> = m.rows.iter().take(BOUND_MAX_ROWS).map(|r| (0..cols).map(|i| r.get(i).cloned().unwrap_or_default()).collect()).collect();
+        if edit_control(doc, f.pos, |c| {
+            let old = (c.items.clone(), c.value.clone());
+            c.items = head.clone();
+            table_set_exact(c, &rows);
+            if c.h > 0.0 {
+                c.h = c.h.max(table_height(c));
+            }
+            let _ = old;
+        }) {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Schreibt die Zeilen eines gebundenen Tabellen-Steuerelements in die Datenquelle zurück. Bei mehr als
+/// [`BOUND_MAX_ROWS`] Datensätzen bleiben die weiteren unverändert. Rückgabe: ob sich etwas geändert hat.
+pub fn write_back_bound(doc: &mut Doc, src: &str, rows: &[Vec<String>]) -> bool {
+    let name = src.trim().to_string();
+    let target = if name.is_empty() || doc.merge.as_ref().is_some_and(|m| m.name == name) { doc.merge.as_mut() } else { doc.data_sources.iter_mut().find(|m| m.name == name) };
+    let Some(m) = target else { return false };
+    let cols = m.head.len();
+    if cols == 0 {
+        return false;
+    }
+    let was = m.rows.clone();
+    let tail: Vec<Vec<String>> = if m.rows.len() > BOUND_MAX_ROWS { m.rows[BOUND_MAX_ROWS..].to_vec() } else { Vec::new() };
+    // vollständig leere Zeilen am Ende fallen weg
+    let mut shown: Vec<Vec<String>> = rows.iter().take(BOUND_MAX_ROWS).map(|r| (0..cols).map(|i| r.get(i).cloned().unwrap_or_default()).collect()).collect();
+    while shown.last().is_some_and(|r| r.iter().all(|x| x.trim().is_empty())) {
+        shown.pop();
+    }
+    shown.extend(tail);
+    m.rows = shown;
+    let n = m.rows.len();
+    m.skip.retain(|i| *i < n);
+    m.rows != was
 }
 
 /// Hängt eine leere Zeile an (höchstens 200 Zeilen). Rückgabe: neue Zeilenzahl.

@@ -234,6 +234,12 @@ impl Platform for DesktopPlatform {
     fn pick_save(&self, name: &str, kind: FileKind, tag: Tag) {
         self.spawn_dialog(DialogJob::Save(name.to_string(), kind), tag);
     }
+    fn list_dir(&self, dir: &FileRef) -> io::Result<Vec<FileRef>> {
+        let FileRef::Path(p) = dir else { return Err(io::Error::new(io::ErrorKind::Unsupported, "Kein Ordner auf dem Gerät")) };
+        let mut v: Vec<PathBuf> = std::fs::read_dir(p)?.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_file()).collect();
+        v.sort();
+        Ok(v.into_iter().map(FileRef::Path).collect())
+    }
     fn pick_folder(&self, tag: Tag) {
         self.spawn_dialog(DialogJob::Folder, tag);
     }

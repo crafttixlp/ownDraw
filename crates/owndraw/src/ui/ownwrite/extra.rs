@@ -12,7 +12,7 @@ use owndraw_core::ownwrite::{lists, nav, Doc, Inline, Pos, Section, BODY, OBJ};
 /// Befehle, die das Dokument nicht ändern (auch bei Schreibschutz möglich).
 pub fn passive(c: Cmd) -> bool {
     use Cmd::*;
-    matches!(c, SpotPara | SpotChar | FoldAll | UnfoldAll | DirectCursor | WordComplete | Ui(_) | CustomizeBars | BarNav | BarInsert | BarMerge | BarTextObj | BarLists | BarAlign | Nav(..) | TipOfDay | License | Feedback | CheckUpdate | Options | AccessCheck | DeckAccess | DeckChanges | DeckDesign | ManageTemplates | LetterWizard | BusinessCards | NewFax | NewAgenda | HfEdit(_) | RedactAuto | Redact | UpdatePage | UpdateLinks | UpdateCharts)
+    super::objekte::passive(c) || matches!(c, SpotPara | SpotChar | FoldAll | UnfoldAll | DirectCursor | WordComplete | Ui(_) | CustomizeBars | BarNav | BarInsert | BarMerge | BarTextObj | BarLists | BarAlign | Nav(..) | TipOfDay | License | Feedback | CheckUpdate | Options | AccessCheck | DeckAccess | DeckChanges | DeckDesign | ManageTemplates | LetterWizard | BusinessCards | NewFax | NewAgenda | HfEdit(_) | RedactAuto | Redact | UpdatePage | UpdateLinks | UpdateCharts)
 }
 
 /// Zustand der neuen Schalter (Haken im Menü).
@@ -34,7 +34,7 @@ pub fn checked(w: &Writer, c: Cmd) -> Option<bool> {
         DeckAccess => w.view.sidebar && w.view.deck == super::Deck::Access,
         DeckChanges => w.view.sidebar && w.view.deck == super::Deck::Changes,
         DeckDesign => w.view.sidebar && w.view.deck == super::Deck::Design,
-        _ => return None,
+        _ => return super::objekte::checked(w, c),
     })
 }
 
@@ -46,7 +46,7 @@ pub fn enabled(w: &Writer, c: Cmd) -> Option<bool> {
         AutoTextExpand => word_before(w).is_some(),
         FoldAll | UnfoldAll => !lists::headings(&w.d).is_empty(),
         Nav(kind, _) => !targets(&w.d, w, kind).is_empty(),
-        _ => return None,
+        _ => return super::objekte::enabled(w, c),
     })
 }
 
@@ -145,7 +145,7 @@ pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool
             let n = w.d.frames.values().filter(|f| matches!(f.kind, owndraw_core::ownwrite::FrameKind::Chart { .. })).count();
             sh.toast(&if n == 0 { "Das Dokument enthält keine Diagramme.".to_string() } else { format!("{n} Diagramme neu gezeichnet.") });
         }
-        _ => return false,
+        _ => return super::objekte::run(w, c, sh, ctx),
     }
     true
 }

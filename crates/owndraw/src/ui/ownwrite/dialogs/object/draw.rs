@@ -6,6 +6,7 @@ use crate::style::{c, fs, outline_btn, pal, plain_btn};
 use crate::ui::ownwrite::widgets::{self as wd, Done};
 use crate::ui::ownwrite::{narrow, Dialog, Writer};
 use egui::{pos2, vec2, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
+use owndraw_core::ownwrite::model::FwShape;
 use owndraw_core::ownwrite::{frames, objects, Anchor, Frame, FrameKind, Pos, Stroke as DStroke};
 
 // ------------------------------------------------------------------------------------------------ Zeichnung
@@ -216,16 +217,24 @@ impl Dialog for DrawingDlg {
 
 // ------------------------------------------------------------------------------------------------ Schriftgrafik
 
-/// Fertige Stile: (Name, Füllung, Kontur, Bogen).
-const STYLES: [(&str, u32, u32, f32); 8] = [
-    ("Blau", 0xFF2A6099, 0, 0.0),
-    ("Bogen oben", 0xFFC0392B, 0, 0.6),
-    ("Bogen unten", 0xFF15803D, 0, -0.6),
-    ("Umriss", 0, 0xFF1D1D24, 0.0),
-    ("Halbkreis", 0xFFF59E0B, 0, 1.0),
-    ("Violett mit Kontur", 0xFF7C3AED, 0xFF3B1D82, 0.3),
-    ("Gold", 0xFFEAB308, 0xFF92400E, -0.3),
-    ("Schwarz", 0xFF1D1D24, 0, 0.0),
+/// Fertige Stile: (Name, Füllung, Kontur, Bogen, Form).
+const STYLES: [(&str, u32, u32, f32, FwShape); 16] = [
+    ("Blau", 0xFF2A6099, 0, 0.0, FwShape::Plain),
+    ("Bogen oben", 0xFFC0392B, 0, 0.6, FwShape::Plain),
+    ("Bogen unten", 0xFF15803D, 0, -0.6, FwShape::Plain),
+    ("Umriss", 0, 0xFF1D1D24, 0.0, FwShape::Plain),
+    ("Halbkreis", 0xFFF59E0B, 0, 1.0, FwShape::Plain),
+    ("Violett mit Kontur", 0xFF7C3AED, 0xFF3B1D82, 0.3, FwShape::Plain),
+    ("Gold", 0xFFEAB308, 0xFF92400E, -0.3, FwShape::Plain),
+    ("Schwarz", 0xFF1D1D24, 0, 0.0, FwShape::Plain),
+    ("Siegel (Kreis)", 0xFF1D4ED8, 0, 0.0, FwShape::Circle),
+    ("Welle", 0xFF0E7490, 0, 0.0, FwShape::Wave),
+    ("Doppelwelle", 0xFFBE185D, 0, 0.0, FwShape::DoubleWave),
+    ("Wölbung", 0xFFB45309, 0xFF451A03, 0.0, FwShape::Inflate),
+    ("Einbuchtung", 0xFF4D7C0F, 0, 0.0, FwShape::Deflate),
+    ("Dreieck", 0xFF7C3AED, 0, 0.0, FwShape::TriangleUp),
+    ("Abnehmend", 0xFFDC2626, 0, 0.0, FwShape::FadeRight),
+    ("Ansteigend", 0xFF15803D, 0xFF052E16, 0.0, FwShape::SlantUp),
 ];
 
 /// Schriftgrafik neu anlegen oder die ausgewählte bearbeiten.
@@ -237,7 +246,8 @@ pub struct FontworkDlg {
     fill: Option<u32>,
     stroke: Option<u32>,
     curve: f32,
-    old: (String, String, Option<u32>, Option<u32>, f32),
+    fw: FwShape,
+    old: (String, String, Option<u32>, Option<u32>, f32, FwShape),
     tex: Cache,
     styles: Vec<Cache>,
 }
@@ -248,11 +258,12 @@ impl FontworkDlg {
         let at = ins_pos(w);
         let cur = w.sel_frame().and_then(|id| w.d.frames.get(&id).map(|f| (id, f.kind.clone())));
         let nz = |x: u32| if x >> 24 == 0 { None } else { Some(x) };
-        let (id, text, font, fill, stroke, curve) = match cur {
-            Some((id, FrameKind::Fontwork { text, font, fill, stroke, curve })) => (Some(id), text, font, nz(fill), nz(stroke), curve),
-            _ => (None, "Schriftgrafik".to_string(), "OwnDraw Sans".to_string(), nz(STYLES[0].1), nz(STYLES[0].2), STYLES[0].3),
+        let cur_fw = w.sel_frame().and_then(|id| w.d.frames.get(&id).map(|f| f.fw)).unwrap_or_default();
+        let (id, text, font, fill, stroke, curve, fw) = match cur {
+            Some((id, FrameKind::Fontwork { text, font, fill, stroke, curve })) => (Some(id), text, font, nz(fill), nz(stroke), curve, cur_fw),
+            _ => (None, "Schriftgrafik".to_string(), "OwnDraw Sans".to_string(), nz(STYLES[0].1), nz(STYLES[0].2), STYLES[0].3, STYLES[0].4),
         };
-        FontworkDlg { id, at, old: (text.clone(), font.clone(), fill, stroke, curve), text, font, fill, stroke, curve, tex: None, styles: (0..STYLES.len()).map(|_| None).collect() }
+        FontworkDlg { id, at, old: (text.clone(), font.clone(), fill, stroke, curve, fw), text, font, fill, stroke, curve, fw, tex: None, styles: (0..STYLES.len()).map(|_| None).collect() }
     }
 
     fn kind(&self, text: &str) -> FrameKind {
@@ -264,8 +275,9 @@ impl FontworkDlg {
         // große Vorschau
         let (rect, p) = wd::preview(ui, vec2(ui.available_width(), 130.0));
         let shown = if self.text.trim().is_empty() { "Text".to_string() } else { self.text.clone() };
-        let f = Frame { kind: self.kind(&shown), w: 300.0, h: 80.0, ..Default::default() };
-        let key = format!("{:?}", f.kind);
+        let f = Frame { kind: self.kind(&shown), w: 300.0, h: 80.0, fw: self.fw, ..Default::default() };
+        let key0 = self.fw;
+        let key = format!("{:?}{:?}", f.kind, key0);
         if let Some(t) = tex_for(&ctx, &mut self.tex, "w-fontwork-preview", key, || objects::frame_pixmap(&wr.d, &f, 2.0, &wr.doc.images.files)) {
             let r = fit(rect.shrink(10.0), 300.0, 80.0);
             p.rect_filled(r.expand(4.0).intersect(rect.shrink(2.0)), 4.0, egui::Color32::WHITE);
@@ -286,6 +298,10 @@ impl FontworkDlg {
             wd::row(ui, "Kontur", |ui| {
                 wd::color_btn(ui, "w-fontwork-stroke", &mut self.stroke, "Keine Kontur");
             });
+            wd::row(ui, "Form", |ui| {
+                let opts: Vec<(FwShape, &str)> = FwShape::ALL.iter().map(|f| (*f, f.label())).collect();
+                wd::combo(ui, "w-fontwork-shape", &mut self.fw, &opts);
+            });
             wd::row(ui, "Bogen", |ui| {
                 ui.add(egui::Slider::new(&mut self.curve, -1.0..=1.0).clamping(egui::SliderClamping::Never));
                 if plain_btn(ui, "gerade", 28.0).clicked() {
@@ -303,16 +319,16 @@ impl FontworkDlg {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
                     for i in row * cols..((row + 1) * cols).min(STYLES.len()) {
-                        let (name, fill, stroke, curve) = STYLES[i];
+                        let (name, fill, stroke, curve, shape) = STYLES[i];
                         let (r, resp) = ui.allocate_exact_size(vec2(cw, 62.0), Sense::click());
-                        let on = self.fill.unwrap_or(0) == fill && self.stroke.unwrap_or(0) == stroke && (self.curve - curve).abs() < 1e-3;
+                        let on = self.fill.unwrap_or(0) == fill && self.stroke.unwrap_or(0) == stroke && (self.curve - curve).abs() < 1e-3 && self.fw == shape;
                         let pl = pal();
                         ui.painter().rect_filled(r, 8.0, c(if resp.hovered() { pl.hover } else { pl.sunken }));
                         ui.painter().rect_stroke(r, 8.0, Stroke::new(if on { 2.0 } else { 1.0 }, c(if on { pl.accent } else { pl.line })), StrokeKind::Inside);
                         let inner = Rect::from_min_max(r.min + vec2(6.0, 6.0), r.max - vec2(6.0, 6.0));
                         ui.painter().rect_filled(inner, 4.0, egui::Color32::WHITE);
-                        let sf = Frame { kind: FrameKind::Fontwork { text: shown.clone(), font: self.font.clone(), fill, stroke, curve }, w: 120.0, h: 40.0, ..Default::default() };
-                        let key = format!("{:?}", sf.kind);
+                        let sf = Frame { kind: FrameKind::Fontwork { text: shown.clone(), font: self.font.clone(), fill, stroke, curve }, w: 120.0, h: 40.0, fw: shape, ..Default::default() };
+                        let key = format!("{:?}{:?}", sf.kind, shape);
                         if let Some(t) = tex_for(&ctx, &mut self.styles[i], "w-fontwork-style", key, || objects::frame_pixmap(&wr.d, &sf, 1.0, &wr.doc.images.files)) {
                             paint_tex(&ui.painter_at(inner), t, fit(inner.shrink(2.0), 120.0, 40.0));
                         }
@@ -323,7 +339,8 @@ impl FontworkDlg {
                 });
             }
             if let Some(i) = pick {
-                let (_, fill, stroke, curve) = STYLES[i];
+                let (_, fill, stroke, curve, shape) = STYLES[i];
+                self.fw = shape;
                 self.fill = if fill >> 24 == 0 { None } else { Some(fill) };
                 self.stroke = if stroke >> 24 == 0 { None } else { Some(stroke) };
                 self.curve = curve;
@@ -343,15 +360,17 @@ impl Dialog for FontworkDlg {
         match r {
             Done::Ok => {
                 let kind = self.kind(self.text.trim());
+                let fw = self.fw;
                 match self.id {
                     Some(id) => w.apply(sh.now, |d| {
                         if let Some(f) = d.frames.get_mut(&id) {
                             f.kind = kind;
+                            f.fw = fw;
                         }
                     }),
                     None => {
                         let at = self.at;
-                        let id = w.apply(sh.now, |d| frames::insert_frame(d, at, Frame { kind, w: 300.0, h: 80.0, anchor: Anchor::AsChar, ..Default::default() }));
+                        let id = w.apply(sh.now, |d| frames::insert_frame(d, at, Frame { kind, w: 300.0, h: 80.0, anchor: Anchor::AsChar, fw, ..Default::default() }));
                         if id != 0 {
                             w.select_frame(id);
                         }
@@ -360,7 +379,7 @@ impl Dialog for FontworkDlg {
                 false
             }
             Done::Extra(_) => {
-                (self.text, self.font, self.fill, self.stroke, self.curve) = self.old.clone();
+                (self.text, self.font, self.fill, self.stroke, self.curve, self.fw) = self.old.clone();
                 true
             }
             Done::Cancel => false,

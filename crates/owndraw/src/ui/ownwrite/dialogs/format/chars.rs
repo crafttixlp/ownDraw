@@ -8,6 +8,7 @@ use crate::ui::ownwrite::widgets::{self, Done};
 use crate::ui::ownwrite::{Dialog, Writer};
 use egui::{vec2, Ui};
 use owndraw_core::ownwrite::fonts::FontKey;
+use owndraw_core::ownwrite::otl;
 use owndraw_core::ownwrite::{edit, Border, BorderStyle, Caps, CharFmt, CharProps, Emphasis, LineKind, Relief, Strike, VPos};
 
 /// Namen der Zeichen-Karten (Reihenfolge = `char_card`).
@@ -25,8 +26,78 @@ fn mask(card: usize) -> CharProps {
         2 => CharProps { pos: some(), pos_raise: some(), pos_scale: some(), scale_w: some(), spacing: some(), kerning: some(), rotate: some(), rotate_fit: some(), ..Default::default() },
         3 => CharProps { highlight: some(), ..Default::default() },
         5 => CharProps { two_lines: some(), two_brackets: some(), ..Default::default() },
-        6 => CharProps { feat_liga: some(), feat_frac: some(), feat_tabular: some(), ..Default::default() },
+        6 => CharProps { feat_liga: some(), feat_frac: some(), feat_tabular: some(), font_features: some(), ..Default::default() },
         _ => CharProps { char_border: some(), char_border_pad: some(), char_border_shadow: some(), char_border_shadow_color: some(), ..Default::default() },
+    }
+}
+
+/// Liste der OpenType-Merkmale, die die gewählte Schrift hat (dazu die nachgebildeten), und das Feld als Text.
+fn feature_list(ui: &mut Ui, ed: &mut Ed<CharProps>) {
+    let font = ed.cur.font.clone().unwrap_or_default();
+    let key = FontKey::new(&font, ed.cur.bold.unwrap_or(false), ed.cur.italic.unwrap_or(false));
+    let avail = otl::available(key);
+    let suffix = otl::parse(otl::split_font(&font).1);
+    let mut list = otl::parse(ed.cur.font_features.as_deref().unwrap_or(""));
+    let mut changed = false;
+    widgets::group(ui, "OpenType-Merkmale der Schrift", |ui| {
+        let hidden = ["liga", "frac", "tnum", "locl", "ccmp", "numr", "dnom", "rlig", "rvrn", "mark", "mkmk", "kern"];
+        let mut tags: Vec<(String, bool)> = avail.iter().filter(|t| !hidden.contains(&t.as_str())).map(|t| (t.clone(), true)).collect();
+        for t in ["smcp", "c2sc", "sups", "subs"] {
+            if !avail.iter().any(|a| a == t) {
+                tags.push((t.to_string(), false));
+            }
+        }
+        egui::ScrollArea::vertical().id_salt("cd-otl").max_height(220.0).show(ui, |ui| {
+            for (t, real) in &tags {
+                let val = otl::get(&list, t).or_else(|| otl::get(&suffix, t)).unwrap_or(0);
+                let mut on = val > 0;
+                let label = if *real { format!("{} ({t})", otl::describe(t)) } else { format!("{} ({t}, nachgebildet)", otl::describe(t)) };
+                ui.horizontal(|ui| {
+                    if widgets::check(ui, &mut on, &label) {
+                        if on {
+                            otl::set(&mut list, otl::Feat::new(t, 1).unwrap());
+                        } else if otl::get(&suffix, t).is_some_and(|v| v > 0) {
+                            otl::set(&mut list, otl::Feat::new(t, 0).unwrap());
+                        } else {
+                            list.retain(|f| !f.is(t));
+                        }
+                        changed = true;
+                    }
+                    if on && matches!(t.as_str(), "salt" | "aalt") {
+                        let mut n = val.max(1) as f32;
+                        if widgets::num(ui, &mut n, 1.0..=50.0, 1.0, 0, "").changed() {
+                            otl::set(&mut list, otl::Feat::new(t, n.round().clamp(1.0, 50.0) as u16).unwrap());
+                            changed = true;
+                        }
+                        ui.label("Alternative");
+                    }
+                });
+            }
+            if tags.is_empty() {
+                widgets::hint(ui, "Diese Schrift hat keine weiteren OpenType-Merkmale.");
+            }
+        });
+        // Entwurf beim Tippen behalten (sonst verschwände ein angefangenes „&“)
+        let tid = egui::Id::new("cd-otl-text");
+        let mut txt = ui.data(|d| d.get_temp::<String>(tid)).unwrap_or_else(|| otl::format(&list));
+        widgets::row(ui, "Als Text", |ui| {
+            let r = widgets::text(ui, &mut txt, "z. B. smcp&onum&ss01");
+            if r.changed() {
+                list = otl::parse(&txt);
+                changed = true;
+            }
+            if r.has_focus() {
+                ui.data_mut(|d| d.insert_temp(tid, txt.clone()));
+            } else {
+                ui.data_mut(|d| d.remove::<String>(tid));
+            }
+        });
+        widgets::hint(ui, "Die Merkmale wirken über die OpenType-Tabellen der Schrift (am meisten hat OwnDraw Office: Mediäval- und Proportionalziffern, Stilsätze, stilistische Alternativen, Hoch- und Tiefstellung …). Fehlen Ligaturen, Brüche, Tabellenziffern, Kapitälchen oder Hoch-/Tiefstellung in der Schrift, bildet der Satz sie nach. Merkmale können auch am Schriftnamen stehen, z. B. „OwnDraw Office:smcp&onum“. Gewöhnliche Kapitälchen findest du bei den Schrifteffekten.");
+    });
+    if changed {
+        let v = otl::format(&list);
+        ed.cur.font_features = Some(v.clone());
+        ed.set.font_features = Some(v);
     }
 }
 
@@ -150,8 +221,8 @@ pub fn char_card(ui: &mut Ui, card: usize, ed: &mut Ed<CharProps>, reset: &str) 
                 flag!(ui, ed, feat_liga, "Ligaturen (fi, fl)");
                 flag!(ui, ed, feat_frac, "Brüche (1/2, 1/4, 3/4)");
                 flag!(ui, ed, feat_tabular, "Tabellenziffern (alle Ziffern gleich breit)");
-                widgets::hint(ui, "Die mitgelieferten Schriften enthalten keine OpenType-Merkmalstabellen. Ligaturen, Brüche und Tabellenziffern bildet der Satz deshalb aus den vorhandenen Zeichen der Schrift; Mediävalziffern und weitere Merkmale gibt es nicht. Kapitälchen findest du bei den Schrifteffekten.");
             });
+            feature_list(ui, ed);
         }
         _ => {
             widgets::group(ui, "Hervorhebung", |ui| {
@@ -179,11 +250,19 @@ pub fn char_preview(ui: &mut Ui, p: &CharProps) {
         dy = if f.pos == VPos::Sup { -size * 0.3 } else { size * 0.2 };
         size *= (f.pos_scale / 100.0).clamp(0.3, 1.0);
     }
-    let base = "Beispieltext AaBbYyZz";
+    let feats = otl::of_fmt(&f);
+    let base = if feats.is_empty() { "Beispieltext AaBbYyZz" } else { "Beispieltext AaBb fi 1/2 2024" };
     let text = match f.caps {
         Caps::Upper | Caps::Small => base.to_uppercase(),
         Caps::Lower => base.to_lowercase(),
         _ => base.to_string(),
+    };
+    // OpenType-Merkmale der Schrift (die Ersatz-Glyphen kennt egui über die cmap der mitgelieferten Schriften)
+    let text: String = if feats.is_empty() {
+        text
+    } else {
+        let cs: Vec<char> = text.chars().collect();
+        otl::shape(key, &cs, &feats).out.into_iter().flatten().collect()
     };
     let size = if f.caps == Caps::Small { size * 0.85 } else { size };
     let a = 1.0 - (f.transparency / 100.0).clamp(0.0, 1.0);

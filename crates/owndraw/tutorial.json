@@ -2897,7 +2897,7 @@
             "Rahmenvorlagen lassen sich mit einer Basis verknüpfen: Mit Haken „Eigener Wert“ gilt der eigene Wert, sonst der der Basis. Verankerung, Ausrichtung und Abstand stehen in der Vorlage. Rahmen merken sich ihre Vorlage (Seitenleiste markiert sie, Objekteigenschaften zeigen „Verknüpft mit“); ändert sich die Vorlage, folgen Rahmen, die den Wert nicht selbst abgeändert haben. Rahmenvorlagen lassen sich ausblenden.",
             "Die Absatzvorlage „Kommentar“ gibt Kommentartexten ihr Aussehen; Kommentare behalten Fett, Kursiv und Unterstrichen auch in ODT und DOCX.",
             "Format ▸ Zeichen ▸ „Asiatisches Layout“: „Zwei Zeilen in einer“ setzt markierten Text in halber Größe auf zwei Zeilen, auf Wunsch mit Klammern.",
-            "Format ▸ Zeichen ▸ „Merkmale“: Ligaturen (fi, fl), Brüche (1/2, 1/4, 3/4) und Tabellenziffern. Die mitgelieferten Schriften haben keine OpenType-Merkmalstabellen; der Satz bildet diese Merkmale aus den vorhandenen Zeichen."
+            "Format ▸ Zeichen ▸ „Merkmale“: Ligaturen, Brüche und Tabellenziffern sowie die OpenType-Merkmale der gewählten Schrift (z. B. bei OwnDraw Office Mediäval- und Proportionalziffern, Stilsätze, stilistische Alternativen, Hoch- und Tiefstellung). Merkmale lassen sich auch am Schriftnamen angeben, etwa „OwnDraw Office:smcp&onum“. Fehlt ein Merkmal in der Schrift, bildet der Satz Ligaturen, Brüche, Tabellenziffern, Kapitälchen und Hoch-/Tiefstellung nach. ODT und Word-Dateien behalten die Merkmale."
           ],
           "covers": [
             "extra:vorlage-bedingung",
@@ -3294,7 +3294,7 @@
         {
           "id": "tx-medien",
           "title": "Audio und Video einfügen",
-          "text": "Audio- und Videodateien (MP3, WAV, OGG, FLAC, M4A, MP4, WEBM, MOV u. a.) lassen sich als Objekt in den Text setzen. Bis 30 MB werden sie im Dokument gespeichert, größere Dateien nur verknüpft. Im Dokument zeigt ein Platzhalterbild Name und Dauer. Abgespielt wird über das System: im Browser direkt in der Seite mit Pause, Stopp, Lautstärke und Wiederholen, auf Computer und Handy im Wiedergabeprogramm des Systems. In HTML-Dateien werden sie zu audio/video-Elementen, in ODT zu Medienobjekten, in Word-Dateien bleiben sie als Bild mit Verknüpfung und verlustfrei erhalten.",
+          "text": "Audio- und Videodateien (MP3, WAV, OGG, FLAC, M4A, MP4, WEBM, MOV u. a.) lassen sich als Objekt in den Text setzen. Bis 30 MB werden sie im Dokument gespeichert, größere Dateien nur verknüpft. Im Dokument zeigt ein Platzhalterbild Name und Dauer. Abgespielt wird im Browser direkt in der Seite, am Computer mit mpv oder ffplay (falls installiert): Solange das Objekt ausgewählt ist, steht unten im Dokument eine Wiedergabeleiste mit Abspielen/Pause, Stopp, Position (zum Springen ziehen), Lautstärke und Wiederholen. Ohne diese Programme und auf dem Handy öffnet sich das Wiedergabeprogramm des Systems. In HTML-Dateien werden sie zu audio/video-Elementen, in ODT zu Medienobjekten, in Word-Dateien bleiben sie als Bild mit Verknüpfung und verlustfrei erhalten.",
           "how": [
             "Einfügen ▸ Medien ▸ Audio bzw. Video wählen und die Datei auswählen.",
             "Objekt anklicken und unter Einfügen ▸ Medien ▸ Abspielen, Pause oder Stopp wählen. Ein Doppelklick auf das Objekt spielt ab.",

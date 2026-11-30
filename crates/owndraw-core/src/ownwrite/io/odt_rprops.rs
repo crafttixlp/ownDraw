@@ -136,9 +136,15 @@ fn line_color(n: N, p: &str) -> Option<u32> {
 pub fn char_props(n: N, fonts: &HashMap<String, String>) -> CharProps {
     let mut c = CharProps::default();
     if let Some(f) = at(n, "font-name").map(|f| fonts.get(f).cloned().unwrap_or_else(|| f.to_string())).or_else(|| at(n, "font-family").map(str::to_string)) {
-        let f = canon_font(&f);
+        // OpenType-Merkmale am Schriftnamen („Carlito:smcp&onum“)
+        let (name, feats) = crate::ownwrite::otl::split_font(&f);
+        let feats = crate::ownwrite::otl::parse(feats);
+        let f = canon_font(name);
         if !f.is_empty() {
             c.font = Some(f);
+        }
+        if !feats.is_empty() {
+            crate::ownwrite::otl::put_props(&mut c, &feats);
         }
     }
     if let Some(s) = at_len(n, "font-size") {
@@ -274,10 +280,12 @@ pub fn char_props(n: N, fonts: &HashMap<String, String>) -> CharProps {
         }
     }
     if let Some(f) = at(n, "font-features") {
-        let on = |k: &str| f.split(',').any(|x| x.trim() == k);
+        let v = crate::ownwrite::otl::parse(f);
+        let on = |k: &str| crate::ownwrite::otl::get(&v, k).is_some_and(|x| x > 0);
         c.feat_liga = Some(on("liga"));
         c.feat_frac = Some(on("frac"));
         c.feat_tabular = Some(on("tnum"));
+        crate::ownwrite::otl::put_props(&mut c, &v);
     }
     if let Some(tc) = at(n, "text-combine") {
         let on = tc == "lines";

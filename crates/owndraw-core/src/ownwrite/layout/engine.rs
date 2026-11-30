@@ -2305,6 +2305,48 @@ mod tests {
     }
 
     #[test]
+    fn opentype_merkmale_im_satz_echt_und_nachgebildet() {
+        use crate::ownwrite::otl;
+        let segs = |cp: CharProps, t: &str| -> Vec<Seg> {
+            let l = layout(&doc_with(vec![fx_para(cp, t)]), &cx());
+            let ln = l.pages[0].lines().next().unwrap();
+            check_lines(&l);
+            ln.segs.clone()
+        };
+        let text = |v: &[Seg]| v.iter().map(|s| s.text.as_str()).collect::<String>();
+        let office = |f: &str| CharProps { font: Some("OwnDraw Office".into()), font_features: Some(f.into()), ..Default::default() };
+        // Mediävalziffern aus der GSUB-Tabelle: Ersatz-Glyphen im Privatbereich
+        let t = text(&segs(office("onum"), "Jahr 2024"));
+        assert!(t.starts_with("Jahr ") && t.chars().filter(|c| otl::char_glyph(*c).is_some()).count() == 4, "{t:?}");
+        // dasselbe über den Schriftnamen
+        let t2 = text(&segs(CharProps { font: Some("OwnDraw Office:onum".into()), ..Default::default() }, "Jahr 2024"));
+        assert_eq!(t, t2);
+        // ausgeschaltet bleibt alles beim Alten
+        assert_eq!(text(&segs(office("onum=0"), "Jahr 2024")), "Jahr 2024");
+        // Ligaturen aus der Schrift (fi wird eine Glyphe, i verschwindet)
+        let t = text(&segs(office("liga"), "fish"));
+        assert_eq!(t.chars().count(), 3, "{t:?}");
+        // Hochgestellt aus der Schrift: andere Glyphen in voller Größe
+        let v = segs(office("sups"), "x2");
+        assert!(text(&v).chars().all(|c| otl::char_glyph(c).is_some()) && v.iter().all(|s| (s.size - 12.0).abs() < 0.01), "{:?}", text(&v));
+        // Mono hat keine Kapitälchen: nachgebildet (Großbuchstaben, kleiner)
+        let mono = |f: &str| CharProps { font: Some("OwnDraw Mono".into()), font_features: Some(f.into()), ..Default::default() };
+        let v = segs(mono("smcp"), "Abc");
+        assert_eq!(text(&v), "ABC");
+        let big = v.iter().find(|s| s.text.contains('A')).unwrap().size;
+        let small = v.iter().find(|s| s.text.contains('B')).unwrap().size;
+        assert!(small < big * 0.9, "{small} vs {big}");
+        // Hochstellung nachgebildet: kleiner und angehoben
+        let v = segs(mono("sups"), "xy");
+        assert!(v.iter().all(|s| s.size < 10.0 && s.dy < 0.0), "{:?}", v.iter().map(|s| (s.size, s.dy)).collect::<Vec<_>>());
+        // Stilsätze, Alternativen und Unsinn stürzen nicht ab
+        for f in ["ss01&ss02&ss03&ss04&salt=3&case&dlig&lnum&pnum&tnum&frac&subs&sups&c2sc", "zzzz&-liga&salt=65535"] {
+            let _ = segs(office(f), "Fiffi 1/2 3/4 2024 ÄÖÜ ß AV To");
+            let _ = segs(mono(f), "Fiffi 1/2");
+        }
+    }
+
+    #[test]
     fn zweizeiliger_text_steht_halb_gross_uebereinander_mit_klammern() {
         let norm = layout(&doc_with(vec![Para::with_text("Standard", "ABCDEF")]), &cx());
         let sw = norm.pages[0].lines().next().unwrap().segs[0].size;

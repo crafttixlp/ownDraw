@@ -364,6 +364,84 @@ pub fn play(w: &mut Writer, sh: &mut Shared) {
     }
 }
 
+/// Wiedergabeleiste im Dokument: erscheint, solange ein Audio oder Video ausgewählt ist und die Plattform die
+/// Wiedergabe selbst steuert (Browser, Desktop mit mpv/ffplay). Abspielen/Pause, Stopp, Position (mit Springen),
+/// Lautstärke und Wiederholen.
+pub fn media_panel(w: &mut Writer, ctx: &egui::Context, sh: &mut Shared, avail: egui::Rect) {
+    let Some((id, kind, opts)) = media_frame(w) else { return };
+    if !sh.platform.media_inline() {
+        return;
+    }
+    let key = key_of(id);
+    let st = sh.platform.media_status(&key);
+    let playing = st.is_some_and(|s| s.playing);
+    let (mut pos, dur) = st.map(|s| (s.pos, s.dur)).unwrap_or((0.0, 0.0));
+    let dur = if dur > 0.0 { dur } else { w.d.frames.get(&id).and_then(|f| if let FrameKind::Media { dur, .. } = &f.kind { Some(*dur) } else { None }).unwrap_or(0.0) };
+    let (mut act_play, mut act_pause, mut act_stop, mut seek, mut vol_live, mut vol_done, mut rep) = (false, false, false, None, None, None, None);
+    let ro = w.read_only();
+    egui::Area::new(egui::Id::new("w-media-panel")).order(egui::Order::Foreground).fixed_pos(egui::pos2(avail.center().x - 260.0, avail.max.y - 64.0)).constrain(true).show(ctx, |ui| {
+        egui::Frame::popup(ui.style()).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(kind.label()).strong());
+                if playing {
+                    if ui.button("Pause").on_hover_text("Wiedergabe anhalten").clicked() {
+                        act_pause = true;
+                    }
+                } else if ui.button("Abspielen").on_hover_text("Abspielen bzw. fortsetzen").clicked() {
+                    act_play = true;
+                }
+                if ui.add_enabled(st.is_some(), egui::Button::new("Stopp")).on_hover_text("Wiedergabe beenden").clicked() {
+                    act_stop = true;
+                }
+                ui.label(format!("{} / {}", media::time_text(pos), if dur > 0.0 { media::time_text(dur) } else { "–".into() }));
+                if dur > 0.0 {
+                    let r = ui.add_enabled(st.is_some(), egui::Slider::new(&mut pos, 0.0..=dur).show_value(false).clamping(egui::SliderClamping::Never)).on_hover_text("Position – ziehen oder klicken zum Springen");
+                    if r.drag_stopped() || (r.changed() && !r.dragged()) {
+                        seek = Some(pos.clamp(0.0, dur));
+                    }
+                }
+                ui.label("Lautstärke");
+                let mut v = opts.volume;
+                let r = ui.add_enabled(!ro, egui::Slider::new(&mut v, 0.0..=1.0).show_value(false).clamping(egui::SliderClamping::Never));
+                if r.changed() {
+                    vol_live = Some(v.clamp(0.0, 1.0));
+                }
+                if r.drag_stopped() || (r.changed() && !r.dragged()) {
+                    vol_done = Some(v.clamp(0.0, 1.0));
+                }
+                let mut l = opts.repeat;
+                if ui.add_enabled(!ro, egui::Checkbox::new(&mut l, "Wiederholen")).changed() {
+                    rep = Some(l);
+                }
+            });
+        });
+    });
+    if act_play {
+        play(w, sh);
+    }
+    if act_pause {
+        sh.platform.media_pause(&key);
+    }
+    if act_stop {
+        sh.platform.media_stop(&key);
+    }
+    if let Some(p) = seek {
+        sh.platform.media_seek(&key, p);
+    }
+    if let Some(v) = vol_live {
+        sh.platform.media_config(&key, v, opts.repeat);
+    }
+    if let Some(v) = vol_done {
+        set_media_opts(w, sh, id, |o| o.volume = v);
+    }
+    if let Some(l) = rep {
+        set_media_opts(w, sh, id, |o| o.repeat = l);
+    }
+    if st.is_some() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+    }
+}
+
 /// Doppelklick auf ein Medium: abspielen.
 pub fn open_media(w: &mut Writer, sh: &mut Shared) {
     play(w, sh);
@@ -417,7 +495,7 @@ impl Dialog for MediaDlg {
                 widgets::row(ui, "Lautstärke", |ui| {
                     ui.add(egui::Slider::new(&mut self.opts.volume, 0.0..=1.0).clamping(egui::SliderClamping::Never).custom_formatter(|v, _| format!("{:.0} %", v * 100.0)));
                 });
-                let hint = if self.kind == MediaKind::Video { "Das Video wird beim Abspielen im Wiedergabeprogramm des Systems bzw. im Browser gezeigt. In HTML-, ODT- und Word-Dateien bleibt es als Medium erhalten." } else { "Das Audio wird beim Abspielen im Wiedergabeprogramm des Systems bzw. im Browser gespielt. In HTML-, ODT- und Word-Dateien bleibt es als Medium erhalten." };
+                let hint = if self.kind == MediaKind::Video { "Das Video läuft im Browser, am Desktop in mpv oder ffplay (falls installiert, gesteuert über die Wiedergabeleiste im Dokument), sonst im Wiedergabeprogramm des Systems. In HTML-, ODT- und Word-Dateien bleibt es als Medium erhalten." } else { "Das Audio läuft im Browser, am Desktop in mpv oder ffplay (falls installiert, gesteuert über die Wiedergabeleiste im Dokument), sonst im Wiedergabeprogramm des Systems. In HTML-, ODT- und Word-Dateien bleibt es als Medium erhalten." };
                 widgets::hint(ui, hint);
             });
         });

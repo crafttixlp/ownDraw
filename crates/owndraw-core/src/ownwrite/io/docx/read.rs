@@ -499,9 +499,14 @@ impl<'a> R<'a> {
     pub(super) fn rpr(&self, r: N) -> CharProps {
         let mut p = CharProps::default();
         let mut position: Option<f64> = None;
+        let mut feats: Vec<crate::ownwrite::otl::Feat> = Vec::new();
         for c in r.children().filter(|c| c.is_element()) {
             let v = wa(c, "val");
             match c.tag_name().name() {
+                n @ ("ligatures" | "numForm" | "numSpacing" | "stylisticSets" | "cntxtAlts") => {
+                    let ids: Vec<u16> = c.children().filter(|x| x.is_element()).filter_map(|x| wa(x, "id").and_then(|i| i.parse().ok())).collect();
+                    crate::ownwrite::otl::docx_read(&mut feats, n, v, &ids);
+                }
                 "rFonts" => {
                     if let Some(f) = self.font_of(c) {
                         p.font = Some(f);
@@ -655,6 +660,9 @@ impl<'a> R<'a> {
                 p.pos_raise = Some(((pos.abs() / 2.0 / size * 100.0) as f32).clamp(1.0, 200.0));
                 p.pos_scale = Some(100.0);
             }
+        }
+        if !feats.is_empty() {
+            crate::ownwrite::otl::put_props(&mut p, &feats);
         }
         p
     }

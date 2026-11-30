@@ -389,6 +389,8 @@ pub trait Platform {
     fn media_status(&self, _key: &str) -> Option<MediaStatus> {
         None
     }
+    /// Springt in der Wiedergabe `key` an Stelle `pos` (Sekunden; nur mit [`Platform::media_inline`]).
+    fn media_seek(&self, _key: &str, _pos: f32) {}
     /// Druckt ein PDF. Vorgabe: im PDF-Betrachter des Systems öffnen (dort drucken). Ok = Hinweis für die Anzeige.
     fn print_pdf(&self, name: &str, data: &[u8]) -> Result<String, String> {
         let dir = self.cache_dir().join("drucken");
@@ -418,3 +420,5 @@ pub trait Platform {
 
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 pub mod desktop;
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+pub mod player;

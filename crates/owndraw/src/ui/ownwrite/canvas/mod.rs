@@ -266,6 +266,7 @@ fn show_inner(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Shared
     forms::popup(w, &ctx, sh);
     let avail = ui.available_rect_before_wrap();
     forms::nav_bar(w, &ctx, sh, avail);
+    super::objekte::media_panel(w, &ctx, sh, avail);
     let narrow = super::narrow(&ctx);
     // Zwei-Finger-Spreizen / Strg+Mausrad: um den Zeiger zoomen
     let zd = ui.input(|i| i.zoom_delta());

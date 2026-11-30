@@ -30,6 +30,8 @@ pub struct DesktopPlatform {
     /// Einmal erzeugt und gehalten (Wayland/X11 verlieren sonst den Inhalt).
     clipboard: Mutex<Option<arboard::Clipboard>>,
     last_pointer: Mutex<Option<(f32, f32)>>,
+    /// Laufende Medienwiedergaben (mpv/ffplay, siehe [`super::player`]).
+    players: super::player::Players,
 }
 
 impl DesktopPlatform {
@@ -42,6 +44,7 @@ impl DesktopPlatform {
             last_dir: Arc::new(Mutex::new(None)),
             clipboard: Mutex::new(arboard::Clipboard::new().ok()),
             last_pointer: Mutex::new(None),
+            players: super::player::Players::default(),
         }
     }
 
@@ -399,6 +402,54 @@ impl Platform for DesktopPlatform {
 
     fn open_url(&self, url: &str) {
         let _ = open::that_detached(url);
+    }
+
+    fn media_inline(&self) -> bool {
+        super::player::prog().is_some()
+    }
+
+    /// Mit mpv/ffplay als gesteuerter Prozess, sonst im Programm des Systems.
+    fn media_play(&self, key: &str, name: &str, _mime: &str, data: &[u8], video: bool, volume: f32, repeat: bool) -> Result<(), String> {
+        let dir = self.cache_dir().join("medien");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Abspielen fehlgeschlagen: {e}"))?;
+        let clean: String = name.chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') { c } else { '_' }).collect();
+        let clean = if clean.trim().is_empty() { "medium".to_string() } else { clean };
+        let p = dir.join(format!("{key}-{clean}"));
+        // nur neu schreiben, wenn sich der Inhalt geändert hat (das Programm liest die Datei evtl. noch)
+        if std::fs::metadata(&p).map(|m| m.len() != data.len() as u64).unwrap_or(true) {
+            std::fs::write(&p, data).map_err(|e| format!("Abspielen fehlgeschlagen: {e}"))?;
+        }
+        match super::player::prog() {
+            Some(prog) => self.players.play(prog, key, &p, name, video, volume, repeat),
+            None => {
+                self.open_url(&p.display().to_string());
+                Ok(())
+            }
+        }
+    }
+
+    fn media_pause(&self, key: &str) {
+        self.players.pause(key);
+    }
+
+    fn media_stop(&self, key: &str) {
+        self.players.stop(key);
+    }
+
+    fn media_config(&self, key: &str, volume: f32, repeat: bool) {
+        if let Some(prog) = super::player::prog() {
+            self.players.config(prog, key, volume, repeat);
+        }
+    }
+
+    fn media_seek(&self, key: &str, pos: f32) {
+        if let Some(prog) = super::player::prog() {
+            self.players.seek(prog, key, pos);
+        }
+    }
+
+    fn media_status(&self, key: &str) -> Option<super::MediaStatus> {
+        self.players.status(key)
     }
 
     fn can_pick_printer(&self) -> bool {

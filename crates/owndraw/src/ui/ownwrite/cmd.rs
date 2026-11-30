@@ -461,6 +461,9 @@ pub enum Cmd {
     DocConverter,
     NewHtml,
     EditLinks,
+    // ---- Paket R2: Live-Zusammenarbeit ----
+    /// Teilen-Dialog des Server-Dokuments (Mitglieder, Einladungslinks); lokal: auf den Server laden.
+    LiveShare,
 }
 
 /// Art der Elemente für „Vorherige/Nächste …“ (Navigationsleiste).
@@ -1234,6 +1237,7 @@ pub const CMDS: &[Info] = &[
     c(Cmd::DocConverter, "Dokumentkonverter…", "Dokumentkonverter", "", Icon::None, f::OFFICE_FORMATS, "umwandeln mehrere dateien stapel zip format"),
     c(Cmd::NewHtml, "HTML-Dokument", "Neues HTML-Dokument", "", Icon::None, "", "webseite weblayout html neu"),
     c(Cmd::EditLinks, "Verknüpfungen…", "Verknüpfungen bearbeiten", "", Icon::None, "", "verknüpfte bereiche bilder dateien aktualisieren lösen"),
+    c(Cmd::LiveShare, "Teilen und einladen…", "Teilen und einladen", "", Icon::Share, f::OFFICE_LIVE, "live zusammenarbeit gleichzeitig mitschreiben einladungslink gast mitglieder server"),
 ];
 
 /// Eintrag im Menübaum.
@@ -1447,6 +1451,7 @@ pub const MENUS: &[(&str, &[M])] = &[
         M::C(Cmd::ExportDocx),
         M::C(Cmd::ExportOdt),
         M::C(Cmd::Share),
+        M::C(Cmd::LiveShare),
         M::Sub("Senden", &[
             M::C(Cmd::SendMail),
             M::C(Cmd::OutlineClip),

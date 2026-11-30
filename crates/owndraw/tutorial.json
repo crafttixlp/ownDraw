@@ -1408,6 +1408,13 @@
           "text": "Bearbeiten ▸ Verknüpfungen listet alle Bereiche und Bilder, deren Inhalt aus einer Datei kommt. Je Eintrag: Aktualisieren (neu aus der Datei lesen), Ändern (andere Datei wählen) und Lösen (Inhalt bleibt, Verknüpfung entfällt). Ein ausgewähltes Bild lässt sich hier mit einer Bilddatei verknüpfen.",
           "how": ["Extras ▸ Aktualisieren ▸ Verknüpfungen bzw. Alles aktualisieren liest alle verknüpften Dateien neu ein."],
           "covers": ["ownwrite:Verknüpfungen bearbeiten"]
+        },
+        {
+          "id": "tx-live",
+          "title": "Gemeinsam live schreiben",
+          "text": "Liegt ein Textdokument auf dem Server, schreiben alle Eingeladenen gleichzeitig daran – wie bei Boards. Datei ▸ Teilen und einladen öffnet die Mitgliederliste: per E-Mail einladen (mit Konto) oder einen Einladungslink erstellen, über den auch Gäste ohne Konto mitmachen, jeweils mit „Darf bearbeiten“ oder „Nur ansehen“. Ein Dokument auf diesem Gerät wird dabei zuerst als Kopie auf den Server geladen.",
+          "how": ["Die Statusleiste zeigt „Live“ mit der Zahl der Teilnehmer; ein Klick darauf öffnet das Teilen.", "Die Schreibmarken und Auswahlen der anderen erscheinen farbig mit ihrem Namen; eigene Schreibmarke und Rückgängig bleiben unberührt (Rückgängig nimmt nur eigene Schritte zurück).", "Ohne Verbindung speichert OwnWrite weiter auf dem Server; nach dem Wiederverbinden werden die Änderungen zusammengeführt."],
+          "covers": ["ownwrite:Teilen und einladen"]
         }
       ]
     },

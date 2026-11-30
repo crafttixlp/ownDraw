@@ -27,6 +27,7 @@ pub mod extra;
 pub mod fenster;
 pub mod files;
 pub mod icons;
+pub mod live;
 pub mod menubar;
 mod objgroup;
 pub mod ops;
@@ -448,6 +449,8 @@ pub struct Writer {
     pub pane: Option<Box<fenster::Pane>>,
     /// Die aktive Ansicht sitzt rechts (nach Klick in die zweite Ansicht).
     pub pane_flip: bool,
+    /// Live-Zusammenarbeit (nur bei Dokumenten auf dem Server).
+    pub live: Option<live::WLive>,
 }
 
 impl Writer {
@@ -548,6 +551,7 @@ impl Writer {
             cu: Default::default(),
             pane: None,
             pane_flip: false,
+            live: None,
         }
     }
 
@@ -705,7 +709,7 @@ impl Writer {
 
     /// Dokument schreibgeschützt (Datei, Bearbeitungsmodus aus, Druckvorschau oder Dokumentschutz)?
     pub fn read_only(&self) -> bool {
-        self.doc.meta.read_only || self.view.read_only || self.view.preview || (self.protected() && self.d.set.protect_mode != 2)
+        self.doc.meta.read_only || self.view.read_only || self.view.preview || self.live.as_ref().is_some_and(|l| l.view_only()) || (self.protected() && self.d.set.protect_mode != 2)
     }
 
     /// Ist das Dokument geschützt („Dokument schützen“)?
@@ -909,6 +913,8 @@ impl Writer {
         let p = crate::style::pal();
         let desk = if p.dark { 0xFF1B1C20 } else { 0xFFEEF0F4 };
         egui::CentralPanel::default().frame(egui::Frame::new().fill(crate::style::c(desk))).show(ui, |ui| fenster::central(self, ui, sh));
+        // Live-Zusammenarbeit: abgleichen, fremde Schreibmarken, Teilen-Dialog
+        live::frame(self, &ctx, sh);
         menubar::palette(self, &ctx, sh);
         if std::mem::take(&mut self.tip_due) && self.dlg.is_none() {
             self.tip = Some(dialogs::tools::tip_card(self));

@@ -261,6 +261,7 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
     let mut zoom_to: Option<f32> = None;
     let mut lang_pick: Option<String> = None;
     let modified = w.autosave.is_dirty();
+    let live = super::live::status(w);
 
     egui::Panel::bottom("w-status").exact_size(H).frame(egui::Frame::new().fill(c(p.card))).show(ui, |ui| {
         let full = ui.max_rect();
@@ -336,6 +337,27 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
                 let r = field(ui, &format!("{} %", zoom_pct as i32), "Maßstab einstellen", false);
                 if r.clicked() {
                     run = Some(Cmd::ZoomDialog);
+                }
+                // Live-Zusammenarbeit: Teilnehmer als farbige Kreise, Klick öffnet „Teilen und einladen“
+                if let Some((t, col, tip, peers)) = &live {
+                    ui.add_space(sp::S);
+                    for (name, pc, role) in peers.iter().take(if nar { 2 } else { 6 }).rev() {
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(22.0, H), Sense::hover());
+                        ui.painter().circle_filled(rect.center(), 8.5, *pc);
+                        let ch: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, ch, FontId::proportional(10.5), Color32::WHITE);
+                        let role = match role.as_str() {
+                            "owner" => "Besitzer",
+                            "edit" => "bearbeiten",
+                            _ => "ansehen",
+                        };
+                        resp.on_hover_text(format!("{name} ({role})"));
+                    }
+                    if field(ui, t, tip, false).clicked() {
+                        run = Some(Cmd::LiveShare);
+                    }
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(12.0, H), Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 4.0, c(*col));
                 }
                 if !nar {
                     if step_btn(ui, true, "Vergrößern").clicked() {

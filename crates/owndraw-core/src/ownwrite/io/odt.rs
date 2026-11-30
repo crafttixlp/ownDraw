@@ -12,6 +12,8 @@
 use crate::ownwrite::io::Images;
 use crate::ownwrite::model::Doc;
 
+#[path = "odt_chart.rs"]
+mod chart;
 #[path = "odt_read.rs"]
 mod read;
 #[path = "odt_rprops.rs"]

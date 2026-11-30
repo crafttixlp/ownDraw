@@ -1517,16 +1517,21 @@ impl<'a> Rd<'a> {
                     let story = self.story_from(tb, "Rahmeninhalt");
                     let cols = g.child("columns").map(columns).unwrap_or_default();
                     FrameKind::Text { story, cols }
-                } else if let Some(img) = child(n, "image") {
-                    self.image_kind(img, &g, &f)?
                 } else if let Some(o) = child(n, "object").or_else(|| child(n, "object-ole")) {
                     match self.object_formula(o) {
                         Some(src) => FrameKind::Formula { src },
                         None => {
+                            if let Some((k, opts)) = self.object_chart(o) {
+                                f.chart = opts;
+                                k
+                            } else {
                             let img = n.children().find(|c| c.is_element() && ln(*c) == "image")?;
                             self.image_kind(img, &g, &f)?
+                            }
                         }
                     }
+                } else if let Some(img) = child(n, "image") {
+                    self.image_kind(img, &g, &f)?
                 } else {
                     return None;
                 }
@@ -1654,6 +1659,15 @@ impl<'a> Rd<'a> {
         let file = format!("img/img{}.{ext}", self.imgs.len() + 1);
         self.imgs.insert(file.clone(), b);
         Some(file)
+    }
+
+    /// Diagramm eines eingebetteten Objekts (Chart-Unterdokument mit Tabelle) als bearbeitbares Diagramm.
+    fn object_chart(&mut self, o: N<'a>) -> Option<(FrameKind, crate::ownwrite::chart::ChartOpts)> {
+        if let Some(h) = at(o, "href") {
+            let xml = self.entry_text(&format!("{}/content.xml", h.trim_end_matches('/')))?;
+            return super::chart::chart_from_content(&xml);
+        }
+        super::chart::chart_from_node(o)
     }
 
     /// Formelquelltext eines eingebetteten Objekts (MathML), soweit einfach umwandelbar.

@@ -984,6 +984,26 @@ impl W<'_> {
                 let line = ln_xml(*stroke, *sw, BorderStyle::Solid);
                 self.wsp(fr, prst_of(*shape), *fill, &line, *story, *story != 0, 1, None)
             }
+            FrameKind::Chart { kind, title, data, legend } => {
+                let (kind, title, legend) = (*kind, title.clone(), *legend);
+                let opts = fr.chart.clone();
+                let d2 = data.clone();
+                let rid = self.add_chart(|wd| super::wnative::chart_xml(kind, &title, &d2, legend, &opts, wd), super::wnative::chart_xlsx(data));
+                format!(r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="{rid}"/></a:graphicData></a:graphic>"#)
+            }
+            FrameKind::Formula { src } if fr.anchor == Anchor::AsChar => {
+                if let Some(m) = super::wnative::formula_omml(src) {
+                    return m;
+                }
+                match super::object_png(doc, fr, self.imgs) {
+                    Some(png) => {
+                        let rid = self.add_media_png(png);
+                        self.pic_graphic(fr, &rid, n, &name, [0.0; 4])
+                    }
+                    None => self.placeholder(fr),
+                }
+            }
+            FrameKind::Fontwork { text, font, fill, stroke, curve } if !text.trim().is_empty() => self.wordart(fr, text, font, *fill, *stroke, *curve),
             _ => match super::object_png(doc, fr, self.imgs) {
                 Some(png) => {
                     let rid = self.add_media_png(png);
@@ -994,6 +1014,25 @@ impl W<'_> {
         };
         let d = self.wrap_drawing(fr, n, &name, &graphic);
         format!("<w:r>{rpr}{d}</w:r>")
+    }
+
+    /// Schriftgrafik als WordArt: Textfeld mit Textverformung (`a:prstTxWarp`), Füllung und Umriss als `w14:textFill`/`w14:textOutline`.
+    fn wordart(&mut self, fr: &Frame, text: &str, font: &str, fill: u32, stroke: u32, curve: f32) -> String {
+        let (prst, adj) = super::wnative::warp_of(curve);
+        let fnt = if font.trim().is_empty() { String::new() } else { format!(r#"<w:rFonts w:ascii="{0}" w:hAnsi="{0}" w:cs="{0}"/>"#, esc(&super::write::font_word(font))) };
+        let col = |c: u32| format!(r#"<w14:solidFill><w14:srgbClr w14:val="{}"/></w14:solidFill>"#, hex6(c));
+        let outline = if (stroke >> 24) != 0 { format!(r#"<w14:textOutline w14:w="12700" w14:cap="flat" w14:cmpd="sng" w14:algn="ctr">{}<w14:prstDash w14:val="solid"/><w14:round/></w14:textOutline>"#, col(stroke)) } else { String::new() };
+        let filx = if (fill >> 24) != 0 { format!("<w14:textFill>{}</w14:textFill>", col(fill)) } else { String::new() };
+        let rpr = format!(r#"<w:rPr>{fnt}<w:b/><w:sz w:val="72"/><w:szCs w:val="72"/>{outline}{filx}</w:rPr>"#);
+        let mut paras = String::new();
+        for l in text.split('\n') {
+            paras.push_str(&format!(r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r>{rpr}<w:t xml:space="preserve">{}</w:t></w:r></w:p>"#, esc(l)));
+        }
+        let gd = if adj > 0 { format!(r#"<a:gd name="adj" fmla="val {adj}"/>"#) } else { String::new() };
+        format!(
+            r#"<a:graphic><a:graphicData uri="{URI_WPS}"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr>{}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr><wps:txbx><w:txbxContent>{paras}</w:txbxContent></wps:txbx><wps:bodyPr rot="0" vert="horz" wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr" anchorCtr="0" fromWordArt="1"><a:prstTxWarp prst="{prst}"><a:avLst>{gd}</a:avLst></a:prstTxWarp><a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic>"#,
+            Self::xfrm(fr, false)
+        )
     }
 
     /// Graues Rechteck für Objekte ohne Bild.

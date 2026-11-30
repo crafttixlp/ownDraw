@@ -234,6 +234,10 @@ pub struct Settings {
     pub default_dir: Option<String>,
     /// Xournal++: Autosave direkt ins .xopp statt .owndraw daneben.
     pub xopp_autosave_direct: bool,
+    /// Beim Öffnen einer Textdatei (.txt) Kodierung und Zeilenende abfragen (Standard: aus = automatisch erkennen).
+    pub txt_ask_enc: bool,
+    /// Beim Öffnen einer PDF-Datei: 0 = als Zeichnung, 1 = als Text, 2 = fragen.
+    pub pdf_open: u8,
     /// Mit Lizenz (Web-App, Desktop): neue Boards standardmäßig auf dem Server (true) oder nur im Browser anlegen.
     pub new_on_server: bool,
     /// Desktop: Adresse des OwnDraw-Servers für Konto, Server-Boards und Live-Zusammenarbeit.
@@ -288,6 +292,8 @@ impl Default for Settings {
             save_choice: SaveChoice::Ask,
             default_dir: None,
             xopp_autosave_direct: false,
+            txt_ask_enc: false,
+            pdf_open: 0,
             new_on_server: true,
             server_url: DEFAULT_SERVER.into(),
             update_mode: UpdateMode::Package,

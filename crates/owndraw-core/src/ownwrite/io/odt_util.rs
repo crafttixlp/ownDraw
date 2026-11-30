@@ -537,9 +537,115 @@ pub fn mathml_to_src(n: roxmltree::Node) -> String {
             "Δ" => "\\Delta ".into(),
             "Σ" => "\\Sigma ".into(),
             "Ω" => "\\Omega ".into(),
-            "\u{2062}" | "\u{2061}" | "\u{2063}" => String::new(),
+            "ζ" => "\\zeta ".into(),
+            "η" => "\\eta ".into(),
+            "ι" => "\\iota ".into(),
+            "κ" => "\\kappa ".into(),
+            "ν" => "\\nu ".into(),
+            "ξ" => "\\xi ".into(),
+            "ρ" => "\\rho ".into(),
+            "τ" => "\\tau ".into(),
+            "υ" => "\\upsilon ".into(),
+            "χ" => "\\chi ".into(),
+            "ψ" => "\\psi ".into(),
+            "Γ" => "\\Gamma ".into(),
+            "Θ" => "\\Theta ".into(),
+            "Λ" => "\\Lambda ".into(),
+            "Ξ" => "\\Xi ".into(),
+            "Π" => "\\Pi ".into(),
+            "Φ" => "\\Phi ".into(),
+            "Ψ" => "\\Psi ".into(),
+            "\u{2212}" => "-".into(),
+            "∗" => "\\ast ".into(),
+            "∘" => "\\circ ".into(),
+            "∪" => "\\cup ".into(),
+            "∩" => "\\cap ".into(),
+            "∖" => "\\setminus ".into(),
+            "∧" => "\\land ".into(),
+            "∨" => "\\lor ".into(),
+            "⊕" => "\\oplus ".into(),
+            "⊗" => "\\otimes ".into(),
+            "≡" => "\\equiv ".into(),
+            "∼" => "\\sim ".into(),
+            "≅" => "\\cong ".into(),
+            "∝" => "\\propto ".into(),
+            "≪" => "\\ll ".into(),
+            "≫" => "\\gg ".into(),
+            "∉" => "\\notin ".into(),
+            "⊂" => "\\subset ".into(),
+            "⊃" => "\\supset ".into(),
+            "⊆" => "\\subseteq ".into(),
+            "⊇" => "\\supseteq ".into(),
+            "⟂" | "⊥" => "\\perp ".into(),
+            "←" => "\\gets ".into(),
+            "↔" => "\\leftrightarrow ".into(),
+            "⇒" => "\\implies ".into(),
+            "⇔" => "\\iff ".into(),
+            "↦" => "\\mapsto ".into(),
+            "∀" => "\\forall ".into(),
+            "∃" => "\\exists ".into(),
+            "∅" => "\\varnothing ".into(),
+            "∇" => "\\nabla ".into(),
+            "…" | "⋯" => "\\dots ".into(),
+            "°" => "\\degree ".into(),
+            "′" => "\\prime ".into(),
+            "ℏ" => "\\hbar ".into(),
+            "⟨" | "〈" => "\\langle ".into(),
+            "⟩" | "〉" => "\\rangle ".into(),
+            "⌊" => "\\lfloor ".into(),
+            "⌋" => "\\rfloor ".into(),
+            "⌈" => "\\lceil ".into(),
+            "⌉" => "\\rceil ".into(),
+            "∮" => "\\oint ".into(),
+            "∬" => "\\iint ".into(),
+            "∭" => "\\iiint ".into(),
+            "⋃" => "\\bigcup ".into(),
+            "⋂" => "\\bigcap ".into(),
+            "{" => "\\{".into(),
+            "}" => "\\}".into(),
+            "\u{2062}" | "\u{2061}" | "\u{2063}" | "\u{2064}" => String::new(),
             s => s.to_string(),
         }
+    }
+    fn is_fn(s: &str) -> bool {
+        matches!(s, "sin" | "cos" | "tan" | "cot" | "sec" | "csc" | "arcsin" | "arccos" | "arctan" | "sinh" | "cosh" | "tanh" | "coth" | "log" | "ln" | "lg" | "exp" | "lim" | "max" | "min" | "sup" | "inf" | "det" | "dim" | "ker" | "gcd" | "arg")
+    }
+    fn fence(c: &str) -> String {
+        match c {
+            "" => ".".into(),
+            "{" => "\\{".into(),
+            "}" => "\\}".into(),
+            "⟨" | "〈" => "\\langle".into(),
+            "⟩" | "〉" => "\\rangle".into(),
+            "⌊" => "\\lfloor".into(),
+            "⌋" => "\\rfloor".into(),
+            "⌈" => "\\lceil".into(),
+            "⌉" => "\\rceil".into(),
+            "‖" => "\\|".into(),
+            c => c.to_string(),
+        }
+    }
+    /// Zusammengesetzter Ausdruck als Index/Basis: mehrteilig → in Klammern setzen.
+    fn base_of(n: Option<roxmltree::Node>, depth: usize) -> String {
+        let Some(n) = n else { return String::new() };
+        let multi = matches!(n.tag_name().name(), "mrow" | "mstyle") && n.children().filter(|c| c.is_element()).count() > 1;
+        let t = conv(n, depth + 1);
+        if multi {
+            format!("{{{t}}}")
+        } else {
+            t
+        }
+    }
+    fn accent_cmd(c: &str) -> Option<&'static str> {
+        Some(match c {
+            "^" | "\u{302}" | "ˆ" => "hat",
+            "~" | "\u{303}" | "˜" => "tilde",
+            "¯" | "\u{304}" | "\u{305}" | "‾" | "_" => "bar",
+            "\u{307}" | "˙" => "dot",
+            "\u{308}" | "¨" => "ddot",
+            "→" | "\u{20D7}" => "vec",
+            _ => return None,
+        })
     }
     fn kids(n: roxmltree::Node, depth: usize) -> Vec<String> {
         n.children().filter(|c| c.is_element()).map(|c| conv(c, depth + 1)).collect()
@@ -551,24 +657,66 @@ pub fn mathml_to_src(n: roxmltree::Node) -> String {
         if depth > 60 {
             return String::new();
         }
+        let el: Vec<roxmltree::Node> = n.children().filter(|c| c.is_element()).collect();
         let k = kids(n, depth);
         let get = |i: usize| k.get(i).cloned().unwrap_or_default();
+        let text = |c: Option<&roxmltree::Node>| c.map(|c| c.descendants().filter(|d| d.is_text()).filter_map(|d| d.text()).collect::<String>().trim().to_string()).unwrap_or_default();
         match n.tag_name().name() {
-            "mi" | "mn" | "mo" | "mtext" => sym(n.text().unwrap_or("").trim()),
+            "mi" => {
+                let t = n.text().unwrap_or("").trim();
+                if t.chars().count() > 1 && is_fn(t) {
+                    format!("\\{t} ")
+                } else {
+                    sym(t)
+                }
+            }
+            "mn" | "mtext" => {
+                let t = n.text().unwrap_or("");
+                if n.tag_name().name() == "mtext" && t.trim().chars().count() > 1 {
+                    format!("\\text{{{}}}", t.replace('{', "(").replace('}', ")"))
+                } else {
+                    sym(t.trim())
+                }
+            }
+            "mo" => sym(n.text().unwrap_or("").trim()),
+            "mspace" => " ".into(),
             "mfrac" => format!("\\frac{}{}", braced(get(0)), braced(get(1))),
-            "msup" => format!("{}^{}", get(0), braced(get(1))),
-            "msub" => format!("{}_{}", get(0), braced(get(1))),
-            "msubsup" => format!("{}_{}^{}", get(0), braced(get(1)), braced(get(2))),
-            "munder" => format!("{}_{}", get(0), braced(get(1))),
-            "mover" => format!("{}^{}", get(0), braced(get(1))),
-            "munderover" => format!("{}_{}^{}", get(0), braced(get(1)), braced(get(2))),
+            "msup" => format!("{}^{}", base_of(el.first().copied(), depth), braced(get(1))),
+            "msub" => format!("{}_{}", base_of(el.first().copied(), depth), braced(get(1))),
+            "msubsup" => format!("{}_{}^{}", base_of(el.first().copied(), depth), braced(get(1)), braced(get(2))),
+            "munder" => {
+                let acc = el.get(1).and_then(|e| accent_cmd(&text(Some(e))));
+                match (acc, text(el.get(1)).as_str()) {
+                    (_, "_") | (_, "\u{332}") | (_, "¯") => format!("\\underline{}", braced(get(0))),
+                    _ => format!("{}_{}", base_of(el.first().copied(), depth), braced(get(1))),
+                }
+            }
+            "mover" => match el.get(1).and_then(|e| accent_cmd(&text(Some(e)))) {
+                Some("bar") => format!("\\overline{}", braced(get(0))),
+                Some(cmd) => format!("\\{cmd}{}", braced(get(0))),
+                None => format!("{}^{}", base_of(el.first().copied(), depth), braced(get(1))),
+            },
+            "munderover" => format!("{}_{}^{}", base_of(el.first().copied(), depth), braced(get(1)), braced(get(2))),
             "msqrt" => format!("\\sqrt{}", braced(k.concat())),
             "mroot" => format!("\\sqrt[{}]{}", get(1), braced(get(0))),
             "mfenced" => {
                 let o = n.attribute("open").unwrap_or("(");
                 let c = n.attribute("close").unwrap_or(")");
-                format!("{o}{}{c}", k.join(","))
+                let sep = n.attribute("separators").unwrap_or(",").chars().next().map(|c| c.to_string()).unwrap_or_default();
+                format!("\\left{} {} \\right{}", fence(o), k.join(&sep), fence(c))
             }
+            "mtable" => {
+                let rows: Vec<String> = el.iter().filter(|r| r.tag_name().name() == "mtr" || r.tag_name().name() == "mlabeledtr").map(|r| r.children().filter(|c| c.is_element() && c.tag_name().name() == "mtd").map(|c| conv(c, depth + 1)).collect::<Vec<_>>().join(" & ")).collect();
+                format!("\\begin{{matrix}} {} \\end{{matrix}}", rows.join(" \\\\ "))
+            }
+            "mtd" | "mrow" | "mstyle" | "mpadded" | "mphantom" | "menclose" | "semantics" | "math" | "merror" => {
+                if n.tag_name().name() == "semantics" {
+                    // nur der erste Kindknoten ist der Ausdruck; Anmerkungen (z. B. StarMath) bleiben weg
+                    return el.first().map(|c| conv(*c, depth + 1)).unwrap_or_default();
+                }
+                k.concat()
+            }
+            "mmultiscripts" => format!("{}_{}^{}", base_of(el.first().copied(), depth), braced(get(1)), braced(get(2))),
             "annotation" | "annotation-xml" => String::new(),
             _ => k.concat(),
         }
@@ -631,6 +779,29 @@ mod tests {
         assert_eq!(std_to_de(Fam::Para, "Text body").as_deref(), Some("Textkörper"));
         assert_eq!(std_to_de(Fam::Char, "Default Paragraph Font").as_deref(), Some(""));
         assert_eq!(de_to_std(Fam::Page, "Erste Seite").as_deref(), Some("First Page"));
+    }
+
+    #[test]
+    fn mathml_erweitert() {
+        let m = |x: &str| {
+            let t = format!("<math xmlns='http://www.w3.org/1998/Math/MathML'>{x}</math>");
+            let d = roxmltree::Document::parse(&t).unwrap();
+            let r = mathml_to_src(d.root_element());
+            r
+        };
+        assert_eq!(m("<mrow><mi>sin</mi><mo>&#x2061;</mo><mi>x</mi></mrow>"), "\\sin x");
+        assert_eq!(m("<msup><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mn>2</mn></msup>"), "{a+b}^{2}");
+        assert_eq!(m("<mfenced open='[' close=']'><mi>a</mi><mi>b</mi></mfenced>"), "\\left[ a,b \\right]");
+        assert_eq!(m("<mfenced open='{' close=''><mi>x</mi></mfenced>"), "\\left\\{ x \\right.");
+        assert_eq!(m("<mtable><mtr><mtd><mn>1</mn></mtd><mtd><mn>2</mn></mtd></mtr><mtr><mtd><mn>3</mn></mtd><mtd><mn>4</mn></mtd></mtr></mtable>"), "\\begin{matrix} 1 & 2 \\\\ 3 & 4 \\end{matrix}");
+        assert_eq!(m("<mover><mi>v</mi><mo>&#x2192;</mo></mover>"), "\\vec{v}");
+        assert_eq!(m("<mover><mi>x</mi><mo>&#xAF;</mo></mover>"), "\\overline{x}");
+        assert_eq!(m("<munderover><mo>&#x2211;</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><msub><mi>x</mi><mi>i</mi></msub>"), "\\sum _{i=1}^{n}x_{i}");
+        assert_eq!(m("<mi>&#x3C1;</mi><mo>&#x2212;</mo><mi>&#x3C4;</mi>"), "\\rho -\\tau");
+        assert_eq!(m("<semantics><mrow><mi>a</mi></mrow><annotation encoding='StarMath 5.0'>a</annotation></semantics>"), "a");
+        // alles Gelieferte ist für den Formelsatz lesbar
+        let src = m("<mfrac><mrow><mo>&#x2212;</mo><mi>b</mi><mo>&#xB1;</mo><msqrt><mrow><msup><mi>b</mi><mn>2</mn></msup><mo>&#x2212;</mo><mn>4</mn><mi>a</mi><mi>c</mi></mrow></msqrt></mrow><mrow><mn>2</mn><mi>a</mi></mrow></mfrac>");
+        assert!(crate::math::parse(&src).errors.is_empty(), "{src}");
     }
 
     #[test]

@@ -541,6 +541,62 @@ fn liest_flaches_fodt() {
 }
 
 #[test]
+fn fremdes_diagramm_und_formel_aus_draw_object() {
+    let chart_xml = r##"<?xml version="1.0"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:chart="urn:oasis:names:tc:opendocument:xmlns:chart:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">
+<office:automatic-styles>
+ <style:style style:name="ch1" style:family="chart"><style:chart-properties chart:stacked="true"/></style:style>
+ <style:style style:name="ch2" style:family="chart"><style:chart-properties chart:minimum="0" chart:maximum="50" chart:interval-major="10"/></style:style>
+ <style:style style:name="ch3" style:family="chart"><style:graphic-properties draw:fill-color="#ff0000"/><style:chart-properties chart:data-label-number="value"/></style:style>
+ <style:style style:name="ch4" style:family="chart"><style:graphic-properties draw:fill-color="#00ff00"/></style:style>
+</office:automatic-styles>
+<office:body><office:chart><chart:chart chart:class="chart:bar">
+ <chart:title><text:p>Umsatz</text:p></chart:title>
+ <chart:legend chart:legend-position="top"/>
+ <chart:plot-area chart:style-name="ch1">
+  <chart:axis chart:dimension="x" chart:name="primary-x"><chart:title><text:p>Quartal</text:p></chart:title></chart:axis>
+  <chart:axis chart:dimension="y" chart:name="primary-y" chart:style-name="ch2"><chart:title><text:p>Euro</text:p></chart:title><chart:grid chart:class="major"/></chart:axis>
+  <chart:series chart:values-cell-range-address="local-table.$B$2:.$B$4" chart:label-cell-address="local-table.$B$1" chart:style-name="ch3"/>
+  <chart:series chart:values-cell-range-address="local-table.$C$2:.$C$4" chart:label-cell-address="local-table.$C$1" chart:style-name="ch4"/>
+ </chart:plot-area></chart:chart>
+ <table:table table:name="local-table">
+  <table:table-header-rows><table:table-row><table:table-cell><text:p/></table:table-cell><table:table-cell office:value-type="string"><text:p>Nord</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>Süd</text:p></table:table-cell></table:table-row></table:table-header-rows>
+  <table:table-rows>
+   <table:table-row><table:table-cell office:value-type="string"><text:p>Q1</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="10"><text:p>10</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="7.5"><text:p>7,5</text:p></table:table-cell></table:table-row>
+   <table:table-row><table:table-cell office:value-type="string"><text:p>Q2</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="12"><text:p>12</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="9"><text:p>9</text:p></table:table-cell></table:table-row>
+   <table:table-row><table:table-cell office:value-type="string"><text:p>Q3</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="8"><text:p>8</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="11"><text:p>11</text:p></table:table-cell></table:table-row>
+  </table:table-rows></table:table>
+</office:chart></office:body></office:document-content>"##;
+    let math = "<?xml version=\"1.0\"?><math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mfrac><mi>a</mi><mn>2</mn></mfrac></math>";
+    let content = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document-content {NS} office:version=\"1.3\"><office:body><office:text>\
+<text:p>Diagramm: <draw:frame draw:name=\"D1\" text:anchor-type=\"as-char\" svg:width=\"8cm\" svg:height=\"5cm\"><draw:object xlink:href=\"./Object 1\" xlink:type=\"simple\"/><draw:image xlink:href=\"ObjectReplacements/Object 1\"/></draw:frame></text:p>\
+<text:p>Formel: <draw:frame draw:name=\"F1\" text:anchor-type=\"as-char\" svg:width=\"2cm\" svg:height=\"1cm\"><draw:object xlink:href=\"./Object 2\" xlink:type=\"simple\"/></draw:frame></text:p>\
+</office:text></office:body></office:document-content>"
+    );
+    let z = make_zip(&[
+        ("mimetype", "application/vnd.oasis.opendocument.text"),
+        ("content.xml", &content),
+        ("Object 1/content.xml", chart_xml),
+        ("Object 2/content.xml", math),
+    ]);
+    let (d, _) = import(&z).unwrap();
+    let frames: Vec<&Frame> = d.frames.values().collect();
+    assert_eq!(frames.len(), 2, "{frames:?}");
+    let c = frames.iter().find(|f| matches!(f.kind, FrameKind::Chart { .. })).expect("Diagramm statt Vorschaubild");
+    match &c.kind {
+        FrameKind::Chart { kind, title, data, .. } => {
+            assert_eq!(*kind, ChartKind::Bar);
+            assert_eq!(title, "Umsatz");
+            assert_eq!(data[1][0], "Q1");
+        }
+        _ => unreachable!(),
+    }
+    assert_eq!(c.chart.stack, crate::ownwrite::chart::Stack::Stacked);
+    let f = frames.iter().find(|f| matches!(f.kind, FrameKind::Formula { .. })).expect("Formel");
+    assert!(matches!(&f.kind, FrameKind::Formula { src } if src == "\\frac{a}{2}"), "{:?}", f.kind);
+}
+
+#[test]
 fn robust_gegen_muell() {
     assert!(import(b"").is_err());
     assert!(import(b"PK\x03\x04kaputt").is_err());

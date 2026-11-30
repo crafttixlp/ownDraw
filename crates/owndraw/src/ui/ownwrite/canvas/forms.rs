@@ -44,6 +44,10 @@ pub fn set_table(w: &mut Writer, pos: Pos, rows: &[Vec<String>], now: f64) {
             c.h = c.h.max(forms::table_height(c));
         }
     });
+    // Datenbindung: Änderungen gehen in die Datenquelle
+    if let Some(c) = control_at(w, pos).filter(|c| c.db_bind) {
+        forms::write_back_bound(&mut w.d, &c.bind_src, rows);
+    }
     w.changed(now);
 }
 
@@ -99,6 +103,9 @@ pub fn goto_record(w: &mut Writer, i: usize, now: f64) {
 /// Datensatz, Eingaben in den Datensatz zurückschreiben, Empfänger ausschließen.
 pub fn nav_bar(w: &mut Writer, ctx: &egui::Context, sh: &mut Shared, avail: Rect) {
     let Some(rec) = w.form_rec else { return };
+    if w.form_inline {
+        return;
+    }
     let (n, skipped) = match w.d.merge.as_ref() {
         Some(m) if !m.rows.is_empty() => (m.rows.len(), m.skip.contains(&rec.min(m.rows.len() - 1))),
         _ => {
@@ -277,6 +284,21 @@ pub fn click(w: &mut Writer, sh: &mut Shared, p: Pos2, count: u8, ctx: &egui::Co
         ControlKind::File => {
             w.ctl_pick = Some(pos);
             sh.reqs.push(Req::PickOpen { purpose: PickPurpose::Writer(Pick::ControlFile), kinds: vec![FileKind::Any] });
+        }
+        ControlKind::NavBar => {
+            let n = w.d.merge.as_ref().map_or(0, |m| m.rows.len());
+            if n == 0 {
+                sh.toast("Es gibt keine Datenquelle. Lade eine unter Serienbrief ▸ Datenquelle.");
+            } else {
+                let bw = (r.h * 1.4).min(r.w / 5.0).max(6.0);
+                let cur = w.form_rec.unwrap_or(0).min(n - 1);
+                let x = x - r.x;
+                let t = if x < bw { Some(0) } else if x < 2.0 * bw { Some(cur.saturating_sub(1)) } else if x > r.w - bw { Some(n - 1) } else if x > r.w - 2.0 * bw { Some((cur + 1).min(n - 1)) } else { None };
+                if let Some(t) = t {
+                    w.form_inline = true;
+                    goto_record(w, t, now);
+                }
+            }
         }
         ControlKind::Label | ControlKind::Group => {}
         _ => {

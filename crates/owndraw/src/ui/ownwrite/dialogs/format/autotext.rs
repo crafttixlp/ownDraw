@@ -101,7 +101,7 @@ impl Dialog for AutoTextDlg {
         let mut save = false;
         let can_new = self.from_sel.is_some();
         let mut del = false;
-        let r = widgets::Dlg::new("w-autotext", "AutoText").width(dw(ctx, 600.0)).ok("Einfügen").cancel("Schließen").extra(&["Neu aus Auswahl"]).show(ctx, |ui| {
+        let r = widgets::Dlg::new("w-autotext", "AutoText").width(dw(ctx, 600.0)).ok("Einfügen").cancel("Schließen").extra(&["Neu aus Auswahl", "Importieren …", "Exportieren …"]).show(ctx, |ui| {
             widgets::list_box(ui, "at-list", &labels, &mut self.sel, 170.0);
             if let Some(e) = self.items.get_mut(self.sel) {
                 widgets::group(ui, "Vorschau", |ui| {
@@ -142,6 +142,11 @@ impl Dialog for AutoTextDlg {
                 false
             }
             Done::Cancel => false,
+            Done::Extra(i) if i > 0 => {
+                // Datei-Austausch: der Dialog schließt, die eigenen Bausteine sind bereits gespeichert
+                w.run(if i == 1 { crate::ui::ownwrite::Cmd::AutoTextImport } else { crate::ui::ownwrite::Cmd::AutoTextExport }, sh, ctx);
+                false
+            }
             Done::Extra(_) => {
                 {
                     if let Some((t, f)) = self.from_sel.clone() {

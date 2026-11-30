@@ -369,7 +369,7 @@ fn sym_text(font: &str, c: char) -> String {
 
 /// Legacy-Formularfeld aus `w:ffData`.
 fn form_of(ff: N) -> Control {
-    let mut c = Control { name: ch(ff, "name").and_then(|n| wa(n, "val")).unwrap_or("").to_string(), ..Default::default() };
+    let mut c = Control { name: ch(ff, "name").and_then(|n| wa(n, "val")).unwrap_or("").to_string(), legacy: true, ..Default::default() };
     if let Some(cb) = ch(ff, "checkBox") {
         c.kind = ControlKind::Check;
         let on = ch(cb, "checked").map(|x| wa(x, "val").map(|v| truthy(Some(v))).unwrap_or(true)).or_else(|| ch(cb, "default").map(|x| wa(x, "val").map(|v| truthy(Some(v))).unwrap_or(true))).unwrap_or(false);

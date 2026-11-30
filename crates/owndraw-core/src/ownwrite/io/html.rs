@@ -303,6 +303,40 @@ impl<'a> H<'a> {
                     }
                     return format!("<iframe{a}></iframe>");
                 }
+                if let FrameKind::Media { kind, file, src, mime, opts, name, .. } = &fr.kind {
+                    let tag = if *kind == crate::ownwrite::media::MediaKind::Video { "video" } else { "audio" };
+                    let url = match self.ex.imgs.get(file) {
+                        Some(b) if !file.is_empty() => format!("data:{};base64,{}", esc(mime), b64_enc(b)),
+                        _ => esc(src),
+                    };
+                    let mut at = String::new();
+                    if opts.controls {
+                        at.push_str(" controls");
+                    }
+                    if opts.autoplay {
+                        at.push_str(" autoplay");
+                    }
+                    if opts.repeat {
+                        at.push_str(" loop");
+                    }
+                    let size = if tag == "video" { format!(" width=\"{}\" height=\"{}\"", (fr.w * 4.0 / 3.0).round(), (fr.h * 4.0 / 3.0).round()) } else { String::new() };
+                    return format!("<{tag} src=\"{url}\"{at}{size} title=\"{}\">{}</{tag}>", esc(name), esc(name));
+                }
+                if let FrameKind::Sheet { sheet } = &fr.kind {
+                    let sh = sheet.shown();
+                    let mut o = String::from("<table class=\"sheet\" border=\"1\" style=\"border-collapse:collapse\">");
+                    for (r, row) in sh.text.iter().enumerate() {
+                        o.push_str("<tr>");
+                        for (c, t) in row.iter().enumerate() {
+                            let tag = if sheet.head_row && r == 0 { "th" } else { "td" };
+                            let right = if sh.right[r][c] { " style=\"text-align:right\"" } else { "" };
+                            o.push_str(&format!("<{tag}{right}>{}</{tag}>", esc(t)));
+                        }
+                        o.push_str("</tr>");
+                    }
+                    o.push_str("</table>");
+                    return o;
+                }
                 match frame_bytes(doc, fr, self.ex.imgs) {
                     Some(b) => {
                         let alt = if fr.alt.is_empty() { &fr.title } else { &fr.alt };
@@ -2558,6 +2592,35 @@ impl Imp {
                             self.push_text(&format!("[Bild: {}]", alt.trim()));
                         }
                     }
+                }
+                return;
+            }
+            "audio" | "video" => {
+                if self.skip > 0 {
+                    return;
+                }
+                let kind = if name == "video" { crate::ownwrite::media::MediaKind::Video } else { crate::ownwrite::media::MediaKind::Audio };
+                let src = attr(attrs, "src").unwrap_or("").trim().to_string();
+                let title = attr(attrs, "title").unwrap_or("").to_string();
+                let (bytes, link) = match src.strip_prefix("data:") {
+                    Some(rest) => (rest.split_once(',').and_then(|(head, data)| if head.contains("base64") { b64_dec(data) } else { None }), String::new()),
+                    None => (None, src.clone()),
+                };
+                if bytes.is_some() || !link.is_empty() {
+                    let nm = if title.is_empty() { crate::ownwrite::media::base_name(&link) } else { title };
+                    let id = self.b.add_media(kind, bytes, &link, &nm);
+                    if let (Some(Dim::Pt(w)), true) = (self.new_elem("video", attrs).width, name == "video") {
+                        if let Some(f) = self.b.doc.frames.get_mut(&id) {
+                            f.h = (f.h * w / f.w.max(1.0)).clamp(4.0, 5000.0);
+                            f.w = w.clamp(4.0, 5000.0);
+                        }
+                    }
+                    if let Some(crate::ownwrite::model::Frame { kind: FrameKind::Media { opts, .. }, .. }) = self.b.doc.frames.get_mut(&id) {
+                        opts.controls = attr(attrs, "controls").is_some();
+                        opts.autoplay = attr(attrs, "autoplay").is_some();
+                        opts.repeat = attr(attrs, "loop").is_some();
+                    }
+                    self.push_inline(Inline::Frame(id));
                 }
                 return;
             }

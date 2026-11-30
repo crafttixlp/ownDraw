@@ -542,7 +542,7 @@ fn on(v: &str) -> bool {
 
 /// Formular-Steuerelement in `r` (Bildschirm), wie `render::control_ops`. `design`: Entwurfsmodus (gestrichelter
 /// Rahmen), `tex`: Textur des Bildes (Bild-Steuerelement, grafische Schaltfläche).
-fn control(p: &Painter, fs: f32, k: f32, ctl: &owndraw_core::ownwrite::Control, r: Rect, design: bool, tex: Option<&egui::TextureHandle>) {
+fn control(p: &Painter, fs: f32, k: f32, ctl: &owndraw_core::ownwrite::Control, r: Rect, design: bool, tex: Option<&egui::TextureHandle>, nav: (usize, usize)) {
     use owndraw_core::ownwrite::forms;
     if !r.is_positive() {
         return;
@@ -695,6 +695,25 @@ fn control(p: &Painter, fs: f32, k: f32, ctl: &owndraw_core::ownwrite::Control, 
         },
         ControlKind::Label => {
             text_at(&p.with_clip_rect(r.intersect(p.clip_rect())), r.min.x, base, &caption, fid, ink);
+        }
+        ControlKind::NavBar => {
+            boxed();
+            let bw = (r.height() * 1.4).min(r.width() / 5.0).max(6.0);
+            for (i, t) in ["|<", "<"].iter().enumerate() {
+                let x0 = r.min.x + bw * i as f32;
+                p.line_segment([Pos2::new(x0 + bw, r.min.y + 1.0), Pos2::new(x0 + bw, r.max.y - 1.0)], Stroke::new(0.6, Color32::from_rgb(0xD1, 0xD5, 0xDB)));
+                text_at(&p.with_clip_rect(r.intersect(p.clip_rect())), x0 + (bw - fonts::width(font, t, size) * k) / 2.0, base, t, fid.clone(), ink);
+            }
+            for (i, t) in [">", ">|"].iter().enumerate() {
+                let x0 = r.max.x - bw * (2 - i) as f32;
+                p.line_segment([Pos2::new(x0, r.min.y + 1.0), Pos2::new(x0, r.max.y - 1.0)], Stroke::new(0.6, Color32::from_rgb(0xD1, 0xD5, 0xDB)));
+                text_at(&p.with_clip_rect(r.intersect(p.clip_rect())), x0 + (bw - fonts::width(font, t, size) * k) / 2.0, base, t, fid.clone(), ink);
+            }
+            let n = nav.1;
+            let label = if n == 0 { "Keine Datensätze".to_string() } else { format!("Datensatz {} von {n}", nav.0 + 1) };
+            let (x0, x1) = (r.min.x + 2.0 * bw, r.max.x - 2.0 * bw);
+            let tw = fonts::width(font, &label, size) * k;
+            text_at(&p.with_clip_rect(Rect::from_min_max(Pos2::new(x0, r.min.y), Pos2::new(x1.max(x0), r.max.y)).intersect(p.clip_rect())), x0 + ((x1 - x0 - tw) / 2.0).max(1.0), base, &label, fid.clone(), ink);
         }
         ControlKind::Table => {
             boxed();
@@ -1060,7 +1079,7 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
                                 let ctx = p.ctx().clone();
                                 st.imgs.entry(ctl.img.clone()).or_insert_with(|| w.doc.images.files.get(&ctl.img).and_then(|b| objects::decode(b)).map(|pm| pixmap_tex(&ctx, format!("wimg-{}", ctl.img), &pm))).clone()
                             };
-                            control(&p, fs, k, ctl, m.r(&ib.r), w.view.design, tex.as_ref());
+                            control(&p, fs, k, ctl, m.r(&ib.r), w.view.design, tex.as_ref(), (w.form_rec.unwrap_or(0), w.d.merge.as_ref().map_or(0, |m| m.rows.len())));
                         }
                     }
                 }

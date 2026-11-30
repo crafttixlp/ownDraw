@@ -1123,6 +1123,7 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
                     ctl.w = 270.0;
                     ctl.h = 74.0;
                 }
+                ControlKind::NavBar => ctl.w = 230.0,
                 ControlKind::Text => ctl.w = 120.0,
             }
             ctl.init = if k == ControlKind::Table { String::new() } else { ctl.value.clone() };
@@ -1339,6 +1340,7 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
             return true;
         }
         FormRecords => {
+            w.form_inline = false;
             if w.form_rec.is_some() {
                 w.form_rec = None;
             } else if w.d.merge.as_ref().is_some_and(|m| !m.rows.is_empty()) {

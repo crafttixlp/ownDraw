@@ -409,6 +409,7 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
                                 ControlKind::Group | ControlKind::Rich => 200.0,
                                 ControlKind::File => 150.0,
                                 ControlKind::Table => 270.0,
+                                ControlKind::NavBar => 230.0,
                                 ControlKind::Image => 80.0,
                                 _ => 100.0,
                             }

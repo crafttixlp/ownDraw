@@ -100,6 +100,12 @@ pub(super) struct W<'a> {
     /// Läufe, die der nächste Absatz an den Anfang bekommt (Wasserzeichen, Notenzeichen, Seitenrahmen).
     pub lead_runs: Option<String>,
     pub depth: usize,
+    /// Eigene Objekte (Medien, Tabellendokumente) für die Begleitdatei `customXml/ownwrite-objekte.json`.
+    pub owobj: Vec<serde_json::Value>,
+    /// Zusätzliche Paketteile: (Pfad, Medientyp, Inhalt).
+    pub extra_parts: Vec<(String, String, Vec<u8>)>,
+    /// Verknüpfung für die nächste Zeichnung (Beziehungs-ID).
+    pub hlink: Option<String>,
 }
 
 /// Schriftname für Word: eigene Schriften auf die maßgleichen verbreiteten abbilden, fremde Namen behalten.
@@ -172,6 +178,9 @@ impl<'a> W<'a> {
             pending_break: Break::None,
             lead_runs: None,
             depth: 0,
+            owobj: Vec::new(),
+            extra_parts: Vec::new(),
+            hlink: None,
         };
         // Vorlagen-IDs eindeutig vergeben
         let mut used: HashSet<String> = HashSet::new();
@@ -968,6 +977,13 @@ impl<'a> W<'a> {
             r.add(&format!("{RT}customXmlProps"), "itemProps1.xml", false);
             if let Some(p) = self.parts.iter_mut().find(|p| p.path == "customXml/item1.xml") {
                 p.rels = Some(r);
+            }
+        }
+        if !self.owobj.is_empty() {
+            let json = serde_json::to_string(&self.owobj).unwrap_or_default();
+            self.add_part("customXml/ownwrite-objekte.json", Some("application/json"), json);
+            for (path, ct, data) in std::mem::take(&mut self.extra_parts) {
+                self.parts.push(Part { path, ct: Some(ct), data, rels: None });
             }
         }
         // Inhaltstypen

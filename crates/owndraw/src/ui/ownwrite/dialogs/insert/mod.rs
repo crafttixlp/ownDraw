@@ -15,6 +15,7 @@ use super::super::{Cmd, Dialog, Writer};
 use crate::app::Shared;
 use crate::style::{c, fs, pal};
 pub use auto::auto_caption;
+pub use cite::GlobalSourcesDlg;
 use egui::Ui;
 use owndraw_core::ownwrite::numbering::Numbers;
 use owndraw_core::ownwrite::Inline;

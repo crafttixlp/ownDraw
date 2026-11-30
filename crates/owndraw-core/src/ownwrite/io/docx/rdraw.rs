@@ -302,11 +302,50 @@ impl<'a> R<'a> {
                 _ => {}
             }
         }
-        for fr in frames {
+        for mut fr in frames {
+            self.restore_own(&mut fr);
             let id = self.doc.id();
             self.doc.frames.insert(id, fr);
             self.push_inline(pb, Inline::Frame(id), attr);
         }
+    }
+
+    /// Eigene Objekte (Medien, Tabellendokumente) aus der Begleitdatei wiederherstellen (Bildname `OWOBJ…`).
+    fn restore_own(&mut self, fr: &mut Frame) {
+        if !fr.name.starts_with("OWOBJ") {
+            return;
+        }
+        if self.ow_objs.is_none() {
+            let mut m = HashMap::new();
+            if let Some(t) = self.read_xml("customXml/ownwrite-objekte.json") {
+                if let Ok(serde_json::Value::Array(a)) = serde_json::from_str::<serde_json::Value>(&t) {
+                    for e in a.into_iter().take(10_000) {
+                        let id = e.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        let name = e.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        if let Some(k) = e.get("kind").and_then(|k| serde_json::from_value::<FrameKind>(k.clone()).ok()) {
+                            m.insert(id, (name, k));
+                        }
+                    }
+                }
+            }
+            self.ow_objs = Some(m);
+        }
+        let Some((name, mut kind)) = self.ow_objs.as_ref().and_then(|m| m.get(&fr.name).cloned()) else { return };
+        if let FrameKind::Media { file, .. } = &mut kind {
+            if file.starts_with("customXml/") {
+                let path = file.clone();
+                match self.read_bytes(&path) {
+                    Some(b) => {
+                        let key = format!("img/media{}.{}", self.imgs.len() + 1, crate::ownwrite::media::ext_of_name(&path));
+                        self.imgs.insert(key.clone(), b);
+                        *file = key;
+                    }
+                    None => file.clear(),
+                }
+            }
+        }
+        fr.kind = kind;
+        fr.name = name;
     }
 
     #[allow(clippy::too_many_arguments)]

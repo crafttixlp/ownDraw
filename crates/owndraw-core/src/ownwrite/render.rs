@@ -497,6 +497,25 @@ fn control_ops(doc: &Doc, ops: &mut Vec<VOp>, c: &Control, r: &Rect, imgs: &Imag
         ControlKind::Label => {
             clipped(ops, r.x, r.right(), &|ops| text_at(ops, &caption, r.x, base, size, ink));
         }
+        ControlKind::NavBar => {
+            boxed(ops);
+            let bw = (r.h * 1.4).min(r.w / 5.0).max(6.0);
+            let n = doc.merge.as_ref().map_or(0, |m| m.rows.len());
+            for (i, t) in ["|<", "<"].iter().enumerate() {
+                let x0 = r.x + bw * i as f32;
+                rect_op(ops, x0 + bw - 0.3, r.y + 1.0, x0 + bw + 0.3, r.bottom() - 1.0, 0xFFD1D5DB);
+                text_at(ops, t, x0 + (bw - text_width(t, size)) / 2.0, base, size, ink);
+            }
+            for (i, t) in ["<", ">|"].iter().enumerate() {
+                let t = if i == 0 { ">" } else { *t };
+                let x0 = r.right() - bw * (2 - i) as f32;
+                rect_op(ops, x0 - 0.3, r.y + 1.0, x0 + 0.3, r.bottom() - 1.0, 0xFFD1D5DB);
+                text_at(ops, t, x0 + (bw - text_width(t, size)) / 2.0, base, size, ink);
+            }
+            let label = if n == 0 { "Keine Datensätze".to_string() } else { format!("Datensatz 1 von {n}") };
+            let (x0, x1) = (r.x + 2.0 * bw, r.right() - 2.0 * bw);
+            clipped(ops, x0, x1, &|ops| text_at(ops, &label, x0 + ((x1 - x0 - text_width(&label, size)) / 2.0).max(1.0), base, size, ink));
+        }
         ControlKind::Table => {
             boxed(ops);
             let cols = super::forms::table_cols(c);

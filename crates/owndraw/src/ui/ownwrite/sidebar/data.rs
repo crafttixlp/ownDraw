@@ -48,6 +48,12 @@ pub fn show(w: &mut Writer, ui: &mut Ui, sh: &mut Shared) {
         if style::outline_btn(ui, "Adressbuch …", 28.0).on_hover_text("vCard (.vcf) oder CSV als Adressbuch importieren").clicked() {
             w.run(Cmd::AddressImport, sh, ui.ctx());
         }
+        if style::outline_btn(ui, "Verknüpfen …", 28.0).on_hover_text("vCard-Datei oder Ordner dauerhaft verknüpfen und Felder zuordnen").clicked() {
+            w.run(Cmd::AddressLink, sh, ui.ctx());
+        }
+        if !w.d.address_links.is_empty() && style::outline_btn(ui, "Aktualisieren", 28.0).on_hover_text("Verknüpfte Adressbücher neu einlesen").clicked() {
+            w.run(Cmd::AddressRefresh, sh, ui.ctx());
+        }
         if n_src > 1 && style::outline_btn(ui, "Austauschen …", 28.0).on_hover_text("Andere Datenquelle verwenden und Felder zuordnen").clicked() {
             w.run(Cmd::DataSwap, sh, ui.ctx());
         }

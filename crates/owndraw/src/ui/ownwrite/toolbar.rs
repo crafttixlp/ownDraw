@@ -460,6 +460,8 @@ const FORMDESIGN: &[It] = &[
 
 const REDACT: &[It] = &[C(Cmd::Redact), C(Cmd::RedactAuto), Sep, C(Cmd::TrackShow), C(Cmd::Find)];
 
+const MEDIA: &[It] = &[C(Cmd::MediaAudio), C(Cmd::MediaVideo), Sep, C(Cmd::MediaPlay), C(Cmd::MediaPause), C(Cmd::MediaStop), C(Cmd::MediaLoop), Sep, C(Cmd::MediaProps)];
+
 const NAV: &[It] = &[Xi(X::Nav)];
 
 const INSERT: &[It] = &[
@@ -722,6 +724,7 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
         (Bar::Fontwork, "w-bar-fwk", "Schriftgrafik", FONTWORK),
         (Bar::FormDesign, "w-bar-fdn", "Formularentwurf", FORMDESIGN),
         (Bar::Redact, "w-bar-red", "Schwärzen", REDACT),
+        (Bar::Media, "w-bar-med", "Medienwiedergabe", MEDIA),
     ] {
         if w.view.bar(b) {
             place(w, ui, sh, id, name, Some(b), items);
@@ -959,6 +962,7 @@ pub fn bar_of(id: &str) -> Option<Bar> {
         "w-bar-fwk" => Bar::Fontwork,
         "w-bar-fdn" => Bar::FormDesign,
         "w-bar-red" => Bar::Redact,
+        "w-bar-med" => Bar::Media,
         _ => return None,
     })
 }
@@ -1076,6 +1080,7 @@ fn base_items(id: &str) -> Option<&'static [It]> {
         "w-bar-fwk" => FONTWORK,
         "w-bar-fdn" => FORMDESIGN,
         "w-bar-red" => REDACT,
+        "w-bar-med" => MEDIA,
         "w-bar-compact" => COMPACT,
         _ => return None,
     })
@@ -1140,6 +1145,7 @@ pub fn bar_list() -> Vec<(&'static str, &'static str, Vec<(String, String)>)> {
         ("w-bar-fwk", "Schriftgrafik", list(FONTWORK)),
         ("w-bar-fdn", "Formularentwurf", list(FORMDESIGN)),
         ("w-bar-red", "Schwärzen", list(REDACT)),
+        ("w-bar-med", "Medienwiedergabe", list(MEDIA)),
         ("w-bar-compact", "Kompakte Leiste", list(COMPACT)),
     ];
     let all: Vec<It> = RIBBON.iter().flat_map(|(_, g)| g.iter().flat_map(|(_, i)| i.iter().copied())).collect();

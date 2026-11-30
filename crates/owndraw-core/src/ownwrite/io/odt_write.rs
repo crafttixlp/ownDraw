@@ -143,7 +143,8 @@ pub(super) fn run_as(doc: &Doc, imgs: &Images, mime: &str) -> Result<Vec<u8>, St
     let Parts { styles, content, meta, settings, pics } = build(doc, imgs);
     let mut manifest = format!(r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="{mime}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="settings.xml" manifest:media-type="text/xml"/>"#);
     for (n, b) in &pics {
-        manifest.push_str(&format!(r#"<manifest:file-entry manifest:full-path="{}" manifest:media-type="{}"/>"#, esc(n), sniff(b).0));
+        let mt = if n.starts_with("Media/") { crate::ownwrite::media::mime_of(n) } else { sniff(b).0 };
+        manifest.push_str(&format!(r#"<manifest:file-entry manifest:full-path="{}" manifest:media-type="{}"/>"#, esc(n), mt));
     }
     manifest.push_str("</manifest:manifest>");
     let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -1268,6 +1269,32 @@ impl<'a> W<'a> {
                 let nm = if fname.trim().is_empty() { String::new() } else { a("draw:frame-name", fname) };
                 inner = format!("<draw:floating-frame xlink:href=\"{}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"{nm}/>", esc(src));
             }
+            FrameKind::Media { file, src, mime, name, .. } => {
+                let mut jk = f.kind.clone();
+                let href = if !file.is_empty() && self.imgs.contains_key(file) {
+                    let ext = crate::ownwrite::media::ext_for_mime(mime);
+                    let path = format!("Media/media{}.{}", self.pics.len() + 1, if ext == "bin" { crate::ownwrite::media::ext_of_name(name) } else { ext.to_string() });
+                    if let Some(b) = self.imgs.get(file) {
+                        self.pics.push((path.clone(), b.clone()));
+                    }
+                    path
+                } else {
+                    if let FrameKind::Media { file, .. } = &mut jk {
+                        file.clear();
+                    }
+                    src.clone()
+                };
+                kind_json = serde_json::to_string(&jk).unwrap_or_default();
+                let plugin = format!("<draw:plugin xlink:href=\"{}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\" draw:mime-type=\"{}\"/>", esc(&href), esc(mime));
+                match object_png(self.doc, f, self.imgs) {
+                    Some(png) => {
+                        let path = format!("Pictures/obj{}.png", self.pics.len() + 1);
+                        self.pics.push((path.clone(), png));
+                        inner = format!("{plugin}<draw:image xlink:href=\"{path}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/>");
+                    }
+                    None => inner = plugin,
+                }
+            }
             other => {
                 kind_json = serde_json::to_string(other).unwrap_or_default();
                 match object_png(self.doc, f, self.imgs) {
@@ -1352,6 +1379,9 @@ impl<'a> W<'a> {
         }
         if f.fill.is_set() {
             at.push_str(&a("od:frame-fill", &serde_json::to_string(&f.fill).unwrap_or_default()));
+        }
+        if !f.fw.is_plain() {
+            at.push_str(&a("od:fw", f.fw.id()));
         }
         if !f.chart.is_default() {
             at.push_str(&a("od:chart-opts", &serde_json::to_string(&f.chart).unwrap_or_default()));

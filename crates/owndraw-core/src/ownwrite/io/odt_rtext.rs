@@ -1434,6 +1434,7 @@ impl<'a> Rd<'a> {
         f.link = self.cur_link.clone();
         f.keep_ratio = at(n, "keep-ratio") == Some("true");
         f.fill = at(n, "frame-fill").and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
+        f.fw = at(n, "fw").map(crate::ownwrite::model::FwShape::by_id).unwrap_or_default();
         f.chart = at(n, "chart-opts").and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
         f.adj = at(n, "shape-adj").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite());
         // Größe
@@ -1500,7 +1501,9 @@ impl<'a> Rd<'a> {
             "frame" => {
                 let ext = at(n, "object").and_then(|j| serde_json::from_str::<FrameKind>(j).ok()).filter(|k| !matches!(k, FrameKind::Text { .. } | FrameKind::Shape { .. } | FrameKind::Image(_)));
                 if let Some(k) = ext {
-                    k
+                    self.media_fix(k, n)
+                } else if let Some(pl) = child(n, "plugin") {
+                    self.media_plugin(pl, &f)
                 } else if let Some(ff) = child(n, "floating-frame") {
                     let px = |v: Option<&str>| v.and_then(|s| s.trim().trim_end_matches("px").parse::<f32>().ok()).filter(|v| v.is_finite());
                     let tri = |v: Option<&str>| match v {
@@ -1609,6 +1612,54 @@ impl<'a> Rd<'a> {
             self.chains.push((id, nx));
         }
         Some((id, anchor))
+    }
+
+    /// Medienrahmen aus dem Paket: die Datei unter `plugin/@href` in den Dateispeicher übernehmen.
+    fn media_fix(&mut self, mut k: FrameKind, n: N<'a>) -> FrameKind {
+        if let FrameKind::Media { file, src, mime, .. } = &mut k {
+            if let Some(href) = child(n, "plugin").and_then(|p| at(p, "href")).map(str::to_string) {
+                if file.is_empty() && src.is_empty() {
+                    *src = href.clone();
+                }
+                if !href.contains("://") {
+                    if let Some(b) = self.entry_bytes(&href) {
+                        let ext = crate::ownwrite::media::ext_of_name(&href);
+                        let key = format!("img/media{}.{ext}", self.imgs.len() + 1);
+                        if mime.is_empty() {
+                            *mime = crate::ownwrite::media::mime_of(&href).to_string();
+                        }
+                        self.imgs.insert(key.clone(), b);
+                        *file = key;
+                        src.clear();
+                    }
+                }
+            }
+        }
+        k
+    }
+
+    /// Fremdes `draw:plugin` (z. B. aus einem anderen Textprogramm) als Medienrahmen.
+    fn media_plugin(&mut self, pl: N<'a>, f: &Frame) -> FrameKind {
+        let href = at(pl, "href").unwrap_or("").to_string();
+        let mime = at(pl, "mime-type").unwrap_or("").to_string();
+        let name = crate::ownwrite::media::base_name(&href);
+        let kind = crate::ownwrite::media::kind_of(&href).or_else(|| if mime.starts_with("audio") { Some(crate::ownwrite::media::MediaKind::Audio) } else if mime.starts_with("video") { Some(crate::ownwrite::media::MediaKind::Video) } else { None }).unwrap_or(crate::ownwrite::media::MediaKind::Video);
+        let mime = if mime.is_empty() { crate::ownwrite::media::mime_of(&href).to_string() } else { mime };
+        let _ = f;
+        let k = FrameKind::Media { kind, file: String::new(), src: href, name, mime, dur: 0.0, opts: Default::default() };
+        let mut tmp = k;
+        if let FrameKind::Media { file, src, dur, .. } = &mut tmp {
+            if !src.contains("://") {
+                if let Some(b) = self.entry_bytes(src) {
+                    *dur = crate::ownwrite::media::duration(&b).unwrap_or(0.0);
+                    let key = format!("img/media{}.{}", self.imgs.len() + 1, crate::ownwrite::media::ext_of_name(src));
+                    self.imgs.insert(key.clone(), b);
+                    *file = key;
+                    src.clear();
+                }
+            }
+        }
+        tmp
     }
 
     fn image_kind(&mut self, img: N<'a>, g: &dyn Attrs, f: &Frame) -> Option<FrameKind> {

@@ -73,6 +73,8 @@ enum Entry {
     Chart(ChartKind),
     /// Schriftbanner mit Krümmung in Hundertsteln.
     Banner(i32),
+    /// Schriftgrafik mit Form (Kreis, Welle, Dreieck …).
+    Fw(owndraw_core::ownwrite::FwShape),
     Rule(Rule),
     Snip(Snip),
     /// Bilddatei im Dokument.
@@ -90,6 +92,7 @@ impl Entry {
             Entry::Shape(k) => format!("s-{k:?}"),
             Entry::Chart(k) => format!("c-{k:?}"),
             Entry::Banner(v) => format!("b-{v}"),
+            Entry::Fw(f) => format!("f-{}", f.id()),
             Entry::Rule(r) => format!("r-{r:?}"),
             Entry::Snip(s) => format!("t-{s:?}"),
             Entry::Image(f) => format!("i-{f}"),
@@ -205,7 +208,7 @@ fn tiles(cat: usize, w: &Writer) -> Vec<Tile> {
     match cat {
         0 => [Rect, Round, Ellipse, Triangle, Diamond, Pentagon, Hexagon, Line, Bracket, Brace].into_iter().map(shape).chain(std_tiles(Cat::Basic)).collect(),
         1 => [shape(Arrow), shape(ArrowLeft), shape(ArrowUp), shape(ArrowDown), shape(DoubleArrow), named(Line, "Linie")].into_iter().chain(std_tiles(Cat::Arrow)).collect(),
-        2 => [shape(Star), shape(Plus), shape(Heart), Tile { name: "Banner".into(), entry: Entry::Banner(0) }, Tile { name: "Bogen".into(), entry: Entry::Banner(60) }, Tile { name: "Welle".into(), entry: Entry::Banner(-60) }].into_iter().chain(std_tiles(Cat::Star)).collect(),
+        2 => [shape(Star), shape(Plus), shape(Heart), Tile { name: "Banner".into(), entry: Entry::Banner(0) }, Tile { name: "Bogen".into(), entry: Entry::Banner(60) }, Tile { name: "Welle".into(), entry: Entry::Banner(-60) }].into_iter().chain(owndraw_core::ownwrite::FwShape::ALL.into_iter().filter(|f| !f.is_plain()).map(|f| Tile { name: format!("Schrift: {}", f.label()), entry: Entry::Fw(f) })).chain(std_tiles(Cat::Star)).collect(),
         3 => [named(Round, "Start / Ende"), named(Rect, "Prozess"), named(Diamond, "Entscheidung"), named(Hexagon, "Vorbereitung"), named(Ellipse, "Verbinder"), named(Arrow, "Fluss nach rechts"), named(ArrowDown, "Fluss nach unten")].into_iter().chain(std_tiles(Cat::Flow)).collect(),
         4 => [named(Callout, "Sprechblase"), named(Cloud, "Gedankenblase")].into_iter().chain(std_tiles(Cat::Callout)).collect(),
         5 => [shape(Heart), shape(Star), shape(Plus), shape(Cloud), named(Triangle, "Warnung"), shape(Bracket), shape(Brace)].into_iter().chain(std_tiles(Cat::Symbol)).collect(),
@@ -311,6 +314,11 @@ fn banner_frame(curve: i32, accent: u32) -> Frame {
     Frame { kind: FrameKind::Fontwork { text: "Text".into(), font: "OwnDraw Sans".into(), fill: accent | 0xFF00_0000, stroke: 0, curve: curve as f32 / 100.0 }, w: 160.0, h: 80.0, ..Default::default() }
 }
 
+/// Schriftgrafik mit Form für die Vorschau.
+fn fw_frame(shape: owndraw_core::ownwrite::FwShape, accent: u32) -> Frame {
+    Frame { fw: shape, ..banner_frame(0, accent) }
+}
+
 fn to_texture(ctx: &egui::Context, name: String, pm: &Pixmap) -> TextureHandle {
     ctx.load_texture(name, ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data()), TextureOptions::LINEAR)
 }
@@ -325,6 +333,7 @@ fn thumb(st: &mut State, ctx: &egui::Context, d: &Doc, imgs: &objects::Images, e
         Entry::Shape(k) => shape_pixmap(*k, accent)?,
         Entry::Chart(k) => objects::frame_pixmap(d, &chart_frame(*k), 0.8, imgs)?,
         Entry::Banner(v) => objects::frame_pixmap(d, &banner_frame(*v, accent), 0.8, imgs)?,
+        Entry::Fw(f) => objects::frame_pixmap(d, &fw_frame(*f, accent), 0.8, imgs)?,
         Entry::Clip(id) => clip_pixmap(id, 96, 1.0)?,
         _ => return None,
     };
@@ -368,7 +377,7 @@ fn paint_tile(ui: &mut Ui, st: &mut State, w: &Writer, rect: Rect, hovered: bool
     let tint = if enabled { Color32::WHITE } else { Color32::from_white_alpha(110) };
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     match &t.entry {
-        Entry::Shape(_) | Entry::Banner(_) | Entry::Chart(_) | Entry::Clip(_) => {
+        Entry::Shape(_) | Entry::Banner(_) | Entry::Fw(_) | Entry::Chart(_) | Entry::Clip(_) => {
             if matches!(t.entry, Entry::Chart(_) | Entry::Clip(_)) {
                 // Diagramme haben dunkle Schrift: helle Fläche wie ein Blatt Papier
                 ui.painter().rect_filled(area, CornerRadius::same(4), Color32::from_rgb(250, 250, 252));
@@ -538,6 +547,13 @@ fn insert(w: &mut Writer, sh: &mut Shared, ctx: &egui::Context, e: &Entry, mode:
             let id = frames::insert_fontwork(d, at, "Text");
             if let Some(Frame { kind: FrameKind::Fontwork { curve, .. }, .. }) = d.frames.get_mut(&id) {
                 *curve = *v as f32 / 100.0;
+            }
+            id
+        }),
+        Entry::Fw(shape) => w.apply(now, |d| {
+            let id = frames::insert_fontwork(d, at, "Text");
+            if let Some(f) = d.frames.get_mut(&id) {
+                f.fw = *shape;
             }
             id
         }),

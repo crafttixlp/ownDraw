@@ -25,6 +25,8 @@ fn prefix_of(k: &FrameKind) -> &'static str {
         FrameKind::Path { .. } => "Pfad",
         FrameKind::Clip { .. } => "Clipart",
         FrameKind::Floating { .. } => "SchwebenderRahmen",
+        FrameKind::Media { kind, .. } => kind.label(),
+        FrameKind::Sheet { .. } => "Tabellendokument",
     }
 }
 

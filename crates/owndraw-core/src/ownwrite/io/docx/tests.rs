@@ -548,3 +548,37 @@ fn dotx_hat_vorlagen_typ_und_laesst_sich_lesen() {
     let (r, _) = import(&b).unwrap();
     assert_eq!(r.body().para(0).unwrap().text(), "Muster");
 }
+
+#[test]
+fn word_schreibrichtung_verkettung_und_notenlage() {
+    let mut d = Doc::new();
+    {
+        let p = d.story_mut(BODY).para_mut(0).unwrap();
+        p.insert(0, "שלום", &Attr::default());
+        p.p.dir = Some(TextDir::Rtl);
+    }
+    let sa = story_with(&mut d, "Kette Anfang");
+    let sb = d.new_story("Rahmeninhalt");
+    let fa = Frame { kind: FrameKind::Text { story: sa, cols: Columns::default() }, w: 100.0, h: 50.0, anchor: Anchor::Para, ..Frame::default() };
+    let fb = Frame { kind: FrameKind::Text { story: sb, cols: Columns::default() }, w: 100.0, h: 50.0, anchor: Anchor::Para, ..Frame::default() };
+    let (a, b) = (d.id(), d.id());
+    d.frames.insert(a, fa);
+    d.frames.insert(b, fb);
+    for id in [b, a] {
+        d.story_mut(BODY).para_mut(0).unwrap().insert_inline(0, Inline::Frame(id), &Attr::default());
+    }
+    assert!(crate::ownwrite::frames::chain(&mut d, a, b));
+    d.set.footnotes.at_end = true;
+    let bytes = export(&d, &Images::new()).unwrap();
+    let parts = zip_parts(&bytes);
+    let docxml = String::from_utf8_lossy(&parts["word/document.xml"]).into_owned();
+    assert!(docxml.contains("<w:bidi/>"), "bidi geschrieben");
+    assert!(docxml.contains("linkedTxbx"), "Folgefeld verweist auf die Kette");
+    let (r, _) = import(&bytes).unwrap();
+    assert!(all_paras(&r).iter().any(|p| p.p.dir == Some(TextDir::Rtl)));
+    assert!(r.set.footnotes.at_end);
+    let chained: Vec<_> = r.frames.values().filter(|f| f.next != 0).collect();
+    assert_eq!(chained.len(), 1, "eine Verkettung");
+    assert!(r.frames.values().all(|f| f.next & 0x8000_0000 == 0), "keine Marke übrig");
+    assert!(all_text(&r).contains("Kette Anfang"));
+}

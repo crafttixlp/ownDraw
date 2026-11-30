@@ -63,6 +63,75 @@ impl Layout {
         Some(Caret { page: pi, x: l.xs.get(i).copied().unwrap_or(l.x), y: l.y, h: l.h })
     }
 
+    /// Zeile (Seite, Index in `items`), in der die Schreibmarke für `pos` steht (wie [`Self::caret`]).
+    pub fn line_ref(&self, pos: Pos) -> Option<(usize, usize)> {
+        let refs = self.index.get(&(pos.s, pos.b))?;
+        let mut best = None;
+        for &(pi, ii) in refs {
+            let Some(Item::Line(l)) = self.pages.get(pi as usize).and_then(|p| p.items.get(ii as usize)) else { continue };
+            if pos.o >= l.start && pos.o <= l.end {
+                best = Some((pi as usize, ii as usize));
+                if pos.o < l.end || l.last {
+                    break;
+                }
+            }
+        }
+        best.or_else(|| refs.last().map(|&(p, i)| (p as usize, i as usize)))
+    }
+
+    /// Gedrehter Bereich (senkrechter Text), in dem die Schreibmarke für `pos` steht: Seite und Bereich. Die Werte von
+    /// [`Self::caret`] gelten dann ungedreht und sind mit [`RotZone::fwd`] auf die Seite zu bringen.
+    pub fn caret_zone(&self, pos: Pos) -> Option<(usize, RotZone)> {
+        let (pi, ii) = self.line_ref(pos)?;
+        self.pages.get(pi)?.rot_at(ii).map(|z| (pi, z.clone()))
+    }
+
+    /// Läuft die Zeile mit `pos` rechts nach links (Absatzrichtung)? Erkennbar an der Lage der Schreibmarken.
+    pub fn line_rtl(&self, pos: Pos) -> bool {
+        let Some((pi, ii)) = self.line_ref(pos) else { return false };
+        match self.pages.get(pi).and_then(|p| p.items.get(ii)) {
+            Some(Item::Line(l)) => {
+                let (a, b) = (l.xs.first().copied().unwrap_or(l.x), l.xs.last().copied().unwrap_or(l.x));
+                if l.end > l.start {
+                    b < a - 0.01
+                } else {
+                    // leere Zeile: Schreibmarke am rechten Rand
+                    a > l.x + l.w * 0.5 + 0.01
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// Schreibmarke optisch nach links (`dir` < 0) oder rechts bewegen, wenn die Zeile gemischte oder
+    /// rechts-nach-links-Schrift hat. `None` bei reinem Links-nach-rechts-Text (dann gilt die logische Bewegung) und
+    /// am Zeilenrand (dann wechselt die Oberfläche logisch in die Nachbarzeile).
+    pub fn visual_move(&self, pos: Pos, dir: i32) -> Option<Pos> {
+        let (pi, ii) = self.line_ref(pos)?;
+        let Some(Item::Line(l)) = self.pages.get(pi).and_then(|p| p.items.get(ii)) else { return None };
+        let mono = l.xs.windows(2).all(|w| w[1] >= w[0] - 0.01);
+        if mono && !self.line_rtl(pos) {
+            return None;
+        }
+        let k = pos.o.saturating_sub(l.start).min(l.xs.len().saturating_sub(1));
+        let cx = l.xs.get(k).copied()?;
+        let mut best: Option<(f32, usize)> = None;
+        for (j, x) in l.xs.iter().enumerate() {
+            if j == k {
+                continue;
+            }
+            // am Ende einer umbrochenen Zeile nicht hinter das Leerzeichen
+            if !l.last && j + l.start == l.end && l.end > l.start {
+                continue;
+            }
+            let d = (x - cx) * dir as f32;
+            if d > 0.01 && best.is_none_or(|(bd, bj)| d < bd - 0.001 || ((d - bd).abs() <= 0.001 && j < bj)) {
+                best = Some((d, j));
+            }
+        }
+        best.map(|(_, j)| Pos { s: l.story, b: l.b, o: l.start + j })
+    }
+
     /// Seite, auf der eine Position steht.
     pub fn page_of(&self, pos: Pos) -> usize {
         self.caret(pos).map(|c| c.page).unwrap_or(0)
@@ -96,9 +165,20 @@ impl Layout {
                 .min_by(|a, b| a.r.dist(x, y).total_cmp(&b.r.dist(x, y)))
         });
         let inside = p.regions.iter().any(|r| r.r.contains(x, y));
+        // gedrehter Text: Punkt zurückdrehen, nur Zeilen dieses Bereichs
+        let zone = p.rots.iter().filter(|z| z.r.expand(1.0).contains(x, y) && region.is_none_or(|r| r.story == z.story)).min_by_key(|z| z.last - z.first).cloned();
+        let (x, y) = match &zone {
+            Some(z) => z.back(x, y),
+            None => (x, y),
+        };
+        let zr = zone.as_ref().map(|z| (z.first, z.last));
         let pick = |filter: &dyn Fn(&Line) -> bool| -> Option<&Line> {
             let mut best: Option<(f32, &Line)> = None;
-            for l in p.lines().filter(|l| filter(l)) {
+            for (ii, it) in p.items.iter().enumerate() {
+                let Item::Line(l) = it else { continue };
+                if zr.is_some_and(|(a, b)| ii <= a || ii >= b) || !filter(l) {
+                    continue;
+                }
                 let dy = if y < l.y {
                     l.y - y
                 } else if y > l.y + l.h {
@@ -121,6 +201,7 @@ impl Layout {
             best.map(|(_, l)| l)
         };
         let line = match region {
+            Some(r) if zone.is_some() => pick(&|l: &Line| l.story == r.story).or_else(|| pick(&|_| true)),
             Some(r) => {
                 let rr = r.r.expand(0.5);
                 pick(&|l: &Line| l.story == r.story && rr.contains(l.x.max(rr.x).min(rr.right()), l.y + l.h * 0.5))
@@ -159,8 +240,79 @@ impl Layout {
         best.map(|(_, e)| e)
     }
 
-    /// Flächen einer Auswahl `a..b` (gleiche Story, geordnet): je Zeile ein Rechteck, Tabellen im Bereich ganz.
+    /// Flächen einer Auswahl `a..b` (gleiche Story, geordnet): je Zeile ein Rechteck (bei gemischter Schreibrichtung
+    /// je Lauf eines), Tabellen im Bereich ganz; in gedrehtem Text auf die Seite gedreht.
     pub fn sel_rects(&self, a: Pos, b: Pos) -> Vec<(usize, Rect)> {
+        let mut out = Vec::new();
+        if a.s != b.s || (b.b, b.o) < (a.b, a.o) {
+            return out;
+        }
+        for blk in a.b..=b.b {
+            let has_lines = self.index.get(&(a.s, blk)).is_some_and(|v| !v.is_empty());
+            if !has_lines {
+                let (aa, bb) = (if blk == a.b { a } else { Pos { o: 0, b: blk, ..a } }, if blk == b.b { b } else { Pos { o: 1, b: blk, ..a } });
+                out.extend(self.sel_rects_plain(aa, bb));
+                continue;
+            }
+            let from = if blk == a.b { a.o } else { 0 };
+            let to = if blk == b.b { b.o } else { usize::MAX };
+            for &(pi, ii) in self.index.get(&(a.s, blk)).map(|v| v.as_slice()).unwrap_or(&[]) {
+                let (pi, ii) = (pi as usize, ii as usize);
+                let Some(pg) = self.pages.get(pi) else { continue };
+                let Some(Item::Line(l)) = pg.items.get(ii) else { continue };
+                let zone = pg.rot_at(ii);
+                let mut put = |r: Rect| out.push((pi, zone.map_or(r, |z| z.rect(&r))));
+                let s = from.max(l.start);
+                let e = to.min(l.end);
+                let para_end_in_sel = l.last && to == usize::MAX;
+                if s > e || (s == e && !para_end_in_sel) {
+                    continue;
+                }
+                let mono = l.xs.windows(2).all(|w| w[1] >= w[0] - 0.01);
+                if mono {
+                    let x0 = l.xs.get(s - l.start).copied().unwrap_or(l.x);
+                    let mut x1 = l.xs.get(e - l.start).copied().unwrap_or(x0);
+                    if para_end_in_sel {
+                        x1 += (l.h * 0.3).max(3.0);
+                    }
+                    put(Rect::new(x0.min(x1), l.y, (x1 - x0).abs(), l.h));
+                    continue;
+                }
+                // gemischte Richtung: Ausdehnung jedes Zeichens aus seinem Textstück und den Schreibmarken
+                let mut spans: Vec<(f32, f32)> = Vec::new();
+                for i in s..e {
+                    let k = i - l.start;
+                    let (Some(&xa), Some(&xb)) = (l.xs.get(k), l.xs.get(k + 1)) else { continue };
+                    let sg = l.segs.iter().find(|sg| sg.len > 0 && i >= sg.start && i < sg.start + sg.len);
+                    let (lo, hi) = match sg {
+                        Some(sg) => {
+                            let (sx0, sx1) = (sg.x, sg.x + sg.w);
+                            let rtl = (xa - sx0).abs() > (xa - sx1).abs();
+                            let inside = xb >= sx0 - 0.01 && xb <= sx1 + 0.01 && i + 1 < sg.start + sg.len;
+                            let other = if inside { xb } else if rtl { sx0 } else { sx1 };
+                            (xa.min(other), xa.max(other))
+                        }
+                        None => (xa.min(xb), xa.max(xb)),
+                    };
+                    if hi - lo < l.h * 4.0 || sg.is_some() {
+                        spans.push((lo, hi));
+                    }
+                }
+                for (x0, x1) in crate::ownwrite::frames::merge_spans(spans) {
+                    put(Rect::new(x0, l.y, x1 - x0, l.h));
+                }
+                if para_end_in_sel {
+                    let xe = l.xs.last().copied().unwrap_or(l.x);
+                    let d = (l.h * 0.3).max(3.0);
+                    put(Rect::new(if self.line_rtl(Pos { s: l.story, b: l.b, o: l.end }) { xe - d } else { xe }, l.y, d, l.h));
+                }
+            }
+        }
+        out
+    }
+
+    /// Ältere Fassung für Tabellen als Auswahlgrenze.
+    fn sel_rects_plain(&self, a: Pos, b: Pos) -> Vec<(usize, Rect)> {
         let mut out = Vec::new();
         if a.s != b.s || (b.b, b.o) < (a.b, a.o) {
             return out;

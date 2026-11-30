@@ -400,6 +400,34 @@ fn pixmap_tex(ctx: &egui::Context, name: String, pm: &owndraw_core::tiny_skia::P
     ctx.load_texture(name, img, egui::TextureOptions::LINEAR)
 }
 
+/// Gedrehte Gruppe (senkrechter Text in Rahmen und Zellen) als gerasterte, gedrehte Fläche.
+#[allow(clippy::too_many_arguments)]
+fn rot_group(w: &Writer, st: &mut State, p: &Painter, m: Map, pi: usize, zi: usize, z: &wl::RotZone, items: &[Item]) {
+    let ctx = p.ctx().clone();
+    let kp = m.k * ctx.pixels_per_point();
+    let mut hs = std::collections::hash_map::DefaultHasher::new();
+    format!("{:?}", items.get(z.first..=z.last.min(items.len().saturating_sub(1)))).hash(&mut hs);
+    kp.to_bits().hash(&mut hs);
+    let key = hs.finish();
+    let hit = st.rot_tex.get(&(pi, zi)).filter(|(k, _, _)| *k == key).map(|(_, t, r)| (t.clone(), *r));
+    let got = hit.or_else(|| {
+        let lay = w.lay();
+        let (pm, r) = owndraw_core::ownwrite::render::raster_rot_zone(&w.d, lay, pi, zi, kp, &w.doc.images.files)?;
+        let t = pixmap_tex(&ctx, format!("wrot-{pi}-{zi}"), &pm);
+        st.rot_tex.insert((pi, zi), (key, t.clone(), r));
+        Some((t, r))
+    });
+    let Some((tex, r)) = got else { return };
+    let q = [z.fwd(r.x, r.y), z.fwd(r.right(), r.y), z.fwd(r.right(), r.bottom()), z.fwd(r.x, r.bottom())];
+    let uvs = [Pos2::new(0.0, 0.0), Pos2::new(1.0, 0.0), Pos2::new(1.0, 1.0), Pos2::new(0.0, 1.0)];
+    let mut mesh = egui::Mesh::with_texture(tex.id());
+    for i in 0..4 {
+        mesh.vertices.push(egui::epaint::Vertex { pos: m.p(q[i].0, q[i].1), uv: uvs[i], color: Color32::WHITE });
+    }
+    mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+    p.add(Shape::mesh(mesh));
+}
+
 /// Ein Rahmen (Bild, Form, Diagramm, Formel …); Textrahmen haben keinen eigenen Inhalt.
 fn frame(w: &Writer, st: &mut State, p: &Painter, m: Map, fb: &wl::FrameBox) {
     let Some(f) = w.d.frames.get(&fb.id) else { return };
@@ -799,8 +827,21 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
         // Inhalt
         let mut clips: Vec<Rect> = Vec::new();
         let mut p = pp.clone();
-        for it in &pg.items {
+        let mut skip_to = 0usize;
+        for (ii, it) in pg.items.iter().enumerate() {
+            if ii < skip_to {
+                continue;
+            }
             match it {
+                Item::RotStart { .. } => {
+                    // senkrechter Text: Gruppe ungedreht rastern und gedreht als Fläche zeichnen
+                    if let Some(zi) = pg.rots.iter().position(|z| z.first == ii) {
+                        let z = &pg.rots[zi];
+                        skip_to = z.last + 1;
+                        rot_group(w, st, &p, m, pi, zi, z, &pg.items);
+                    }
+                }
+                Item::RotEnd => {}
                 Item::Fill { r, color } => {
                     p.rect_filled(m.r(r), CornerRadius::ZERO, col(*color, 0));
                 }
@@ -958,7 +999,17 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
     if let Some(cr) = lay.caret(w.cur) {
         if let Some(pr) = w.geo.pages.get(cr.page) {
             let a = Pos2::new(pr.min.x + cr.x * k, pr.min.y + cr.y * k);
-            let r = Rect::from_min_size(a, Vec2::new(1.5, (cr.h * k).max(4.0)));
+            let mut r = Rect::from_min_size(a, Vec2::new(1.5, (cr.h * k).max(4.0)));
+            // senkrechter Text: Schreibmarke mitdrehen
+            let zone = lay.caret_zone(w.cur).map(|(_, z)| z);
+            let rot_pts = zone.as_ref().map(|z| {
+                let (x0, y0) = z.fwd(cr.x, cr.y);
+                let (x1, y1) = z.fwd(cr.x, cr.y + cr.h);
+                (Pos2::new(pr.min.x + x0 * k, pr.min.y + y0 * k), Pos2::new(pr.min.x + x1 * k, pr.min.y + y1 * k))
+            });
+            if let Some((p0, p1)) = rot_pts {
+                r = Rect::from_two_pos(p0, p1).expand(1.0);
+            }
             out.caret = Some(r);
             let cur = (w.cur, w.rev);
             if cur != st.last_cur {
@@ -975,12 +1026,36 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
                         let _ = font;
                         let wd = (fonts::advance(FontKey::default(), ch, cr.h * 0.7) * k).max(4.0);
                         base.rect_filled(Rect::from_min_size(a, Vec2::new(wd, r.height())), CornerRadius::ZERO, Color32::from_rgba_unmultiplied(29, 29, 36, 110));
+                    } else if let Some((p0, p1)) = rot_pts {
+                        base.line_segment([p0, p1], Stroke::new(1.5, c(INK)));
                     } else {
                         base.rect_filled(r, CornerRadius::ZERO, c(INK));
                     }
                 }
                 let wait = if show { 0.53 - t } else { 1.06 - t };
                 ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(wait.max(0.02)));
+            }
+        }
+    }
+    // Verkettete Textrahmen: Verbindungslinie zum Vorgänger und Nachfolger des gewählten Rahmens
+    if let Some(sel) = w.sel_frame() {
+        let fpos = |id: u32, end: bool| -> Option<Pos2> {
+            let (pi, fb) = w.lay().frame_box(id)?;
+            let pr = w.geo.pages.get(pi)?;
+            let m = Map { o: pr.min, k: w.geo.k };
+            let r = m.r(&fb.r);
+            Some(if end { r.right_bottom() } else { r.left_top() })
+        };
+        let ac = c(pal.accent);
+        let prev = owndraw_core::ownwrite::frames::chain_prev(&w.d, sel);
+        let next = w.d.frames.get(&sel).map(|f| f.next).filter(|n| *n != 0);
+        for (a, b) in [(prev, Some(sel)), (Some(sel), next)] {
+            if let (Some(a), Some(b)) = (a, b) {
+                if let (Some(pa), Some(pb)) = (fpos(a, true), fpos(b, false)) {
+                    base.extend(Shape::dashed_line(&[pa, pb], Stroke::new(1.5, ac), 6.0, 3.0));
+                    base.circle_filled(pa, 3.5, ac);
+                    base.circle_filled(pb, 3.5, ac);
+                }
             }
         }
     }

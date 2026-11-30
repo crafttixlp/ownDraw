@@ -65,6 +65,8 @@ pub struct State {
     tex: HashMap<u32, (u64, egui::TextureHandle)>,
     /// Dekodierte Bilder nach Dateiname (`None` = nicht lesbar).
     imgs: HashMap<String, Option<egui::TextureHandle>>,
+    /// Rastertexturen gedrehter Gruppen: (Seite, Gruppe) → (Schlüssel, Textur, ungedrehtes Rechteck).
+    rot_tex: HashMap<(usize, usize), (u64, egui::TextureHandle, owndraw_core::ownwrite::layout::Rect)>,
     /// Rechtschreibung je Absatz: Text → falsche Wörter.
     spell: HashMap<(u32, usize), (String, Vec<(usize, usize)>)>,
     pub(crate) drag: Option<Drag>,

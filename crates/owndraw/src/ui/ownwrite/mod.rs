@@ -327,6 +327,8 @@ pub struct Writer {
     pub brush_multi: bool,
     /// Mit aufgenommene direkte Absatzeigenschaften (fehlt bei Strg = nur Zeichen).
     pub brush_para: Option<ParaProps>,
+    /// „Verketten“ aktiv: Quellrahmen; der nächste Klick auf einen Textrahmen verkettet.
+    pub(crate) chain_from: Option<u32>,
 
     // ---- Ansicht ----
     pub view: View,
@@ -456,6 +458,7 @@ impl Writer {
             brush: None,
             brush_multi: false,
             brush_para: None,
+            chain_from: None,
             view: View::default(),
             find: Find::default(),
             geo: Geo::default(),

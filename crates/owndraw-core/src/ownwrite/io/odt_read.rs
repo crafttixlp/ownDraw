@@ -65,6 +65,8 @@ pub(super) struct Rd<'a> {
     pub list_seen: HashSet<String>,
     pub user_fields: Vec<(String, String)>,
     pub cur_link: String,
+    /// Verkettete Textrahmen: Rahmen → Name des Folgerahmens (`draw:chain-next-name`).
+    pub chains: Vec<(u32, String)>,
     pub depth: usize,
     pub extra: Option<serde_json::Value>,
 }
@@ -186,6 +188,7 @@ impl<'a> Rd<'a> {
             list_seen: HashSet::new(),
             user_fields: Vec::new(),
             cur_link: String::new(),
+            chains: Vec::new(),
             depth: 0,
             extra: None,
         }
@@ -553,6 +556,28 @@ impl<'a> Rd<'a> {
                         s.start = v + 1;
                     }
                     s.per_page = !end && at(n, "start-numbering-at") == Some("page");
+                    s.per_chapter = at(n, "start-numbering-at") == Some("chapter");
+                    if !end {
+                        s.at_end = at(n, "footnotes-position") == Some("document");
+                        if s.at_end {
+                            s.per_page = false;
+                        }
+                    }
+                    if let Some(m) = at(n, "master-page-name").filter(|m| !m.is_empty()) {
+                        s.page_style = self.map_page(m);
+                    }
+                    let notice = |tag: &str| n.children().find(|c| c.is_element() && c.tag_name().name() == tag).map(|c| c.descendants().filter(|d| d.is_text()).filter_map(|d| d.text()).collect::<String>());
+                    let fwd = notice("note-continuation-notice-forward");
+                    let back = notice("note-continuation-notice-backward");
+                    if fwd.is_some() || back.is_some() {
+                        s.cont_on = true;
+                        if let Some(t) = fwd.filter(|t| !t.trim().is_empty()) {
+                            s.cont_end = t;
+                        }
+                        if let Some(t) = back.filter(|t| !t.trim().is_empty()) {
+                            s.cont_start = t;
+                        }
+                    }
                     if let Some(x) = at(n, "default-style-name") {
                         s.para_style = self.map_style(Fam::Para, "paragraph", x);
                     }
@@ -694,6 +719,9 @@ impl<'a> Rd<'a> {
                 }
                 if let Some(h) = at_len(pl, "footnote-max-height") {
                     p.footnote.max_h = h;
+                }
+                if matches!(at(pl, "writing-mode"), Some("rl-tb" | "rl")) {
+                    p.dir = TextDir::Rtl;
                 }
                 if let Some(r) = at(pl, "register-truth-ref-style-name") {
                     p.register = true;
@@ -858,6 +886,17 @@ impl<'a> Rd<'a> {
 
     /// Letzte Arbeiten: Verweise, Vorlagen, erste Seitenvorlage, Zusatzdaten.
     fn finish(mut self) -> (Doc, Images) {
+        // Rahmenverkettung über die Namen auflösen
+        for (id, next) in std::mem::take(&mut self.chains) {
+            let target = self.doc.frames.iter().find(|(k, f)| **k != id && f.name == next && matches!(f.kind, FrameKind::Text { .. })).map(|(k, _)| *k);
+            if let Some(t) = target {
+                if crate::ownwrite::frames::can_chain(&self.doc, id, t).is_ok() {
+                    if let Some(f) = self.doc.frames.get_mut(&id) {
+                        f.next = t;
+                    }
+                }
+            }
+        }
         // Benutzerfelder
         for (name, value) in std::mem::take(&mut self.user_fields) {
             if !self.doc.user_fields.iter().any(|u| u.name == name) {

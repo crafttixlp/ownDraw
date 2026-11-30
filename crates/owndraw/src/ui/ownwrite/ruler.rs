@@ -10,7 +10,7 @@ use crate::style::{c, pal};
 use egui::{Align2, Color32, CursorIcon, FontId, Id, Pos2, Rect, Sense, Shape, Stroke, Vec2};
 use owndraw_core::ownwrite::layout::Page;
 use owndraw_core::ownwrite::props::{PageLayout, PageProps, ParaProps, Tab, TabKind};
-use owndraw_core::ownwrite::{edit, table, BODY};
+use owndraw_core::ownwrite::{edit, notes, table, BODY};
 
 /// Dicke der Lineale.
 const H: f32 = 20.0;
@@ -35,6 +35,8 @@ enum Hit {
     Margin(Side),
     /// Spaltengrenze einer Tabelle.
     Col(usize),
+    /// Grenze zwischen Textspalten der Seite bzw. des Bereichs.
+    PageCol(usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -64,6 +66,9 @@ struct Orig {
     fld: usize,
     /// Tabelle: Story, Block.
     table: (u32, usize),
+    /// Textspalten: 0 = Seitenvorlage, sonst Bereich; Breite, über die sich die Spalten verteilen.
+    pc_src: u32,
+    pc_w: f32,
 }
 
 /// Ein laufender Ziehvorgang.
@@ -110,6 +115,10 @@ struct G {
     /// Tabelle der Schreibmarke und ihre Spaltengrenzen (Seitenkoordinaten).
     table: Option<(u32, usize)>,
     xs: Vec<f32>,
+    /// Grenzen der Textspalten (Seitenkoordinaten), Quelle (0 = Seitenvorlage, sonst Bereich) und Gesamtbreite.
+    pcols: Vec<f32>,
+    pc_src: u32,
+    pc_w: f32,
 }
 
 /// Marken des waagerechten Lineals in Bildschirm-x.
@@ -122,6 +131,7 @@ struct Marks {
     margin_l: f32,
     margin_r: f32,
     cols: Vec<f32>,
+    pcols: Vec<f32>,
     /// Absatzwerte (pt): linker Einzug, Erstzeile relativ, rechter Einzug.
     il: f32,
     fi: f32,
@@ -287,7 +297,21 @@ fn geom(w: &Writer) -> Option<G> {
     };
     let table = w.table_ctx().map(|t| (t.0, t.1));
     let xs = table.and_then(|(s, b)| pg.grids.iter().find(|g| g.story == s && g.b == b)).map(|g| g.xs.clone()).unwrap_or_default();
-    Some(G { pr, k: if w.geo.k > 0.0 { w.geo.k } else { 1.0 }, pw: pg.w, ph: pg.h, bx: pg.body.x, by: pg.body.y, bw: pg.body.w, bh: pg.body.h, x0, sw, style: pg.style.clone(), left: pg.left, mirrored: ps.p.layout == PageLayout::Mirrored, table, xs })
+    // Textspalten des Bereichs bzw. der Seite (nicht in Tabellen, Rahmen, Kopfzeilen)
+    let (mut pcols, mut pc_src, mut pc_w) = (Vec::new(), 0u32, 0.0f32);
+    if table.is_none() && cur.s == BODY {
+        let sec = notes::section_at(&w.d, cur).and_then(|id| w.d.sections.get(&id).map(|s| (id, s))).filter(|(_, s)| s.cols.n >= 2);
+        if let Some((id, sd)) = sec {
+            let (sx0, sw0) = (x0 + sd.indent_l, (sw - sd.indent_l - sd.indent_r).max(1.0));
+            pcols = notes::column_edges(&sd.cols, sw0).iter().map(|e| sx0 + e).collect();
+            pc_src = id;
+            pc_w = sw0;
+        } else if ps.p.cols.n >= 2 {
+            pcols = notes::column_edges(&ps.p.cols, pg.body.w).iter().map(|e| pg.body.x + e).collect();
+            pc_w = pg.body.w;
+        }
+    }
+    Some(G { pr, k: if w.geo.k > 0.0 { w.geo.k } else { 1.0 }, pw: pg.w, ph: pg.h, bx: pg.body.x, by: pg.body.y, bw: pg.body.w, bh: pg.body.h, x0, sw, style: pg.style.clone(), left: pg.left, mirrored: ps.p.layout == PageLayout::Mirrored, table, xs, pcols, pc_src, pc_w })
 }
 
 fn marks(w: &Writer, g: &G) -> Marks {
@@ -307,6 +331,7 @@ fn marks(w: &Writer, g: &G) -> Marks {
         margin_l: sx(g.bx),
         margin_r: sx(g.bx + g.bw),
         cols: g.xs.iter().map(|x| sx(*x)).collect(),
+        pcols: g.pcols.iter().map(|x| sx(*x)).collect(),
         il,
         fi,
         ir,
@@ -342,6 +367,9 @@ fn hit_h(m: &Marks, p: Pos2, top: f32, edit: bool) -> Option<Hit> {
     }
     if let Some((i, _)) = m.cols.iter().enumerate().find(|(_, x)| near(**x, 4.0)) {
         return Some(Hit::Col(i));
+    }
+    if let Some((i, _)) = m.pcols.iter().enumerate().find(|(_, x)| near(**x, 5.0)) {
+        return Some(Hit::PageCol(i));
     }
     if near(m.margin_l, 4.5) {
         return Some(Hit::Margin(Side::L));
@@ -380,7 +408,7 @@ fn start_drag(w: &Writer, g: &G, hit: Hit, at: Pos2, vertical: bool) -> Drag {
     };
     let fld = field_of(side, g.mirrored, g.left);
     let tabs = w.fmt().pa.tabs.clone().unwrap_or_default();
-    let o = Orig { il: m.il, ir: m.ir, first: m.fi, tabs, x0: g.x0, sw: g.sw, page_w: g.pw, field: get_field(&ps.p, fld), edge, opp, style: g.style.clone(), fld, table: g.table.unwrap_or((0, 0)) };
+    let o = Orig { il: m.il, ir: m.ir, first: m.fi, tabs, x0: g.x0, sw: g.sw, page_w: g.pw, field: get_field(&ps.p, fld), edge, opp, style: g.style.clone(), fld, table: g.table.unwrap_or((0, 0)), pc_src: g.pc_src, pc_w: g.pc_w };
     Drag { hit, vertical, o, start: at, last: at, begun: false, kind: w.rulers.tab_kind, away: false, k: g.k, start_pt: (at.x - g.pr.min.x) / g.k }
 }
 
@@ -464,6 +492,17 @@ fn apply(w: &mut Writer, d: &mut Drag, ptr: Pos2, alt: bool, now: f64, unit: Uni
                 w.touch(now);
             }
         }
+        Hit::PageCol(edge) => {
+            let step_dx = (ptr.x - d.last.x) / k;
+            if step_dx.abs() > 1e-4 {
+                begin(w, d);
+                let cols = if o.pc_src != 0 { w.d.sections.get_mut(&o.pc_src).map(|s| &mut s.cols) } else { w.d.styles.page_style_mut(&o.style).map(|ps| &mut ps.p.cols) };
+                if let Some(cols) = cols {
+                    notes::move_column_edge(cols, o.pc_w, edge, step_dx);
+                }
+                w.touch(now);
+            }
+        }
     }
     d.last = ptr;
 }
@@ -530,6 +569,7 @@ fn hint(hit: Hit, m: &Marks, g: &G, unit: Unit, tabs: &[Tab], vertical: bool) ->
             format!("Seitenrand {name}: {} – Doppelklick öffnet „Seitenvorlage“", fmt_len(v, unit))
         }
         Hit::Col(_) => "Spaltengrenze der Tabelle ziehen".into(),
+        Hit::PageCol(_) => if g.pc_src != 0 { "Spaltengrenze des Bereichs ziehen".into() } else { "Spaltengrenze der Seite ziehen – Doppelklick öffnet „Seitenvorlage“".into() },
     }
 }
 
@@ -684,6 +724,11 @@ fn hruler(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
         let col = if on(Hit::Col(i)) { c(p.accent) } else { c(p.dim) };
         pt.rect_filled(Rect::from_center_size(Pos2::new(x.round(), mid), Vec2::new(3.0, 11.0)), 1.5, col);
     }
+    // Grenzen der Textspalten (Seite bzw. Bereich): breiterer Griff
+    for (i, x) in m.pcols.iter().enumerate() {
+        let col = if on(Hit::PageCol(i)) { c(p.accent) } else { c(p.dim) };
+        pt.rect_filled(Rect::from_center_size(Pos2::new(x.round(), mid), Vec2::new(6.0, 13.0)), 2.0, col);
+    }
     // Ränder: Griffe nur bei Berührung
     for (s, x) in [(Side::L, mx0), (Side::R, mx1)] {
         if on(Hit::Margin(s)) {
@@ -709,13 +754,13 @@ fn hruler(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
 
     // Zeiger und Hinweis
     if let Some(d) = w.rulers.drag.as_ref().filter(|d| !d.vertical) {
-        ctx.set_cursor_icon(if matches!(d.hit, Hit::Margin(_) | Hit::Col(_)) { CursorIcon::ResizeHorizontal } else { CursorIcon::Grabbing });
+        ctx.set_cursor_icon(if matches!(d.hit, Hit::Margin(_) | Hit::Col(_) | Hit::PageCol(_)) { CursorIcon::ResizeHorizontal } else { CursorIcon::Grabbing });
         if let Some(pp) = ptr {
             let txt = if d.away && matches!(d.hit, Hit::Tab(_)) { "Tabulator löschen".to_string() } else { hint(d.hit, &m, &g, unit, &tabs_live, false) };
             bubble(&ctx, Pos2::new(pp.x + 12.0, rect.bottom() + 6.0), txt.split(" – ").next().unwrap_or(""));
         }
     } else if let Some(h) = hov {
-        ctx.set_cursor_icon(if matches!(h, Hit::Margin(_) | Hit::Col(_)) { CursorIcon::ResizeHorizontal } else if h == Hit::NewTab { CursorIcon::PointingHand } else { CursorIcon::Grab });
+        ctx.set_cursor_icon(if matches!(h, Hit::Margin(_) | Hit::Col(_) | Hit::PageCol(_)) { CursorIcon::ResizeHorizontal } else if h == Hit::NewTab { CursorIcon::PointingHand } else { CursorIcon::Grab });
         resp.clone().on_hover_text_at_pointer(hint(h, &m, &g, unit, &tabs_live, false));
     }
     if let Some(cmd) = dialog {
@@ -841,7 +886,7 @@ fn vruler(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
 
 /// Leere Marken (das senkrechte Lineal braucht für den Hinweistext nur die Seitenlage).
 fn marks_dummy() -> Marks {
-    Marks { first: 0.0, left: 0.0, right: 0.0, tabs: Vec::new(), kinds: Vec::new(), margin_l: 0.0, margin_r: 0.0, cols: Vec::new(), il: 0.0, fi: 0.0, ir: 0.0, tabs_ok: false, span: (0.0, 0.0) }
+    Marks { first: 0.0, left: 0.0, right: 0.0, tabs: Vec::new(), kinds: Vec::new(), margin_l: 0.0, margin_r: 0.0, cols: Vec::new(), pcols: Vec::new(), il: 0.0, fi: 0.0, ir: 0.0, tabs_ok: false, span: (0.0, 0.0) }
 }
 
 /// Lineale als Leisten oben und (wenn `w.view.ruler_v`) links; am Handy ausgeblendet.

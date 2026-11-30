@@ -699,8 +699,13 @@ impl Writer {
         let cur = self.cur;
         let mut goal = None;
         let p = match n {
-            Nav::Left => nav::prev(&self.d, cur),
-            Nav::Right => nav::next(&self.d, cur),
+            // gemischte bzw. rechts-nach-links-Schrift: optisch bewegen
+            Nav::Left | Nav::Right => {
+                let dir = if n == Nav::Left { -1 } else { 1 };
+                let lay = self.layout();
+                let (vm, rtl) = (lay.visual_move(cur, dir), lay.line_rtl(cur));
+                vm.unwrap_or_else(|| if (dir < 0) != rtl { nav::prev(&self.d, cur) } else { nav::next(&self.d, cur) })
+            }
             Nav::WordLeft => nav::word_left(&self.d, cur),
             Nav::WordRight => nav::word_right(&self.d, cur),
             Nav::LineStart => self.layout().line_bounds(cur).0,

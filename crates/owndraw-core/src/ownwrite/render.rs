@@ -518,17 +518,24 @@ pub fn bullet_img_ops(ops: &mut Vec<VOp>, l: &Line, m: &Seg, file: &str, imgs: &
     ops.push(VOp::Image(pm, t));
 }
 
-/// Vektor-Befehle einer Seite in Seitenkoordinaten (pt). Der weiße Papiergrund gehört nicht dazu.
-pub fn page_ops(doc: &Doc, lay: &Layout, page: usize, imgs: &Images) -> Vec<VOp> {
+/// Vektor-Befehle einer Folge von Satzelementen (Seitenkoordinaten).
+fn items_ops(doc: &Doc, items: &[Item], imgs: &Images) -> Vec<VOp> {
     let mut ops = Vec::new();
-    let Some(pg) = lay.pages.get(page) else { return ops };
-    if pg.bg != 0 {
-        rect_op(&mut ops, 0.0, 0.0, pg.w, pg.h, col(pg.bg, 0));
-    }
-    watermark_ops(&mut ops, doc, pg);
     let mut clips = 0usize;
-    for it in &pg.items {
+    // gedrehte Gruppen (senkrechter Text): Startindex der Befehle und Drehung
+    let mut rots: Vec<(usize, Transform)> = Vec::new();
+    for it in items {
         match it {
+            Item::RotStart { deg, cx, cy, .. } => {
+                let t = if deg.is_finite() && cx.is_finite() && cy.is_finite() { Transform::from_rotate_at(*deg, *cx, *cy) } else { Transform::identity() };
+                rots.push((ops.len(), t));
+            }
+            Item::RotEnd => {
+                if let Some((at, t)) = rots.pop() {
+                    let tail: Vec<VOp> = ops.drain(at.min(ops.len())..).collect();
+                    ops.extend(transform_ops(tail, t));
+                }
+            }
             Item::Fill { r, color } => rect_op(&mut ops, r.x, r.y, r.right(), r.bottom(), col(*color, 0)),
             Item::Stroke { x0, y0, x1, y1, w, color, style } => line_ops(&mut ops, *x0, *y0, *x1, *y1, *w, col(*color, INK), *style),
             Item::ClipStart(r) => {
@@ -582,9 +589,44 @@ pub fn page_ops(doc: &Doc, lay: &Layout, page: usize, imgs: &Images) -> Vec<VOp>
             }
         }
     }
+    while let Some((at, t)) = rots.pop() {
+        let tail: Vec<VOp> = ops.drain(at.min(ops.len())..).collect();
+        ops.extend(transform_ops(tail, t));
+    }
     for _ in 0..clips {
         ops.push(VOp::Restore);
     }
+    ops
+}
+
+/// Rastert eine gedrehte Gruppe (`Page::rots[zone]`) ungedreht mit `k` Pixel je pt auf transparentem Grund;
+/// liefert das Bild und das ungedrehte Rechteck (Seitenkoordinaten), das es abdeckt.
+pub fn raster_rot_zone(doc: &Doc, lay: &Layout, page: usize, zone: usize, k: f32, imgs: &Images) -> Option<(Pixmap, Rect)> {
+    let pg = lay.pages.get(page)?;
+    let z = pg.rots.get(zone)?;
+    let inner = pg.items.get(z.first + 1..z.last.min(pg.items.len()))?;
+    let back = crate::ownwrite::layout::RotZone { deg: -z.deg, ..z.clone() };
+    let r = back.rect(&z.r);
+    if !(r.w > 0.0 && r.h > 0.0 && r.x.is_finite() && r.y.is_finite()) {
+        return None;
+    }
+    let k = if k.is_finite() && k > 0.0 { k.min(8.0) } else { 1.0 };
+    let (w, h) = ((r.w * k).ceil().clamp(1.0, 4096.0), (r.h * k).ceil().clamp(1.0, 4096.0));
+    let mut pm = Pixmap::new(w as u32, h as u32)?;
+    let ops = items_ops(doc, inner, imgs);
+    raster_ops(&mut pm, &ops, Transform::from_scale(w / r.w, h / r.h).pre_translate(-r.x, -r.y));
+    Some((pm, r))
+}
+
+/// Vektor-Befehle einer Seite in Seitenkoordinaten (pt). Der weiße Papiergrund gehört nicht dazu.
+pub fn page_ops(doc: &Doc, lay: &Layout, page: usize, imgs: &Images) -> Vec<VOp> {
+    let mut ops = Vec::new();
+    let Some(pg) = lay.pages.get(page) else { return ops };
+    if pg.bg != 0 {
+        rect_op(&mut ops, 0.0, 0.0, pg.w, pg.h, col(pg.bg, 0));
+    }
+    watermark_ops(&mut ops, doc, pg);
+    ops.extend(items_ops(doc, &pg.items, imgs));
     // Zeilennummern und mitgedruckte Gitterlinien
     for l in &pg.numbers {
         for s in &l.segs {
@@ -829,6 +871,42 @@ mod tests {
         assert_eq!(px(&pm, 480, 480), (255, 255, 255));
         assert_eq!(px(&pm, 80, 440), (204, 0, 0), "Rahmen mit Form");
         assert!(dunkel(&pm, 300, 600, 340, 640) > 20, "Kästchen mit Haken");
+    }
+
+    #[test]
+    fn gedrehte_gruppe_fuer_senkrechten_text() {
+        let d = Doc::new();
+        // waagerechter Balken 100×20 um (150,110) – um 90 Grad gedreht wird er senkrecht
+        let items = vec![
+            Item::RotStart { deg: 90.0, cx: 150.0, cy: 110.0, story: 0 },
+            Item::Fill { r: Rect::new(100.0, 100.0, 100.0, 20.0), color: 0xFF000000 },
+            Item::RotEnd,
+            Item::RotStart { deg: f32::NAN, cx: 0.0, cy: 0.0, story: 0 },
+        ];
+        let l = lay(vec![page(items)]);
+        let pm = raster_page(&d, &l, 0, 1.0, &Images::new()).unwrap();
+        assert_eq!(px(&pm, 150, 70), (0, 0, 0), "oben im senkrechten Balken");
+        assert_eq!(px(&pm, 110, 110), (255, 255, 255), "links daneben frei");
+        let leer = page_ops(&d, &lay(vec![page(vec![Item::RotEnd, Item::RotEnd])]), 0, &Images::new());
+        assert!(leer.is_empty());
+    }
+
+    #[test]
+    fn gedrehte_gruppe_einzeln_gerastert() {
+        let d = Doc::new();
+        let mut pg = page(vec![
+            Item::RotStart { deg: 90.0, cx: 150.0, cy: 110.0, story: 0 },
+            Item::Fill { r: Rect::new(100.0, 100.0, 100.0, 20.0), color: 0xFF000000 },
+            Item::RotEnd,
+        ]);
+        pg.rots.push(crate::ownwrite::layout::RotZone { deg: 90.0, cx: 150.0, cy: 110.0, story: 0, first: 0, last: 2, r: Rect::new(140.0, 60.0, 20.0, 100.0) });
+        let l = lay(vec![pg]);
+        let (pm, r) = raster_rot_zone(&d, &l, 0, 0, 1.0, &Images::new()).unwrap();
+        assert!((r.x - 100.0).abs() < 0.5 && (r.w - 100.0).abs() < 0.5 && (r.h - 20.0).abs() < 0.5, "{r:?}");
+        assert_eq!((pm.width(), pm.height()), (100, 20));
+        assert!(pm.pixel(50, 10).unwrap().alpha() > 200);
+        assert!(raster_rot_zone(&d, &l, 0, 5, 1.0, &Images::new()).is_none());
+        assert!(raster_rot_zone(&d, &l, 3, 0, f32::NAN, &Images::new()).is_none());
     }
 
     #[test]

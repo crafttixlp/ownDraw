@@ -596,6 +596,24 @@ fn frame_sections(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, id: u32, f: Fram
             }
         });
     });
+    section(ui, "f-shadow", "Schatten", false, true, |ui| {
+        field(ui, "Versatz", |ui| {
+            let mut v = fr.borders.shadow;
+            if widgets::len(ui, &mut v, 0.0..=36.0).changed() {
+                fr.borders.shadow = v.max(0.0);
+            }
+        });
+        if fr.borders.shadow > 0.0 {
+            field(ui, "Farbe", |ui| {
+                let mut col = Some(if fr.borders.shadow_color >> 24 == 0 { 0xFF80_8080 } else { fr.borders.shadow_color });
+                if widgets::color_btn(ui, "wp-fshadow", &mut col, "") {
+                    if let Some(cc) = col {
+                        fr.borders.shadow_color = cc | 0xFF00_0000;
+                    }
+                }
+            });
+        }
+    });
     section(ui, "f-anchor", "Verankerung", false, true, |ui| {
         btn_row(ui, |ui| {
             for (a, l) in [(Anchor::Page, "Seite"), (Anchor::Para, "Absatz"), (Anchor::Frame, "Rahmen"), (Anchor::Char, "Zeichen"), (Anchor::AsChar, "Als Zeichen")] {

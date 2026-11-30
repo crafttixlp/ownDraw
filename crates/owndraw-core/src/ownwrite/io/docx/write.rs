@@ -803,7 +803,8 @@ impl<'a> W<'a> {
         }
         o.push_str(r#"<w:characterSpacingControl w:val="doNotCompress"/>"#);
         for (tag, ns, sep) in [("footnotePr", &s.footnotes, "footnote"), ("endnotePr", &s.endnotes, "endnote")] {
-            o.push_str(&format!(r#"<w:{tag}><w:numFmt w:val="{}"/><w:numStart w:val="{}"/><w:numRestart w:val="{}"/><w:{sep} w:id="-1"/><w:{sep} w:id="0"/></w:{tag}>"#, match &ns.num { NumKind::Arabic | NumKind::None | NumKind::Bullet(_) => "decimal", k => num_fmt_word(k) }, ns.start.max(1), if ns.per_page { "eachPage" } else { "continuous" }));
+            let pos = if tag == "footnotePr" && ns.at_end { r#"<w:pos w:val="docEnd"/>"# } else { "" };
+            o.push_str(&format!(r#"<w:{tag}>{pos}<w:numFmt w:val="{}"/><w:numStart w:val="{}"/><w:numRestart w:val="{}"/><w:{sep} w:id="-1"/><w:{sep} w:id="0"/></w:{tag}>"#, match &ns.num { NumKind::Arabic | NumKind::None | NumKind::Bullet(_) => "decimal", k => num_fmt_word(k) }, ns.start.max(1), if ns.per_page && !ns.at_end { "eachPage" } else { "continuous" }));
         }
         let lang = if s.lang.is_empty() { "de-DE" } else { &s.lang };
         o.push_str(r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#);

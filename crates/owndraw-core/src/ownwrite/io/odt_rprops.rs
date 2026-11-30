@@ -377,6 +377,14 @@ pub fn para_props(n: N, text_n: Option<N>) -> ParaProps {
             _ => None,
         };
     }
+    if let Some(wm) = at(n, "writing-mode") {
+        p.dir = match wm {
+            "rl-tb" | "rl" => Some(TextDir::Rtl),
+            "lr-tb" | "lr" => Some(TextDir::Ltr),
+            "page" => Some(TextDir::Inherit),
+            _ => None,
+        };
+    }
     if let Some(m) = at_len(n, "margin") {
         p.indent_left = Some(m);
         p.indent_right = Some(m);

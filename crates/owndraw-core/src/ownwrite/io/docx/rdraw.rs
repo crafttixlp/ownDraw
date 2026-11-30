@@ -353,6 +353,28 @@ impl<'a> R<'a> {
         Some(fr)
     }
 
+    /// Löst die vorläufigen Marken verketteter Textfelder (`LINK_MARK` in `Frame::next`) zu echten Verkettungen auf.
+    pub(super) fn resolve_linked_txbx(&mut self) {
+        let mut groups: std::collections::BTreeMap<u32, Vec<(u32, u32)>> = std::collections::BTreeMap::new();
+        for (id, f) in self.doc.frames.iter_mut() {
+            if f.next & LINK_MARK != 0 {
+                let v = f.next & !LINK_MARK;
+                groups.entry(v >> 8).or_default().push((v & 0xFF, *id));
+                f.next = 0;
+            }
+        }
+        for (_, mut v) in groups {
+            v.sort();
+            for w in v.windows(2) {
+                if crate::ownwrite::frames::can_chain(&self.doc, w[0].1, w[1].1).is_ok() {
+                    if let Some(f) = self.doc.frames.get_mut(&w[0].1) {
+                        f.next = w[1].1;
+                    }
+                }
+            }
+        }
+    }
+
     fn wsp_frame(&mut self, c: N, base: &Frame, depth: usize) -> Frame {
         let sp = ch(c, "spPr");
         let prst = sp.and_then(|s| ch(s, "prstGeom")).and_then(|g| wa(g, "prst")).unwrap_or("rect");
@@ -362,6 +384,13 @@ impl<'a> R<'a> {
             Some(t) => self.text_story(t, depth),
             None => 0,
         };
+        // verkettete Textfelder: Kopf `wps:txbx id`, Folgefelder `wps:linkedTxbx id seq` (vorläufige Marke in `next`)
+        let link = match (ch(c, "txbx"), ch(c, "linkedTxbx")) {
+            (Some(t), _) => an(t, "id").map(|i| (i, 0.0)),
+            (None, Some(l)) => an(l, "id").map(|i| (i, an(l, "seq").unwrap_or(1.0))),
+            _ => None,
+        };
+        let linked = ch(c, "linkedTxbx").is_some();
         let mut fill = self.fill_of(sp);
         let mut ln = self.ln_of(sp);
         if let Some(st) = ch(c, "style") {
@@ -388,8 +417,11 @@ impl<'a> R<'a> {
         }
         let fill_c = fill.unwrap_or(0);
         let (sw, stroke) = ln.unwrap_or((0.0, 0));
-        if txbox || (shape == ShapeKind::Rect && story != 0 && ch(c, "style").is_none()) {
-            let story = if story == 0 { self.text_story(c, depth) } else { story };
+        if txbox || linked || (shape == ShapeKind::Rect && story != 0 && ch(c, "style").is_none()) {
+            let story = if story == 0 && !linked { self.text_story(c, depth) } else if story == 0 { self.doc.new_story("Rahmeninhalt") } else { story };
+            if let Some((i, q)) = link.filter(|(i, q)| *i >= 0.0 && *i < 8_000_000.0 && *q >= 0.0 && *q < 255.0) {
+                fr.next = LINK_MARK | ((i as u32) << 8) | q as u32;
+            }
             fr.kind = FrameKind::Text { story, cols };
             fr.bg = fill_c;
             Self::set_borders(&mut fr, ln);
@@ -807,3 +839,6 @@ fn omml(n: N, out: &mut String, depth: usize) {
         _ => kids(n, out, depth),
     }
 }
+
+/// Vorläufige Marke für verkettete Textfelder beim Lesen (oberstes Bit von `Frame::next`).
+const LINK_MARK: u32 = 0x8000_0000;

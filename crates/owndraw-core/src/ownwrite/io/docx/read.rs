@@ -621,6 +621,7 @@ impl<'a> R<'a> {
         for c in n.children().filter(|c| c.is_element()) {
             let v = wa(c, "val");
             match c.tag_name().name() {
+                "bidi" => p.dir = Some(if matches!(v, Some("0" | "false" | "off")) { TextDir::Ltr } else { TextDir::Rtl }),
                 "jc" => {
                     p.align = Some(match v {
                         Some("center") => Align::Center,
@@ -1164,6 +1165,10 @@ impl<'a> R<'a> {
             if let Some(n) = ch(r, tag) {
                 let ns = note_settings(n);
                 self.apply_note_settings(end, ns);
+                if !end && cv(n, "pos") == Some("docEnd") {
+                    self.doc.set.footnotes.at_end = true;
+                    self.doc.set.footnotes.per_page = false;
+                }
             }
         }
     }
@@ -2765,5 +2770,6 @@ pub(super) fn import(bytes: &[u8]) -> Result<(Doc, Images), String> {
     }
     let mut r = R::new(zip);
     r.run_import()?;
+    r.resolve_linked_txbx();
     Ok((r.doc, r.imgs))
 }

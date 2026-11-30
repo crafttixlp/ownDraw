@@ -362,7 +362,8 @@ pub trait Platform {
     fn share_file(&self, _name: &str, _mime: &str, _data: &[u8]) -> Result<(), String> {
         Err("Teilen ist hier nicht verfügbar".into())
     }
-    /// Steuert die Plattform die Wiedergabe selbst (Browser)? Dann gehen Pause, Stopp, Lautstärke und Wiederholen;
+    /// Steuert die Plattform die Wiedergabe selbst (Browser, Android, Desktop mit mpv/ffplay)? Dann gehen Pause, Stopp,
+    /// Lautstärke, Springen und Wiederholen;
     /// sonst öffnet [`Platform::media_play`] die Datei im Programm des Systems.
     fn media_inline(&self) -> bool {
         false
@@ -371,6 +372,11 @@ pub trait Platform {
     /// ablegen und mit dem Systemprogramm öffnen (Desktop, Android: Intent über [`Platform::open_url`]).
     #[allow(clippy::too_many_arguments)]
     fn media_play(&self, _key: &str, name: &str, _mime: &str, data: &[u8], _video: bool, _volume: f32, _repeat: bool) -> Result<(), String> {
+        self.media_open_system(name, data)
+    }
+    /// Legt die Mediendatei im Cache ab und öffnet sie im Wiedergabeprogramm des Systems (auch Rückfall, wenn die
+    /// eigene Wiedergabe scheitert, und „Vollbild“ für Videos, deren Bild die Plattform nicht selbst zeigt).
+    fn media_open_system(&self, name: &str, data: &[u8]) -> Result<(), String> {
         let dir = self.cache_dir().join("medien");
         std::fs::create_dir_all(&dir).map_err(|e| format!("Abspielen fehlgeschlagen: {e}"))?;
         let clean: String = name.chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') { c } else { '_' }).collect();
@@ -378,6 +384,11 @@ pub trait Platform {
         std::fs::write(&p, data).map_err(|e| format!("Abspielen fehlgeschlagen: {e}"))?;
         self.open_url(&p.display().to_string());
         Ok(())
+    }
+    /// Zeigt die eigene Wiedergabe bei Videos auch das Bild (Browser, mpv/ffplay)? Sonst (Android) läuft nur der Ton,
+    /// und die Wiedergabeleiste bietet „Vollbild“ im Programm des Systems an.
+    fn media_video_inline(&self) -> bool {
+        true
     }
     /// Pausiert die Wiedergabe `key` (nur mit [`Platform::media_inline`]).
     fn media_pause(&self, _key: &str) {}

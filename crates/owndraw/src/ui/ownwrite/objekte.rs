@@ -365,8 +365,9 @@ pub fn play(w: &mut Writer, sh: &mut Shared) {
 }
 
 /// Wiedergabeleiste im Dokument: erscheint, solange ein Audio oder Video ausgewählt ist und die Plattform die
-/// Wiedergabe selbst steuert (Browser, Desktop mit mpv/ffplay). Abspielen/Pause, Stopp, Position (mit Springen),
-/// Lautstärke und Wiederholen.
+/// Wiedergabe selbst steuert (Browser, Desktop mit mpv/ffplay, Android). Abspielen/Pause, Stopp, Position (mit
+/// Springen), Lautstärke und Wiederholen. Zeigt die Plattform bei Videos kein Bild (Android: nur Ton), gibt es
+/// zusätzlich „Vollbild“ im Wiedergabeprogramm des Systems.
 pub fn media_panel(w: &mut Writer, ctx: &egui::Context, sh: &mut Shared, avail: egui::Rect) {
     let Some((id, kind, opts)) = media_frame(w) else { return };
     if !sh.platform.media_inline() {
@@ -378,11 +379,19 @@ pub fn media_panel(w: &mut Writer, ctx: &egui::Context, sh: &mut Shared, avail: 
     let (mut pos, dur) = st.map(|s| (s.pos, s.dur)).unwrap_or((0.0, 0.0));
     let dur = if dur > 0.0 { dur } else { w.d.frames.get(&id).and_then(|f| if let FrameKind::Media { dur, .. } = &f.kind { Some(*dur) } else { None }).unwrap_or(0.0) };
     let (mut act_play, mut act_pause, mut act_stop, mut seek, mut vol_live, mut vol_done, mut rep) = (false, false, false, None, None, None, None);
+    let sound_only = kind == MediaKind::Video && !sh.platform.media_video_inline();
+    let mut act_full = false;
     let ro = w.read_only();
     egui::Area::new(egui::Id::new("w-media-panel")).order(egui::Order::Foreground).fixed_pos(egui::pos2(avail.center().x - 260.0, avail.max.y - 64.0)).constrain(true).show(ctx, |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(kind.label()).strong());
+                if sound_only {
+                    ui.label(egui::RichText::new("(nur Ton)").weak()).on_hover_text("Hier läuft nur der Ton des Videos. Das Bild zeigt „Vollbild“ im Wiedergabeprogramm des Systems.");
+                    if ui.button("Vollbild").on_hover_text("Video mit Bild im Wiedergabeprogramm des Systems öffnen").clicked() {
+                        act_full = true;
+                    }
+                }
                 if playing {
                     if ui.button("Pause").on_hover_text("Wiedergabe anhalten").clicked() {
                         act_pause = true;
@@ -421,6 +430,13 @@ pub fn media_panel(w: &mut Writer, ctx: &egui::Context, sh: &mut Shared, avail: 
     }
     if act_pause {
         sh.platform.media_pause(&key);
+    }
+    if act_full {
+        sh.platform.media_pause(&key);
+        match media_data(w, sh, id).and_then(|(bytes, name, ..)| sh.platform.media_open_system(&name, &bytes)) {
+            Ok(()) => sh.toast("Das Video wird im Programm des Systems geöffnet."),
+            Err(e) => sh.toast_for(&e, 4.0),
+        }
     }
     if act_stop {
         sh.platform.media_stop(&key);
@@ -495,7 +511,7 @@ impl Dialog for MediaDlg {
                 widgets::row(ui, "Lautstärke", |ui| {
                     ui.add(egui::Slider::new(&mut self.opts.volume, 0.0..=1.0).clamping(egui::SliderClamping::Never).custom_formatter(|v, _| format!("{:.0} %", v * 100.0)));
                 });
-                let hint = if self.kind == MediaKind::Video { "Das Video läuft im Browser, am Desktop in mpv oder ffplay (falls installiert, gesteuert über die Wiedergabeleiste im Dokument), sonst im Wiedergabeprogramm des Systems. In HTML-, ODT- und Word-Dateien bleibt es als Medium erhalten." } else { "Das Audio läuft im Browser, am Desktop in mpv oder ffplay (falls installiert, gesteuert über die Wiedergabeleiste im Dokument), sonst im Wiedergabeprogramm des Systems. In HTML-, ODT- und Word-Dateien bleibt es als Medium erhalten." };
+                let hint = if self.kind == MediaKind::Video { "Das Video läuft im Browser, am Desktop in mpv oder ffplay (falls installiert), jeweils gesteuert über die Wiedergabeleiste im Dokument, sonst im Wiedergabeprogramm des Systems. Unter Android spielt die Leiste nur den Ton; „Vollbild“ zeigt das Bild im Wiedergabeprogramm des Systems. In HTML-, ODT- und Word-Dateien bleibt es als Medium erhalten." } else { "Das Audio läuft im Browser und unter Android direkt in OwnWrite, am Desktop in mpv oder ffplay (falls installiert), jeweils gesteuert über die Wiedergabeleiste im Dokument, sonst im Wiedergabeprogramm des Systems. In HTML-, ODT- und Word-Dateien bleibt es als Medium erhalten." };
                 widgets::hint(ui, hint);
             });
         });

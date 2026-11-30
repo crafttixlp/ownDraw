@@ -1261,8 +1261,15 @@ pub enum FrameKind {
     Fontwork { text: String, font: String, fill: u32, stroke: u32, curve: f32 },
     /// QR-Code oder Strichcode (Vektorgrafik).
     Code { kind: super::barcode::CodeKind, content: String, ecc: super::qr::Ecc, quiet: bool, fg: u32, bg: u32, text: bool },
-    /// Signaturzeile.
-    Signature { name: String, title: String, email: String, hint: String },
+    /// Signaturzeile. `signed`: Vermerk der verknüpften digitalen Signatur („Digital signiert von … am …“), leer = offen.
+    Signature {
+        name: String,
+        title: String,
+        email: String,
+        hint: String,
+        #[serde(default)]
+        signed: String,
+    },
     /// Freiform-/Polygon-/Kurvenpfad mit Knoten.
     Path { nodes: Vec<super::gfx::PathNode>, closed: bool, fill: u32, stroke: u32, sw: f32 },
     /// Mitgelieferte Vektor-Clipart (`Thema/Name`).

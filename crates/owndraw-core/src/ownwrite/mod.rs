@@ -54,6 +54,7 @@ pub mod templates;
 pub mod thes;
 pub mod track;
 pub mod master;
+pub mod sig;
 pub mod xforms;
 
 pub use layout::{Cx, Engine, Layout};

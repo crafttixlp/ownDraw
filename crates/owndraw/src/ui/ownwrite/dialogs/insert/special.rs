@@ -20,6 +20,8 @@ const BLOCKS: &[(&str, &[(u32, u32)])] = &[
     ("Kyrillisch", &[(0x400, 0x4FF)]),
     ("Rahmen und Formen", &[(0x2500, 0x25FF)]),
     ("Symbole", &[(0xA7, 0xA7), (0xA9, 0xA9), (0xAE, 0xAE), (0xB0, 0xB0), (0xB6, 0xB6), (0x2100, 0x214F), (0x2600, 0x26FF), (0x2700, 0x27BF)]),
+    ("Hebräisch", &[(0x591, 0x5F4), (0xFB1D, 0xFB4F)]),
+    ("Arabisch", &[(0x600, 0x6FF), (0x750, 0x77F)]),
 ];
 
 /// Einige Namen zum Suchen (klein geschrieben, mit Stichwörtern).
@@ -85,7 +87,7 @@ impl SpecialDlg {
     fn chars(&self) -> Vec<char> {
         let k = self.key();
         let q = self.search.trim().to_lowercase();
-        let ok = |ch: char| !ch.is_control() && fonts::has(k, ch);
+        let ok = |ch: char| !ch.is_control() && (fonts::has(k, ch) || fonts::script_font(k, ch).is_some());
         if q.is_empty() {
             return BLOCKS[self.block].1.iter().flat_map(|(a, b)| (*a..=*b).filter_map(char::from_u32)).filter(|c| ok(*c)).collect();
         }

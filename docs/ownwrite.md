@@ -18,7 +18,7 @@ Dialoge, Formatvorlagen). Dieses Dokument ist die verbindliche Landkarte für al
 | `props.rs` | Eigenschaften: `CharProps`/`CharFmt`, `ParaProps`/`ParaFmt` (Teilmenge mit `Option` / voll aufgelöst), `PageProps`, `TableProps`, `CellProps`, Rahmen-Aufzählungen |
 | `style.rs` | `StyleSheet`: Absatz-, Zeichen-, Seiten-, Listen-, Rahmen-, Tabellenvorlagen; Vererbung; mitgelieferte Vorlagen (deutsche Standardnamen) |
 | `model.rs` | `Doc`, `Story`, `Block`, `Para`, `Run`, `Attr`, `Inline`, `Field`, `Table`, `Frame`, `Note`, `Section`, `Comment`, `Pos` |
-| `fonts.rs` | Fünf eingebettete Schriftfamilien, Laufweiten, Umrisse; `family_of(name)` |
+| `fonts.rs` | Fünf eingebettete Schriftfamilien, Laufweiten, Umrisse; `family_of(name)`; Ausweichschriften für Hebräisch und Arabisch (Noto Sans Hebrew/Arabic, OFL, Teilmengen, `ScriptFont`, auch für egui und PDF-Einbettung) |
 | `numbering.rs` | Listen-, Kapitel-, Beschriftungs-, Notennummern |
 | `fields.rs` | Feldinhalte |
 | `layout/` | Satz: `mod.rs` Ausgabetypen, `query.rs` Abfragen (Cursor, Treffer, Auswahl), `engine.rs` Satzmaschine |
@@ -35,6 +35,7 @@ Dialoge, Formatvorlagen). Dieses Dokument ist die verbindliche Landkarte für al
 | `io/` (weitere) | `encrypt.rs` (Kennwortschutz ODF/OOXML, Schreibschutz), `package.rs` (Schriften einbetten, Schreibschutz in ODT/DOCX), `cfb.rs` (Verbunddateien), `doc97.rs` (Word 97–2003), `word2003.rs` (Word-2003-XML), `ebook.rs` (EPUB/DocBook lesen), `pdfin.rs` (PDF-Textebene lesen), `wiki.rs` (MediaWiki), `pptx.rs` (Gliederung an Präsentation) |
 | `master.rs`, `xforms.rs` | Globaldokument (Einträge, Teildokumente einfügen/verschieben, Aufteilen nach Überschrift, Zusammenführen) und XML-Formular (XForms-Modell: Instanz als XML-Baum, Bindungen mit Pfad/Typ/Pflicht/Bedingung/Berechnung, Übermittlungen, ODF `xforms:model`) |
 | `printers.rs`, `userdict.rs` | Druckerliste (`lpstat`/PowerShell) und `lp`-Argumente (Drucker, Schacht, beidseitig, Farbe); eigene Hunspell-Wörterbücher (`.aff`/`.dic`) und Thesaurus (`.dat`) der Benutzer, in `lang.rs`/`thes.rs` eingehängt; geladene Schriften als Ausweichkette in `fonts.rs` |
+| `sig/` | Digitale Signaturen: `der.rs` (ASN.1), `keys.rs` (X.509, PKCS#12, PEM, RSA/ECDSA, selbst signierte Zertifikate, verschlüsselte Ablage), `c14n.rs` (Canonical XML), `xmldsig.rs` (ODT `META-INF/documentsignatures.xml`, DOCX `_xmlsignatures/`), `pdf.rs` (CMS, `adbe.pkcs7.detached`, inkrementell); Fremdbibliotheken `rsa`, `p256`, `des`, `rc2`, `rand_core` (RustCrypto, MIT OR Apache-2.0) |
 | `crypt.rs`, `pdfout.rs` | Eigene Kryptografie (SHA-1/2, MD5, HMAC, PBKDF2, AES, Blowfish, RC4); PDF-Ausgabe mit PDF/A, Tags, eingebetteten Schriften und Kennwort |
 
 ## Oberfläche: Module
@@ -51,6 +52,7 @@ Dialoge, Formatvorlagen). Dieses Dokument ist die verbindliche Landkarte für al
 | `canvas/` | Blatt zeichnen (`paint.rs`) und Eingabe mit Maus, Touch, Stift, Tastatur (`input.rs`) |
 | `sidebar/` | Bereiche Eigenschaften, Seite, Formatvorlagen, Galerie, Navigator, Vorlageninspektor |
 | `dialogs/` | Dialoge in Gruppen `format/`, `insert/`, `object/`, `tools/`, `page.rs`, `table.rs` |
+| `signatur.rs` | Datei ▸ Digitale Signaturen (Signieren, Anzeigen, Entfernen, vorhandenes PDF), Zertifikatsablage (`writer_certs`, Schlüssel verschlüsselt), Prüfen beim Öffnen, Statusleistenfeld „Signatur“ |
 | `globaldok.rs` | Befehle zu Globaldokument und XML-Formular, Übermitteln, Makros an Feldern/Rahmen auslösen, Vorschau schwebender Rahmen (Navigator-Globalansicht: `sidebar/globalnav.rs`, Datennavigator: `sidebar/xforms.rs`) |
 | `widgets.rs`, `icons.rs`, `demo.rs` | Gemeinsame Bedienelemente, gezeichnete Icons, Beispieldokument und Demo-Bausteine |
 
@@ -82,7 +84,7 @@ in vier Lagen aus und prüft, dass das Dokument heil bleibt.
 
 * Sprache: Kommentare, Bezeichner-Dokumentation und alle Texte der Oberfläche auf **Deutsch**; übliche deutsche
   Office-Begriffe.
-* **Kein `cargo fmt`** (das Repo ist bewusst unformatiert, lange Zeilen sind üblich). Keine neuen Abhängigkeiten.
+* **Kein `cargo fmt`** (das Repo ist bewusst unformatiert, lange Zeilen sind üblich). Keine neuen Abhängigkeiten (Ausnahme: die Signatur-Bibliotheken von `sig/`).
 * Kern-Funktionen dürfen bei beliebigen Eingaben **nicht abstürzen** (Positionen begrenzen, keine `unwrap` auf
   Nutzerdaten, keine Endlosschleifen bei kaputten Vorlagenketten).
 * Jede Bearbeitungsfunktion hält die Invarianten ein und gibt die neue Cursorposition zurück.

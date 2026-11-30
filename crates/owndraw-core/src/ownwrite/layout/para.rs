@@ -767,7 +767,7 @@ pub(super) fn set_dir(pr: &mut Prep, rtl: bool) {
                         a.w = 0.0;
                     }
                     prev_done = false;
-                } else if c != chars[k] && fonts::has(st.font, c) {
+                } else if c != chars[k] && fonts::has_glyph(st.font, c) {
                     let a = &mut pr.atoms[s0 + k];
                     a.ch = c;
                     a.w = st.adv(c);

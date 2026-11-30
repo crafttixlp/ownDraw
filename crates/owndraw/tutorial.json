@@ -1440,6 +1440,19 @@
           "text": "Unter Extras ▸ Sprache ▸ Wörterbücher verwalten lädst du je Sprache ein eigenes Hunspell-Wörterbuch (.aff und .dic, mit Grundregeln für Vor- und Nachsilben) und einen Thesaurus im Textformat (.dat). Damit prüft OwnWrite auch Französisch, Spanisch, Italienisch, Niederländisch und Portugiesisch streng und macht Vorschläge; für Deutsch und Englisch ergänzen sie die eingebauten Wörterbücher. OwnWrite liefert keine fremden Wörterbücher mit. Unter Extras ▸ Optionen ▸ Schriftarten lädst du eine Schriftdatei, z. B. mit hebräischen oder arabischen Buchstaben; sie wird für Zeichen benutzt, die die Dokumentschrift nicht hat – am Bildschirm, im Druck und im PDF. Fehlen Glyphen, nennt die Karte die betroffenen Zeichen.",
           "how": ["Extras ▸ Sprache ▸ Wörterbücher verwalten: Sprache wählen, „Wörterbuch importieren…“, erst die .aff-, dann die .dic-Datei wählen.", "„Thesaurus importieren…“ nimmt eine .dat-Datei; „Entfernen“ löscht den Import.", "Extras ▸ OwnWrite-Optionen ▸ Schriftarten ▸ „Schrift laden…“; die Liste zeigt die geladenen Schriften und fehlende Zeichen im Dokument."],
           "covers": ["ownwrite:Wörterbücher verwalten"]
+        },
+        {
+          "id": "tx-r6-signaturen",
+          "title": "Digitale Signaturen",
+          "text": "Unter Datei ▸ Digitale Signaturen signierst du das Dokument mit einem Zertifikat – als ODT (XML-Signatur), Word-Datei (.docx) oder PDF (Signaturfeld). „Vorhandenes PDF signieren…“ signiert eine fertige PDF-Datei, z. B. einen Export. Beim Öffnen einer signierten Datei prüft OwnWrite die Signaturen: gültig, ungültig oder „Dokument geändert“, dazu ob das Zertifikat selbst signiert, vertrauenswürdig oder unbekannt ist. Das Feld „Signatur“ in der Statusleiste zeigt den Zustand mit einem Siegel; ein Klick öffnet die Anzeige. Änderst du ein signiertes Dokument, gilt die Signatur nicht mehr und wird beim Speichern entfernt. Eine Signaturzeile (Einfügen ▸ Signaturzeile) lässt sich beim Signieren verknüpfen und zeigt dann „Digital signiert von …“.",
+          "how": ["Extras ▸ OwnWrite-Optionen ▸ Sicherheit ▸ Zertifikate: „Zertifikat laden…“ nimmt PKCS#12 (.p12/.pfx) mit Kennwort oder PEM; „Neues Zertifikat…“ erzeugt ein selbst signiertes (RSA oder ECDSA). Der private Schlüssel wird nur verschlüsselt im Benutzerprofil gespeichert.", "Datei ▸ Digitale Signaturen ▸ Dokument signieren…: Zertifikat, Kennwort und Format wählen, ggf. eine Signaturzeile verknüpfen.", "Signaturen anzeigen…: Unterzeichner, Datum, Zustand und Zertifikat; „Datei prüfen…“ prüft eine beliebige ODT-, DOCX- oder PDF-Datei; ein fremdes Zertifikat lässt sich als vertrauenswürdig speichern.", "Signatur entfernen nimmt die Signatur aus dem Dokument (und aus der Datei, wenn direkt in ODT/DOCX gespeichert wird)."],
+          "covers": ["ownwrite:Dokument signieren", "ownwrite:Digitale Signaturen anzeigen", "ownwrite:Signatur entfernen", "ownwrite:Vorhandenes PDF signieren", "ownwrite:Zertifikate verwalten", "ownwrite:Neues Zertifikat erzeugen"]
+        },
+        {
+          "id": "tx-r6-rtl-schriften",
+          "title": "Hebräisch und Arabisch ohne eigene Schrift",
+          "text": "OwnWrite bringt Schriften für Hebräisch (Noto Sans Hebrew) und Arabisch (Noto Sans Arabic, mit den Buchstabenformen am Wortanfang, in der Mitte und am Ende) in normal und fett mit. Fehlen der Dokumentschrift diese Zeichen, springen sie automatisch ein – am Bildschirm, im Druck und im PDF (dort als eingebettete, durchsuchbare Schrift). Stelle für solche Absätze die Textrichtung „Rechts nach links“ ein. Unter Einfügen ▸ Sonderzeichen gibt es dafür die Bereiche „Hebräisch“ und „Arabisch“.",
+          "covers": ["extra:Schriften Hebräisch Arabisch"]
         }
       ]
     },

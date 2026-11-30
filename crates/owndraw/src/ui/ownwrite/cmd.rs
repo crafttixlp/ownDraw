@@ -484,6 +484,18 @@ pub enum Cmd {
     Dictionaries,
     /// Absatz: Textrichtung oben nach unten (senkrecht).
     ParaTtb,
+    // ---- Paket R6: Digitale Signaturen ----
+    /// Datei ▸ Digitale Signaturen ▸ Dokument signieren.
+    SigSign,
+    /// Signaturen anzeigen (auch Klick auf das Statusleistenfeld).
+    SigShow,
+    SigRemove,
+    /// Vorhandene PDF-Datei (z. B. einen Export) signieren.
+    SigSignPdf,
+    /// Zertifikate verwalten (Extras ▸ Optionen ▸ Sicherheit ▸ Zertifikate).
+    SigCerts,
+    /// Selbst signiertes Zertifikat erzeugen.
+    SigNewCert,
 }
 
 /// Art der Elemente für „Vorherige/Nächste …“ (Navigationsleiste).
@@ -1288,6 +1300,12 @@ pub const CMDS: &[Info] = &[
     c(Cmd::UserManual, "Benutzerhandbuch", "Benutzerhandbuch", "", Icon::None, "", "handbuch anleitung hilfe textdokument"),
     c(Cmd::Dictionaries, "Wörterbücher verwalten…", "Wörterbücher verwalten", "", Icon::None, "", "hunspell thesaurus importieren sprache wörterbuch aff dic dat"),
     c(Cmd::ParaTtb, "Oben nach unten", "Textrichtung oben nach unten", "", Icon::None, "", "schreibrichtung senkrecht vertikal chinesisch japanisch absatz"),
+    c(Cmd::SigSign, "Dokument signieren…", "Dokument signieren", "", Icon::None, "", "digitale signatur zertifikat unterschrift elektronisch odt docx pdf"),
+    c(Cmd::SigShow, "Signaturen anzeigen…", "Digitale Signaturen anzeigen", "", Icon::None, "", "digitale signatur prüfen gültig zertifikat"),
+    c(Cmd::SigRemove, "Signatur entfernen", "Signatur entfernen", "", Icon::None, "", "digitale signatur löschen entfernen"),
+    c(Cmd::SigSignPdf, "Vorhandenes PDF signieren…", "Vorhandenes PDF signieren", "", Icon::None, "", "pdf signieren export digitale signatur pkcs7"),
+    c(Cmd::SigCerts, "Zertifikate…", "Zertifikate verwalten", "", Icon::None, "", "zertifikat p12 pfx pem laden schlüssel signatur"),
+    c(Cmd::SigNewCert, "Neues Zertifikat…", "Neues Zertifikat erzeugen", "", Icon::None, "", "selbst signiert zertifikat erzeugen schlüssel rsa ecdsa"),
 ];
 
 /// Eintrag im Menübaum.
@@ -1521,6 +1539,15 @@ pub const MENUS: &[(&str, &[M])] = &[
         M::Sep,
         M::C(Cmd::DocProps),
         M::C(Cmd::Rename),
+        M::Sub("Digitale Signaturen", &[
+            M::C(Cmd::SigSign),
+            M::C(Cmd::SigShow),
+            M::C(Cmd::SigRemove),
+            M::Sep,
+            M::C(Cmd::SigSignPdf),
+            M::C(Cmd::SigCerts),
+            M::C(Cmd::SigNewCert),
+        ]),
     ]),
     ("Bearbeiten", &[
         M::C(Cmd::Undo),

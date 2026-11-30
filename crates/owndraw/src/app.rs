@@ -419,6 +419,8 @@ impl App {
                 let r = crate::ui::ownwrite::files::doc_from_bytes_pw(&b, &name, &ext, &pw).map_err(|e| format!("Die Datei konnte nicht geöffnet werden: {e}"));
                 if r.is_ok() {
                     in_place = crate::ui::ownwrite::files::native_fmt(&b, &ext);
+                    // Digitale Signaturen prüfen (der Writer übernimmt das Ergebnis im ersten Bild)
+                    crate::ui::ownwrite::signatur::note_opened(&name, &f.display_name(), &b);
                 }
                 r
             })

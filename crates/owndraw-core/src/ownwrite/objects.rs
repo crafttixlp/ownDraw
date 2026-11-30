@@ -473,7 +473,7 @@ pub fn frame_ops(doc: &Doc, f: &Frame, w: f32, h: f32, imgs: &Images) -> Vec<VOp
         }
         FrameKind::Chart { kind, title, data, legend } => ops.extend(record(w, h, |c| super::chart::draw(c, *kind, title, data, *legend, &f.chart, w, h))),
         FrameKind::Code { kind, content, ecc, quiet, fg, bg, text } => ops.extend(record(w, h, |c| code_draw(c, *kind, content, *ecc, *quiet, *fg, *bg, *text, w, h))),
-        FrameKind::Signature { name, title, email, hint } => ops.extend(record(w, h, |c| signature_draw(c, name, title, email, hint, w, h))),
+        FrameKind::Signature { name, title, email, hint, signed } => ops.extend(record(w, h, |c| signature_draw(c, name, title, email, hint, signed, w, h))),
         FrameKind::Path { nodes, closed, fill, stroke, sw } => {
             if let Some(p) = super::gfx::path_of(nodes, *closed, w, h) {
                 let (fill, stroke, sw) = (*fill, *stroke, *sw);
@@ -592,15 +592,25 @@ fn code_draw(c: &mut Canvas, kind: super::barcode::CodeKind, content: &str, ecc:
     }
 }
 
-/// Signaturzeile: Kreuz, Linie, darunter Name, Titel und E-Mail; oben der Hinweis in Grau.
-fn signature_draw(c: &mut Canvas, name: &str, title: &str, email: &str, hint: &str, w: f32, h: f32) {
+/// Signaturzeile: Kreuz, Linie, darunter Name, Titel und E-Mail; oben der Hinweis in Grau. Mit verknüpfter digitaler
+/// Signatur steht statt Hinweis und Kreuz der Signaturvermerk in Grün über der Linie.
+#[allow(clippy::too_many_arguments)]
+fn signature_draw(c: &mut Canvas, name: &str, title: &str, email: &str, hint: &str, signed: &str, w: f32, h: f32) {
     let font = FontKey { fam: Family::Sans, bold: false, italic: false };
     let fs = (h / 7.0).clamp(7.0, 11.0);
     let ly = h * 0.55;
-    if !hint.trim().is_empty() {
-        put(c, hint, FontKey { italic: true, ..font }, fs * 0.9, 2.0, fs, 0xFF6B7280);
+    if !signed.trim().is_empty() {
+        let mut y = fs;
+        for line in signed.lines().take(3) {
+            put(c, line, FontKey { bold: y == fs, ..font }, fs * 0.95, 2.0, y.min(ly - 2.0), 0xFF15803D);
+            y += fs * 1.15;
+        }
+    } else {
+        if !hint.trim().is_empty() {
+            put(c, hint, FontKey { italic: true, ..font }, fs * 0.9, 2.0, fs, 0xFF6B7280);
+        }
+        put(c, "X", font, fs * 1.8, 2.0, ly - 3.0, INK);
     }
-    put(c, "X", font, fs * 1.8, 2.0, ly - 3.0, INK);
     if let Some(r) = SkRect::from_xywh(0.0, ly, w, 0.75) {
         c.draw_path(&PathBuilder::from_rect(r), &Paint::fill(INK));
     }

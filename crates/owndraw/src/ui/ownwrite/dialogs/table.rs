@@ -1312,6 +1312,9 @@ struct PropsDlg {
     bg_target: usize,
     bg: [Option<u32>; 3],
     bg_touched: [bool; 3],
+    /// Fläche der Zelle(n) (Verlauf, Bild, Muster, Schraffur …).
+    cell_fill: owndraw_core::ownwrite::Fill,
+    fill_touched: bool,
     nrows: usize,
 }
 
@@ -1350,6 +1353,8 @@ impl PropsDlg {
             bg_target: 0,
             bg: [nz(sel.bg), nz(row_bg), nz(t.p.bg)],
             bg_touched: [false; 3],
+            cell_fill: owndraw_core::ownwrite::Fill::eff(sel.bg, &sel.fill),
+            fill_touched: false,
             nrows: nr,
             p: t.p,
         }
@@ -1557,12 +1562,20 @@ impl PropsDlg {
             wd::row(ui, "Gilt für", |ui| {
                 wd::seg(ui, &mut self.bg_target, &[(0, if ext { "Markierte Zellen" } else { "Zelle" }), (1, "Zeile"), (2, "Ganze Tabelle")]);
             });
-            wd::row(ui, "Farbe", |ui| {
-                let t = self.bg_target;
-                if wd::color_btn(ui, "w-tp-bg", &mut self.bg[t], "Keine") {
-                    self.bg_touched[t] = true;
+            if self.bg_target == 0 {
+                if wd::fill_edit_ctx(ui, "w-tp-fill", &mut self.cell_fill) {
+                    self.fill_touched = true;
+                    self.bg_touched[0] = true;
+                    self.bg[0] = Some(self.cell_fill.clone().store().0).filter(|x| *x != 0);
                 }
-            });
+            } else {
+                wd::row(ui, "Farbe", |ui| {
+                    let t = self.bg_target;
+                    if wd::color_btn(ui, "w-tp-bg", &mut self.bg[t], "Keine") {
+                        self.bg_touched[t] = true;
+                    }
+                });
+            }
             wd::hint(ui, "Die Farbe der Zelle geht vor der der Zeile, diese vor der der ganzen Tabelle.");
         });
     }
@@ -1581,6 +1594,7 @@ impl PropsDlg {
             p.bg = self.bg[2].unwrap_or(0);
         }
         let (cols, va, va_t, bd, bd_t, inner, in_t, bg, bgt) = (self.cols.clone(), self.va, self.va_touched, self.bd, self.bd_touched, self.inner, self.inner_touched, self.bg, self.bg_touched);
+        let cell_fill = if self.fill_touched { Some(self.cell_fill.clone()) } else { None };
         w.apply(sh.now, |d| {
             let last = (nr.saturating_sub(1), nc.saturating_sub(1));
             if bd_t {
@@ -1598,7 +1612,16 @@ impl PropsDlg {
             }
             if bgt[0] {
                 let col = bg[0].unwrap_or(0);
-                table::set_cell_props(d, s, b, r0, c0, r1, c1, &|x| x.bg = col);
+                match &cell_fill {
+                    Some(f) => {
+                        let (lb, lf) = f.clone().store();
+                        table::set_cell_props(d, s, b, r0, c0, r1, c1, &|x| {
+                            x.bg = lb;
+                            x.fill = lf.clone();
+                        });
+                    }
+                    None => table::set_cell_props(d, s, b, r0, c0, r1, c1, &|x| x.bg = col),
+                }
             }
             if let Some(t) = d.table_mut(s, b) {
                 t.p = p;

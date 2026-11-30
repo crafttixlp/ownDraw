@@ -1098,6 +1098,55 @@
           "text": "Ein vorhandener Literaturverweis lässt sich auf eine andere Quelle umstellen, oder die Angaben der Quelle werden geändert.",
           "how": ["Verzeichnis ▸ Literaturverweis bearbeiten (oder Doppelklick über Feldbefehl bearbeiten).", "Unter „Weitere Angaben“: Herausgeber, Zeitschrift, Reihe, Band, Monat, Auflage, Institution, ISBN, DOI und Anmerkung."],
           "covers": ["ownwrite:Literaturverweis bearbeiten"]
+        },
+        {
+          "id": "tx-formen-mehr",
+          "title": "Formen, Polygone und Kurven",
+          "text": "Über 90 weitere Formen stehen in Einfügen ▸ Form, geordnet nach Grundformen, Symbolformen, Pfeilen, Sternen und Bannern, Legenden und Flussdiagramm. Viele haben einen gelben Ziehpunkt, mit dem du die Form veränderst (z. B. die Spitze eines Pfeils).",
+          "how": ["Einfügen ▸ Form ▸ Kategorie wählen, dann auf der Seite aufziehen. Den gelben Punkt ziehen oder in Format ▸ Rahmen den Regler „Ziehpunkt“ nutzen.", "Einfügen ▸ Grafik ▸ Polygon zeichnen: Eckpunkte anklicken; ein Klick auf den ersten Punkt schließt die Figur, Doppelklick oder Enter beendet eine offene Linie, Rücktaste nimmt den letzten Punkt zurück, Esc bricht ab.", "Kurve zeichnen: Klicken und ziehen formt eine Bézier-Kurve.", "Punkte bearbeiten: Knoten ziehen, mit Knoten einfügen oder löschen (Entf) die Zahl ändern, mit Knoten glätten zwischen Ecke und Kurve wechseln."],
+          "covers": ["ownwrite:Polygon zeichnen", "ownwrite:Kurve zeichnen", "ownwrite:Punkte bearbeiten", "ownwrite:Knoten einfügen", "ownwrite:Knoten löschen", "ownwrite:Knoten glätten"]
+        },
+        {
+          "id": "tx-flaechen-erweitert",
+          "title": "Flächen: Verlauf, Bild, Muster und Schraffur",
+          "text": "Absätze, Seiten (auch Kopf- und Fußzeile), Bereiche, Rahmen, Formen und Tabellenzellen lassen sich nicht nur einfarbig, sondern mit Farbverlauf (linear, radial, axial, elliptisch, quadratisch), Bild (gekachelt, gestreckt, zentriert), 8×8-Muster oder Schraffur füllen – wahlweise mit Transparenz oder einem Transparenzverlauf.",
+          "how": ["Im Dialog (Absatz ▸ Hintergrund, Seite ▸ Fläche, Rahmen ▸ Fläche) die Art „Verlauf“, „Bild“, „Muster“ oder „Schraffur“ wählen; die Vorschau zeigt das Ergebnis sofort.", "Bildflächen nehmen ein Bild aus dem Dokument oder „Aus Datei …“.", "ODT speichert alles verlustfrei; Word zeigt Verläufe und Muster soweit möglich."],
+          "covers": ["extra:flaechen"]
+        },
+        {
+          "id": "tx-diagramm-mehr",
+          "title": "Diagramme: weitere Typen und Optionen",
+          "text": "Neben Säulen, Linien, Flächen und Kreis gibt es Ring, Blasen, Netz, Kurs (Hoch-Tief-Schluss) sowie Säule und Linie. Säulen, Balken, Flächen und Linien lassen sich stapeln.",
+          "how": ["Im Diagramm-Dialog Art, Reihen (nebeneinander, gestapelt, 100 % gestapelt) und Datenbeschriftung (Wert, Prozent, Rubrik) wählen.", "Achsentitel, Wertebereich (Minimum, Maximum, Schritt), logarithmische Achse und Gitternetz (Haupt-, Hilfslinien, senkrecht) einstellen.", "Die Legende steht oben, unten, links, rechts oder ist ausgeschaltet; jede Reihe bekommt eine eigene Farbe."],
+          "covers": ["extra:diagramm-optionen"]
+        },
+        {
+          "id": "tx-codes",
+          "title": "QR-Code und Strichcode",
+          "text": "Einfügen ▸ QR-Code und Strichcode erzeugt einen QR-Code oder einen Strichcode (EAN-13, EAN-8, UPC-A, Code 128, Code 39) als scharfe Vektorgrafik. Der Code entsteht ganz im Programm, ohne Internet.",
+          "how": ["Art und Inhalt eingeben; die Vorschau meldet, wenn der Text nicht passt (z. B. Ziffernzahl bei EAN).", "Beim QR-Code die Fehlerkorrektur L, M, Q oder H wählen: höher heißt robuster, aber größer.", "Ruhezone und Farben einstellen; zum Ändern das Objekt wählen und Doppelklick."],
+          "covers": ["ownwrite:QR-Code und Strichcode"]
+        },
+        {
+          "id": "tx-signatur",
+          "title": "Signaturzeile",
+          "text": "Einfügen ▸ Signaturzeile setzt eine Linie mit „X“ für die Unterschrift, darunter Name, Titel und E-Mail-Adresse und oben einen Hinweis.",
+          "how": ["Name, Titel, E-Mail-Adresse und Hinweis eintragen; der Name kommt aus Extras ▸ Benutzerdaten.", "Zum Ändern das Objekt wählen und Doppelklick."],
+          "covers": ["ownwrite:Signaturzeile"]
+        },
+        {
+          "id": "tx-imagemap",
+          "title": "ImageMap: klickbare Bildbereiche",
+          "text": "Auf einem Bild lassen sich Bereiche festlegen, die beim Klick einem Link folgen – etwa eine Landkarte mit mehreren Orten.",
+          "how": ["Bild wählen, dann Bearbeiten ▸ ImageMap. Rechteck oder Kreis aufziehen, bei Polygonen Punkte anklicken und doppelklicken.", "Für jeden Bereich Ziel (Adresse oder #Textmarke) und Alternativtext eintragen.", "Im Dokument öffnet Strg+Klick (beim Lesen ein Klick) den Link; der HTML-Export schreibt eine <map> mit."],
+          "covers": ["ownwrite:ImageMap"]
+        },
+        {
+          "id": "tx-bild-verknuepfen",
+          "title": "Bilder verknüpfen und aus der Zwischenablage einfügen",
+          "text": "Ein verknüpftes Bild verweist auf eine Datei und wird beim Öffnen sowie mit „Verknüpfte Bilder aktualisieren“ neu geladen. Eine Kopie des Bildes bleibt im Dokument, falls die Datei fehlt.",
+          "how": ["Bild wählen, Format ▸ Bild ▸ Bild verknüpfen und die Datei wählen; Verknüpfung lösen bettet das Bild nur noch im Dokument ein.", "Bearbeiten ▸ Inhalte einfügen ▸ Bild fügt ein kopiertes Bild (z. B. Bildschirmfoto) aus der Zwischenablage ein.", "Die Galerie (Seitenleiste) bietet Clipart-Themen und eigene Themen mit Bildern; Einfügen als Kopie, Verknüpfung, Seitenhintergrund oder Absatzhintergrund."],
+          "covers": ["ownwrite:Bild verknüpfen", "ownwrite:Verknüpfung lösen", "ownwrite:Verknüpfte Bilder aktualisieren", "extra:galerie-themen"]
         }
       ]
     },

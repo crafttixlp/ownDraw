@@ -194,6 +194,12 @@ pub enum Pick {
     ControlFile,
     /// Formulardaten (CSV oder JSON) speichern.
     FormData,
+    /// Bild für eine Bildfläche (Flächen-Editor).
+    FillImage,
+    /// Bild zu einem eigenen Thema der Galerie hinzufügen (Nummer des Themas).
+    GalleryImage(usize),
+    /// Bild verknüpfen (Verknüpfung mit der Datei, Bild des Objekts ersetzen).
+    LinkImage(u32),
     /// Bild als Aufzählungszeichen (Dialog „Aufzählung und Nummerierung“).
     BulletImage,
     /// Dokument zusammenführen: dessen Änderungen übernehmen.
@@ -297,6 +303,29 @@ pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool
         Cmd::Compare => open(sh, Pick::Compare, vec![FileKind::Any]),
         Cmd::MergeDoc => open(sh, Pick::MergeDoc, vec![FileKind::Any]),
         Cmd::Reload => reload(w, sh),
+        Cmd::LinkImage => match w.sel_image() {
+            Some(id) => open(sh, Pick::LinkImage(id), vec![FileKind::Image]),
+            None => sh.toast("Wähle zuerst ein Bild aus."),
+        },
+        Cmd::UnlinkImage => match w.sel_image() {
+            Some(id) => {
+                w.apply(sh.now, |d| {
+                    if let Some(FrameKind::Image(im)) = d.frames.get_mut(&id).map(|fr| &mut fr.kind) {
+                        im.src.clear();
+                    }
+                });
+                sh.toast("Das Bild ist jetzt nur noch im Dokument gespeichert.");
+            }
+            None => sh.toast("Wähle zuerst ein Bild aus."),
+        },
+        Cmd::UpdateImageLinks => {
+            let (ok, bad) = update_links(w, sh);
+            sh.toast(&match (ok, bad) {
+                (0, 0) => "Keine verknüpften Bilder im Dokument.".to_string(),
+                (n, 0) => format!("{n} verknüpfte Bilder aktualisiert."),
+                (n, b) => format!("{n} aktualisiert, {b} nicht lesbar (Datei fehlt?). Das eingebettete Bild bleibt erhalten."),
+            });
+        }
         Cmd::OpenRecent(n) => match w.recent_docs.get(n.max(0) as usize) {
             Some((_, f)) => sh.reqs.push(Req::OpenFile(f.clone())),
             None => sh.toast("Dieses Dokument ist nicht mehr in der Liste."),
@@ -665,6 +694,24 @@ pub fn apply_pick(w: &mut Writer, sh: &mut Shared, purpose: PickPurpose, f: File
                 "Eingefügt".into()
             }),
             Pick::Image => unreachable!(),
+            Pick::FillImage => sh.platform.read(&f).map_err(|e| e.to_string()).and_then(|b| {
+                image::load_from_memory(&b).map_err(|e| format!("Bild konnte nicht geladen werden: {e}"))?;
+                let ext = ext_of(&f.display_name());
+                let name = w.doc.images.add(b, if ext.is_empty() { "png" } else { &ext });
+                w.fill_img = Some(name);
+                Ok("Bild für die Fläche gewählt".into())
+            }),
+            Pick::GalleryImage(t) => sh.platform.read(&f).map_err(|e| e.to_string()).and_then(|b| {
+                let name = f.display_name();
+                let src = match &f {
+                    FileRef::Path(p) => p.to_string_lossy().to_string(),
+                    FileRef::Uri(u) => u.clone(),
+                };
+                super::sidebar::gallery::add_user_image(sh, t, name.rsplit_once('.').map(|(a, _)| a).unwrap_or(&name), &b, &src)?;
+                w.side.gallery.themes = None;
+                Ok("Bild zum Thema hinzugefügt".into())
+            }),
+            Pick::LinkImage(id) => link_image(w, sh, id, &f).map(|_| "Bild verknüpft".into()),
             Pick::BulletImage => sh.platform.read(&f).map_err(|e| e.to_string()).and_then(|b| {
                 image::load_from_memory(&b).map_err(|e| format!("Bild konnte nicht geladen werden: {e}"))?;
                 let ext = ext_of(&f.display_name());
@@ -813,4 +860,58 @@ pub fn delete_template(sh: &mut Shared, name: &str) {
         o.remove(name);
         let _ = sh.settings.save(&*sh.platform);
     }
+}
+
+/// Bild des Objekts `id` mit der Datei `f` verknüpfen: Bild laden, im Dokument ablegen und die Quelle merken.
+fn link_image(w: &mut Writer, sh: &mut Shared, id: u32, f: &FileRef) -> Result<(), String> {
+    let b = sh.platform.read(f).map_err(|e| e.to_string())?;
+    let key = match f {
+        FileRef::Path(p) => p.to_string_lossy().to_string(),
+        FileRef::Uri(u) => u.clone(),
+    };
+    set_linked_image(w, sh.now, id, b, key)
+}
+
+/// Bytes als Bild des Objekts setzen und die Quelle `src` als Verknüpfung merken.
+fn set_linked_image(w: &mut Writer, now: f64, id: u32, b: Vec<u8>, src: String) -> Result<(), String> {
+    let img = image::load_from_memory(&b).map_err(|e| format!("Bild konnte nicht geladen werden: {e}"))?;
+    let ext = ext_of(&src);
+    let name = w.doc.images.add(b, if ext.is_empty() { "png" } else { &ext });
+    w.apply(now, |d| {
+        if let Some(FrameKind::Image(im)) = d.frames.get_mut(&id).map(|fr| &mut fr.kind) {
+            im.file = name;
+            im.src = src;
+            im.nat_w = img.width() as f32 * 0.75;
+            im.nat_h = img.height() as f32 * 0.75;
+        }
+    });
+    Ok(())
+}
+
+/// Alle verknüpften Bilder neu aus ihren Quellen lesen (beim Öffnen und mit „Verknüpfte Bilder aktualisieren“).
+/// Rückgabe: (aktualisiert, nicht lesbar).
+pub fn update_links(w: &mut Writer, sh: &mut Shared) -> (usize, usize) {
+    let links: Vec<(u32, String)> = w.d.frames.iter().filter_map(|(id, fr)| match &fr.kind {
+        FrameKind::Image(im) if !im.src.is_empty() => Some((*id, im.src.clone())),
+        _ => None,
+    }).collect();
+    let (mut ok, mut bad) = (0, 0);
+    for (id, src) in links {
+        let fr = if owndraw_core::ownwrite::gfx::link_is_uri(&src) { FileRef::Uri(src.clone()) } else { FileRef::Path(src.clone().into()) };
+        match sh.platform.read(&fr) {
+            Ok(b) => {
+                let same = w.d.frames.get(&id).and_then(|f| match &f.kind {
+                    FrameKind::Image(im) => w.doc.images.files.get(&im.file),
+                    _ => None,
+                }).is_some_and(|old| *old == b);
+                if same || set_linked_image(w, sh.now, id, b, src).is_ok() {
+                    ok += 1;
+                } else {
+                    bad += 1;
+                }
+            }
+            Err(_) => bad += 1,
+        }
+    }
+    (ok, bad)
 }

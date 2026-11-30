@@ -27,6 +27,10 @@ Dialoge, Formatvorlagen). Dieses Dokument ist die verbindliche Landkarte für al
 | `index.rs`, `merge.rs`, `templates.rs` | Verzeichnisse, Seriendruck, Dokumentvorlagen (auch Brief-Assistent, Visitenkarten) |
 | `access.rs`, `redact.rs`, `mailout.rs` | Barrierefreiheitsprüfung, Schwärzen, Serienbrief als E-Mail (.eml, ZIP, mailto) |
 | `render.rs`, `objects.rs` | Seiten zeichnen (Vektor, PDF, Raster, Vorschaubild), Formen/Diagramme/Formeln |
+| `fill.rs` | `Fill` (einfarbig, Verlauf, Bild, Muster, Schraffur, Transparenz) und Zeichnen als Vektor-Befehle; altes Farbfeld `bg` bleibt, `Fill::eff`/`store` verbinden beide |
+| `shapes.rs`, `chart.rs` | Formentabelle (`DEFS`, `StdShape`, Ziehpunkte) und Diagramme mit `ChartOpts` |
+| `qr.rs`, `barcode.rs` | QR-Encoder (Version 1–40, Byte-Modus, Reed-Solomon, Masken) und Strichcodes (EAN-13/8, UPC-A, Code 128/39) |
+| `gfx.rs`, `clipart.rs` | Pfadknoten (Polygon/Kurve), ImageMap-Bereiche, Bildverknüpfungen; mitgelieferte Vektor-Clipart-Themen |
 | `io/` | `legacy.rs` (alte Dokumente), `odt.rs`, `docx.rs`, `html.rs`, `rtf.rs`, `text.rs` |
 
 ## Oberfläche: Module

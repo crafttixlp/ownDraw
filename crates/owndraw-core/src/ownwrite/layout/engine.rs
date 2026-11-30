@@ -31,7 +31,7 @@ fn content_bottom(sk: &Sink) -> f32 {
     let mut y = 0.0f32;
     for it in sk.back.iter().chain(sk.main.iter()).chain(sk.front.iter()) {
         let b = match it {
-            Item::Fill { r, .. } => r.bottom(),
+            Item::Fill { r, .. } | Item::Area { r, .. } => r.bottom(),
             Item::Stroke { y0, y1, .. } => y0.max(*y1),
             Item::Line(l) => l.y + l.h,
             Item::Frame(f) => f.r.bottom(),
@@ -486,14 +486,14 @@ impl<'a> Pass<'a> {
                 let w = (body.w - fin(hf.margin_l, 0.0).clamp(0.0, body.w) - fin(hf.margin_r, 0.0).clamp(0.0, body.w)).max(20.0);
                 let ins = insets(&hf.borders);
                 let iw = (w - ins[0] - ins[1]).max(20.0);
-                let (mut sk, ch) = if sid != 0 { self.layout_story(sid, iw, sid, 0, is_dark(hf.bg), number, &label, None) } else { (Sink::default(), 0.0) };
+                let (mut sk, ch) = if sid != 0 { self.layout_story(sid, iw, sid, 0, is_dark(if hf.fill.is_set() { hf.fill.approx() } else { hf.bg }), number, &label, None) } else { (Sink::default(), 0.0) };
                 let min_h = fin(hf.height, 14.2).clamp(1.0, 10000.0);
                 let hh = if hf.auto_height { min_h.max(ch + ins[2] + ins[3]) } else { min_h };
                 let y = if head { body.y } else { body.bottom() - hh };
                 let r = Rect::new(x, y, w, hh);
                 sk.translate(x + ins[0], y + ins[2]);
-                if hf.bg != 0 {
-                    sink.back.push(Item::Fill { r, color: hf.bg });
+                if let Some(it) = Item::area(r, hf.bg, &hf.fill) {
+                    sink.back.push(it);
                 }
                 box_strokes(&mut sink.back, r, &hf.borders, true, true);
                 let clip = ch + ins[2] + ins[3] > hh + 0.5;
@@ -532,7 +532,7 @@ impl<'a> Pass<'a> {
         }
         let ncols = cols.len();
         let col_bottom = cols.iter().map(|c| c.bottom()).collect();
-        let page = Page { w: pw, h: ph, style: ps.name.clone(), number, label, left, body, cols, header, footer, bg: p.bg, items: Vec::new(), regions, grids: Vec::new(), numbers: Vec::new(), text_grid: None };
+        let page = Page { w: pw, h: ph, style: ps.name.clone(), number, label, left, body, cols, header, footer, bg: p.bg, bg_fill: p.fill.clone(), items: Vec::new(), regions, grids: Vec::new(), numbers: Vec::new(), text_grid: None };
         PB { page, sink, props: p.clone(), notes: vec![Vec::new(); ncols], note_h: vec![0.0; ncols], col_bottom, excl: Vec::new(), has_body: false, border_rect }
     }
 
@@ -759,7 +759,7 @@ fn web_shrink(pg: &mut Page) {
     let mut y = pg.body.y;
     for it in &pg.items {
         let b = match it {
-            Item::Fill { r, .. } => r.bottom(),
+            Item::Fill { r, .. } | Item::Area { r, .. } => r.bottom(),
             Item::Stroke { y0, y1, .. } => y0.max(*y1),
             Item::Line(l) => l.y + l.h,
             Item::Frame(f) => f.r.bottom(),

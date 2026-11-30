@@ -288,7 +288,17 @@ impl<'a> H<'a> {
                     Some(b) => {
                         let alt = if fr.alt.is_empty() { &fr.title } else { &fr.alt };
                         let title = if fr.title.is_empty() { String::new() } else { format!(" title=\"{}\"", esc(&fr.title)) };
-                        format!("<img src=\"data:{};base64,{}\" alt=\"{}\"{} style=\"width:{}pt;height:{}pt\">", sniff(&b).0, b64_enc(&b), esc(alt), title, pt(fr.w), pt(fr.h))
+                        // ImageMap: Bereiche als <map> hinter dem Bild (Koordinaten in Bildschirmpunkten, 1 pt = 4/3 px)
+                        let map = match &fr.kind {
+                            FrameKind::Image(im) if im.map.iter().any(|a| a.is_valid()) => Some(format!("bildmap{id}")),
+                            _ => None,
+                        };
+                        let usemap = map.as_ref().map(|n| format!(" usemap=\"#{n}\"")).unwrap_or_default();
+                        let areas = match (&map, &fr.kind) {
+                            (Some(n), FrameKind::Image(im)) => super::super::gfx::html_map(&im.map, n, fr.w * 4.0 / 3.0, fr.h * 4.0 / 3.0),
+                            _ => String::new(),
+                        };
+                        format!("<img src=\"data:{};base64,{}\" alt=\"{}\"{}{} style=\"width:{}pt;height:{}pt\">{areas}", sniff(&b).0, b64_enc(&b), esc(alt), title, usemap, pt(fr.w), pt(fr.h))
                     }
                     None => {
                         let t = frame_text(fr);

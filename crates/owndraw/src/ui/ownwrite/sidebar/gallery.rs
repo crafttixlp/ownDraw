@@ -11,15 +11,21 @@ use crate::app::Shared;
 use crate::style::{self, c, fs, pal, sp};
 use egui::{pos2, vec2, Color32, ColorImage, CornerRadius, FontId, Rect, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui};
 use owndraw_core::tiny_skia::{FillRule, Paint, Pixmap, Transform};
-use owndraw_core::ownwrite::{edit, frames, objects, templates, Attr, Border, BorderStyle, Borders, ChartKind, Doc, Frame, FrameKind, ParaProps, Pos, ShapeKind};
+use owndraw_core::ownwrite::shapes::{Cat, StdShape};
+use owndraw_core::ownwrite::{clipart, edit, frames, objects, templates, Attr, Border, BorderStyle, Borders, ChartKind, Doc, Fill, FillImageMode, FillKind, Frame, FrameKind, ParaProps, Pos, ShapeKind};
 use std::collections::HashMap;
 
 /// Kategorien (Chips).
-const CATS: [&str; 10] = ["Formen", "Pfeile", "Sterne und Banner", "Flussdiagramm", "Sprechblasen", "Symbole", "Diagramme", "Schmuck", "Textbausteine", "Eigene Bilder"];
+const CATS: [&str; 12] = ["Formen", "Pfeile", "Sterne und Banner", "Flussdiagramm", "Sprechblasen", "Symbole", "Diagramme", "Schmuck", "Textbausteine", "Eigene Bilder", "Clipart", "Meine Themen"];
 const C_CHART: usize = 6;
 const C_RULE: usize = 7;
 const C_TEXT: usize = 8;
 const C_IMAGES: usize = 9;
+const C_CLIP: usize = 10;
+const C_USER: usize = 11;
+
+/// Schlüssel in den Einstellungen (`Settings::extra`) für eigene Themen.
+const THEMES_KEY: &str = "ownwrite.galerie";
 
 /// Kantenlänge einer Kachel (pt).
 const TILE: f32 = 84.0;
@@ -71,6 +77,10 @@ enum Entry {
     Snip(Snip),
     /// Bilddatei im Dokument.
     Image(String),
+    /// Mitgelieferte Vektor-Clipart (`Thema/Name`).
+    Clip(String),
+    /// Bild eines eigenen Themas: (Thema, Nummer).
+    User(usize, usize),
 }
 
 impl Entry {
@@ -83,6 +93,8 @@ impl Entry {
             Entry::Rule(r) => format!("r-{r:?}"),
             Entry::Snip(s) => format!("t-{s:?}"),
             Entry::Image(f) => format!("i-{f}"),
+            Entry::Clip(i) => format!("k-{i}"),
+            Entry::User(t, i) => format!("u-{t}-{i}"),
         }
     }
 }
@@ -105,9 +117,79 @@ pub struct State {
     thumb_key: (u32, bool),
     /// Vorschaubilder der Dokumentbilder: Dateiname und Größe → Textur und Originalgröße in Pixeln.
     imgs: HashMap<String, Option<(TextureHandle, u32, u32)>>,
+    /// Gewähltes Clipart-Thema und eigenes Thema.
+    theme: usize,
+    pub(crate) user: usize,
+    /// Wie Bilder und Clipart eingefügt werden.
+    mode: InsMode,
+    /// Eigene Themen aus den Einstellungen (`None` = noch nicht gelesen).
+    pub(crate) themes: Option<Vec<UserTheme>>,
+    /// Name für „Neues Thema“ bzw. „Umbenennen“.
+    name_edit: Option<(bool, String)>,
+}
+
+/// Wie ein Bild aus der Galerie eingefügt wird.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+enum InsMode {
+    /// Als Kopie (Bildobjekt im Dokument).
+    #[default]
+    Copy,
+    /// Als Verknüpfung (Verweis auf die Datei; nur für eigene Bilder mit Datei).
+    Link,
+    /// Als Hintergrund der aktuellen Seite.
+    Page,
+    /// Als Hintergrund des Absatzes.
+    Para,
+}
+
+/// Ein eigenes Thema der Galerie (in den Einstellungen gespeichert).
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct UserTheme {
+    pub name: String,
+    pub images: Vec<UserImg>,
+}
+
+/// Ein Bild in einem eigenen Thema: PNG (Base64, höchstens 512 Pixel) und die ursprüngliche Datei.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct UserImg {
+    pub name: String,
+    pub png: String,
+    pub src: String,
+}
+
+/// Liest die eigenen Themen aus den Einstellungen.
+pub fn load_themes(sh: &Shared) -> Vec<UserTheme> {
+    sh.settings.extra.get(THEMES_KEY).and_then(|v| v.get("themes")).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
+}
+
+/// Schreibt die eigenen Themen in die Einstellungen.
+pub fn save_themes(sh: &mut Shared, themes: &[UserTheme]) {
+    if let Ok(v) = serde_json::to_value(themes) {
+        sh.settings.extra.insert(THEMES_KEY.into(), serde_json::json!({ "themes": v }));
+        let _ = sh.settings.save(&*sh.platform);
+    }
+}
+
+/// Fügt dem Thema `theme` ein Bild hinzu (verkleinert auf höchstens 512 Pixel, als PNG).
+pub fn add_user_image(sh: &mut Shared, theme: usize, name: &str, bytes: &[u8], src: &str) -> Result<(), String> {
+    let img = image::load_from_memory(bytes).map_err(|e| format!("Bild konnte nicht geladen werden: {e}"))?;
+    let img = if img.width().max(img.height()) > 512 { img.resize(512, 512, image::imageops::FilterType::Triangle) } else { img };
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(img.to_rgba8()).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    let mut themes = load_themes(sh);
+    let t = themes.get_mut(theme).ok_or("Lege zuerst ein eigenes Thema an.")?;
+    t.images.push(UserImg { name: name.to_string(), png: crate::ui::editor::clip::b64_encode(&png), src: src.to_string() });
+    save_themes(sh, &themes);
+    Ok(())
 }
 
 // ------------------------------------------------------------------------------------------------ Inhalte
+
+fn std_tiles(cat: Cat) -> Vec<Tile> {
+    StdShape::in_cat(cat).map(|s| Tile { name: s.def().label.to_string(), entry: Entry::Shape(ShapeKind::Std(s)) }).collect()
+}
 
 fn shape(k: ShapeKind) -> Tile {
     Tile { name: k.label().to_string(), entry: Entry::Shape(k) }
@@ -121,15 +203,16 @@ fn named(k: ShapeKind, name: &str) -> Tile {
 fn tiles(cat: usize, w: &Writer) -> Vec<Tile> {
     use ShapeKind::*;
     match cat {
-        0 => [Rect, Round, Ellipse, Triangle, Diamond, Pentagon, Hexagon, Line, Bracket, Brace].into_iter().map(shape).collect(),
-        1 => vec![shape(Arrow), shape(ArrowLeft), shape(ArrowUp), shape(ArrowDown), shape(DoubleArrow), named(Line, "Linie")],
-        2 => vec![shape(Star), shape(Plus), shape(Heart), Tile { name: "Banner".into(), entry: Entry::Banner(0) }, Tile { name: "Bogen".into(), entry: Entry::Banner(60) }, Tile { name: "Welle".into(), entry: Entry::Banner(-60) }],
-        3 => vec![named(Round, "Start / Ende"), named(Rect, "Prozess"), named(Diamond, "Entscheidung"), named(Hexagon, "Vorbereitung"), named(Ellipse, "Verbinder"), named(Arrow, "Fluss nach rechts"), named(ArrowDown, "Fluss nach unten")],
-        4 => vec![named(Callout, "Sprechblase"), named(Cloud, "Gedankenblase")],
-        5 => vec![shape(Heart), shape(Star), shape(Plus), shape(Cloud), named(Triangle, "Warnung"), shape(Bracket), shape(Brace)],
+        0 => [Rect, Round, Ellipse, Triangle, Diamond, Pentagon, Hexagon, Line, Bracket, Brace].into_iter().map(shape).chain(std_tiles(Cat::Basic)).collect(),
+        1 => [shape(Arrow), shape(ArrowLeft), shape(ArrowUp), shape(ArrowDown), shape(DoubleArrow), named(Line, "Linie")].into_iter().chain(std_tiles(Cat::Arrow)).collect(),
+        2 => [shape(Star), shape(Plus), shape(Heart), Tile { name: "Banner".into(), entry: Entry::Banner(0) }, Tile { name: "Bogen".into(), entry: Entry::Banner(60) }, Tile { name: "Welle".into(), entry: Entry::Banner(-60) }].into_iter().chain(std_tiles(Cat::Star)).collect(),
+        3 => [named(Round, "Start / Ende"), named(Rect, "Prozess"), named(Diamond, "Entscheidung"), named(Hexagon, "Vorbereitung"), named(Ellipse, "Verbinder"), named(Arrow, "Fluss nach rechts"), named(ArrowDown, "Fluss nach unten")].into_iter().chain(std_tiles(Cat::Flow)).collect(),
+        4 => [named(Callout, "Sprechblase"), named(Cloud, "Gedankenblase")].into_iter().chain(std_tiles(Cat::Callout)).collect(),
+        5 => [shape(Heart), shape(Star), shape(Plus), shape(Cloud), named(Triangle, "Warnung"), shape(Bracket), shape(Brace)].into_iter().chain(std_tiles(Cat::Symbol)).collect(),
         C_CHART => ChartKind::ALL.into_iter().map(|k| Tile { name: k.label().to_string(), entry: Entry::Chart(k) }).collect(),
         C_RULE => [("Fein", Rule::Fine), ("Einfach", Rule::Single), ("Dick", Rule::Thick), ("Doppelt", Rule::Double), ("Gepunktet", Rule::Dotted), ("Gestrichelt", Rule::Dashed)].into_iter().map(|(n, r)| Tile { name: n.into(), entry: Entry::Rule(r) }).collect(),
         C_TEXT => [("Titelseite", Snip::Title), ("Textrahmen", Snip::TextBox), ("Zitat", Snip::Quote), ("Hinweiskasten", Snip::Note), ("Datum", Snip::Date), ("Seitenzahl", Snip::Page)].into_iter().map(|(n, s)| Tile { name: n.into(), entry: Entry::Snip(s) }).collect(),
+        C_CLIP | C_USER => Vec::new(),
         _ => {
             // alle Bilder, die in Rahmen des Dokuments vorkommen
             let mut seen: Vec<String> = Vec::new();
@@ -154,13 +237,18 @@ fn shape_size(k: ShapeKind) -> (f32, f32) {
         ShapeKind::Rect | ShapeKind::Round | ShapeKind::Callout => (140.0, 80.0),
         ShapeKind::Ellipse | ShapeKind::Cloud => (130.0, 80.0),
         ShapeKind::Bracket | ShapeKind::Brace => (30.0, 100.0),
+        ShapeKind::Std(s) => match s.def().cat {
+            Cat::Arrow | Cat::Flow => (130.0, 70.0),
+            Cat::Callout => (140.0, 90.0),
+            _ => (100.0, 100.0),
+        },
         _ => (100.0, 100.0),
     }
 }
 
 /// Offene Formen werden nur als Linie gemalt.
 fn is_open(k: ShapeKind) -> bool {
-    matches!(k, ShapeKind::Line | ShapeKind::Arrow | ShapeKind::ArrowLeft | ShapeKind::ArrowUp | ShapeKind::ArrowDown | ShapeKind::DoubleArrow | ShapeKind::Bracket | ShapeKind::Brace)
+    k.is_open() || matches!(k, ShapeKind::Line | ShapeKind::Arrow | ShapeKind::ArrowLeft | ShapeKind::ArrowUp | ShapeKind::ArrowDown | ShapeKind::DoubleArrow | ShapeKind::Bracket | ShapeKind::Brace)
 }
 
 fn paint_of(argb: u32, alpha: u8) -> Paint<'static> {
@@ -185,6 +273,30 @@ fn shape_pixmap(k: ShapeKind, accent: u32) -> Option<Pixmap> {
     let stroke = owndraw_core::tiny_skia::Stroke { width: 3.0, line_cap: owndraw_core::tiny_skia::LineCap::Round, line_join: owndraw_core::tiny_skia::LineJoin::Round, ..Default::default() };
     pm.stroke_path(&path, &paint_of(accent, 255), &stroke, ts, None);
     Some(pm)
+}
+
+/// Clipart als Bild: Kantenlänge `px` Pixel (Quadrat), `scale` = Anteil des Kastens.
+fn clip_pixmap(id: &str, px: u32, scale: f32) -> Option<Pixmap> {
+    let (_, m) = clipart::find(id)?;
+    let mut pm = Pixmap::new(px, px)?;
+    let sz = px as f32 * scale;
+    let ops = clipart::motif_ops(m, sz, sz);
+    owndraw_core::ownwrite::render::raster_ops(&mut pm, &ops, Transform::from_translate((px as f32 - sz) / 2.0, (px as f32 - sz) / 2.0));
+    Some(pm)
+}
+
+/// Verkleinerte Textur eines Bilds aus einem eigenen Thema.
+fn user_thumb(st: &mut State, ctx: &egui::Context, key: &str, png: &[u8]) -> Option<(TextureHandle, u32, u32)> {
+    st.imgs
+        .entry(format!("user#{key}"))
+        .or_insert_with(|| {
+            let im = image::load_from_memory(png).ok()?;
+            let (ow, oh) = (im.width(), im.height());
+            let th = im.thumbnail(160, 160).to_rgba8();
+            let ci = ColorImage::from_rgba_unmultiplied([th.width() as usize, th.height() as usize], th.as_raw());
+            Some((ctx.load_texture(format!("wgal-user-{key}"), ci, TextureOptions::LINEAR), ow, oh))
+        })
+        .clone()
 }
 
 /// Beispiel-Diagramm für die Vorschau.
@@ -213,6 +325,7 @@ fn thumb(st: &mut State, ctx: &egui::Context, d: &Doc, imgs: &objects::Images, e
         Entry::Shape(k) => shape_pixmap(*k, accent)?,
         Entry::Chart(k) => objects::frame_pixmap(d, &chart_frame(*k), 0.8, imgs)?,
         Entry::Banner(v) => objects::frame_pixmap(d, &banner_frame(*v, accent), 0.8, imgs)?,
+        Entry::Clip(id) => clip_pixmap(id, 96, 1.0)?,
         _ => return None,
     };
     let t = to_texture(ctx, format!("wgal-{key}"), &pm);
@@ -255,8 +368,8 @@ fn paint_tile(ui: &mut Ui, st: &mut State, w: &Writer, rect: Rect, hovered: bool
     let tint = if enabled { Color32::WHITE } else { Color32::from_white_alpha(110) };
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     match &t.entry {
-        Entry::Shape(_) | Entry::Banner(_) | Entry::Chart(_) => {
-            if matches!(t.entry, Entry::Chart(_)) {
+        Entry::Shape(_) | Entry::Banner(_) | Entry::Chart(_) | Entry::Clip(_) => {
+            if matches!(t.entry, Entry::Chart(_) | Entry::Clip(_)) {
                 // Diagramme haben dunkle Schrift: helle Fläche wie ein Blatt Papier
                 ui.painter().rect_filled(area, CornerRadius::same(4), Color32::from_rgb(250, 250, 252));
             }
@@ -268,6 +381,14 @@ fn paint_tile(ui: &mut Ui, st: &mut State, w: &Writer, rect: Rect, hovered: bool
         Entry::Image(f) => {
             if let Some((tex, ow, oh)) = image_thumb(st, &ctx, &w.doc.images.files, f) {
                 ui.painter().image(tex.id(), fit(area, ow as f32, oh as f32), uv, tint);
+            }
+        }
+        Entry::User(ti, ii) => {
+            let png = st.themes.as_ref().and_then(|t| t.get(*ti)).and_then(|t| t.images.get(*ii)).and_then(|im| crate::ui::editor::clip::b64_decode(&im.png));
+            if let Some(png) = png {
+                if let Some((tex, ow, oh)) = user_thumb(st, &ctx, &format!("{ti}-{ii}-{}", png.len()), &png) {
+                    ui.painter().image(tex.id(), fit(area, ow as f32, oh as f32), uv, tint);
+                }
             }
         }
         Entry::Rule(r) => {
@@ -357,8 +478,53 @@ fn insert_quote(w: &mut Writer, now: f64) {
     w.select(p, end);
 }
 
+/// Bildpunkte (PNG) einer Clipart für Einfügen und Hintergrund.
+fn clip_png(id: &str) -> Option<Vec<u8>> {
+    let pm = clip_pixmap(id, 512, 1.0)?;
+    pm.encode_png().ok()
+}
+
+/// Fügt ein Bild (PNG) je nach Modus ein: Kopie, Verknüpfung, Hintergrund der Seite oder des Absatzes.
+fn insert_art(w: &mut Writer, sh: &mut Shared, mode: InsMode, png: Vec<u8>, src: &str) {
+    let now = sh.now;
+    match mode {
+        InsMode::Copy | InsMode::Link => {
+            if let Err(e) = w.insert_image_bytes(&png, now) {
+                sh.toast(&e);
+                return;
+            }
+            if mode == InsMode::Link {
+                if src.is_empty() {
+                    sh.toast("Dieses Bild hat keine Datei – es wurde als Kopie eingefügt.");
+                } else if let Some(id) = w.sel_frame() {
+                    let src = src.to_string();
+                    w.apply(now, |d| {
+                        if let Some(FrameKind::Image(im)) = d.frames.get_mut(&id).map(|f| &mut f.kind) {
+                            im.src = src;
+                        }
+                    });
+                }
+            }
+        }
+        InsMode::Page | InsMode::Para => {
+            let name = w.doc.images.add(png, "png");
+            let fill = Fill { kind: FillKind::Image, image: name, image_mode: if mode == InsMode::Page { FillImageMode::Stretch } else { FillImageMode::Tile }, ..Fill::default() };
+            if mode == InsMode::Page {
+                let style = w.cur_page_style();
+                w.apply(now, |d| {
+                    if let Some(ps) = d.styles.page_style_mut(&style) {
+                        ps.p.fill = fill;
+                    }
+                });
+            } else {
+                w.set_para(&ParaProps { fill: Some(fill), ..Default::default() }, now);
+            }
+        }
+    }
+}
+
 /// Fügt das Element einer Kachel ein.
-fn insert(w: &mut Writer, sh: &mut Shared, ctx: &egui::Context, e: &Entry) {
+fn insert(w: &mut Writer, sh: &mut Shared, ctx: &egui::Context, e: &Entry, mode: InsMode) {
     if w.read_only() {
         sh.toast("Das Dokument ist schreibgeschützt.");
         return;
@@ -375,6 +541,31 @@ fn insert(w: &mut Writer, sh: &mut Shared, ctx: &egui::Context, e: &Entry) {
             }
             id
         }),
+        Entry::Clip(cid) => {
+            match mode {
+                InsMode::Copy | InsMode::Link => w.apply(now, |d| frames::insert_clip(d, at, cid)),
+                _ => {
+                    if let Some(png) = clip_png(cid) {
+                        insert_art(w, sh, mode, png, "");
+                    }
+                    0
+                }
+            }
+        }
+        Entry::User(ti, ii) => {
+            let img = w.side.gallery.themes.as_ref().and_then(|t| t.get(*ti)).and_then(|t| t.images.get(*ii)).cloned();
+            match img.and_then(|im| crate::ui::editor::clip::b64_decode(&im.png).map(|b| (b, im.src))) {
+                Some((png, src)) => insert_art(w, sh, mode, png, &src),
+                None => sh.toast("Das Bild konnte nicht geladen werden."),
+            }
+            0
+        }
+        Entry::Image(f) if matches!(mode, InsMode::Page | InsMode::Para) => {
+            if let Some(b) = w.doc.images.files.get(f).cloned() {
+                insert_art(w, sh, mode, b, "");
+            }
+            return;
+        }
         Entry::Image(f) => {
             let Some((nw, nh)) = w.doc.images.files.get(f).and_then(|b| image::load_from_memory(b).ok()).map(|im| (im.width() as f32 * 0.75, im.height() as f32 * 0.75)) else {
                 sh.toast("Das Bild konnte nicht geladen werden.");
@@ -442,6 +633,12 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
         st.thumb_key = (p.accent, p.dark);
     }
     st.cat = st.cat.min(CATS.len() - 1);
+    if st.themes.is_none() {
+        st.themes = Some(load_themes(sh));
+    }
+    let n_user = st.themes.as_ref().map(|t| t.len()).unwrap_or(0);
+    st.user = st.user.min(n_user.saturating_sub(1));
+    st.theme = st.theme.min(clipart::THEMES.len() - 1);
 
     widgets::text(ui, &mut st.query, "Galerie durchsuchen …");
     let q = st.query.trim().to_lowercase();
@@ -458,12 +655,89 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
         ui.add_space(sp::XS);
     }
 
+    // Clipart-Themen und eigene Themen
+    let mut user_act: Option<UserAct> = None;
+    if q.is_empty() && st.cat == C_CLIP {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+            for (i, t) in clipart::THEMES.iter().enumerate() {
+                if style::chip(ui, t.name, st.theme == i, 24.0).clicked() {
+                    st.theme = i;
+                }
+            }
+        });
+        ui.add_space(sp::XS);
+    }
+    if q.is_empty() && st.cat == C_USER {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+            let names: Vec<String> = st.themes.as_ref().map(|t| t.iter().map(|x| x.name.clone()).collect()).unwrap_or_default();
+            for (i, n) in names.iter().enumerate() {
+                if style::chip(ui, n, st.user == i, 24.0).clicked() {
+                    st.user = i;
+                }
+            }
+        });
+        if let Some((rename, text)) = st.name_edit.as_mut() {
+            let rename = *rename;
+            ui.horizontal(|ui| {
+                widgets::text(ui, text, if rename { "Neuer Name" } else { "Name des Themas" });
+                if ui.add_enabled(!text.trim().is_empty(), egui::Button::new("OK")).clicked() {
+                    user_act = Some(if rename { UserAct::Rename(text.trim().to_string()) } else { UserAct::New(text.trim().to_string()) });
+                }
+                if ui.button("Abbrechen").clicked() {
+                    user_act = Some(UserAct::Cancel);
+                }
+            });
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Neues Thema").clicked() {
+                    st.name_edit = Some((false, String::new()));
+                }
+                let has = n_user > 0;
+                if ui.add_enabled(has, egui::Button::new("Umbenennen")).clicked() {
+                    let cur = st.themes.as_ref().and_then(|t| t.get(st.user)).map(|t| t.name.clone()).unwrap_or_default();
+                    st.name_edit = Some((true, cur));
+                }
+                if ui.add_enabled(has, egui::Button::new("Löschen")).clicked() {
+                    user_act = Some(UserAct::Delete);
+                }
+                if ui.add_enabled(has, egui::Button::new("Bild hinzufügen …")).clicked() {
+                    user_act = Some(UserAct::AddImage);
+                }
+            });
+        }
+        ui.add_space(sp::XS);
+    }
+    if q.is_empty() && matches!(st.cat, C_IMAGES | C_CLIP | C_USER) {
+        let modes = [(InsMode::Copy, "Kopie"), (InsMode::Link, "Verknüpfung"), (InsMode::Page, "Seite"), (InsMode::Para, "Absatz")];
+        ui.label(egui::RichText::new("Einfügen als (Kopie, Verknüpfung mit der Datei, Hintergrund der Seite oder des Absatzes)").size(fs::SMALL).color(c(p.dim)));
+        widgets::seg(ui, &mut st.mode, &modes);
+        ui.add_space(sp::XS);
+    }
+
     // Kacheln der Kategorie bzw. aller Kategorien bei Suche
-    let list: Vec<Tile> = if q.is_empty() {
+    let list: Vec<Tile> = if q.is_empty() && st.cat == C_CLIP {
+        let th = &clipart::THEMES[st.theme];
+        th.motifs.iter().map(|m| Tile { name: m.name.to_string(), entry: Entry::Clip(clipart::id_of(th, m)) }).collect()
+    } else if q.is_empty() && st.cat == C_USER {
+        let ti = st.user;
+        st.themes.as_ref().and_then(|t| t.get(ti)).map(|t| t.images.iter().enumerate().map(|(i, im)| Tile { name: im.name.clone(), entry: Entry::User(ti, i) }).collect()).unwrap_or_default()
+    } else if q.is_empty() {
         tiles(st.cat, w)
     } else {
         let mut v: Vec<Tile> = Vec::new();
+        for th in clipart::THEMES {
+            for m in th.motifs {
+                if m.name.to_lowercase().contains(&q) || th.name.to_lowercase().contains(&q) {
+                    v.push(Tile { name: m.name.to_string(), entry: Entry::Clip(clipart::id_of(th, m)) });
+                }
+            }
+        }
         for ci in 0..CATS.len() {
+            if matches!(ci, C_CLIP | C_USER) {
+                continue;
+            }
             for t in tiles(ci, w) {
                 if t.name.to_lowercase().contains(&q) && !v.iter().any(|x| x.entry == t.entry && x.name == t.name) {
                     v.push(t);
@@ -477,6 +751,8 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
             "Nichts gefunden."
         } else if st.cat == C_IMAGES {
             "Im Dokument gibt es noch keine Bilder. Füge zuerst ein Bild ein, dann kannst du es hier wiederverwenden."
+        } else if st.cat == C_USER {
+            if n_user == 0 { "Lege mit „Neues Thema“ ein eigenes Thema an und füge Bilder hinzu. Sie bleiben in den Einstellungen gespeichert." } else { "Dieses Thema ist noch leer. Mit „Bild hinzufügen …“ kommen eigene Bilder hinein." }
         } else {
             "Hier gibt es nichts."
         };
@@ -508,8 +784,53 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
             });
         }
     });
+    let mode = st.mode;
+    // Aktionen für eigene Themen
+    if let Some(a) = user_act {
+        let mut themes = st.themes.take().unwrap_or_default();
+        let mut save = true;
+        match a {
+            UserAct::Cancel => {
+                st.name_edit = None;
+                save = false;
+            }
+            UserAct::New(n) => {
+                themes.push(UserTheme { name: n, images: Vec::new() });
+                st.user = themes.len() - 1;
+                st.name_edit = None;
+            }
+            UserAct::Rename(n) => {
+                if let Some(t) = themes.get_mut(st.user) {
+                    t.name = n;
+                }
+                st.name_edit = None;
+            }
+            UserAct::Delete => {
+                if st.user < themes.len() {
+                    themes.remove(st.user);
+                }
+            }
+            UserAct::AddImage => {
+                save = false;
+                sh.reqs.push(crate::app::Req::PickOpen { purpose: crate::app::PickPurpose::Writer(super::super::files::Pick::GalleryImage(st.user)), kinds: vec![crate::platform::FileKind::Image] });
+            }
+        }
+        if save {
+            save_themes(sh, &themes);
+        }
+        st.themes = Some(themes);
+    }
     w.side.gallery = st;
     if let Some(e) = pick {
-        insert(w, sh, &ctx, &e);
+        insert(w, sh, &ctx, &e, mode);
     }
+}
+
+/// Aktionen der Schaltflächen bei „Meine Themen“.
+enum UserAct {
+    New(String),
+    Rename(String),
+    Delete,
+    AddImage,
+    Cancel,
 }

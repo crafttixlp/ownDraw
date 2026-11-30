@@ -107,6 +107,9 @@ pub struct PasteSpecialDlg {
     kind: PasteKind,
     has_clip: bool,
     has_html: bool,
+    /// Bild aus der System-Zwischenablage (Breite, Höhe, RGBA); `loaded` = schon abgefragt.
+    img: Option<(u32, u32, Vec<u8>)>,
+    loaded: bool,
 }
 
 impl PasteSpecialDlg {
@@ -114,7 +117,7 @@ impl PasteSpecialDlg {
     pub fn new(w: &Writer) -> Self {
         let has_clip = w.clip.is_some();
         let has_html = w.clip.as_ref().is_some_and(|(t, _)| t.contains('<') && t.contains('>'));
-        PasteSpecialDlg { kind: if has_clip { PasteKind::Formatted } else { PasteKind::Plain }, has_clip, has_html }
+        PasteSpecialDlg { kind: if has_clip { PasteKind::Formatted } else { PasteKind::Plain }, has_clip, has_html, img: None, loaded: false }
     }
 }
 
@@ -132,13 +135,25 @@ fn request_paste(w: &mut Writer, sh: &mut Shared, ctx: &egui::Context, plain: bo
 
 impl Dialog for PasteSpecialDlg {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        if !self.loaded {
+            self.loaded = true;
+            self.img = match sh.platform.clipboard_get() {
+                Some(crate::platform::ClipData::Image { w, h, rgba }) if w > 0 && h > 0 => Some((w, h, rgba)),
+                Some(crate::platform::ClipData::Items { image: Some((w, h, rgba)), .. }) if w > 0 && h > 0 && !self.has_clip => Some((w, h, rgba)),
+                _ => None,
+            };
+            if self.img.is_some() && !self.has_clip {
+                self.kind = PasteKind::Image;
+            }
+        }
+        let has_img = self.img.is_some();
         let done = widgets::Dlg::new("w-pastespecial", "Inhalte einfügen").width(480.0).ok("Einfügen").show(ctx, |ui| {
             widgets::group(ui, "Als was einfügen?", |ui| {
                 let items = [
                     (PasteKind::Formatted, "Formatierter Text", "Mit Schrift, Farben, Tabellen und Bildern, wenn es von hier kommt.", true),
                     (PasteKind::Plain, "Unformatierter Text", "Nur die Buchstaben, im Format der Einfügestelle.", true),
                     (PasteKind::Html, "HTML", "Den kopierten Text als Webseite lesen und mit Formaten einfügen.", self.has_html),
-                    (PasteKind::Image, "Bild", "Ein kopiertes Bild einfügen. Das kann OwnDraw hier noch nicht aus der Zwischenablage lesen – nutze „Einfügen ▸ Bild“.", false),
+                    (PasteKind::Image, "Bild", "Ein kopiertes Bild aus der Zwischenablage des Geräts einfügen.", has_img),
                 ];
                 for (k, l, h, on) in items {
                     ui.add_enabled_ui(on, |ui| widgets::radio(ui, &mut self.kind, k, l));
@@ -167,7 +182,21 @@ impl Dialog for PasteSpecialDlg {
                             files::insert_doc(w, d, imgs, now);
                         }
                     }
-                    PasteKind::Image => {}
+                    PasteKind::Image => match self.img.take() {
+                        Some((iw, ih, rgba)) => {
+                            let mut png = Vec::new();
+                            let ok = image::RgbaImage::from_raw(iw, ih, rgba).is_some_and(|im| image::DynamicImage::ImageRgba8(im).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).is_ok());
+                            match ok {
+                                true => {
+                                    if let Err(e) = w.insert_image_bytes(&png, now) {
+                                        sh.toast(&e);
+                                    }
+                                }
+                                false => sh.toast("Das Bild aus der Zwischenablage ist nicht lesbar."),
+                            }
+                        }
+                        None => sh.toast("In der Zwischenablage ist kein Bild."),
+                    },
                 }
                 false
             }

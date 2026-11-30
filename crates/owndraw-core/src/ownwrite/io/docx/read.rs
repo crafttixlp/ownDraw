@@ -688,6 +688,9 @@ impl<'a> R<'a> {
                     if let Some(f) = wa(c, "fill") {
                         p.bg = Some(if f == "auto" { 0 } else { color_from_hex(f) });
                     }
+                    if let Some(fl) = shd_to_fill(wa(c, "val").unwrap_or(""), wa(c, "color").unwrap_or("auto"), wa(c, "fill").unwrap_or("auto")) {
+                        p.fill = Some(fl);
+                    }
                 }
                 "pBdr" => {
                     let mut b = Borders::default();
@@ -1961,6 +1964,11 @@ impl<'a> R<'a> {
                     }
                     if let Some(s) = wa_shd(p) {
                         shd = Some(s);
+                    }
+                    if let Some(sh) = ch(p, "shd") {
+                        if let Some(fl) = shd_to_fill(wa(sh, "val").unwrap_or(""), wa(sh, "color").unwrap_or("auto"), wa(sh, "fill").unwrap_or("auto")) {
+                            cp.fill = fl;
+                        }
                     }
                     if let Some(m) = ch(p, "tcMar") {
                         pad = Some(mar_of(m, cell_mar));

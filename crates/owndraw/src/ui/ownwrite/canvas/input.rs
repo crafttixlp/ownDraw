@@ -115,7 +115,15 @@ fn dropdown_popup(w: &mut Writer, ui: &egui::Ui, sh: &mut Shared) {
 fn hover_tip(w: &mut Writer, resp: &egui::Response, p: Pos2) {
     let Some((_, _, _, h)) = hit_at(w, p) else { return };
     let tip = if let Some(fid) = h.frame.filter(|f| !is_text_frame(w, *f)) {
-        w.d.frames.get(&fid).map(|f| f.link.trim().to_string()).filter(|l| !l.is_empty()).map(|l| format!("Strg+Klick öffnet: {l}"))
+        let (_, px, py) = w.geo.to_page(p);
+        let area_link = match (w.d.frames.get(&fid), w.lay().frame_box(fid)) {
+            (Some(f), Some((_, fb))) => match &f.kind {
+                FrameKind::Image(im) if !im.map.is_empty() && fb.r.w > 0.0 && fb.r.h > 0.0 => owndraw_core::ownwrite::gfx::map_hit(&im.map, (px - fb.r.x) / fb.r.w, (py - fb.r.y) / fb.r.h, fb.r.w, fb.r.h).map(|a| a.href.trim().to_string()).filter(|l| !l.is_empty()),
+                _ => None,
+            },
+            _ => None,
+        };
+        area_link.or_else(|| w.d.frames.get(&fid).map(|f| f.link.trim().to_string()).filter(|l| !l.is_empty())).map(|l| format!("Strg+Klick öffnet: {l}"))
     } else if !h.on_text {
         None
     } else if let Some((_, _, url)) = edit::link_at(&w.d, h.pos) {
@@ -476,9 +484,58 @@ fn pointer(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Shared, r
 fn press(w: &mut Writer, st: &mut State, sh: &mut Shared, ctx: &egui::Context, p: Pos2, count: u8, mods: egui::Modifiers, ro: bool, k: f32) {
     let now = sh.now;
     let Some((pg, x, y, h)) = hit_at(w, p) else { return };
+    if let Some(curve) = w.poly_tool().filter(|_| !ro) {
+        // Doppelklick beendet den offenen Pfad (der erste Klick hat schon einen Punkt gesetzt)
+        if count >= 2 {
+            w.finish_poly(false, now);
+            return;
+        }
+        if !w.poly_click(pg, x, y, k, now) && curve {
+            st.drag = Some(Drag::PolyHandle);
+        }
+        return;
+    }
     if w.draw_tool.is_some() && !ro {
         st.drag = Some(Drag::Draw { page: pg, x, y, start: p });
         return;
+    }
+    // Gelber Ziehpunkt einer Form
+    if !ro {
+        if let Some((id, pi, (hx, hy))) = w.adj_handle() {
+            let org = w.geo.pages.get(pi).map(|r| r.min).unwrap_or(egui::Pos2::ZERO);
+            if (org + egui::vec2(hx, hy) * k - p).length() < 9.0 {
+                w.begin(Edit::Other, now);
+                st.drag = Some(Drag::Adj { id });
+                return;
+            }
+        }
+    }
+    // Punkte bearbeiten: Knoten oder Griffe anfassen
+    if let Some((id, _)) = w.edit_pts.filter(|_| !ro) {
+        if let Some((pi, pts)) = w.node_points(id) {
+            let org = w.geo.pages.get(pi).map(|r| r.min).unwrap_or(egui::Pos2::ZERO);
+            let scr = |q: (f32, f32)| org + egui::vec2(q.0, q.1) * k;
+            let sel = w.edit_pts.map(|e| e.1).unwrap_or(0);
+            let mut best: Option<(f32, usize, u8)> = None;
+            for (i, n) in pts.iter().enumerate() {
+                for which in [0u8, 1, 2] {
+                    // Griffe nur am gewählten Knoten (und nur, wenn sie vom Knoten abweichen)
+                    if which > 0 && (i != sel || n[which as usize] == n[0]) {
+                        continue;
+                    }
+                    let d = (scr(n[which as usize]) - p).length();
+                    if d < 9.0 && best.is_none_or(|b| d < b.0) {
+                        best = Some((d, i, which));
+                    }
+                }
+            }
+            if let Some((_, idx, which)) = best {
+                w.edit_pts = Some((id, idx));
+                w.begin(Edit::Other, now);
+                st.drag = Some(Drag::Node { id, idx, which });
+                return;
+            }
+        }
     }
     // Tabellengrenzen
     if !ro && h.frame.is_none_or(|f| is_text_frame(w, f)) {
@@ -507,7 +564,20 @@ fn press(w: &mut Writer, st: &mut State, sh: &mut Shared, ctx: &egui::Context, p
             d < 5.0 / k
         });
         // Objekt mit Hyperlink: Strg+Klick (bzw. Klick beim Lesen) öffnet ihn
-        let flink = w.d.frames.get(&fid).map(|f| f.link.trim().to_string()).unwrap_or_default();
+        let mut flink = w.d.frames.get(&fid).map(|f| f.link.trim().to_string()).unwrap_or_default();
+        // ImageMap: ein Bereich des Bilds hat Vorrang vor dem Link des ganzen Bilds
+        if let (Some(f), Some((_, fb))) = (w.d.frames.get(&fid), w.lay().frame_box(fid)) {
+            if let FrameKind::Image(im) = &f.kind {
+                if !im.map.is_empty() && fb.r.w > 0.0 && fb.r.h > 0.0 {
+                    let (fx, fy) = ((x - fb.r.x) / fb.r.w, (y - fb.r.y) / fb.r.h);
+                    if let Some(a) = owndraw_core::ownwrite::gfx::map_hit(&im.map, fx, fy, fb.r.w, fb.r.h) {
+                        if !a.href.trim().is_empty() {
+                            flink = a.href.trim().to_string();
+                        }
+                    }
+                }
+            }
+        }
         if !flink.is_empty() && !text && count == 1 && (mods.command || ro) {
             open_link(w, sh, &flink);
             return;
@@ -836,6 +906,20 @@ fn drag_step(w: &mut Writer, st: &mut State, ui: &egui::Ui, sh: &mut Shared, d: 
             w.reveal = false;
         }
         Drag::Draw { .. } => ui.ctx().request_repaint(),
+        Drag::Adj { id } => {
+            let (_, x, _) = w.geo.to_page(p);
+            w.adj_set(id, x);
+            w.relayout();
+        }
+        Drag::PolyHandle => {
+            let (_, x, y) = w.geo.to_page(p);
+            w.poly_drag(x, y);
+        }
+        Drag::Node { id, idx, which } => {
+            let (_, x, y) = w.geo.to_page(p);
+            w.node_move(id, idx, which, x, y);
+            w.relayout();
+        }
     }
 }
 
@@ -897,6 +981,7 @@ fn drag_end(w: &mut Writer, st: &mut State, sh: &mut Shared, d: Drag, p: Option<
             }
         }
         Drag::Block { .. } => {}
+        Drag::Node { .. } | Drag::Adj { .. } => w.changed(now),
         Drag::Draw { page, x, y, start } => {
             let Some(tool) = w.draw_tool.take() else { return };
             let p = p.unwrap_or(start);
@@ -913,6 +998,7 @@ fn drag_end(w: &mut Writer, st: &mut State, sh: &mut Shared, d: Drag, p: Option<
                 DrawTool::Frame => frames::insert_frame(&mut w.d, pos, Frame { w: if big { dw } else { 113.4 }, h: if big { dh } else { 56.7 }, anchor: Anchor::Para, ..Default::default() }),
                 DrawTool::TextBox => frames::insert_textbox(&mut w.d, pos, if big { dw } else { 0.0 }, if big { dh } else { 0.0 }),
                 DrawTool::Shape(kind) => frames::insert_shape(&mut w.d, pos, kind),
+                DrawTool::Poly { .. } => 0,
             };
             if fid == 0 {
                 w.changed(now);
@@ -960,6 +1046,51 @@ fn ghost(w: &Writer, st: &State, ui: &egui::Ui) {
         let q = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
         pt.extend(egui::Shape::dashed_line(&q, Stroke::new(1.5, c(pal.accent)), 5.0, 3.0));
     };
+    // Polygon/Kurve im Entstehen und Knoten beim Bearbeiten
+    if !w.poly.is_empty() {
+        if let Some(pr) = w.geo.pages.get(w.poly_page) {
+            let k = w.geo.k;
+            let scr = |x: f32, y: f32| pr.min + Vec2::new(x, y) * k;
+            let mut pts: Vec<Pos2> = w.poly.iter().map(|n| scr(n.x, n.y)).collect();
+            pts.push(p);
+            pt.add(egui::Shape::line(pts, Stroke::new(1.5, c(pal.accent))));
+            for (i, n) in w.poly.iter().enumerate() {
+                let q = scr(n.x, n.y);
+                pt.circle(q, if i == 0 { 5.0 } else { 3.5 }, c(0xFFFFFFFF), Stroke::new(1.5, c(pal.accent)));
+                if n.has_handles() {
+                    pt.line_segment([q, scr(n.x + n.ox, n.y + n.oy)], Stroke::new(1.0, c(pal.accent)));
+                    pt.circle_filled(scr(n.x + n.ox, n.y + n.oy), 2.5, c(pal.accent));
+                }
+            }
+        }
+    }
+    if let Some((_, pi, (hx, hy))) = w.adj_handle() {
+        if let Some(pr) = w.geo.pages.get(pi) {
+            let q = pr.min + Vec2::new(hx, hy) * w.geo.k;
+            pt.add(egui::Shape::convex_polygon(vec![q + Vec2::new(0.0, -6.0), q + Vec2::new(6.0, 0.0), q + Vec2::new(0.0, 6.0), q + Vec2::new(-6.0, 0.0)], c(0xFFFACC15), Stroke::new(1.0, c(0xFF92400E))));
+        }
+    }
+    if let Some((id, sel)) = w.edit_pts.filter(|(id, _)| w.sel_frame() == Some(*id)) {
+        if let Some((pi, pts)) = w.node_points(id) {
+            if let Some(pr) = w.geo.pages.get(pi) {
+                let k = w.geo.k;
+                let scr = |q: (f32, f32)| pr.min + Vec2::new(q.0, q.1) * k;
+                for (i, n) in pts.iter().enumerate() {
+                    let q = scr(n[0]);
+                    if i == sel {
+                        for h in [n[1], n[2]] {
+                            if h != n[0] {
+                                pt.line_segment([q, scr(h)], Stroke::new(1.0, c(pal.accent)));
+                                pt.circle(scr(h), 3.5, c(pal.accent), Stroke::new(1.0, c(0xFFFFFFFF)));
+                            }
+                        }
+                    }
+                    let r = Rect::from_center_size(q, Vec2::splat(if i == sel { 9.0 } else { 7.0 }));
+                    pt.rect(r, egui::CornerRadius::ZERO, if i == sel { c(pal.accent) } else { c(0xFFFFFFFF) }, Stroke::new(1.5, c(pal.accent)), egui::StrokeKind::Inside);
+                }
+            }
+        }
+    }
     match &st.drag {
         Some(Drag::Draw { start, .. }) => {
             let r = Rect::from_two_pos(*start, p);

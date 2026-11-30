@@ -19,6 +19,10 @@ fn prefix_of(k: &FrameKind) -> &'static str {
         FrameKind::Formula { .. } => "Formel",
         FrameKind::Chart { .. } => "Diagramm",
         FrameKind::Fontwork { .. } => "Schriftgrafik",
+        FrameKind::Code { kind, .. } => if kind.is_qr() { "QR-Code" } else { "Strichcode" },
+        FrameKind::Signature { .. } => "Signaturzeile",
+        FrameKind::Path { .. } => "Pfad",
+        FrameKind::Clip { .. } => "Clipart",
     }
 }
 
@@ -87,6 +91,7 @@ pub fn insert_textbox(doc: &mut Doc, pos: Pos, w: f32, h: f32) -> u32 {
 
 /// Fügt eine Form ein (Größe und Farben je Form; Linien und Pfeile ohne Füllung).
 pub fn insert_shape(doc: &mut Doc, pos: Pos, kind: ShapeKind) -> u32 {
+    use super::shapes::Cat;
     let (w, h) = match kind {
         ShapeKind::Line => (150.0, 30.0),
         ShapeKind::Arrow | ShapeKind::ArrowLeft | ShapeKind::DoubleArrow => (150.0, 40.0),
@@ -94,18 +99,61 @@ pub fn insert_shape(doc: &mut Doc, pos: Pos, kind: ShapeKind) -> u32 {
         ShapeKind::Rect | ShapeKind::Round | ShapeKind::Callout => (140.0, 80.0),
         ShapeKind::Ellipse | ShapeKind::Cloud => (130.0, 80.0),
         ShapeKind::Bracket | ShapeKind::Brace => (30.0, 100.0),
+        ShapeKind::Std(s) => match s.def().cat {
+            Cat::Arrow => (130.0, 70.0),
+            Cat::Callout => (140.0, 90.0),
+            Cat::Flow => (120.0, 70.0),
+            _ => (100.0, 100.0),
+        },
         _ => (100.0, 100.0),
     };
-    let open = matches!(kind, ShapeKind::Line | ShapeKind::Arrow | ShapeKind::ArrowLeft | ShapeKind::ArrowUp | ShapeKind::ArrowDown | ShapeKind::DoubleArrow | ShapeKind::Bracket | ShapeKind::Brace);
+    let open = kind.is_open() || matches!(kind, ShapeKind::Arrow | ShapeKind::ArrowLeft | ShapeKind::ArrowUp | ShapeKind::ArrowDown | ShapeKind::DoubleArrow);
     let fill = if open { 0 } else { 0xFFDBEAFE };
     let sw = if open { 2.0 } else { 1.5 };
     insert_frame(doc, pos, Frame { kind: FrameKind::Shape { shape: kind, fill, stroke: 0xFF1D4ED8, sw, story: 0 }, w, h, anchor: Anchor::AsChar, ..Default::default() })
 }
 
+/// Fügt einen QR-Code oder Strichcode ein.
+pub fn insert_code(doc: &mut Doc, pos: Pos, kind: super::barcode::CodeKind, content: &str, ecc: super::qr::Ecc) -> u32 {
+    let (w, h) = if kind.is_qr() { (100.0, 100.0) } else { (170.0, 70.0) };
+    let k = FrameKind::Code { kind, content: content.into(), ecc, quiet: true, fg: 0xFF000000, bg: 0xFFFFFFFF, text: true };
+    insert_frame(doc, pos, Frame { kind: k, w, h, keep_ratio: kind.is_qr(), anchor: Anchor::AsChar, alt: format!("{}: {}", kind.label(), content), ..Default::default() })
+}
+
+/// Fügt eine Signaturzeile ein.
+pub fn insert_signature(doc: &mut Doc, pos: Pos, name: &str, title: &str, email: &str, hint: &str) -> u32 {
+    let k = FrameKind::Signature { name: name.into(), title: title.into(), email: email.into(), hint: hint.into() };
+    insert_frame(doc, pos, Frame { kind: k, w: 220.0, h: 70.0, anchor: Anchor::AsChar, alt: "Signaturzeile".into(), ..Default::default() })
+}
+
+/// Fügt einen Pfad (Polygon/Kurve) ein. `abs` sind Knoten in beliebigen Einheiten (Griffe als Versatz); der Rahmen
+/// wird auf die Ausdehnung zugeschnitten.
+pub fn insert_path(doc: &mut Doc, pos: Pos, abs: &[super::gfx::PathNode], closed: bool) -> u32 {
+    if abs.len() < 2 {
+        return 0;
+    }
+    let (nodes, [_, _, w, h]) = super::gfx::normalize(abs);
+    let open = !closed;
+    let k = FrameKind::Path { nodes, closed, fill: if open { 0 } else { 0xFFDBEAFE }, stroke: 0xFF1D4ED8, sw: if open { 2.0 } else { 1.5 } };
+    insert_frame(doc, pos, Frame { kind: k, w: w.max(4.0), h: h.max(4.0), anchor: Anchor::AsChar, ..Default::default() })
+}
+
+/// Fügt eine mitgelieferte Clipart (`Thema/Name`) ein.
+pub fn insert_clip(doc: &mut Doc, pos: Pos, id: &str) -> u32 {
+    if super::clipart::find(id).is_none() {
+        return 0;
+    }
+    insert_frame(doc, pos, Frame { kind: FrameKind::Clip { id: id.into() }, w: 80.0, h: 80.0, keep_ratio: true, anchor: Anchor::AsChar, alt: id.rsplit('/').next().unwrap_or(id).into(), ..Default::default() })
+}
+
 /// Fügt ein Diagramm mit Beispieldaten ein (wie im alten Editor).
 pub fn insert_chart(doc: &mut Doc, pos: Pos, kind: ChartKind) -> u32 {
     let d = |r: &[&str]| r.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    let data = vec![d(&["", "2025", "2026"]), d(&["Q1", "12", "15"]), d(&["Q2", "18", "21"]), d(&["Q3", "9", "14"]), d(&["Q4", "22", "26"])];
+    let data = match kind {
+        ChartKind::Bubble => vec![d(&["", "Y1", "Größe1"]), d(&["1", "12", "5"]), d(&["2", "18", "12"]), d(&["3", "9", "8"]), d(&["4", "22", "20"])],
+        ChartKind::Stock => vec![d(&["", "Eröffnung", "Hoch", "Tief", "Schluss"]), d(&["Mo", "10", "14", "9", "13"]), d(&["Di", "13", "16", "12", "12"]), d(&["Mi", "12", "15", "11", "14"]), d(&["Do", "14", "18", "13", "17"])],
+        _ => vec![d(&["", "2025", "2026"]), d(&["Q1", "12", "15"]), d(&["Q2", "18", "21"]), d(&["Q3", "9", "14"]), d(&["Q4", "22", "26"])],
+    };
     insert_frame(doc, pos, Frame { kind: FrameKind::Chart { kind, title: "Diagramm".into(), data, legend: true }, w: 320.0, h: 200.0, anchor: Anchor::AsChar, ..Default::default() })
 }
 

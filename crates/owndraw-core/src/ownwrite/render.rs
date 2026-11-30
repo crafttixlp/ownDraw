@@ -522,7 +522,9 @@ pub fn bullet_img_ops(ops: &mut Vec<VOp>, l: &Line, m: &Seg, file: &str, imgs: &
 pub fn page_ops(doc: &Doc, lay: &Layout, page: usize, imgs: &Images) -> Vec<VOp> {
     let mut ops = Vec::new();
     let Some(pg) = lay.pages.get(page) else { return ops };
-    if pg.bg != 0 {
+    if pg.bg_fill.is_set() {
+        ops.extend(super::fill::fill_rect_ops(&pg.bg_fill, 0.0, 0.0, pg.w, pg.h, imgs));
+    } else if pg.bg != 0 {
         rect_op(&mut ops, 0.0, 0.0, pg.w, pg.h, col(pg.bg, 0));
     }
     watermark_ops(&mut ops, doc, pg);
@@ -530,6 +532,7 @@ pub fn page_ops(doc: &Doc, lay: &Layout, page: usize, imgs: &Images) -> Vec<VOp>
     for it in &pg.items {
         match it {
             Item::Fill { r, color } => rect_op(&mut ops, r.x, r.y, r.right(), r.bottom(), col(*color, 0)),
+            Item::Area { r, fill } => ops.extend(super::fill::fill_rect_ops(fill, r.x, r.y, r.w, r.h, imgs)),
             Item::Stroke { x0, y0, x1, y1, w, color, style } => line_ops(&mut ops, *x0, *y0, *x1, *y1, *w, col(*color, INK), *style),
             Item::ClipStart(r) => {
                 ops.push(VOp::Save);

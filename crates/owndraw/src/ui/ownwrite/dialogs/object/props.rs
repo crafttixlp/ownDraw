@@ -68,6 +68,9 @@ pub struct FramePropsDlg {
     text_w: f32,
     text_h: f32,
     fill_tr: f32,
+    /// Bearbeitete Fläche (Form: Füllung der Form, sonst Hintergrund).
+    fill_ed: owndraw_core::ownwrite::Fill,
+    imgs: std::sync::Arc<owndraw_core::ownwrite::io::Images>,
     taken: Vec<String>,
     tex: Cache,
 }
@@ -109,7 +112,7 @@ impl FramePropsDlg {
             tabs.push(Tab::Cols);
         }
         tabs.extend([Tab::Extra, Tab::Link]);
-        let mut d = FramePropsDlg { id, at: super::ins_pos(w), title, orig: f.clone(), f, tab: 0, tabs, ratio: 1.0, rel_w: false, rel_h: false, text_w, text_h, fill_tr: 0.0, taken, tex: None };
+        let mut d = FramePropsDlg { id, at: super::ins_pos(w), title, orig: f.clone(), f, tab: 0, tabs, ratio: 1.0, rel_w: false, rel_h: false, text_w, text_h, fill_tr: 0.0, fill_ed: Default::default(), imgs: std::sync::Arc::new(w.doc.images.files.clone()), taken, tex: None };
         d.sync();
         d
     }
@@ -117,6 +120,26 @@ impl FramePropsDlg {
     /// Hilfswerte aus `f` neu ableiten (Seitenverhältnis, Füll-Transparenz).
     fn sync(&mut self) {
         self.ratio = if self.f.w > 0.0 { self.f.h / self.f.w } else { 1.0 };
+        let a = self.f.bg >> 24;
+        self.fill_tr = if a == 0 { 0.0 } else { 100.0 - a as f32 * 100.0 / 255.0 };
+        let legacy = match &self.f.kind {
+            FrameKind::Shape { fill, .. } | FrameKind::Path { fill, .. } => *fill,
+            _ => self.f.bg,
+        };
+        self.fill_ed = owndraw_core::ownwrite::Fill::eff(legacy, &self.f.fill);
+    }
+
+    /// Bearbeitete Fläche in den Rahmen übernehmen (altes Farbfeld und erweiterte Fläche).
+    fn store_fill(&mut self) {
+        let (legacy, fl) = self.fill_ed.clone().store();
+        self.f.fill = fl;
+        match &mut self.f.kind {
+            FrameKind::Shape { fill, .. } | FrameKind::Path { fill, .. } => *fill = legacy,
+            _ => self.f.bg = legacy,
+        }
+    }
+
+    fn sync_tr(&mut self) {
         let a = self.f.bg >> 24;
         self.fill_tr = if a == 0 { 0.0 } else { 100.0 - a as f32 * 100.0 / 255.0 };
     }
@@ -474,7 +497,24 @@ impl FramePropsDlg {
     // ---------------------------------------------------------------- Umrandung, Fläche
 
     fn tab_fill(&mut self, ui: &mut Ui) {
-        wd::group(ui, "Hintergrund", |ui| {
+        let shape = matches!(self.f.kind, FrameKind::Shape { .. } | FrameKind::Path { .. });
+        if shape {
+            wd::group(ui, "Füllung der Form", |ui| {
+                let imgs = self.imgs.clone();
+                if wd::fill_edit(ui, "w-fp-fill", &mut self.fill_ed, &imgs) {
+                    self.store_fill();
+                }
+            });
+        }
+        wd::group(ui, if shape { "Hintergrund hinter der Form" } else { "Hintergrund" }, |ui| {
+            if !shape {
+                let imgs = self.imgs.clone();
+                if wd::fill_edit(ui, "w-fp-fill", &mut self.fill_ed, &imgs) {
+                    self.store_fill();
+                    self.sync_tr();
+                }
+                return;
+            }
             let mut col = if self.f.bg >> 24 == 0 { None } else { Some(self.f.bg) };
             wd::row(ui, "Farbe", |ui| {
                 if wd::color_btn(ui, "w-fp-bg", &mut col, "Keine Füllung") {
@@ -492,14 +532,25 @@ impl FramePropsDlg {
                 });
             });
         });
-        if let FrameKind::Shape { fill, stroke, sw, .. } = &mut self.f.kind {
-            wd::group(ui, "Form", |ui| {
-                let mut f = if *fill >> 24 == 0 { None } else { Some(*fill) };
-                wd::row(ui, "Füllung", |ui| {
-                    if wd::color_btn(ui, "w-fp-shfill", &mut f, "Keine Füllung") {
-                        *fill = f.unwrap_or(0);
-                    }
+        // Ziehpunkt der Form als Regler (auf der Seite zieht man den gelben Punkt)
+        if let FrameKind::Shape { shape: owndraw_core::ownwrite::ShapeKind::Std(s), .. } = &self.f.kind {
+            if s.def().handle != owndraw_core::ownwrite::shapes::Handle::None {
+                let a0 = s.def().a0;
+                wd::group(ui, "Form anpassen", |ui| {
+                    wd::row(ui, "Ziehpunkt", |ui| {
+                        let mut v = self.f.adj.unwrap_or(a0) * 100.0;
+                        if ui.add(egui::Slider::new(&mut v, 0.0..=100.0).suffix(" %").integer().clamping(egui::SliderClamping::Never)).changed() {
+                            self.f.adj = Some(if v.is_finite() { (v / 100.0).clamp(0.0, 1.0) } else { a0 });
+                        }
+                        if ui.small_button("Standard").clicked() {
+                            self.f.adj = None;
+                        }
+                    });
                 });
+            }
+        }
+        if let FrameKind::Shape { stroke, sw, .. } | FrameKind::Path { stroke, sw, .. } = &mut self.f.kind {
+            wd::group(ui, "Linie", |ui| {
                 let mut s = if *stroke >> 24 == 0 { None } else { Some(*stroke) };
                 wd::row(ui, "Linie", |ui| {
                     if wd::color_btn(ui, "w-fp-shline", &mut s, "Keine Linie") {

@@ -673,6 +673,7 @@ impl<'a> Rd<'a> {
                     }
                 }
                 p.bg = at(pl, "background-color").and_then(color).unwrap_or(0);
+                p.fill = fill_from(at(pl, "ow-fill"));
                 p.borders = borders(&pl).unwrap_or_default();
                 if let Some(c) = child(pl, "columns") {
                     p.cols = columns(c);
@@ -767,6 +768,7 @@ impl<'a> Rd<'a> {
             h.margin_l = at_len(pp, "margin-left").unwrap_or(0.0);
             h.margin_r = at_len(pp, "margin-right").unwrap_or(0.0);
             h.bg = at(pp, "background-color").and_then(color).unwrap_or(0);
+            h.fill = fill_from(at(pp, "ow-fill"));
             h.borders = borders(&pp).unwrap_or_default();
         }
         h

@@ -4,6 +4,7 @@
 use super::engine::Pass;
 use super::para::{self, fin, is_dark, Geo, PLine, Prep, K};
 use super::*;
+use crate::ownwrite::fill::Fill;
 use crate::ownwrite::model::*;
 use crate::ownwrite::props::*;
 use std::hash::{Hash, Hasher};
@@ -32,7 +33,7 @@ pub(super) struct Sink {
 /// Verschiebt ein Zeichenelement.
 pub(super) fn shift_item(it: &mut Item, dx: f32, dy: f32) {
     match it {
-        Item::Fill { r, .. } | Item::ClipStart(r) => {
+        Item::Fill { r, .. } | Item::Area { r, .. } | Item::ClipStart(r) => {
             r.x += dx;
             r.y += dy;
         }
@@ -79,6 +80,16 @@ fn split_items(v: Vec<Item>, y: f32, a: &mut Vec<Item>, b: &mut Vec<Item>) {
                 } else {
                     a.push(Item::Fill { r: Rect::new(r.x, r.y, r.w, y - r.y), color });
                     b.push(Item::Fill { r: Rect::new(r.x, y, r.w, r.bottom() - y), color });
+                }
+            }
+            Item::Area { r, fill } => {
+                if r.bottom() <= y + 0.01 {
+                    a.push(Item::Area { r, fill });
+                } else if r.y >= y - 0.01 {
+                    b.push(Item::Area { r, fill });
+                } else {
+                    a.push(Item::Area { r: Rect::new(r.x, r.y, r.w, y - r.y), fill: fill.clone() });
+                    b.push(Item::Area { r: Rect::new(r.x, y, r.w, r.bottom() - y), fill });
                 }
             }
             Item::ClipStart(r) => {
@@ -309,6 +320,7 @@ fn next_free_y(excl: &[Excl], ax0: f32, ax1: f32, y: f32, h: f32) -> Option<f32>
 #[derive(Clone, Debug)]
 pub(super) struct Deco {
     pub bg: u32,
+    pub fill: Fill,
     pub bd: Borders,
     pub il: f32,
     pub ir: f32,
@@ -378,7 +390,7 @@ pub(super) struct Flow {
     /// Aktueller Bereich (Section), seine Einzüge und offene Hintergrundfläche (Farbe, y, Index).
     pub sec: u32,
     pub sec_ind: (f32, f32),
-    pub sec_bg: Option<(u32, f32, usize)>,
+    pub sec_bg: Option<(Fill, f32, usize)>,
     /// Höhe der Fußnoten in der aktuellen Spalte.
     pub note_h: f32,
     pub page_no: u32,
@@ -701,11 +713,13 @@ impl<'a> Pass<'a> {
                 emit_deco(&mut fl.sink, &d, fl.y, false);
             }
         }
-        if let Some((c, y0, idx)) = fl.sec_bg {
+        if let Some((c, y0, idx)) = fl.sec_bg.clone() {
             if fl.y > y0 + 0.01 {
                 let r = Rect::new(fl.x, y0, fl.w, fl.y - y0);
                 let i = idx.min(fl.sink.back.len());
-                fl.sink.back.insert(i, Item::Fill { r, color: c });
+                if let Some(it) = Item::area(r, 0, &c) {
+                    fl.sink.back.insert(i, it);
+                }
             }
         }
     }
@@ -783,12 +797,12 @@ impl<'a> Pass<'a> {
     /// Bereich (Section): Einzüge, Hintergrund, ggf. ausgeglichene Spalten.
     fn place_section(&mut self, fl: &mut Flow, s: u32, b: usize, e: usize, sec: u32, sd: &Section) {
         self.end_deco(fl);
-        let old = (fl.sec, fl.sec_ind, fl.sec_bg);
+        let old = (fl.sec, fl.sec_ind, fl.sec_bg.clone());
         fl.sec = sec;
         fl.sec_ind = (old.1 .0 + fin(sd.indent_l, 0.0).clamp(-1000.0, 1000.0), old.1 .1 + fin(sd.indent_r, 0.0).clamp(-1000.0, 1000.0));
         fl.x = fl.base_x + fl.sec_ind.0;
         fl.w = (fl.base_w - fl.sec_ind.0 - fl.sec_ind.1).max(20.0);
-        fl.sec_bg = if sd.bg != 0 { Some((sd.bg, fl.y, fl.sink.back.len())) } else { None };
+        fl.sec_bg = Some(Fill::eff(sd.bg, &sd.fill)).filter(|x| !x.is_empty()).map(|x| (x, fl.y, fl.sink.back.len()));
         let collect = sd.foot_end || sd.end_end;
         if collect {
             self.collect.push((sec, sd.foot_end, sd.end_end, Vec::new()));
@@ -815,7 +829,9 @@ impl<'a> Pass<'a> {
         if let Some((c, y0, idx)) = fl.sec_bg.take() {
             if fl.y > y0 + 0.01 {
                 let i = idx.min(fl.sink.back.len());
-                fl.sink.back.insert(i, Item::Fill { r: Rect::new(fl.x, y0, fl.w, fl.y - y0), color: c });
+                if let Some(it) = Item::area(Rect::new(fl.x, y0, fl.w, fl.y - y0), 0, &c) {
+                    fl.sink.back.insert(i, it);
+                }
             }
         }
         fl.sec = old.0;
@@ -994,9 +1010,9 @@ impl<'a> Pass<'a> {
             }
         }
         let fmt = doc.styles.para_fmt(p);
-        let boxed = fmt.bg != 0 || fmt.borders.any();
+        let boxed = fmt.bg != 0 || fmt.fill.is_set() || fmt.borders.any();
         let ins = if boxed { insets(&fmt.borders) } else { [0.0; 4] };
-        let dark = if fmt.bg != 0 { is_dark(fmt.bg) } else { fl.dark };
+        let dark = if fmt.fill.is_set() { is_dark(fmt.fill.approx()) } else if fmt.bg != 0 { is_dark(fmt.bg) } else { fl.dark };
         let w = (fl.w - ins[0] - ins[1]).max(20.0);
         let g = para::geo(doc, self.cx, p, &fmt, w, list, note.as_ref().map(|(a, b)| (a.as_str(), b.as_str())), dark);
         let pr = self.prep(fl, p, s, b, &fmt, dark);
@@ -1062,7 +1078,7 @@ impl<'a> Pass<'a> {
                 ps = self.para_setup(fl, s, b, arc, note);
             }
         }
-        let same_box = ps.boxed && fl.deco.as_ref().is_some_and(|d| d.merge && d.bg == fmt.bg && d.bd == fmt.borders && d.il == fmt.indent_left && d.ir == fmt.indent_right);
+        let same_box = ps.boxed && fl.deco.as_ref().is_some_and(|d| d.merge && d.bg == fmt.bg && d.fill == fmt.fill && d.bd == fmt.borders && d.il == fmt.indent_left && d.ir == fmt.indent_right);
         let same = fl.prev_style.as_deref() == Some(p.style.as_str());
         let gap = (if fmt.no_space_same && same { 0.0 } else { fin(fmt.space_before, 0.0).max(0.0) }) + if fl.prev_nss && same { 0.0 } else { fl.prev_after };
         // Zusammenhalten / mit dem nächsten zusammenhalten
@@ -1087,7 +1103,7 @@ impl<'a> Pass<'a> {
         let gap = if fl.paged && fl.fresh && !fl.doc_start { 0.0 } else { gap };
         fl.y += gap;
         if ps.boxed && !same_box {
-            fl.deco = Some(Deco { bg: fmt.bg, bd: fmt.borders, il: fmt.indent_left, ir: fmt.indent_right, x0: fl.x + fin(fmt.indent_left, 0.0), x1: fl.x + fl.w - fin(fmt.indent_right, 0.0), y0: fl.y, top: true, used: false, idx: fl.sink.back.len(), merge: fmt.border_merge });
+            fl.deco = Some(Deco { bg: fmt.bg, fill: fmt.fill.clone(), bd: fmt.borders, il: fmt.indent_left, ir: fmt.indent_right, x0: fl.x + fin(fmt.indent_left, 0.0), x1: fl.x + fl.w - fin(fmt.indent_right, 0.0), y0: fl.y, top: true, used: false, idx: fl.sink.back.len(), merge: fmt.border_merge });
             fl.y += ps.ins[2];
         }
         fl.doc_start = false;
@@ -1530,8 +1546,8 @@ impl<'a> Pass<'a> {
             } else {
                 &mut out.front
             };
-            if f.bg != 0 {
-                layer.push(Item::Fill { r, color: f.bg });
+            if let Some(it) = Item::area(r, f.bg, &f.fill) {
+                layer.push(it);
             }
             layer.push(Item::Frame(FrameBox { id, r, rot: fin(f.rot, 0.0), anchor, inline: rf.inline.is_some() }));
             box_strokes(layer, r, &f.borders, true, true);
@@ -1641,9 +1657,9 @@ impl<'a> Pass<'a> {
 /// Zeichnet ein Kastenstück (Fläche hinter den Inhalt, Linien).
 fn emit_deco(sk: &mut Sink, d: &Deco, y1: f32, bottom: bool) {
     let r = Rect::new(d.x0, d.y0, (d.x1 - d.x0).max(0.0), (y1 - d.y0).max(0.0));
-    if d.bg != 0 {
+    if let Some(it) = Item::area(r, d.bg, &d.fill) {
         let i = d.idx.min(sk.back.len());
-        sk.back.insert(i, Item::Fill { r, color: d.bg });
+        sk.back.insert(i, it);
     }
     box_strokes(&mut sk.back, r, &d.bd, d.top, bottom);
 }

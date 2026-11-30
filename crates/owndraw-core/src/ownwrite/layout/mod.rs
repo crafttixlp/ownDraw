@@ -259,6 +259,8 @@ pub struct InlineBox {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     Fill { r: Rect, color: u32 },
+    /// Erweiterte Fläche (Verlauf, Bild, Muster, Schraffur, Transparenzverlauf).
+    Area { r: Rect, fill: Box<crate::ownwrite::fill::Fill> },
     Stroke { x0: f32, y0: f32, x1: f32, y1: f32, w: f32, color: u32, style: BorderStyle },
     Line(Line),
     Frame(FrameBox),
@@ -266,6 +268,20 @@ pub enum Item {
     /// Alles bis zum passenden `ClipEnd` auf das Rechteck beschneiden.
     ClipStart(Rect),
     ClipEnd,
+}
+
+impl Item {
+    /// Fläche aus altem Farbfeld und erweiterter Fläche; einfarbige werden zu `Fill`. `None` = nichts zu zeichnen.
+    pub fn area(r: Rect, bg: u32, fill: &crate::ownwrite::fill::Fill) -> Option<Item> {
+        let f = crate::ownwrite::fill::Fill::eff(bg, fill);
+        if f.is_empty() {
+            return None;
+        }
+        Some(match f.plain_color() {
+            Some(color) => Item::Fill { r, color },
+            None => Item::Area { r, fill: Box::new(f) },
+        })
+    }
 }
 
 /// Art einer anklickbaren Fläche.
@@ -334,6 +350,8 @@ pub struct Page {
     pub footer: Option<Rect>,
     /// Seitenhintergrund; 0 = weiß.
     pub bg: u32,
+    /// Erweiterte Seitenfläche (überschreibt `bg`).
+    pub bg_fill: crate::ownwrite::fill::Fill,
     pub items: Vec<Item>,
     pub regions: Vec<Region>,
     pub grids: Vec<TableGrid>,

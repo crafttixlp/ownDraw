@@ -320,8 +320,9 @@ impl<'a> W<'a> {
         if s.protect {
             props.push_str(&a("style:editable", "false"));
         }
-        if s.bg != 0 {
-            props.push_str(&a("fo:background-color", &hex(s.bg)));
+        if s.bg != 0 || s.fill.is_set() {
+            props.push_str(&a("fo:background-color", &hex(if s.fill.is_set() { s.fill.approx() } else { s.bg })));
+            props.push_str(&fill_attr(&s.fill));
         }
         if s.indent_l != 0.0 {
             props.push_str(&a("fo:margin-left", &cm(s.indent_l)));
@@ -1048,6 +1049,14 @@ impl<'a> W<'a> {
                 let (l, t, r, b) = (im.crop[0] * im.nat_w, im.crop[1] * im.nat_h, im.crop[2] * im.nat_w, im.crop[3] * im.nat_h);
                 o.push_str(&a("fo:clip", &format!("rect({}, {}, {}, {})", cm(t), cm(r), cm(b), cm(l))));
             }
+            if !im.map.is_empty() {
+                if let Ok(j) = serde_json::to_string(&im.map) {
+                    o.push_str(&a("od:image-map", &j));
+                }
+            }
+            if !im.src.is_empty() {
+                o.push_str(&a("od:image-src", &im.src));
+            }
             if !im.fx.is_plain() {
                 // Erweiterung: Farbkorrektur, Modus und Filter bleiben beim Speichern erhalten
                 if let Ok(j) = serde_json::to_string(&im.fx) {
@@ -1130,6 +1139,7 @@ impl<'a> W<'a> {
                 text_box = true;
             }
             FrameKind::Shape { shape: sk, fill, stroke, sw, story } => {
+                let dt_std: String;
                 let dt = match sk {
                     ShapeKind::Rect => "rectangle",
                     ShapeKind::Round => "round-rectangle",
@@ -1151,6 +1161,11 @@ impl<'a> W<'a> {
                     ShapeKind::Plus => "ooxml-plus",
                     ShapeKind::Bracket => "ooxml-leftBracket",
                     ShapeKind::Brace => "ooxml-leftBrace",
+                    ShapeKind::Std(s) if !s.def().ooxml.is_empty() => {
+                        dt_std = format!("ooxml-{}", s.def().ooxml);
+                        dt_std.as_str()
+                    }
+                    ShapeKind::Std(_) => "rectangle",
                 };
                 let mut st = String::new();
                 st.push_str(&a("draw:fill", if *fill == 0 { "none" } else { "solid" }));
@@ -1239,12 +1254,24 @@ impl<'a> W<'a> {
         if !kind_json.is_empty() {
             at.push_str(&a("od:object", &kind_json));
         }
+        if f.fill.is_set() {
+            at.push_str(&a("od:frame-fill", &serde_json::to_string(&f.fill).unwrap_or_default()));
+        }
+        if !f.chart.is_default() {
+            at.push_str(&a("od:chart-opts", &serde_json::to_string(&f.chart).unwrap_or_default()));
+        }
+        if let Some(v) = f.adj.filter(|v| v.is_finite()) {
+            at.push_str(&a("od:shape-adj", &num(v, 4)));
+        }
         let title = if f.title.is_empty() { String::new() } else { format!("<svg:title>{}</svg:title>", esc(&f.title)) };
         let desc = if f.alt.is_empty() { String::new() } else { format!("<svg:desc>{}</svg:desc>", esc(&f.alt)) };
         match (&f.kind, &shape) {
             (FrameKind::Shape { shape: sk, .. }, Some(_)) => {
                 let tag = if *sk == ShapeKind::Line { "draw:line" } else { "draw:custom-shape" };
-                let js = serde_json::to_value(sk).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+                let js = match sk {
+                    ShapeKind::Std(s) => format!("std:{}", s.def().id),
+                    _ => serde_json::to_value(sk).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(),
+                };
                 format!("<{tag}{at} od:shape=\"{js}\">{title}{desc}{inner}</{tag}>")
             }
             _ => format!("<draw:frame{at}>{inner}{title}{desc}</draw:frame>"),
@@ -1346,8 +1373,9 @@ impl<'a> W<'a> {
                     continue;
                 }
                 let mut cp = String::new();
-                if c.p.bg != 0 {
-                    cp.push_str(&a("fo:background-color", &hex(c.p.bg)));
+                if c.p.bg != 0 || c.p.fill.is_set() {
+                    cp.push_str(&a("fo:background-color", &hex(if c.p.fill.is_set() { c.p.fill.approx() } else { c.p.bg })));
+                    cp.push_str(&fill_attr(&c.p.fill));
                 }
                 let b = Borders { l: c.p.l, r: c.p.r, t: c.p.t, b: c.p.b, pad: c.p.pad, shadow: 0.0, shadow_color: 0xFF808080 };
                 let mut ba = border_attrs(&b, true);

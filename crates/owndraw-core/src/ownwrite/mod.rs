@@ -7,9 +7,16 @@
 pub mod access;
 pub mod mailout;
 pub mod abstracts;
+pub mod barcode;
+pub mod chart;
+pub mod clipart;
+pub mod gfx;
+
+pub mod qr;
 pub mod cond;
 pub mod edit;
 pub mod fields;
+pub mod fill;
 pub mod find;
 pub mod fonts;
 pub mod forms;
@@ -32,6 +39,7 @@ pub mod printing;
 pub mod props;
 pub mod redact;
 pub mod render;
+pub mod shapes;
 pub mod richtext;
 pub mod stats;
 pub mod style;
@@ -41,6 +49,8 @@ pub mod templates;
 pub mod track;
 
 pub use layout::{Cx, Engine, Layout};
+pub use chart::{ChartOpts, DataLabel, LegendPos, Stack};
+pub use fill::{Fill, FillImageMode, FillKind, GradKind, HatchKind};
 pub use model::*;
 pub use props::*;
 pub use style::StyleSheet;

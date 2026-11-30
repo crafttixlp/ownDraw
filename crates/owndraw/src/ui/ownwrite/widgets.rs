@@ -1737,3 +1737,278 @@ pub fn rich_label(ui: &mut Ui, text: &str, size: f32, color: Color32) -> Respons
     }
     ui.label(job)
 }
+
+// ------------------------------------------------------------------------------------------------ Fläche
+
+/// Bearbeitet eine Fläche (keine, einfarbig, Verlauf, Bild, Muster, Schraffur, Transparenz) mit Vorschau.
+/// `imgs` sind die Bilder des Dokuments (Auswahl für Bildflächen). true, wenn etwas geändert wurde.
+/// „Aus Datei …“ meldet den Wunsch über `ctx`; `Writer::ui` fragt die Datei an und gibt den Namen zurück.
+pub fn fill_edit(ui: &mut Ui, id: &str, f: &mut owndraw_core::ownwrite::Fill, imgs: &owndraw_core::ownwrite::io::Images) -> bool {
+    use owndraw_core::ownwrite::{fill, FillImageMode, FillKind, GradKind, HatchKind};
+    let ctx = ui.ctx().clone();
+    let mut changed = false;
+    // Datei, die für diese Fläche gewählt wurde
+    let armed = Id::new(("w-fill-armed", id));
+    if let Some(name) = ctx.data_mut(|d| d.remove_temp::<String>(Id::new("w-fill-img-new"))) {
+        if ctx.data(|d| d.get_temp::<bool>(armed)).unwrap_or(false) {
+            f.kind = FillKind::Image;
+            f.image = name;
+            ctx.data_mut(|d| d.remove_temp::<bool>(armed));
+            changed = true;
+        } else {
+            ctx.data_mut(|d| d.insert_temp(Id::new("w-fill-img-new"), name));
+        }
+    }
+    // Art
+    let kinds = [(FillKind::None, "Keine"), (FillKind::Solid, "Farbe"), (FillKind::Gradient, "Verlauf"), (FillKind::Image, "Bild"), (FillKind::Pattern, "Muster"), (FillKind::Hatch, "Schraffur")];
+    row(ui, "Art", |ui| {
+        let old = f.kind;
+        if combo(ui, &format!("{id}-kind"), &mut f.kind, &kinds) && old != f.kind {
+            // sinnvolle Vorgaben beim Wechsel
+            if f.kind == FillKind::Solid && f.color >> 24 == 0 {
+                f.color = 0xFFCCCCCC;
+            }
+            changed = true;
+        }
+    });
+    let opt = |v: u32| if v >> 24 == 0 { None } else { Some(v) };
+    match f.kind {
+        FillKind::None => {}
+        FillKind::Solid => row(ui, "Farbe", |ui| {
+            let mut o = opt(f.color);
+            if color_btn(ui, &format!("{id}-c1"), &mut o, "") {
+                f.color = o.map(|x| x | 0xFF00_0000).unwrap_or(0xFFCCCCCC);
+                changed = true;
+            }
+        }),
+        FillKind::Gradient => {
+            row(ui, "Von", |ui| {
+                let mut o = opt(f.color);
+                if color_btn(ui, &format!("{id}-c1"), &mut o, "") {
+                    f.color = o.map(|x| x | 0xFF00_0000).unwrap_or(0xFFCCCCCC);
+                    changed = true;
+                }
+                ui.label(egui::RichText::new("nach").size(fs::SMALL).color(c(pal().dim)));
+                let mut o2 = opt(f.color2);
+                if color_btn(ui, &format!("{id}-c2"), &mut o2, "") {
+                    f.color2 = o2.map(|x| x | 0xFF00_0000).unwrap_or(0xFFFFFFFF);
+                    changed = true;
+                }
+            });
+            let gk: Vec<(GradKind, &str)> = GradKind::ALL.iter().map(|g| (*g, g.label())).collect();
+            row(ui, "Form", |ui| {
+                changed |= combo(ui, &format!("{id}-grad"), &mut f.grad, &gk);
+            });
+            row(ui, "Winkel", |ui| {
+                changed |= ui.add(egui::Slider::new(&mut f.angle, 0.0..=360.0).clamping(egui::SliderClamping::Never).suffix("°")).changed();
+                f.angle = if f.angle.is_finite() { f.angle.clamp(-3600.0, 3600.0) } else { 0.0 };
+            });
+            row(ui, "Rand", |ui| {
+                changed |= ui.add(egui::Slider::new(&mut f.border, 0.0..=50.0).clamping(egui::SliderClamping::Never).suffix(" %")).changed();
+                f.border = if f.border.is_finite() { f.border.clamp(0.0, 50.0) } else { 0.0 };
+            });
+            if !matches!(f.grad, GradKind::Linear | GradKind::Axial) {
+                row(ui, "Mitte", |ui| {
+                    changed |= ui.add(egui::Slider::new(&mut f.cx, 0.0..=100.0).clamping(egui::SliderClamping::Never).suffix(" % x")).changed();
+                    changed |= ui.add(egui::Slider::new(&mut f.cy, 0.0..=100.0).clamping(egui::SliderClamping::Never).suffix(" % y")).changed();
+                    f.cx = if f.cx.is_finite() { f.cx.clamp(0.0, 100.0) } else { 50.0 };
+                    f.cy = if f.cy.is_finite() { f.cy.clamp(0.0, 100.0) } else { 50.0 };
+                });
+            }
+        }
+        FillKind::Image => {
+            let mut names: Vec<String> = imgs.keys().cloned().collect();
+            names.sort();
+            row(ui, "Bild", |ui| {
+                if names.is_empty() {
+                    ui.label(egui::RichText::new("Im Dokument ist noch kein Bild.").size(fs::SMALL).color(c(pal().dim)));
+                } else {
+                    let mut cur = f.image.clone();
+                    if combo_str(ui, &format!("{id}-img"), &mut cur, &names, 180.0) && cur != f.image {
+                        f.image = cur;
+                        changed = true;
+                    }
+                }
+                if ui.add(egui::Button::new("Aus Datei …")).clicked() {
+                    ctx.data_mut(|d| {
+                        d.insert_temp(Id::new("w-fill-img-pick"), true);
+                        d.insert_temp(armed, true);
+                    });
+                }
+            });
+            let modes: Vec<(FillImageMode, &str)> = FillImageMode::ALL.iter().map(|m| (*m, m.label())).collect();
+            row(ui, "Anordnung", |ui| {
+                changed |= combo(ui, &format!("{id}-imode"), &mut f.image_mode, &modes);
+            });
+        }
+        FillKind::Pattern => {
+            row(ui, "Muster", |ui| {
+                ui.vertical(|ui| {
+                    // 8×8-Raster zum Malen
+                    let cell = 16.0;
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(cell * 8.0), Sense::click_and_drag());
+                    let p = ui.painter_at(rect);
+                    p.rect_filled(rect, CornerRadius::ZERO, c(if f.color2 >> 24 == 0 { 0xFFFFFFFF } else { f.color2 }));
+                    for y in 0..8 {
+                        for x in 0..8 {
+                            let r = Rect::from_min_size(rect.min + vec2(x as f32, y as f32) * cell, Vec2::splat(cell));
+                            if f.pattern_bit(x, y) {
+                                p.rect_filled(r, CornerRadius::ZERO, c(f.color | 0xFF00_0000));
+                            }
+                            p.rect_stroke(r, CornerRadius::ZERO, Stroke::new(0.5, c(pal().line)), StrokeKind::Inside);
+                        }
+                    }
+                    if resp.dragged() || resp.clicked() {
+                        if let Some(q) = resp.interact_pointer_pos() {
+                            let (x, y) = (((q.x - rect.min.x) / cell).floor() as i32, ((q.y - rect.min.y) / cell).floor() as i32);
+                            if (0..8).contains(&x) && (0..8).contains(&y) {
+                                // Klick kippt, Ziehen malt mit dem Zustand des ersten Feldes
+                                let key = Id::new(("w-fill-paint", id));
+                                let on = if resp.drag_started() || resp.clicked() {
+                                    let v = !f.pattern_bit(x as usize, y as usize);
+                                    ctx.data_mut(|d| d.insert_temp(key, v));
+                                    v
+                                } else {
+                                    ctx.data(|d| d.get_temp::<bool>(key)).unwrap_or(true)
+                                };
+                                if f.pattern_bit(x as usize, y as usize) != on {
+                                    f.set_pattern_bit(x as usize, y as usize, on);
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                });
+            });
+            row(ui, "Vorlagen", |ui| {
+                let names: Vec<String> = fill::PATTERNS.iter().map(|(n, _)| n.to_string()).collect();
+                let mut cur = fill::PATTERNS.iter().find(|(_, b)| *b == f.pattern).map(|(n, _)| n.to_string()).unwrap_or_else(|| "Eigenes".into());
+                let mut all = names.clone();
+                all.push("Eigenes".into());
+                if combo_str(ui, &format!("{id}-pat"), &mut cur, &all, 150.0) {
+                    if let Some((_, b)) = fill::PATTERNS.iter().find(|(n, _)| *n == cur) {
+                        f.pattern = *b;
+                        changed = true;
+                    }
+                }
+            });
+            row(ui, "Vordergrund", |ui| {
+                let mut o = opt(f.color);
+                if color_btn(ui, &format!("{id}-c1"), &mut o, "") {
+                    f.color = o.map(|x| x | 0xFF00_0000).unwrap_or(0xFF000000);
+                    changed = true;
+                }
+                ui.label(egui::RichText::new("Hintergrund").size(fs::SMALL).color(c(pal().dim)));
+                let mut o2 = opt(f.color2);
+                if color_btn(ui, &format!("{id}-c2"), &mut o2, "Durchsichtig") {
+                    f.color2 = o2.map(|x| x | 0xFF00_0000).unwrap_or(0);
+                    changed = true;
+                }
+            });
+        }
+        FillKind::Hatch => {
+            let hk: Vec<(HatchKind, &str)> = HatchKind::ALL.iter().map(|h| (*h, h.label())).collect();
+            row(ui, "Linien", |ui| {
+                changed |= combo(ui, &format!("{id}-hatch"), &mut f.hatch, &hk);
+            });
+            row(ui, "Abstand", |ui| {
+                changed |= ui.add(egui::Slider::new(&mut f.hatch_gap, 1.0..=40.0).clamping(egui::SliderClamping::Never).suffix(" pt")).changed();
+                f.hatch_gap = if f.hatch_gap.is_finite() { f.hatch_gap.clamp(1.0, 200.0) } else { 6.0 };
+            });
+            row(ui, "Winkel", |ui| {
+                changed |= ui.add(egui::Slider::new(&mut f.angle, 0.0..=180.0).clamping(egui::SliderClamping::Never).suffix("°")).changed();
+                f.angle = if f.angle.is_finite() { f.angle.clamp(-3600.0, 3600.0) } else { 0.0 };
+            });
+            row(ui, "Linienfarbe", |ui| {
+                let mut o = opt(f.color);
+                if color_btn(ui, &format!("{id}-c1"), &mut o, "") {
+                    f.color = o.map(|x| x | 0xFF00_0000).unwrap_or(0xFF000000);
+                    changed = true;
+                }
+                ui.label(egui::RichText::new("Hintergrund").size(fs::SMALL).color(c(pal().dim)));
+                let mut o2 = opt(f.color2);
+                if color_btn(ui, &format!("{id}-c2"), &mut o2, "Durchsichtig") {
+                    f.color2 = o2.map(|x| x | 0xFF00_0000).unwrap_or(0);
+                    changed = true;
+                }
+            });
+        }
+    }
+    if f.kind != FillKind::None {
+        row(ui, "Transparenz", |ui| {
+            let mut t = f.transp as f32;
+            if ui.add(egui::Slider::new(&mut t, 0.0..=100.0).clamping(egui::SliderClamping::Never).suffix(" %")).changed() {
+                f.transp = if t.is_finite() { t.clamp(0.0, 100.0).round() as u8 } else { 0 };
+                changed = true;
+            }
+        });
+        if f.kind == FillKind::Gradient {
+            row(ui, "Transparenzverlauf", |ui| {
+                let mut on = f.transp_end.is_some();
+                if check(ui, &mut on, "bis") {
+                    f.transp_end = if on { Some(f.transp.max(50)) } else { None };
+                    changed = true;
+                }
+                if let Some(e) = f.transp_end {
+                    let mut t = e as f32;
+                    if ui.add(egui::Slider::new(&mut t, 0.0..=100.0).clamping(egui::SliderClamping::Never).suffix(" %")).changed() {
+                        f.transp_end = Some(if t.is_finite() { t.clamp(0.0, 100.0).round() as u8 } else { 0 });
+                        changed = true;
+                    }
+                }
+            });
+        }
+        // Vorschau
+        let (rect, p) = preview(ui, vec2(ui.available_width().min(260.0), 54.0));
+        p.rect_filled(rect, CornerRadius::ZERO, c(0xFFFFFFFF));
+        // Schachbrett hinter durchsichtigen Flächen
+        for i in 0..((rect.width() / 9.0) as i32 + 1) {
+            for j in 0..((rect.height() / 9.0) as i32 + 1) {
+                if (i + j) % 2 == 0 {
+                    let r = Rect::from_min_size(rect.min + vec2(i as f32, j as f32) * 9.0, Vec2::splat(9.0)).intersect(rect);
+                    p.rect_filled(r, CornerRadius::ZERO, c(0xFFE5E7EB));
+                }
+            }
+        }
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            format!("{f:?}{}", imgs.get(&f.image).map(|b| b.len()).unwrap_or(0)).hash(&mut h);
+            h.finish()
+        };
+        let tid = Id::new(("w-fill-tex", id));
+        let cached: Option<(u64, egui::TextureHandle)> = ctx.data(|d| d.get_temp(tid));
+        let tex = match cached {
+            Some((k, t)) if k == key => Some(t),
+            _ => fill::render_pixmap(f, rect.width(), rect.height(), 1.0, imgs).map(|pm| {
+                let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
+                let t = ctx.load_texture("w-fill-preview", img, egui::TextureOptions::LINEAR);
+                ctx.data_mut(|d| d.insert_temp(tid, (key, t.clone())));
+                t
+            }),
+        };
+        if let Some(t) = tex {
+            p.image(t.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        }
+    }
+    changed
+}
+
+/// Wie [`fill_edit`], die Bilder des Dokuments kommen aus dem Speicher von `ctx` (von `Writer::ui` bereitgestellt).
+pub fn fill_edit_ctx(ui: &mut Ui, id: &str, f: &mut owndraw_core::ownwrite::Fill) -> bool {
+    let imgs: std::sync::Arc<owndraw_core::ownwrite::io::Images> = ui.ctx().data(|d| d.get_temp(Id::new("w-doc-images"))).unwrap_or_default();
+    fill_edit(ui, id, f, &imgs)
+}
+
+/// Fläche mit altem Farbfeld `bg`: bearbeitet die wirksame Fläche und schreibt sie zurück (`bg` und `fill`).
+pub fn fill_field(ui: &mut Ui, id: &str, bg: &mut u32, fill: &mut owndraw_core::ownwrite::Fill) -> bool {
+    let mut f = owndraw_core::ownwrite::Fill::eff(*bg, fill);
+    if fill_edit_ctx(ui, id, &mut f) {
+        let (b, fl) = f.store();
+        *bg = b;
+        *fill = fl;
+        true
+    } else {
+        false
+    }
+}

@@ -248,7 +248,7 @@ fn build(w: &mut Writer, st: &mut State) {
         let ci = match &f.kind {
             FrameKind::Text { .. } => C_FRAME,
             FrameKind::Image(_) => C_IMAGE,
-            FrameKind::Chart { .. } | FrameKind::Formula { .. } | FrameKind::Fontwork { .. } => C_OBJECT,
+            FrameKind::Chart { .. } | FrameKind::Formula { .. } | FrameKind::Fontwork { .. } | FrameKind::Code { .. } | FrameKind::Signature { .. } | FrameKind::Path { .. } | FrameKind::Clip { .. } => C_OBJECT,
             FrameKind::Shape { .. } | FrameKind::Drawing { .. } => C_DRAW,
         };
         let (label, sub) = if f.name.is_empty() { (f.label().to_string(), String::new()) } else { (f.name.clone(), f.label().to_string()) };

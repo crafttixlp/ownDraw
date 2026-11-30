@@ -268,7 +268,11 @@ fn background_section(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, p: &mut Page
             let mut col = Some(p.bg).filter(|x| *x != 0);
             if widgets::color_btn(ui, "wpg-bg", &mut col, "Keine Füllung") {
                 p.bg = col.map(|x| x | 0xFF00_0000).unwrap_or(0);
+                p.fill = Default::default();
             }
+        });
+        ui.collapsing("Fläche: Verlauf, Bild, Muster …", |ui| {
+            widgets::fill_field(ui, "wpg-fill-ed", &mut p.bg, &mut p.fill);
         });
         text_cmd(w, ui, sh, Cmd::Watermark, "Wasserzeichen …");
     });

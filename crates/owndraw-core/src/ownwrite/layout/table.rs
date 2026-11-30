@@ -5,6 +5,7 @@ use super::engine::Pass;
 use super::flow::{Flow, Sink};
 use super::para::{fin, is_dark};
 use super::*;
+use crate::ownwrite::fill::Fill;
 use crate::ownwrite::model::*;
 use crate::ownwrite::props::*;
 use std::collections::BTreeMap;
@@ -23,6 +24,7 @@ pub(super) struct CellL {
     pub pad: [f32; 4],
     pub valign: VAlign,
     pub bg: u32,
+    pub fill: Fill,
     /// Umrandung links, rechts, oben, unten.
     pub bd: [Border; 4],
 }
@@ -144,6 +146,7 @@ impl<'a> Pass<'a> {
                 let rs = (cell.rs as usize).max(1).min(nrows - r);
                 let pad = cell.p.pad.map(|v| fin(v, 0.0).clamp(0.0, 1000.0));
                 let iw = (xs[c + cs] - xs[c] - pad[0] - pad[1]).max(20.0);
+                let fill = if cell.p.fill.is_set() { cell.p.fill.clone() } else { Fill::default() };
                 let bg = if cell.p.bg != 0 {
                     cell.p.bg
                 } else if row.bg != 0 {
@@ -151,10 +154,10 @@ impl<'a> Pass<'a> {
                 } else {
                     t.p.bg
                 };
-                let dark = if bg != 0 { is_dark(bg) } else { fl.dark };
+                let dark = if fill.is_set() { is_dark(fill.approx()) } else if bg != 0 { is_dark(bg) } else { fl.dark };
                 let label = fl.page_label.clone();
                 let (sink, h) = self.layout_story(cell.story, iw, fl.root, fl.depth + 1, dark, fl.page_no, &label, None);
-                v.push(CellL { c, cs, rs, story: cell.story, sink, h, pad, valign: cell.p.valign, bg, bd: [cell.p.l, cell.p.r, cell.p.t, cell.p.b] });
+                v.push(CellL { c, cs, rs, story: cell.story, sink, h, pad, valign: cell.p.valign, bg, fill, bd: [cell.p.l, cell.p.r, cell.p.t, cell.p.b] });
             }
             out.push(v);
         }
@@ -355,8 +358,8 @@ impl<'a> Pass<'a> {
     /// Eine Zelle ausgeben: Hintergrund, Inhalt (ggf. beschnitten), Fläche, Kanten.
     #[allow(clippy::too_many_arguments)]
     fn put_cell(&mut self, fl: &mut Flow, fr: &mut TFrag, ctx: &TCtx, cell: &CellL, r: usize, rect: Rect, mut sink: Sink, fixed: bool, slots: &[(f32, f32)]) {
-        if cell.bg != 0 {
-            fl.sink.back.push(Item::Fill { r: rect, color: cell.bg });
+        if let Some(it) = Item::area(rect, cell.bg, &cell.fill) {
+            fl.sink.back.push(it);
         }
         let avail = rect.h - cell.pad[2] - cell.pad[3];
         let h = cell.h;
@@ -478,6 +481,6 @@ impl CellL {
         CellL { sink: Sink::default(), ..self.clone_shallow() }
     }
     fn clone_shallow(&self) -> CellL {
-        CellL { c: self.c, cs: self.cs, rs: self.rs, story: self.story, sink: Sink::default(), h: self.h, pad: self.pad, valign: self.valign, bg: self.bg, bd: self.bd }
+        CellL { c: self.c, cs: self.cs, rs: self.rs, story: self.story, sink: Sink::default(), h: self.h, pad: self.pad, valign: self.valign, bg: self.bg, fill: self.fill.clone(), bd: self.bd }
     }
 }

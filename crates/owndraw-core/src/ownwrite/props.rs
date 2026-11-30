@@ -398,6 +398,8 @@ props! {
         outline_level: u8 = 0,
         /// Hintergrundfarbe; 0 = keine.
         bg: u32 = 0,
+        /// Erweiterte Fläche (Verlauf, Bild, Muster, Schraffur, Transparenz); überschreibt `bg`, wenn gesetzt.
+        fill: crate::ownwrite::fill::Fill = crate::ownwrite::fill::Fill::default(),
         borders: Borders = Borders::default(),
         drop_cap: DropCap = DropCap::default(),
         /// Listenvorlage (Name); leer = keine Liste.
@@ -571,12 +573,14 @@ pub struct HeaderFooter {
     pub story_left: u32,
     pub story_first: u32,
     pub bg: u32,
+    #[serde(skip_serializing_if = "crate::ownwrite::fill::Fill::is_none")]
+    pub fill: crate::ownwrite::fill::Fill,
     pub borders: Borders,
 }
 
 impl Default for HeaderFooter {
     fn default() -> Self {
-        HeaderFooter { on: false, same_lr: true, same_first: true, spacing: 14.2, height: 14.2, auto_height: true, margin_l: 0.0, margin_r: 0.0, story: 0, story_left: 0, story_first: 0, bg: 0, borders: Borders::default() }
+        HeaderFooter { on: false, same_lr: true, same_first: true, spacing: 14.2, height: 14.2, auto_height: true, margin_l: 0.0, margin_r: 0.0, story: 0, story_left: 0, story_first: 0, bg: 0, fill: Default::default(), borders: Borders::default() }
     }
 }
 
@@ -618,6 +622,8 @@ pub struct PageProps {
     /// Format der Seitennummern.
     pub num: NumKind,
     pub bg: u32,
+    #[serde(skip_serializing_if = "crate::ownwrite::fill::Fill::is_none")]
+    pub fill: crate::ownwrite::fill::Fill,
     pub borders: Borders,
     pub cols: Columns,
     pub header: HeaderFooter,
@@ -682,7 +688,7 @@ pub enum GutterPos {
 impl Default for PageProps {
     fn default() -> Self {
         // A4 hoch, 2 cm Rand
-        PageProps { w: 595.28, h: 841.89, ml: 56.7, mr: 56.7, mt: 56.7, mb: 56.7, gutter: 0.0, layout: PageLayout::Both, num: NumKind::Arabic, bg: 0, borders: Borders::default(), cols: Columns::default(), header: HeaderFooter::default(), footer: HeaderFooter::default(), footnote: FootnoteArea::default(), register: false, register_style: "Textkörper".into(), grid: TextGrid::default(), category: String::new(), gutter_pos: GutterPos::Left }
+        PageProps { w: 595.28, h: 841.89, ml: 56.7, mr: 56.7, mt: 56.7, mb: 56.7, gutter: 0.0, layout: PageLayout::Both, num: NumKind::Arabic, bg: 0, fill: Default::default(), borders: Borders::default(), cols: Columns::default(), header: HeaderFooter::default(), footer: HeaderFooter::default(), footnote: FootnoteArea::default(), register: false, register_style: "Textkörper".into(), grid: TextGrid::default(), category: String::new(), gutter_pos: GutterPos::Left }
     }
 }
 
@@ -762,6 +768,8 @@ impl Default for TableProps {
 #[serde(default)]
 pub struct CellProps {
     pub bg: u32,
+    #[serde(skip_serializing_if = "crate::ownwrite::fill::Fill::is_none")]
+    pub fill: crate::ownwrite::fill::Fill,
     pub l: Border,
     pub r: Border,
     pub t: Border,
@@ -787,7 +795,7 @@ pub struct CellProps {
 impl Default for CellProps {
     fn default() -> Self {
         let b = Border::solid(0.5, 0xFF000000);
-        CellProps { bg: 0, l: b, r: b, t: b, b, pad: [2.8; 4], valign: VAlign::Top, protect: false, formula: String::new(), numfmt: Default::default(), val: None, rot: 0 }
+        CellProps { bg: 0, fill: Default::default(), l: b, r: b, t: b, b, pad: [2.8; 4], valign: VAlign::Top, protect: false, formula: String::new(), numfmt: Default::default(), val: None, rot: 0 }
     }
 }
 

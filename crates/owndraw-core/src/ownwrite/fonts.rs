@@ -9,6 +9,9 @@
 //! | OwnDraw Office  | Carlito          | Calibri           |
 //! | OwnDraw Antiqua | Caladea          | Cambria           |
 //!
+//! Die Teilmengen behalten Unterschneidung (GPOS) und die OpenType-Merkmale (GSUB, ausgewertet in [`super::otl`]);
+//! erzeugt werden sie mit `tools/schriften/teilmenge.py`.
+//!
 //! Im Dokument steht der Schriftname als Text ([`super::props::CharProps::font`]); unbekannte Namen (aus Word- oder
 //! ODT-Dateien) bleiben erhalten und werden über [`family_of`] auf die passende Familie abgebildet.
 //! Fehlende Zeichen kommen zuerst aus den eingebauten Schriftschnitten für Hebräisch (Noto Sans Hebrew) und Arabisch
@@ -78,6 +81,8 @@ pub fn names() -> [&'static str; 5] {
 
 /// Bildet einen beliebigen Schriftnamen auf eine eingebettete Familie ab.
 pub fn family_of(name: &str) -> Family {
+    // angehängte OpenType-Merkmale („Carlito:smcp“) gehören nicht zum Namen
+    let name = super::otl::split_font(name).0;
     let n = name.trim().trim_matches(|c| c == '\'' || c == '"').to_lowercase();
     for f in Family::ALL {
         if n == f.name().to_lowercase() || n == f.export_name().to_lowercase() {
@@ -312,20 +317,26 @@ pub fn has_glyph(k: FontKey, ch: char) -> bool {
     has(k, ch) || script_font(k, ch).is_some() || with_user_faces(|v| v.iter().any(|f| f.glyph_index(ch).is_some())) || crate::text::has_glyph(ch)
 }
 
-fn with_face<R>(k: FontKey, f: impl FnOnce(Option<&Face<'static>>) -> R) -> R {
+pub(crate) fn with_face<R>(k: FontKey, f: impl FnOnce(Option<&Face<'static>>) -> R) -> R {
     FACES.with(|v| f(v.get(k.idx()).and_then(Option::as_ref)))
+}
+
+/// Glyphe für `ch` in `f`: über die cmap, sonst – für Ersatz-Glyphen der OpenType-Merkmale im Privatbereich
+/// ([`super::otl::glyph_char`]) – direkt über die Glyphennummer.
+pub fn glyph_id(f: &Face<'_>, ch: char) -> Option<u16> {
+    f.glyph_index(ch).map(|g| g.0).or_else(|| super::otl::char_glyph(ch).filter(|&g| g < f.number_of_glyphs()))
 }
 
 /// Hat die Schrift ein eigenes Zeichen für `ch`?
 pub fn has(k: FontKey, ch: char) -> bool {
-    with_face(k, |f| f.and_then(|f| f.glyph_index(ch)).is_some())
+    with_face(k, |f| f.and_then(|f| glyph_id(f, ch)).is_some())
 }
 
 /// Vorschub eines Zeichens in pt bei Größe `size`.
 pub fn advance(k: FontKey, ch: char, size: f32) -> f32 {
     with_face(k, |f| {
         if let Some(f) = f {
-            if let Some(g) = f.glyph_index(ch) {
+            if let Some(g) = glyph_id(f, ch).map(GlyphId) {
                 return f.glyph_hor_advance(g).unwrap_or(0) as f32 * size / f.units_per_em() as f32;
             }
         }
@@ -344,7 +355,7 @@ pub fn advance(k: FontKey, ch: char, size: f32) -> f32 {
 /// Unterschneidungswerte einer Schrift aus der GPOS-Tabelle (Merkmal „kern“) bzw. der alten kern-Tabelle, in
 /// Schrifteinheiten; zwischengespeichert je Zeichenpaar.
 fn kern_units(f: &Face<'static>, a: char, b: char) -> i32 {
-    let (Some(ga), Some(gb)) = (f.glyph_index(a), f.glyph_index(b)) else { return 0 };
+    let (Some(ga), Some(gb)) = (glyph_id(f, a).map(GlyphId), glyph_id(f, b).map(GlyphId)) else { return 0 };
     if let Some(gpos) = f.tables().gpos {
         use ttf_parser::gpos::{PairAdjustment, PositioningSubtable};
         let mut lookups: Vec<u16> = Vec::new();
@@ -487,7 +498,7 @@ impl OutlineBuilder for Sink<'_> {
 pub fn outline(pb: &mut PathBuilder, k: FontKey, ch: char, x: f32, y: f32, size: f32) {
     let done = with_face(k, |f| {
         let Some(f) = f else { return false };
-        let Some(g) = f.glyph_index(ch) else { return false };
+        let Some(g) = glyph_id(f, ch).map(GlyphId) else { return false };
         let mut sink = Sink { pb, k: size / f.units_per_em() as f32, ox: x, oy: y };
         let _ = f.outline_glyph(GlyphId(g.0), &mut sink);
         true

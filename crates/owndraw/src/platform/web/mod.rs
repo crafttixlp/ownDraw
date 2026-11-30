@@ -782,6 +782,12 @@ impl Platform for WebPlatform {
         }
     }
 
+    fn media_seek(&self, key: &str, pos: f32) {
+        if let Some(el) = MEDIA.with(|m| m.borrow().get(key).cloned()) {
+            js_prop_set(&el, "currentTime", &JsValue::from_f64(if pos.is_finite() { pos.max(0.0) as f64 } else { 0.0 }));
+        }
+    }
+
     fn media_status(&self, key: &str) -> Option<crate::platform::MediaStatus> {
         let el = MEDIA.with(|m| m.borrow().get(key).cloned())?;
         let num = |k: &str| js_prop_get(&el, k).as_f64().filter(|v| v.is_finite()).unwrap_or(0.0) as f32;

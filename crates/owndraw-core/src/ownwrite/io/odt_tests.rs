@@ -1027,3 +1027,28 @@ fn rahmenvorlage_flaeche_transparenz_groesse_rundlauf() {
     let a = r.styles.frame_style("Absolut").expect("Rahmenvorlage");
     assert_eq!((a.w_mode, a.w, a.h_mode, a.h, a.own), (SizeMode::Abs, 200.0, SizeMode::Abs, 90.0, FS_SIZE));
 }
+
+#[test]
+fn rundreise_opentype_merkmale_und_schriftname_mit_merkmalen() {
+    let mut d = Doc::new();
+    let mut p = Para::with_text("Textkörper", "Ziffern 2024");
+    p.runs[0].a.p.font = Some("OwnDraw Office".into());
+    p.runs[0].a.p.font_features = Some("smcp&onum&ss02&salt=2".into());
+    p.runs[0].a.p.feat_liga = Some(false);
+    d.story_mut(BODY).blocks = vec![Block::para(p)];
+    let bytes = export(&d, &Images::default()).unwrap();
+    let (r, _) = import(&bytes).unwrap();
+    let c = &r.story(BODY).para(0).unwrap().runs[0].a.p;
+    assert_eq!(c.font.as_deref(), Some("OwnDraw Office"));
+    assert_eq!(c.feat_liga, Some(false));
+    let v = crate::ownwrite::otl::parse(c.font_features.as_deref().unwrap_or(""));
+    for (t, x) in [("smcp", 1), ("onum", 1), ("ss02", 1), ("salt", 2)] {
+        assert_eq!(crate::ownwrite::otl::get(&v, t), Some(x), "{t}");
+    }
+    // Merkmale am Schriftnamen aus anderen Programmen
+    let x = roxmltree::Document::parse(r#"<t xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" style:font-name="Carlito:smcp&amp;onum&amp;liga=0"/>"#).unwrap();
+    let c = super::rprops::char_props(x.root_element(), &std::collections::HashMap::new());
+    assert_eq!(c.font.as_deref(), Some("OwnDraw Office"));
+    assert_eq!(c.feat_liga, Some(false));
+    assert_eq!(c.font_features.as_deref(), Some("smcp&onum"));
+}

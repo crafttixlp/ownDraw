@@ -59,6 +59,8 @@ pub(super) struct Sty {
     pub desc: f32,
     /// Sprache für die Silbentrennung.
     pub scope: crate::ownwrite::lang::Scope,
+    /// Gewählte OpenType-Merkmale ([`crate::ownwrite::otl`]).
+    pub ot: Vec<crate::ownwrite::otl::Feat>,
 }
 
 impl Sty {
@@ -134,6 +136,8 @@ pub(super) fn sty_of(doc: &Doc, cx: &Cx, f: &CharFmt, a: &Attr, dark: bool, fiel
     }
     let line_color = if f.underline_color != 0 && !ins { f.underline_color } else { color };
     let (asc, desc) = fonts::metrics(font, size);
+    let ot = crate::ownwrite::otl::of_fmt(f);
+    let on = |t: &str| crate::ownwrite::otl::get(&ot, t).is_some_and(|v| v > 0);
     let fx = CharFx {
         relief: f.relief,
         emph: f.emphasis,
@@ -149,7 +153,7 @@ pub(super) fn sty_of(doc: &Doc, cx: &Cx, f: &CharFmt, a: &Attr, dark: bool, fiel
         rot: if matches!(f.rotate, 90 | 270) { f.rotate } else { 0 },
         fit: f.rotate_fit,
         two: if f.two_lines { 1 + f.two_brackets.min(4) } else { 0 },
-        feat: u8::from(f.feat_liga) | (u8::from(f.feat_frac) << 1) | (u8::from(f.feat_tabular) << 2),
+        feat: u8::from(on("liga")) | (u8::from(on("frac")) << 1) | (u8::from(on("tnum")) << 2),
     };
     Sty {
         font,
@@ -175,6 +179,7 @@ pub(super) fn sty_of(doc: &Doc, cx: &Cx, f: &CharFmt, a: &Attr, dark: bool, fiel
         asc,
         desc,
         scope: crate::ownwrite::lang::Scope::from_tag(if f.lang.trim().is_empty() { &doc.set.lang } else { &f.lang }),
+        ot,
     }
 }
 
@@ -277,6 +282,111 @@ fn intern(v: &mut Vec<Sty>, s: Sty) -> u16 {
     }
     v.push(s);
     (v.len() - 1) as u16
+}
+
+/// Wendet die OpenType-Merkmale der Textstücke an (je Folge von Zeichen gleichen Aussehens). Kapitälchen (`smcp`)
+/// ohne eigene Tabelle kommen aus `c2sc` der Großbuchstaben oder werden verkleinert nachgebildet, Hoch-/Tiefstellung
+/// (`sups`/`subs`) ohne Tabelle verkleinert und verschoben. Gibt je Zeichen zurück, welche der Merkmale Ligaturen (1),
+/// Brüche (2) und Tabellenziffern (4) der Satz selbst nachbilden muss.
+fn opentype(atoms: &mut [Atom], stys: &mut Vec<Sty>) -> Vec<u8> {
+    use crate::ownwrite::otl;
+    let n = atoms.len();
+    let mut synth = vec![0u8; n];
+    if !stys.iter().any(|s| !s.ot.is_empty()) {
+        return synth;
+    }
+    let mut i = 0;
+    while i < n {
+        if atoms[i].k != K::Text || atoms[i].alt.is_some() || stys[atoms[i].st as usize].ot.is_empty() {
+            i += 1;
+            continue;
+        }
+        let st = atoms[i].st;
+        let s0 = i;
+        while i < n && atoms[i].k == K::Text && atoms[i].alt.is_none() && atoms[i].st == st {
+            i += 1;
+        }
+        let base = stys[st as usize].clone();
+        let feats = base.ot.clone();
+        let on = |t: &str| otl::get(&feats, t).is_some_and(|v| v > 0);
+        let avail = otl::available(base.font);
+        let has = |t: &str| avail.iter().any(|a| a == t);
+        let mut text: Vec<char> = atoms[s0..i].iter().map(|a| a.ch).collect();
+        let mut small = vec![false; text.len()];
+        // Kapitälchen ohne smcp
+        if on("smcp") && !has("smcp") {
+            let up: Vec<char> = text.iter().map(|&c| if c.is_lowercase() { single_upper(c) } else { c }).collect();
+            let sc = if has("c2sc") { otl::shape(base.font, &up, &otl::parse("c2sc")).out } else { vec![None; up.len()] };
+            for k in 0..text.len() {
+                if text[k].is_lowercase() {
+                    match sc[k] {
+                        Some(g) if otl::char_glyph(g).is_some() => text[k] = g,
+                        _ => {
+                            text[k] = up[k];
+                            small[k] = true;
+                        }
+                    }
+                }
+            }
+        }
+        // Großbuchstaben als Kapitälchen ohne c2sc
+        if on("c2sc") && !has("c2sc") {
+            for k in 0..text.len() {
+                if text[k].is_uppercase() {
+                    small[k] = true;
+                }
+            }
+        }
+        let sh = otl::shape(base.font, &text, &feats);
+        let miss = |t: &str| sh.missing.iter().any(|m| otl::tag_name(*m) == t);
+        let bits = u8::from(on("liga") && miss("liga")) | (u8::from(on("frac") && miss("frac")) << 1) | (u8::from(on("tnum") && miss("tnum")) << 2);
+        // verkleinerte bzw. hoch-/tiefgestellte Nachbildung (für Zeichen, die die Schrift nicht ersetzt)
+        let shift = if on("sups") {
+            -0.33
+        } else if on("subs") {
+            0.2
+        } else {
+            0.0
+        };
+        let alt_st = |stys: &mut Vec<Sty>, f: f32, dy: f32| {
+            let size = base.size * f;
+            let (asc, desc) = fonts::metrics(base.font, size);
+            intern(stys, Sty { size, asc: asc.max(base.asc * 0.5), desc, dy: base.dy + dy * base.size, ot: Vec::new(), ..base.clone() })
+        };
+        let st_small = if small.iter().any(|&b| b) { alt_st(stys, 0.8, 0.0) } else { st };
+        let st_shift = if shift != 0.0 { alt_st(stys, 0.58, shift) } else { st };
+        for k in 0..text.len() {
+            let a = &mut atoms[s0 + k];
+            match sh.out[k] {
+                None => *a = Atom::new(K::Zero, a.ch, 0.0, st),
+                Some(c) => {
+                    let ns = if shift != 0.0 && c == text[k] && !c.is_whitespace() {
+                        st_shift
+                    } else if small[k] {
+                        st_small
+                    } else {
+                        st
+                    };
+                    if c != a.ch || ns != st {
+                        a.ch = c;
+                        a.st = ns;
+                        a.w = stys[ns as usize].adv(c);
+                    }
+                    synth[s0 + k] = bits;
+                }
+            }
+        }
+    }
+    synth
+}
+
+/// Großbuchstabe eines Zeichens, wenn er ein einzelnes Zeichen ist (sonst das Zeichen selbst).
+fn single_upper(c: char) -> char {
+    let mut u = c.to_uppercase();
+    match (u.next(), u.next()) {
+        (Some(x), None) => x,
+        _ => c,
+    }
 }
 
 fn upper(c: char) -> (char, Option<Box<str>>) {
@@ -486,14 +596,17 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
         }
     }
     let n = atoms.len();
-    // Merkmale: Tabellenziffern, Ligaturen (fi, fl) und Brüche (1/2, 1/4, 3/4) aus vorhandenen Zeichen der Schrift
-    if stys.iter().any(|s| s.fx.feat != 0) {
+    // OpenType-Merkmale aus der GSUB-Tabelle der Schrift; was die Schrift nicht hat, bildet der Satz nach (Bits wie
+    // `CharFx::feat`: 1 Ligaturen, 2 Brüche, 4 Tabellenziffern – siehe unten)
+    let synth = opentype(&mut atoms, &mut stys);
+    // Nachgebildete Merkmale: Tabellenziffern, Ligaturen (fi, fl) und Brüche (1/2, 1/4, 3/4) aus vorhandenen Zeichen
+    if synth.iter().any(|&b| b != 0) {
         for i in 0..n {
             if atoms[i].k != K::Text || atoms[i].alt.is_some() {
                 continue;
             }
             let st = atoms[i].st;
-            let feat = stys[st as usize].fx.feat;
+            let feat = synth[i];
             if feat == 0 {
                 continue;
             }

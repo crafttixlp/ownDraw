@@ -781,3 +781,26 @@ fn zeichenrahmen_schatten_rundlauf_in_docx_und_odt() {
     let (back, _) = import(&export(&d, &Images::new()).unwrap()).unwrap();
     assert!(all_paras(&back)[0].runs[0].a.p.char_border_shadow.is_none());
 }
+
+#[test]
+fn opentype_merkmale_rundreise() {
+    let mut doc = Doc::new();
+    let mut p = Para::with_text("Standard", "Office 2024");
+    p.runs[0].a.p.font = Some("OwnDraw Office:dlig".into());
+    p.runs[0].a.p.feat_liga = Some(true);
+    p.runs[0].a.p.feat_tabular = Some(true);
+    p.runs[0].a.p.font_features = Some("onum&ss03".into());
+    doc.story_mut(BODY).blocks = vec![Block::para(p)];
+    let bytes = export(&doc, &Images::new()).unwrap();
+    let parts = zip_parts(&bytes);
+    let xml = String::from_utf8_lossy(&parts["word/document.xml"]).to_string();
+    assert!(xml.contains(r#"w14:ligatures w14:val="standardDiscretional""#) && xml.contains("oldStyle") && xml.contains("tabular") && xml.contains(r#"w14:id="3""#), "{xml}");
+    assert!(!xml.contains(":dlig"), "Schriftname ohne Merkmale");
+    let (back, _) = import(&bytes).unwrap();
+    let rc = &back.story(BODY).para(0).unwrap().runs[0].a.p;
+    assert_eq!((rc.feat_liga, rc.feat_tabular), (Some(true), Some(true)));
+    let v = crate::ownwrite::otl::of_props(rc);
+    for t in ["dlig", "onum", "ss03"] {
+        assert_eq!(crate::ownwrite::otl::get(&v, t), Some(1), "{t}");
+    }
+}

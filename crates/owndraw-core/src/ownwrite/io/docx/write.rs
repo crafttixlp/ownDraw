@@ -110,6 +110,8 @@ pub(super) struct W<'a> {
 
 /// Schriftname für Word: eigene Schriften auf die maßgleichen verbreiteten abbilden, fremde Namen behalten.
 pub(super) fn font_word(name: &str) -> String {
+    // Merkmale am Namen („…:smcp“) schreibt Word als eigene Elemente
+    let name = crate::ownwrite::otl::split_font(name).0;
     if fonts::names().iter().any(|n| n.eq_ignore_ascii_case(name.trim())) {
         fonts::family_of(name).export_name().to_string()
     } else {
@@ -1178,6 +1180,8 @@ pub(super) fn rpr_inner(p: &CharProps) -> String {
         };
         s.push_str(&format!(r#"<w:eastAsianLayout w:id="1" w:combine="1" w:combineBrackets="{br}"/>"#));
     }
+    // OpenType-Merkmale (Word 2010)
+    s.push_str(&crate::ownwrite::otl::docx_rpr(&crate::ownwrite::otl::of_props(p)));
     s
 }
 

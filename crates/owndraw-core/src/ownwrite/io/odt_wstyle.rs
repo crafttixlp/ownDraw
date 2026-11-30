@@ -25,13 +25,14 @@ impl Fonts {
     pub fn decls(&self) -> String {
         let mut o = String::from("<office:font-face-decls>");
         for f in &self.0 {
-            let generic = match f.as_str() {
+            let generic = match crate::ownwrite::otl::split_font(f).0 {
                 "Liberation Sans" | "Carlito" => "swiss",
                 "Liberation Mono" => "modern",
                 _ => "roman",
             };
-            let pitch = if f == "Liberation Mono" { "fixed" } else { "variable" };
-            o.push_str(&format!("<style:font-face style:name=\"{f}\" svg:font-family=\"'{f}'\" style:font-family-generic=\"{generic}\" style:font-pitch=\"{pitch}\"/>"));
+            let pitch = if crate::ownwrite::otl::split_font(f).0 == "Liberation Mono" { "fixed" } else { "variable" };
+            let fe = super::util::esc(f);
+            o.push_str(&format!("<style:font-face style:name=\"{fe}\" svg:font-family=\"'{fe}'\" style:font-family-generic=\"{generic}\" style:font-pitch=\"{pitch}\"/>"));
         }
         o.push_str("</office:font-face-decls>");
         o
@@ -143,7 +144,13 @@ fn lang_parts(l: &str) -> (String, Option<String>, Option<String>) {
 pub fn char_attrs(c: &CharProps, f: &mut Fonts) -> String {
     let mut o = String::new();
     if let Some(n) = &c.font {
-        let e = f.use_font(n);
+        let mut e = f.use_font(n);
+        // OpenType-Merkmale am Schriftnamen („Carlito:smcp&onum“, wie es andere Textverarbeitungen lesen)
+        let feats = crate::ownwrite::otl::format(&crate::ownwrite::otl::of_props(c).into_iter().filter(|x| x.val > 0).collect::<Vec<_>>());
+        if !feats.is_empty() {
+            e = format!("{e}:{feats}");
+            f.0.insert(e.clone());
+        }
         o.push_str(&a("style:font-name", &e));
         o.push_str(&a("fo:font-family", &format!("'{e}'")));
     }
@@ -261,14 +268,10 @@ pub fn char_attrs(c: &CharProps, f: &mut Fonts) -> String {
             o.push_str(&a("style:text-rotation-scale", if fit { "line-height" } else { "fixed" }));
         }
     }
-    if c.feat_liga.is_some() || c.feat_frac.is_some() || c.feat_tabular.is_some() {
-        // Erweiterung: „Merkmale…“ (liga = Ligaturen, frac = Brüche, tnum = Tabellenziffern)
-        let mut f: Vec<&str> = Vec::new();
-        for (v, n) in [(c.feat_liga, "liga"), (c.feat_frac, "frac"), (c.feat_tabular, "tnum")] {
-            if v == Some(true) {
-                f.push(n);
-            }
-        }
+    if c.feat_liga.is_some() || c.feat_frac.is_some() || c.feat_tabular.is_some() || c.font_features.is_some() {
+        // Erweiterung: „Merkmale…“ als OpenType-Kennungen („liga,smcp,salt=2,dlig=0“); dazu stehen sie am Schriftnamen
+        let v = crate::ownwrite::otl::of_props(c);
+        let f: Vec<String> = v.iter().filter(|f| f.val > 0 || !matches!(f.name().as_str(), "liga" | "frac" | "tnum")).map(|f| if f.val == 1 { f.name() } else { format!("{}={}", f.name(), f.val) }).collect();
         o.push_str(&a("od:font-features", &f.join(",")));
     }
     if let Some(tl) = c.two_lines {

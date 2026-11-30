@@ -392,6 +392,7 @@ fn tool_icon(ed: &Editor, t: Tool) -> Option<i32> {
         Tool::Fill | Tool::Picker | Tool::Dim | Tool::Stamp | Tool::Calc | Tool::Convert => return None, // gezeichnetes Icon (glyphs.rs)
         Tool::Connector => ic::CONNECTOR,
         Tool::Table => ic::TABLE,
+        Tool::Checklist => ic::CHECKLIST,
         Tool::Pin => ic::PIN,
         Tool::Math => ic::FORMULA,
         Tool::PenMode => ic::FINGER,

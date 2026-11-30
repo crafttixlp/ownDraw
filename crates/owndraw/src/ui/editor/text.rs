@@ -95,8 +95,19 @@ impl Editor {
         if is_math && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
             done = true;
         }
+        // Checkliste: Enter übernimmt und beginnt den nächsten Eintrag (Umschalt+Enter = neue Zeile)
+        let check = te.cell.filter(|(id, ..)| b.is_checklist(*id));
+        let mut next = None;
+        if let Some((id, r, _)) = check {
+            if !done && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+                done = true;
+                if !te.text.trim().is_empty() {
+                    next = Some((id, r));
+                }
+            }
+        }
         let pal = style::pal();
-        let hint = if is_math { "Formel schreiben …" } else if cell { "Zelle …" } else if te.note { "Notiz schreiben …" } else { "Text schreiben …" };
+        let hint = if is_math { "Formel schreiben …" } else if check.is_some() { "Eintrag …" } else if cell { "Zelle …" } else if te.note { "Notiz schreiben …" } else { "Text schreiben …" };
         let hint_col = if te.note { 0x801F2025u32 } else { (pal.dim & 0x00FF_FFFF) | 0x9900_0000 };
         let accent = pal.accent;
         let (note, bg) = (te.note, te.bg);
@@ -154,6 +165,9 @@ impl Editor {
         }
         if done {
             self.finish_text();
+            if let Some((id, r)) = next {
+                self.next_entry(id, r);
+            }
         }
     }
 

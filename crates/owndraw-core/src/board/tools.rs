@@ -516,7 +516,7 @@ impl Board {
             return None;
         }
         let size = 16.0 * self.dp / self.sc;
-        let t = Table { x, y, cw: vec![size * 7.0; cols], rh: vec![size * 2.0; rows], cells: vec![String::new(); rows * cols], size };
+        let t = Table { x, y, cw: vec![size * 7.0; cols], rh: vec![size * 2.0; rows], cells: vec![String::new(); rows * cols], size, ck: Vec::new() };
         let mut it = Item::new(Kind::Table(t));
         it.color = self.color;
         it.width = (self.pen_w * self.dp * 0.5).max(1.0 / self.sc);
@@ -525,6 +525,39 @@ impl Board {
         self.invalidate();
         self.changed();
         Some(id)
+    }
+
+    /// Neue Checkliste mit `rows` leeren Einträgen (Tabelle mit Kästchen-Spalte), linke obere Ecke (x, y). Liefert die id.
+    pub fn add_checklist(&mut self, x: f32, y: f32, rows: usize) -> Option<u64> {
+        if self.layer_blocked() || rows == 0 || rows > 500 {
+            return None;
+        }
+        let size = 16.0 * self.dp / self.sc;
+        let t = Table { x, y, cw: vec![size * 1.8, size * 14.0], rh: vec![size * 1.8; rows], cells: vec![String::new(); rows * 2], size, ck: vec![false; rows] };
+        let mut it = Item::new(Kind::Table(t));
+        it.color = self.color;
+        it.width = (self.pen_w * self.dp * 0.5).max(1.0 / self.sc);
+        let id = it.id;
+        self.add_top(it);
+        self.invalidate();
+        self.changed();
+        Some(id)
+    }
+
+    /// Ist das Objekt `id` eine Checkliste?
+    pub fn is_checklist(&self, id: u64) -> bool {
+        self.items.iter().find(|it| it.id == id).is_some_and(|it| matches!(&it.kind, Kind::Table(t) if t.is_check()))
+    }
+
+    /// Hakt Eintrag `r` der Checkliste `id` ab bzw. wieder an (rückgängig machbar, läuft live mit).
+    pub fn toggle_check(&mut self, id: u64, r: usize) -> bool {
+        self.edit_table(id, |t| {
+            if !t.is_check() || r >= t.ck.len() {
+                return false;
+            }
+            t.ck[r] = !t.ck[r];
+            true
+        })
     }
 
     /// Zelle (Zeile, Spalte) der Tabelle `id` am Weltpunkt.
@@ -563,6 +596,9 @@ impl Board {
             let cols = t.cols();
             t.rh.insert(at, h);
             t.cells.splice(at * cols..at * cols, std::iter::repeat_n(String::new(), cols));
+            if t.is_check() {
+                t.ck.insert(at, false);
+            }
             true
         })
     }
@@ -570,6 +606,9 @@ impl Board {
     /// Fügt vor Spalte `at` (≥ Spaltenzahl = am Ende) eine leere Spalte ein.
     pub fn add_col(&mut self, id: u64, at: usize) -> bool {
         self.edit_table(id, |t| {
+            if t.is_check() {
+                return false;
+            }
             let (rows, cols) = (t.rows(), t.cols());
             let at = at.min(cols);
             let w = t.cw[at.min(cols - 1)];
@@ -590,6 +629,9 @@ impl Board {
             let cols = t.cols();
             t.rh.remove(at);
             t.cells.drain(at * cols..(at + 1) * cols);
+            if at < t.ck.len() {
+                t.ck.remove(at);
+            }
             true
         })
     }
@@ -598,7 +640,7 @@ impl Board {
     pub fn remove_col(&mut self, id: u64, at: usize) -> bool {
         self.edit_table(id, |t| {
             let (rows, cols) = (t.rows(), t.cols());
-            if cols <= 1 || at >= cols {
+            if t.is_check() || cols <= 1 || at >= cols {
                 return false;
             }
             t.cw.remove(at);

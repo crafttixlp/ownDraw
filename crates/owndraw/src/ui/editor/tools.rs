@@ -106,6 +106,7 @@ pub const TOOLS: &[ToolDef] = &[
     ToolDef::neu(Tool::Space, "space", "Platz schaffen", Group::Ordnen, ic::SPACE, "Senkrecht ziehen schiebt alles darunter nach unten oder oben.").key("G"),
     ToolDef::neu(Tool::Connector, "connector", "Verbinder", Group::Formen, ic::CONNECTOR, "Linie oder Pfeil, der an Objekten andockt und beim Verschieben mitgeht.").key("W"),
     ToolDef::neu(Tool::Table, "table", "Tabelle", Group::Ordnen, ic::TABLE, "Setzt eine Tabelle; Zellen beschriftest du direkt auf dem Blatt.").key("B"),
+    ToolDef::neu(Tool::Checklist, "checklist", "Checkliste", Group::Ordnen, ic::CHECKLIST, "Liste mit Kästchen: Einträge direkt auf dem Blatt schreiben und abhaken.").key("O"),
     ToolDef::neu(Tool::Pin, "pin", "Kommentar", Group::Extras, ic::PIN, "Stecknadel mit Kommentar und Antworten, für alle im Board sichtbar.").key("C"),
     ToolDef::neu(Tool::Math, "math", "Formel", Group::Extras, ic::FORMULA, "Setzt Mathe-Formeln in LaTeX-Schreibweise mit Live-Vorschau.").key("Y"),
     ToolDef::neu(Tool::Calc, "calc", "Rechnen", Group::Extras, ic::FORMULA, "Rechenzeilen tippen (a: 2 N, M = a·b, M =); die Ergebnisse erscheinen auf dem Blatt.").key("A"),

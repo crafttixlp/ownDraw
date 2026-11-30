@@ -140,7 +140,7 @@ impl Editor {
             self.close_pin();
         }
         let t = self.xtool();
-        let swallow = self.xs.crop.is_some() || matches!(t, Some(Tool::Table | Tool::Pin)) || (pin.is_some() && self.board.tool != board::SELECT);
+        let swallow = self.xs.crop.is_some() || matches!(t, Some(Tool::Table | Tool::Checklist | Tool::Pin)) || (pin.is_some() && self.board.tool != board::SELECT);
         let end_drag = if self.board.tool == board::SELECT { self.end_near(p) } else { None };
         self.xs.press = Some(Press { id, start: p, t0: now, moved: false, swallow, pre_sel: self.board.sel.clone(), end_drag });
         swallow
@@ -208,6 +208,15 @@ impl Editor {
         }
         match self.xtool() {
             Some(Tool::Table) => return self.place_table(wx, wy),
+            Some(Tool::Checklist) => {
+                // auf eine Checkliste: abhaken bzw. Eintrag bearbeiten, sonst neue Liste
+                if let Some((id, r, cc)) = table::cell_at(&self.board, wx, wy).filter(|x| self.board.is_checklist(x.0)) {
+                    self.check_tap(id, r, cc, true);
+                } else {
+                    self.place_checklist(wx, wy);
+                }
+                return;
+            }
             Some(Tool::Pin) => return self.new_pin(wx, wy),
             _ => {}
         }
@@ -216,6 +225,11 @@ impl Editor {
         }
         // Tabelle: Zelle merken; Tippen in die schon ausgewählte Tabelle bearbeitet die Zelle
         if let Some((id, r, cc)) = table::cell_at(&self.board, wx, wy) {
+            if self.board.is_checklist(id) {
+                let sel = pre_sel == [id] && self.board.sel == [id];
+                self.check_tap(id, r, cc, sel);
+                return;
+            }
             self.xs.table.cell = Some((id, r, cc));
             if pre_sel == [id] && self.board.sel == [id] {
                 self.edit_cell(id, r, cc);

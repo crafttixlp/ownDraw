@@ -84,6 +84,7 @@ pub const ALL: &[Feature] = &[
     tool("space", "Platz schaffen"),
     tool("connector", "Verbinder"),
     tool("table", "Tabelle"),
+    tool("checklist", "Checkliste"),
     tool("pin", "Kommentar"),
     tool("math", "Formel"),
     tool("calc", "Rechnen"),

@@ -57,6 +57,8 @@ pub const ALIGN: i32 = 66;
 pub const DISTRIBUTE: i32 = 67;
 /// Icons ab 60 (für Tests).
 pub const BLOCK60: [i32; 8] = [CONNECTOR, TABLE, PIN, CROP, GROUP, UNGROUP, ALIGN, DISTRIBUTE];
+/// Checkliste (zwei Kästchen mit Haken und Zeilen). Eigene Nummer, damit parallel ergänzte Icons nicht kollidieren.
+pub const CHECKLIST: i32 = 110;
 /// Mathe-Formel (Wurzelzeichen mit x). Hohe Nummer, damit parallel ergänzte Icons nicht kollidieren.
 pub const FORMULA: i32 = 80;
 /// Icons für Menüs und Startseite (UI-Update 4.27).
@@ -352,6 +354,13 @@ pub fn draw(c: &mut Canvas, id: i32, tint: u32, filled: bool) {
             poly(&mut pb, false, &[9.3, 5.0, 9.3, 19.0]);
             poly(&mut pb, false, &[14.7, 5.0, 14.7, 19.0]);
         }
+        CHECKLIST => {
+            rect(&mut pb, 3.5, 4.5, 9.0, 10.0);
+            rect(&mut pb, 3.5, 14.0, 9.0, 19.5);
+            poly(&mut pb, false, &[4.8, 16.6, 6.0, 18.0, 8.0, 15.2]);
+            poly(&mut pb, false, &[12.0, 7.25, 20.5, 7.25]);
+            poly(&mut pb, false, &[12.0, 16.75, 20.5, 16.75]);
+        }
         PIN => {
             pb.push_circle(12.0, 8.5, 4.5);
             poly(&mut pb, false, &[12.0, 13.0, 12.0, 21.0]);
@@ -498,7 +507,7 @@ mod tests {
 
     #[test]
     fn alle_icons_sichtbar() {
-        for id in (0..=37).chain(BLOCK60).chain([FORMULA]).chain(BLOCK81).chain([FULLSCREEN, FULLSCREEN_EXIT]) {
+        for id in (0..=37).chain(BLOCK60).chain([FORMULA]).chain(BLOCK81).chain([FULLSCREEN, FULLSCREEN_EXIT, CHECKLIST]) {
             for filled in [false, true] {
                 let pm = render(id, 48, 0xFFFFFFFF, filled).expect("pixmap");
                 let n = pm.pixels().iter().filter(|p| p.alpha() > 0).count();

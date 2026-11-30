@@ -589,6 +589,19 @@ fn emit_item(o: &Obj, ox: f32, oy: f32, doc: &Document, out: &mut String) {
                 x += cw;
                 lines.push([x, t.y, x, t.y + h]);
             }
+            if t.is_check() {
+                // Checkliste: Kästchen (und Haken) statt Gitter
+                for r in 0..t.rows() {
+                    let (cx, cy) = t.cell_origin(r, 0);
+                    let b = t.size * 0.9;
+                    let (bx, by) = (cx + (t.cw[0] - b) / 2.0, cy + t.pad());
+                    emit_stroke(out, it, &[bx, by, 0.5, bx + b, by, 0.5, bx + b, by + b, 0.5, bx, by + b, 0.5, bx, by, 0.5], false, false, ox, oy, &[], None);
+                    if t.checked(r) {
+                        emit_stroke(out, it, &[bx + b * 0.2, by + b * 0.52, 0.5, bx + b * 0.42, by + b * 0.74, 0.5, bx + b * 0.82, by + b * 0.26, 0.5], false, false, ox, oy, &[], None);
+                    }
+                }
+                lines.clear();
+            }
             for l in lines {
                 emit_stroke(out, it, &[l[0], l[1], 0.5, l[2], l[3], 0.5], false, false, ox, oy, &[], None);
             }

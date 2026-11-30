@@ -36,6 +36,7 @@ pub mod ops;
 pub mod opts;
 pub mod poly;
 pub mod ruler;
+pub mod signatur;
 pub mod sidebar;
 pub mod statusbar;
 pub mod toolbar;
@@ -885,6 +886,7 @@ impl Writer {
         self.start(sh, &ctx);
         self.tick(sh);
         globaldok::tick(self, sh);
+        signatur::tick(self, sh);
         self.tick_tables(sh.now);
         // Bilder des Dokuments für den Flächen-Editor bereitstellen (nur bei Änderung neu kopieren)
         {

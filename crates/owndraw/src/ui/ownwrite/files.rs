@@ -330,6 +330,8 @@ pub enum Pick {
     /// Adressbuch dauerhaft verknüpfen: eine vCard-Datei bzw. ein Ordner mit vCard-Dateien.
     AddressFile,
     AddressFolder,
+    /// Digitale Signaturen (Paket R6).
+    R6(super::signatur::PickR6),
 }
 
 /// Zuletzt gewählte Einstellungen für Export und Druck.
@@ -1169,6 +1171,7 @@ pub fn apply_pick(w: &mut Writer, sh: &mut Shared, purpose: PickPurpose, f: File
             }),
             Pick::R1(p) => super::globaldok::apply_pick(w, sh, p, &f),
             Pick::MediaInsert(_) | Pick::SourcesImport | Pick::SourcesExport(_) | Pick::GlobalSourcesImport | Pick::GlobalSourcesExport(_) | Pick::AutoTextImport | Pick::AutoTextExport(_) | Pick::AddressFile | Pick::AddressFolder => super::objekte::apply_pick(w, sh, p, &f),
+            Pick::R6(p) => super::signatur::apply_pick(w, sh, p, &f),
             Pick::ConvertAdd => {
                 if !w.zu.sec.convert.contains(&f) {
                     w.zu.sec.convert.push(f.clone());
@@ -1357,6 +1360,7 @@ pub fn apply_pick(w: &mut Writer, sh: &mut Shared, purpose: PickPurpose, f: File
         _ => return,
     };
     match res {
+        Ok(m) if m.is_empty() => {}
         Ok(m) => sh.toast(&m),
         Err(e) => sh.toast_for(&format!("Fehlgeschlagen: {e}"), 4.5),
     }

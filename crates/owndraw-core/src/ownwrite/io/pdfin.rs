@@ -36,31 +36,31 @@ pub(crate) enum Obj {
 }
 
 impl Obj {
-    fn num(&self) -> Option<f64> {
+    pub(crate) fn num(&self) -> Option<f64> {
         match self {
             Obj::Num(v) => Some(*v),
             _ => None,
         }
     }
-    fn name(&self) -> Option<&str> {
+    pub(crate) fn name(&self) -> Option<&str> {
         match self {
             Obj::Name(s) => Some(s),
             _ => None,
         }
     }
-    fn dict(&self) -> Option<&BTreeMap<String, Obj>> {
+    pub(crate) fn dict(&self) -> Option<&BTreeMap<String, Obj>> {
         match self {
             Obj::Dict(d) | Obj::Stream(d, _) => Some(d),
             _ => None,
         }
     }
-    fn arr(&self) -> Option<&[Obj]> {
+    pub(crate) fn arr(&self) -> Option<&[Obj]> {
         match self {
             Obj::Arr(a) => Some(a),
             _ => None,
         }
     }
-    fn bytes(&self) -> Option<&[u8]> {
+    pub(crate) fn bytes(&self) -> Option<&[u8]> {
         match self {
             Obj::Str(s) => Some(s),
             _ => None,
@@ -559,8 +559,8 @@ pub(crate) fn file_key_r56(r: u32, pw: &[u8], u: &[u8], o: &[u8], ue: &[u8], oe:
 }
 
 pub(crate) struct Pdf {
-    objs: HashMap<u32, Obj>,
-    trailer: BTreeMap<String, Obj>,
+    pub(crate) objs: HashMap<u32, Obj>,
+    pub(crate) trailer: BTreeMap<String, Obj>,
     crypt: Option<Crypt>,
 }
 
@@ -838,7 +838,7 @@ impl Pdf {
         }
     }
 
-    fn resolve<'a>(&'a self, o: &'a Obj) -> &'a Obj {
+    pub(crate) fn resolve<'a>(&'a self, o: &'a Obj) -> &'a Obj {
         let mut cur = o;
         for _ in 0..16 {
             match cur {

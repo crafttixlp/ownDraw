@@ -11,8 +11,10 @@
 //!
 //! Im Dokument steht der Schriftname als Text ([`super::props::CharProps::font`]); unbekannte Namen (aus Word- oder
 //! ODT-Dateien) bleiben erhalten und werden über [`family_of`] auf die passende Familie abgebildet.
-//! Fehlende Zeichen kommen zuerst aus den vom Benutzer geladenen Schriften (Extras ▸ Optionen ▸ Schriftarten, z. B. für
-//! Hebräisch oder Arabisch), dann aus der Ausweichschrift von [`crate::text`] (Emoji u. a.).
+//! Fehlende Zeichen kommen zuerst aus den eingebauten Schriftschnitten für Hebräisch (Noto Sans Hebrew) und Arabisch
+//! (Noto Sans Arabic, mit den Präsentationsformen U+FB50–U+FEFF, die [`super::bidi`] erzeugt), beide normal und fett
+//! (Teilmengen unter SIL OFL 1.1, siehe `fonts/OFL.txt`), dann aus den vom Benutzer geladenen Schriften (Extras ▸
+//! Optionen ▸ Schriftarten), zuletzt aus der Ausweichschrift von [`crate::text`] (Emoji u. a.).
 
 use tiny_skia::PathBuilder;
 use ttf_parser::{Face, GlyphId, OutlineBuilder};
@@ -166,6 +168,66 @@ thread_local! {
     static FACES: Vec<Option<Face<'static>>> = DATA.iter().map(|d| Face::parse(d, 0).ok()).collect();
 }
 
+// ---------------------------------------------------------------- Eingebaute Ausweichschriften (Hebräisch, Arabisch)
+
+/// Rohdaten der Ausweichschriften: Hebräisch normal/fett, Arabisch normal/fett.
+const SCRIPT_DATA: [&[u8]; 4] = [
+    include_bytes!("../../fonts/NotoSansHebrew-Regular.ttf"),
+    include_bytes!("../../fonts/NotoSansHebrew-Bold.ttf"),
+    include_bytes!("../../fonts/NotoSansArabic-Regular.ttf"),
+    include_bytes!("../../fonts/NotoSansArabic-Bold.ttf"),
+];
+const SCRIPT_IDS: [&str; 4] = ["od-hebrew", "od-hebrew-b", "od-arabic", "od-arabic-b"];
+
+thread_local! {
+    static SCRIPT_FACES: Vec<Option<Face<'static>>> = SCRIPT_DATA.iter().map(|d| Face::parse(d, 0).ok()).collect();
+}
+
+/// Eine eingebaute Ausweichschrift (Hebräisch oder Arabisch, normal oder fett).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ScriptFont(u8);
+
+impl ScriptFont {
+    /// Alle vier Ausweichschriften.
+    pub fn all() -> [ScriptFont; 4] {
+        [ScriptFont(0), ScriptFont(1), ScriptFont(2), ScriptFont(3)]
+    }
+    /// Rohdaten (für Bildschirm und PDF-Einbettung).
+    pub fn data(self) -> &'static [u8] {
+        SCRIPT_DATA[self.0 as usize & 3]
+    }
+    /// Stabiler Name (z. B. als egui-Schriftname).
+    pub fn id(self) -> &'static str {
+        SCRIPT_IDS[self.0 as usize & 3]
+    }
+    /// Fetter Schnitt?
+    pub fn bold(self) -> bool {
+        self.0 & 1 == 1
+    }
+}
+
+/// Ausweichschrift für `ch` passend zum Schnitt von `k` (fett → fette Ausweichschrift), falls eine das Zeichen hat.
+pub fn script_font(k: FontKey, ch: char) -> Option<ScriptFont> {
+    if (ch as u32) < 0x0590 {
+        return None;
+    }
+    let order: [u8; 4] = if k.bold { [1, 3, 0, 2] } else { [0, 2, 1, 3] };
+    SCRIPT_FACES.with(|v| order.into_iter().find(|&i| v.get(i as usize).and_then(Option::as_ref).is_some_and(|f| f.glyph_index(ch).is_some())).map(ScriptFont))
+}
+
+/// Schrift, mit der `ch` tatsächlich gesetzt wird, als Rohdaten: eingebaute Schrift oder Ausweichschrift für Hebräisch
+/// bzw. Arabisch. `None` = das Zeichen kommt aus einer geladenen Schrift oder der allgemeinen Ausweichschrift.
+pub fn face_data_for(k: FontKey, ch: char) -> Option<(&'static str, &'static [u8])> {
+    if has(k, ch) {
+        return Some((k.id(), k.data()));
+    }
+    script_font(k, ch).map(|s| (s.id(), s.data()))
+}
+
+fn with_script_face<R>(s: ScriptFont, f: impl FnOnce(&Face<'static>) -> R) -> Option<R> {
+    SCRIPT_FACES.with(|v| v.get(s.0 as usize).and_then(Option::as_ref).map(f))
+}
+
 // ---------------------------------------------------------------- Vom Benutzer geladene Schriften
 
 /// Eine geladene Schrift: Anzeigename und Dateiinhalt.
@@ -247,7 +309,7 @@ fn user_advance(ch: char, size: f32) -> Option<f32> {
 /// Gibt es für `ch` irgendwo eine Glyphe (eingebaute Schrift, geladene Schriften oder Ausweichschrift)? Sonst zeichnet
 /// der Satz nur einen Platzhalter.
 pub fn has_glyph(k: FontKey, ch: char) -> bool {
-    has(k, ch) || with_user_faces(|v| v.iter().any(|f| f.glyph_index(ch).is_some())) || crate::text::has_glyph(ch)
+    has(k, ch) || script_font(k, ch).is_some() || with_user_faces(|v| v.iter().any(|f| f.glyph_index(ch).is_some())) || crate::text::has_glyph(ch)
 }
 
 fn with_face<R>(k: FontKey, f: impl FnOnce(Option<&Face<'static>>) -> R) -> R {
@@ -269,6 +331,8 @@ pub fn advance(k: FontKey, ch: char, size: f32) -> f32 {
         }
         if ch.is_control() {
             0.0
+        } else if let Some(a) = script_font(k, ch).and_then(|s| with_script_face(s, |f| f.glyph_index(ch).map(|g| f.glyph_hor_advance(g).unwrap_or(0) as f32 * size / f.units_per_em() as f32)).flatten()) {
+            a
         } else if let Some(a) = user_advance(ch, size) {
             a
         } else {
@@ -431,6 +495,17 @@ pub fn outline(pb: &mut PathBuilder, k: FontKey, ch: char, x: f32, y: f32, size:
     if done || ch.is_whitespace() || ch.is_control() {
         return;
     }
+    if let Some(sf) = script_font(k, ch) {
+        let ok = with_script_face(sf, |f| {
+            let Some(g) = f.glyph_index(ch) else { return false };
+            let mut sink = Sink { pb: &mut *pb, k: size / f.units_per_em() as f32, ox: x, oy: y };
+            let _ = f.outline_glyph(GlyphId(g.0), &mut sink);
+            true
+        });
+        if ok == Some(true) {
+            return;
+        }
+    }
     let user = with_user_faces(|v| {
         let Some((f, g)) = v.iter().find_map(|f| f.glyph_index(ch).map(|g| (f, g))) else { return false };
         let mut sink = Sink { pb, k: size / f.units_per_em() as f32, ox: x, oy: y };
@@ -481,6 +556,32 @@ mod tests {
         assert!(!remove_user_font(&name));
         // ein Zeichen ohne jede Glyphe (Privatbereich)
         assert!(!has_glyph(k, '\u{F8FF}'));
+    }
+
+    #[test]
+    fn hebraeisch_und_arabisch_aus_den_ausweichschriften() {
+        for k in FontKey::all() {
+            // Hebräisch (Alef, Schin, Punkt), Arabisch (Grundbuchstaben und Präsentationsformen, Lam-Alef)
+            for ch in ['א', 'ש', '\u{05B0}', 'ب', 'ع', '\u{FE8F}', '\u{FE91}', '\u{FEFB}', '\u{FB56}', '٣'] {
+                assert!(!has(k, ch), "{ch} in {}", k.id());
+                let sf = script_font(k, ch).unwrap_or_else(|| panic!("keine Ausweichschrift für {ch:?}"));
+                assert_eq!(sf.bold(), k.bold, "Schnitt passt zu {}", k.id());
+                assert!(has_glyph(k, ch));
+                if !ch.is_ascii() && ch != '\u{05B0}' {
+                    assert!(advance(k, ch, 12.0) > 1.0, "{ch:?}");
+                    let mut pb = PathBuilder::new();
+                    outline(&mut pb, k, ch, 0.0, 12.0, 12.0);
+                    assert!(pb.finish().is_some(), "Umriss {ch:?}");
+                }
+                assert_eq!(face_data_for(k, ch).map(|x| x.0), Some(sf.id()));
+            }
+            assert!(script_font(k, 'a').is_none() && script_font(k, '\u{10FFFF}').is_none());
+        }
+        for s in ScriptFont::all() {
+            assert!(Face::parse(s.data(), 0).is_ok(), "{}", s.id());
+        }
+        let total: usize = ScriptFont::all().iter().map(|s| s.data().len()).sum();
+        assert!(total < 1 << 20, "Ausweichschriften zusammen unter 1 MB: {total}");
     }
 
     #[test]

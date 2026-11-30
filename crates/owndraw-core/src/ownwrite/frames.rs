@@ -126,7 +126,7 @@ pub fn insert_code(doc: &mut Doc, pos: Pos, kind: super::barcode::CodeKind, cont
 
 /// Fügt eine Signaturzeile ein.
 pub fn insert_signature(doc: &mut Doc, pos: Pos, name: &str, title: &str, email: &str, hint: &str) -> u32 {
-    let k = FrameKind::Signature { name: name.into(), title: title.into(), email: email.into(), hint: hint.into() };
+    let k = FrameKind::Signature { name: name.into(), title: title.into(), email: email.into(), hint: hint.into(), signed: String::new() };
     insert_frame(doc, pos, Frame { kind: k, w: 220.0, h: 70.0, anchor: Anchor::AsChar, alt: "Signaturzeile".into(), ..Default::default() })
 }
 

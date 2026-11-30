@@ -268,7 +268,8 @@ struct Tagger<'a> {
     tables: HashMap<usize, usize>,
     rows: HashMap<(usize, usize), usize>,
     tds: HashMap<(usize, usize, usize), usize>,
-    fonts: Vec<super::fonts::FontKey>,
+    /// Eingebettete Schriften (stabiler Name, Index wie in `PdfOpts::fonts`).
+    fonts: Vec<&'static str>,
 }
 
 impl<'a> Tagger<'a> {
@@ -352,14 +353,31 @@ impl<'a> Tagger<'a> {
         }
         if o.embed_fonts {
             for run in &rec.runs {
-                if run.chars.iter().any(|(c, _)| !c.is_whitespace() && !c.is_control() && !super::fonts::has(run.font, *c)) {
+                // Schrift des Laufs: die Dokumentschrift oder – wenn alle Zeichen aus derselben Ausweichschrift für
+                // Hebräisch/Arabisch kommen – diese; gemischte Läufe bleiben Umrisse.
+                let mut face: Option<(&'static str, &'static [u8])> = None;
+                let mut ok = true;
+                for (c, _) in &run.chars {
+                    if c.is_whitespace() || c.is_control() {
+                        continue;
+                    }
+                    match super::fonts::face_data_for(run.font, *c) {
+                        Some(f) if face.is_none_or(|g| g.0 == f.0) => face = Some(f),
+                        _ => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if !ok {
                     continue;
                 }
-                let fi = match self.fonts.iter().position(|k| *k == run.font) {
+                let (fid, fdata) = face.unwrap_or((run.font.id(), run.font.data()));
+                let fi = match self.fonts.iter().position(|k| *k == fid) {
                     Some(i) => i,
                     None => {
-                        self.fonts.push(run.font);
-                        r.fonts.push(run.font.data());
+                        self.fonts.push(fid);
+                        r.fonts.push(fdata);
                         self.fonts.len() - 1
                     }
                 };
@@ -588,6 +606,35 @@ mod tests {
         let o = PdfExport { jpeg: 70, max_dpi: 150, forms: true, ..PdfExport::default() };
         let p = render_pdf(&d, &lay, "", &Images::new(), &o, Some(&Plan { pages: vec![7], ..Plan::default() }), CommentPrint::End);
         assert!(p.starts_with(b"%PDF-"));
+    }
+
+    #[test]
+    fn rtl_absatz_hebraeisch_arabisch_ohne_platzhalter_und_eingebettet() {
+        let mut d = super::super::io::text::import_text("שלום עולם\nمرحبا بالعالم لا");
+        d.repair();
+        for b in 0..2 {
+            if let Some(p) = d.story_mut(BODY).para_mut(b) {
+                p.p.dir = Some(crate::ownwrite::props::TextDir::Rtl);
+            }
+        }
+        let lay = layout(&d, &Cx::default());
+        let (_, rec) = render::page_ops_rec(&d, &lay, 0, &Images::new());
+        let mut seen = 0;
+        for run in &rec.runs {
+            for (c, _) in &run.chars {
+                if c.is_whitespace() || c.is_control() {
+                    continue;
+                }
+                seen += 1;
+                assert!(super::super::fonts::face_data_for(run.font, *c).is_some(), "keine Glyphe (.notdef) für {c:?} U+{:04X}", *c as u32);
+            }
+        }
+        assert!(seen >= 15, "Zeichen gesetzt: {seen}");
+        // Arabisch wird in Präsentationsformen gesetzt
+        assert!(rec.runs.iter().any(|r| r.chars.iter().any(|(c, _)| ('\u{FE70}'..='\u{FEFF}').contains(c))));
+        let o = PdfExport { embed_fonts: true, ..PdfExport::default() };
+        let b = render_pdf(&d, &lay, "T", &Images::new(), &o, None, CommentPrint::None);
+        assert!(count(&b, "/CIDFontType2") >= 2, "Hebräisch und Arabisch als eingebettete Schriften");
     }
 
     #[test]

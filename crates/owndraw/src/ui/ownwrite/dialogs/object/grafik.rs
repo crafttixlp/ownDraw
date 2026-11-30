@@ -160,7 +160,7 @@ impl SignatureDlg {
         let at = ins_pos(w);
         let cur = w.sel_frame().and_then(|id| w.d.frames.get(&id).map(|f| (id, f.kind.clone())));
         match cur {
-            Some((id, FrameKind::Signature { name, title, email, hint })) => SignatureDlg { id: Some(id), at, name, title, email, hint, tex: None },
+            Some((id, FrameKind::Signature { name, title, email, hint, .. })) => SignatureDlg { id: Some(id), at, name, title, email, hint, tex: None },
             _ => {
                 let o = &w.opts.user;
                 SignatureDlg { id: None, at, name: o.full_name(), title: String::new(), email: o.email.clone(), hint: "Bitte hier unterschreiben".into(), tex: None }
@@ -169,7 +169,7 @@ impl SignatureDlg {
     }
 
     fn kind(&self) -> FrameKind {
-        FrameKind::Signature { name: self.name.trim().into(), title: self.title.trim().into(), email: self.email.trim().into(), hint: self.hint.trim().into() }
+        FrameKind::Signature { name: self.name.trim().into(), title: self.title.trim().into(), email: self.email.trim().into(), hint: self.hint.trim().into(), signed: String::new() }
     }
 }
 

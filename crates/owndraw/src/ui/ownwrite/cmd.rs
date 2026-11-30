@@ -508,6 +508,18 @@ pub enum Cmd {
     AutoTextExport,
     AddressLink,
     AddressRefresh,
+    // ---- Paket R6: Digitale Signaturen ----
+    /// Datei ▸ Digitale Signaturen ▸ Dokument signieren.
+    SigSign,
+    /// Signaturen anzeigen (auch Klick auf das Statusleistenfeld).
+    SigShow,
+    SigRemove,
+    /// Vorhandene PDF-Datei (z. B. einen Export) signieren.
+    SigSignPdf,
+    /// Zertifikate verwalten (Extras ▸ Optionen ▸ Sicherheit ▸ Zertifikate).
+    SigCerts,
+    /// Selbst signiertes Zertifikat erzeugen.
+    SigNewCert,
 }
 
 /// Art der Elemente für „Vorherige/Nächste …“ (Navigationsleiste).
@@ -1334,6 +1346,12 @@ pub const CMDS: &[Info] = &[
     c(Cmd::AddressLink, "Adressbuch verknüpfen…", "Adressbuch verknüpfen", "", Icon::None, f::OFFICE_MAIL, "vcard vcf ordner kontakte dauerhaft felder zuordnen"),
     c(Cmd::AddressRefresh, "Adressbuch aktualisieren", "Adressbuch aktualisieren", "", Icon::None, f::OFFICE_MAIL, "vcard vcf neu einlesen verknüpfung"),
     c(Cmd::Control(ControlKind::NavBar), "Navigationsleiste", "Navigationsleiste", "", Icon::None, f::OFFICE_MAIL, "datensatz erster letzter vor zurück datenquelle formular"),
+    c(Cmd::SigSign, "Dokument signieren…", "Dokument signieren", "", Icon::None, "", "digitale signatur zertifikat unterschrift elektronisch odt docx pdf"),
+    c(Cmd::SigShow, "Signaturen anzeigen…", "Digitale Signaturen anzeigen", "", Icon::None, "", "digitale signatur prüfen gültig zertifikat"),
+    c(Cmd::SigRemove, "Signatur entfernen", "Signatur entfernen", "", Icon::None, "", "digitale signatur löschen entfernen"),
+    c(Cmd::SigSignPdf, "Vorhandenes PDF signieren…", "Vorhandenes PDF signieren", "", Icon::None, "", "pdf signieren export digitale signatur pkcs7"),
+    c(Cmd::SigCerts, "Zertifikate…", "Zertifikate verwalten", "", Icon::None, "", "zertifikat p12 pfx pem laden schlüssel signatur"),
+    c(Cmd::SigNewCert, "Neues Zertifikat…", "Neues Zertifikat erzeugen", "", Icon::None, "", "selbst signiert zertifikat erzeugen schlüssel rsa ecdsa"),
 ];
 
 /// Eintrag im Menübaum.
@@ -1568,6 +1586,15 @@ pub const MENUS: &[(&str, &[M])] = &[
         M::Sep,
         M::C(Cmd::DocProps),
         M::C(Cmd::Rename),
+        M::Sub("Digitale Signaturen", &[
+            M::C(Cmd::SigSign),
+            M::C(Cmd::SigShow),
+            M::C(Cmd::SigRemove),
+            M::Sep,
+            M::C(Cmd::SigSignPdf),
+            M::C(Cmd::SigCerts),
+            M::C(Cmd::SigNewCert),
+        ]),
     ]),
     ("Bearbeiten", &[
         M::C(Cmd::Undo),

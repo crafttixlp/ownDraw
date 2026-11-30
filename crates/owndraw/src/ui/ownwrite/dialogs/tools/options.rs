@@ -28,6 +28,8 @@ pub struct OptionsDlg {
     cols: [Option<u32>; 3],
     /// Sprache auch auf dieses Dokument anwenden.
     apply_lang: bool,
+    /// Dialog, der aus einer Karte heraus geöffnet werden soll (Neues Zertifikat); die Optionen werden vorher übernommen.
+    next: Option<Box<dyn Dialog>>,
 }
 
 impl OptionsDlg {
@@ -35,7 +37,7 @@ impl OptionsDlg {
         let o = w.opts.clone();
         let track_col = (o.track_color != 0).then_some(o.track_color);
         let cols = [(o.col_bounds != 0).then_some(o.col_bounds), (o.col_fields != 0).then_some(o.col_fields), (o.col_comment != 0).then_some(o.col_comment)];
-        OptionsDlg { o, page: 0, apply_fonts: false, open_ac: false, track_col, cols, apply_lang: false }
+        OptionsDlg { o, page: 0, apply_fonts: false, open_ac: false, track_col, cols, apply_lang: false, next: None }
     }
 
     /// Mit dieser Karte öffnen.
@@ -186,11 +188,15 @@ impl Dialog for OptionsDlg {
                     widgets::check(ui, &mut o.compat.top_spacing, "Abstand über dem ersten Absatz einer Seite behalten");
                     widgets::hint(ui, "Die Schalter ändern den Satz aller Dokumente auf diesem Gerät, auch beim Drucken und Exportieren.");
                 }),
-                13 => widgets::group(ui, "Sicherheit", |ui| {
-                    widgets::check(ui, &mut o.warn_save, "Vor dem Speichern warnen, wenn Änderungen oder Kommentare enthalten sind");
-                    widgets::check(ui, &mut o.strip_personal, "Beim Speichern persönliche Daten entfernen (Autor, Namen in Kommentaren und Änderungen)");
-                    widgets::hint(ui, "Die Namen werden durch „Autor“ ersetzt. Das geschieht beim Speichern, Speichern unter und Exportieren.");
-                }),
+                13 => {
+                    widgets::group(ui, "Sicherheit", |ui| {
+                        widgets::check(ui, &mut o.warn_save, "Vor dem Speichern warnen, wenn Änderungen oder Kommentare enthalten sind");
+                        widgets::check(ui, &mut o.strip_personal, "Beim Speichern persönliche Daten entfernen (Autor, Namen in Kommentaren und Änderungen)");
+                        widgets::hint(ui, "Die Namen werden durch „Autor“ ersetzt. Das geschieht beim Speichern, Speichern unter und Exportieren.");
+                    });
+                    // Zertifikate für digitale Signaturen (Laden, Neues Zertifikat, Exportieren, Entfernen)
+                    self.next = crate::ui::ownwrite::signatur::certs_ui(ui, w, sh).or(self.next.take());
+                }
                 14 => widgets::group(ui, "Barrierefreiheit", |ui| {
                     widgets::check(ui, &mut o.a11y_check, "Beim Speichern und Exportieren die Barrierefreiheit prüfen");
                     widgets::check(ui, &mut o.a11y_hints, "Hinweis mit der Zahl der Probleme anzeigen");
@@ -224,6 +230,8 @@ impl Dialog for OptionsDlg {
                 }
             }
         });
+        // Neues Zertifikat aus der Karte Sicherheit: Optionen übernehmen und den Dialog öffnen
+        let done = if self.next.is_some() { widgets::Done::Ok } else { done };
         match done {
             widgets::Done::Ok => {
                 let mut o = self.o.clone();
@@ -249,6 +257,9 @@ impl Dialog for OptionsDlg {
                 }
                 if self.open_ac {
                     w.run(Cmd::AutoCorrectDialog, sh, ctx);
+                }
+                if let Some(n) = self.next.take() {
+                    w.dlg = Some(n);
                 }
                 false
             }

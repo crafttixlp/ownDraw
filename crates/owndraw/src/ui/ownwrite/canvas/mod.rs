@@ -114,6 +114,17 @@ pub fn ensure_fonts(ctx: &egui::Context) {
             vec![egui::epaint::text::InsertFontFamily { family: FontFamily::Name(k.id().into()), priority: egui::epaint::text::FontPriority::Highest }],
         ));
     }
+    // Ausweichschriften für Hebräisch und Arabisch direkt hinter jeder Dokumentschrift (passender Schnitt zuerst)
+    for s in owndraw_core::ownwrite::fonts::ScriptFont::all() {
+        let low = egui::epaint::text::FontPriority::Lowest;
+        let mut fams: Vec<_> = FontKey::all().into_iter().filter(|k| k.bold == s.bold()).map(|k| egui::epaint::text::InsertFontFamily { family: FontFamily::Name(k.id().into()), priority: low }).collect();
+        if !s.bold() {
+            // auch in Eingabefeldern der Oberfläche lesbar
+            fams.push(egui::epaint::text::InsertFontFamily { family: FontFamily::Proportional, priority: low });
+            fams.push(egui::epaint::text::InsertFontFamily { family: FontFamily::Monospace, priority: low });
+        }
+        ctx.add_font(egui::epaint::text::FontInsert::new(s.id(), egui::FontData::from_static(s.data()), fams));
+    }
 }
 
 /// Hängt die vom Benutzer geladenen Schriften (Extras ▸ Optionen ▸ Schriftarten) als letzte Ausweichschriften an jede

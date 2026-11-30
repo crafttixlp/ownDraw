@@ -651,9 +651,19 @@ pub struct Table {
     /// rows × cols Texte, zeilenweise.
     pub cells: Vec<String>,
     pub size: f32,
+    /// Checkliste (JSON `"ck"`): Häkchen je Zeile; leer = normale Tabelle. Spalte 0 = Kästchen, Spalte 1 = Text.
+    pub ck: Vec<bool>,
 }
 
 impl Table {
+    /// Ist die Tabelle eine Checkliste?
+    pub fn is_check(&self) -> bool {
+        !self.ck.is_empty()
+    }
+    /// Ist Eintrag r abgehakt?
+    pub fn checked(&self, r: usize) -> bool {
+        self.ck.get(r).copied().unwrap_or(false)
+    }
     pub fn cols(&self) -> usize {
         self.cw.len()
     }
@@ -1079,6 +1089,9 @@ impl Item {
     }
 
     fn draw_table(&self, t: &Table, c: &mut Canvas, dark: bool) {
+        if t.is_check() {
+            return self.draw_checklist(t, c, dark);
+        }
         let col = ink(self.color, dark);
         let p = Paint::stroke(col, self.width, Cap::Butt);
         let (w, h) = (t.w(), t.h());
@@ -1117,6 +1130,55 @@ impl Item {
                 lay.draw(c, col);
                 c.restore();
             }
+        }
+    }
+
+    /// Checkliste: je Zeile Kästchen (abgehakt mit Haken) und Text; erledigte Einträge blass und durchgestrichen.
+    fn draw_checklist(&self, t: &Table, c: &mut Canvas, dark: bool) {
+        let col = ink(self.color, dark);
+        let dim = (col & 0x00FF_FFFF) | 0x8C00_0000;
+        let k = t.size / NOTE_BASE;
+        let bw = (t.size * 0.09).max(self.width);
+        let b = t.size * 0.9;
+        for r in 0..t.rows() {
+            let (ox, oy) = t.cell_origin(r, 0);
+            let lay = if t.cols() > 1 { Some(t.layout(r, 1)) } else { None };
+            // Kästchen mittig zur ersten Textzeile
+            let lh = lay.as_ref().map(|l| l.line_h * k).unwrap_or(t.size);
+            let bx = ox + (t.cw[0] - b) / 2.0;
+            let by = oy + t.pad() + (lh - b) / 2.0;
+            let done = t.checked(r);
+            c.draw_round_rect(bx, by, bx + b, by + b, b * 0.18, &Paint::stroke(if done { dim } else { col }, bw, Cap::Round));
+            if done {
+                let mut pb = PathBuilder::new();
+                pb.move_to(bx + b * 0.2, by + b * 0.52);
+                pb.line_to(bx + b * 0.42, by + b * 0.74);
+                pb.line_to(bx + b * 0.82, by + b * 0.26);
+                if let Some(path) = pb.finish() {
+                    c.draw_path(&path, &Paint::stroke(0xFF2E9E5B, bw * 1.6, Cap::Round));
+                }
+            }
+            let Some(lay) = lay else { continue };
+            if t.cell(r, 1).is_empty() {
+                continue;
+            }
+            let (tx, ty) = t.cell_origin(r, 1);
+            c.save();
+            c.clip_rect(tx, ty, tx + t.cw[1], ty + t.rh[r]);
+            c.translate(tx + t.pad(), ty + t.pad());
+            c.scale(k, k);
+            lay.draw(c, if done { dim } else { col });
+            if done {
+                let p = Paint::stroke(dim, (NOTE_BASE * 0.07).max(1.0), Cap::Butt);
+                for (i, l) in lay.lines.iter().enumerate() {
+                    let w = crate::text::measure(l, lay.size);
+                    if w > 0.0 {
+                        let y = i as f32 * lay.line_h + lay.ascent * 0.68;
+                        c.draw_line(0.0, y, w, y, &p);
+                    }
+                }
+            }
+            c.restore();
         }
     }
 
@@ -2069,6 +2131,9 @@ impl Item {
                 o.insert("rh".into(), arr(&t.rh));
                 o.insert("cl".into(), json!(t.cells));
                 o.insert("s".into(), num(t.size));
+                if t.is_check() {
+                    o.insert("ck".into(), Value::Array(t.ck.iter().map(|b| json!(u8::from(*b))).collect()));
+                }
             }
             Kind::Math(m) => {
                 o.insert("t".into(), json!("mx"));
@@ -2152,7 +2217,11 @@ impl Item {
                 let mut cells: Vec<String> = o.get("cl").and_then(Value::as_array).map(|a| a.iter().map(|v| v.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
                 cells.resize(cw.len() * rh.len(), String::new());
                 let size = jf(o, "s").filter(|s| *s > 0.0 && s.is_finite()).unwrap_or(16.0);
-                Kind::Table(Table { x: jf(o, "x")?, y: jf(o, "y")?, cw, rh, cells, size })
+                let mut ck: Vec<bool> = o.get("ck").and_then(Value::as_array).map(|a| a.iter().map(|v| v.as_f64().is_some_and(|n| n != 0.0) || v.as_bool() == Some(true)).collect()).unwrap_or_default();
+                if !ck.is_empty() {
+                    ck.resize(rh.len(), false);
+                }
+                Kind::Table(Table { x: jf(o, "x")?, y: jf(o, "y")?, cw, rh, cells, size, ck })
             }
             "mx" => {
                 let size = jf(o, "s").filter(|s| *s > 0.0 && s.is_finite())?;
@@ -2806,6 +2875,31 @@ mod tests {
         let it = Item::from_json(&v).unwrap();
         assert_eq!(it.as_shape().unwrap().kind, ARROW_ENG);
         assert_eq!(it.as_shape().unwrap().q, vec![0.0, 0.0, 50.0, 0.0]);
+    }
+
+    #[test]
+    fn checkliste_zeichnen() {
+        let t = Table { x: 10.0, y: 10.0, cw: vec![29.0, 220.0], rh: vec![29.0; 3], cells: vec!["".into(), "Milch kaufen".into(), "".into(), "Brot".into(), "".into(), "Hausaufgaben".into()], size: 16.0, ck: vec![true, false, false] };
+        let mut it = Item::new(Kind::Table(t));
+        it.color = 0xFF1B1B1F;
+        it.width = 1.5;
+        let mut pm = Pixmap::new(270, 110).unwrap();
+        pm.fill(tiny_skia::Color::WHITE);
+        {
+            let mut c = Canvas::new(&mut pm);
+            it.draw(&mut c, false);
+        }
+        if let Ok(p) = std::env::var("OWNDRAW_CHECK_PNG") {
+            pm.save_png(p).unwrap();
+        }
+        // kein Gitter: Mitte zwischen Kästchen- und Textspalte bleibt weiß
+        assert_eq!(pm.pixel(39, 60).unwrap().red(), 255);
+        // Haken im ersten Kästchen ist grün
+        let green = (12..36).flat_map(|x| (12..36).map(move |y| (x, y))).any(|(x, y)| {
+            let p = pm.pixel(x, y).unwrap();
+            p.green() > 120 && p.red() < 120
+        });
+        assert!(green, "Haken fehlt");
     }
 
     #[test]

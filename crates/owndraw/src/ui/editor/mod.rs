@@ -85,6 +85,8 @@ pub enum Tool {
     Space,
     Connector,
     Table,
+    /// Checkliste: Einträge mit Kästchen zum Abhaken (Tabelle mit Häkchen-Spalte, table.rs).
+    Checklist,
     Pin,
     Math,
     /// Rechnen: Rechenzeilen tippen, der Kern rechnet aus.
@@ -672,7 +674,7 @@ impl Editor {
             }
             Tool::Note => board::NOTE,
             Tool::Image | Tool::Ruler | Tool::Laser | Tool::Space | Tool::PenMode | Tool::Convert => return,
-            Tool::Connector | Tool::Table | Tool::Pin => {
+            Tool::Connector | Tool::Table | Tool::Checklist | Tool::Pin => {
                 self.select_xtool(t);
                 return;
             }

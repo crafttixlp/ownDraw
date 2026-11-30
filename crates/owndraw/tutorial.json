@@ -324,6 +324,14 @@
           ]
         },
         {
+          "id": "tool-checkliste",
+          "title": "Checkliste",
+          "text": "Liste mit Kästchen zum Abhaken, z. B. für Aufgaben oder Einkäufe. Tippe aufs Blatt und schreib den ersten Eintrag; Enter beginnt den nächsten.",
+          "how": ["Ein Tipp aufs Kästchen hakt den Eintrag ab: Haken grün, Text blass und durchgestrichen. Nochmal tippen öffnet ihn wieder. Das geht mit der Auswahl und mit dem Checklisten-Werkzeug.", "Tippe in der ausgewählten Liste auf einen Text, um ihn zu ändern. Umschalt+Enter macht eine neue Zeile im selben Eintrag.", "In der Auswahlleiste: „Abhaken“, „+ Eintrag“ und „− Eintrag“ für den aktuellen Eintrag.", "Abhaken lässt sich rückgängig machen und läuft bei der Live-Zusammenarbeit mit.", "Neues Werkzeug: in den Einstellungen unter „Werkzeuge“ einschalten."],
+          "action": ["tool.checklist"],
+          "covers": ["tool:Checkliste", "action:tool.checklist", "extra:checkliste-abhaken"]
+        },
+        {
           "id": "tool-kommentar",
           "title": "Kommentar",
           "text": "Tippen setzt eine Stecknadel und öffnet ein kleines Fenster für deinen Kommentar. Andere können antworten; Kommentare laufen bei der Live-Zusammenarbeit mit und erscheinen nicht im Export.",

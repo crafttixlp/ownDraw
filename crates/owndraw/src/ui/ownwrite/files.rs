@@ -186,8 +186,8 @@ impl TextFmt {
             TextFmt::Odm => "Globaldokument: Teildokumente bleiben mit ihren Dateien verknüpft.",
             TextFmt::Docm => "Wie .docx; ein Makroteil aus einer geöffneten .docm-Datei wird unverändert mitgeschrieben (OwnWrite führt keine Makros aus).",
             TextFmt::Dotm => "Wie .dotx, als Vorlage mit unverändert durchgereichtem Makroteil.",
-            TextFmt::Wpd => "Älteres WordPerfect-Format; wird nur gelesen (Text, Absätze, fett, kursiv, unterstrichen).",
-            TextFmt::Works => "Älteres Works-Format; wird nur gelesen (Text).",
+            TextFmt::Wpd => "Älteres WordPerfect-Format (5.x, 6+); wird nur gelesen (Text, Formate, Tabellen, Kopf-/Fußzeilen, Fußnoten, Seitenformat).",
+            TextFmt::Works => "Älteres Works-Format (4–9); wird nur gelesen (Text, Zeichen- und Absatzformate, Tabellen, Kopf-/Fußzeilen bei Works 4).",
             TextFmt::Pages => "Apple-Pages-Dokument; wird nur gelesen (Text oder Vorschau).",
         }
     }

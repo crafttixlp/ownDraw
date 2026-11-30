@@ -1,12 +1,11 @@
 //! Fremde und ältere Textformate lesen: WordPerfect (`.wpd`, `.wp`), Microsoft Works (`.wps`) und Apple Pages (`.pages`).
 //!
-//! * **WordPerfect 5.x/6+** (Kennung `FF 57 50 43`): Der Textbereich beginnt an der Stelle, auf die der Kopf zeigt. Gelesen
-//!   werden Text, Absätze (harter Zeilenumbruch), harte Seitenumbrüche, harte Leerzeichen/Bindestriche und die Attribute
-//!   fett, kursiv, unterstrichen, durchgestrichen, hoch- und tiefgestellt. Funktionsgruppen (feste und variable Länge)
-//!   werden übersprungen; Kopf- und Fußzeilen, Tabellen und Grafiken gehen nicht mit (die Funktionscodes dafür sind ohne
-//!   Referenzdateien nicht belastbar bekannt).
-//! * **Microsoft Works** (`.wps`): Der Text wird aus dem Inhaltsstrom (Verbunddatei) bzw. der Datei selbst gelesen
-//!   (8-Bit oder UTF-16); Absätze nach den Zeilenenden. Formate gehen nicht mit.
+//! * **WordPerfect 5.x/6+**: eigenes Modul [`super::wpd`] – Text, Zeichen- und Absatzformat, Schriftart/-größe,
+//!   Tabulatoren, Seitenformat und Ränder, Seitenumbrüche, Tabellen (auch verbundene Zellen), Kopf-/Fußzeilen,
+//!   Fuß- und Endnoten.
+//! * **Microsoft Works**: eigenes Modul [`super::works`] – Works 4 (`MN0`, auch Write/Word für DOS) mit Zeichen- und
+//!   Absatzformat, Tabulatoren, Schriftnamen, Kopf-/Fußzeilen; Works 5–9 (`CONTENTS` mit `CHNKINK`-Verzeichnis) mit
+//!   Zeichen- und Absatzformat und Tabellen; sonst nur Text.
 //! * **Pages** (`.pages`, ZIP): Pages ’09 liefert `index.xml` (Absätze, Zeilenumbrüche, Tabulatoren), neuere Fassungen
 //!   `Index/*.iwa` (Snappy-komprimierte Protobuf-Archive; der Text steckt in den Textspeichern). ’09 liefert auch Tabellen
 //!   (`tabular-model`) und Bilder (`data`-Pfade), neuere Fassungen die Bilder aus `Data/`. Ist beides nicht lesbar,
@@ -14,7 +13,6 @@
 //!
 //! Alles ist bestmöglich: Unbekanntes wird übersprungen, kaputte Dateien führen zu Fehlern, nie zu Abstürzen.
 
-use super::cfb::Cfb;
 use super::encrypt::zip_entries;
 use super::text::b64_enc;
 use super::Images;
@@ -24,247 +22,21 @@ fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-// ---------------------------------------------------------------- WordPerfect
+// ---------------------------------------------------------------- WordPerfect, Works
 
 /// Beginnt die Datei mit der WordPerfect-Kennung?
 pub fn is_wpd(b: &[u8]) -> bool {
-    b.len() > 16 && b[..4] == [0xFF, b'W', b'P', b'C']
+    super::wpd::is_wpd(b)
 }
 
-/// Zeichensatz 0 von WordPerfect (ASCII) plus die Zeichen 0x80–0xBF mit einfacher Bedeutung.
-#[derive(Clone, Default, PartialEq)]
-struct Attrs {
-    bold: bool,
-    italic: bool,
-    under: bool,
-    strike: bool,
-    sup: bool,
-    sub: bool,
-}
-
-/// Zeichensatz 1 (Mehrsprachig) von WordPerfect: häufige Zeichen.
-fn wp_multinational(c: u8) -> Option<char> {
-    // Auszug aus Zeichensatz 1 (WP 5.x): Umlaute, Akzente, Sonderzeichen
-    const T: &[(u8, char)] = &[
-        (0, 'Á'), (1, 'á'), (2, 'Â'), (3, 'â'), (4, 'Ä'), (5, 'ä'), (6, 'À'), (7, 'à'), (8, 'Å'), (9, 'å'), (10, 'Æ'), (11, 'æ'), (12, 'Ç'), (13, 'ç'), (14, 'É'), (15, 'é'),
-        (16, 'Ê'), (17, 'ê'), (18, 'Ë'), (19, 'ë'), (20, 'È'), (21, 'è'), (22, 'Í'), (23, 'í'), (24, 'Î'), (25, 'î'), (26, 'Ï'), (27, 'ï'), (28, 'Ì'), (29, 'ì'), (30, 'Ñ'), (31, 'ñ'),
-        (32, 'Ó'), (33, 'ó'), (34, 'Ô'), (35, 'ô'), (36, 'Ö'), (37, 'ö'), (38, 'Ò'), (39, 'ò'), (40, 'Ú'), (41, 'ú'), (42, 'Û'), (43, 'û'), (44, 'Ü'), (45, 'ü'), (46, 'Ù'), (47, 'ù'),
-        (48, 'Ÿ'), (49, 'ÿ'), (50, 'Ã'), (51, 'ã'), (52, 'Ð'), (53, 'ð'), (54, 'Õ'), (55, 'õ'), (56, 'Ý'), (57, 'ý'), (58, 'Þ'), (59, 'þ'), (60, '¡'), (61, '¿'), (62, '£'), (63, '¥'),
-        (64, 'ß'),
-    ];
-    T.iter().find(|(k, _)| *k == c).map(|(_, v)| *v)
-}
-
-/// Liest den Textbereich einer WordPerfect-Datei als HTML.
-fn wpd_html(b: &[u8]) -> Result<String, String> {
-    if !is_wpd(b) {
-        return Err("Das ist keine WordPerfect-Datei.".into());
-    }
-    let u32_at = |o: usize| b.get(o..o + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]])).unwrap_or(0) as usize;
-    let u16_at = |o: usize| b.get(o..o + 2).map(|s| u16::from_le_bytes([s[0], s[1]])).unwrap_or(0);
-    if u16_at(12) != 0 {
-        return Err("Die WordPerfect-Datei ist verschlüsselt und kann nicht geöffnet werden.".into());
-    }
-    let start = u32_at(4);
-    if start < 16 || start >= b.len() {
-        return Err("Die WordPerfect-Datei ist beschädigt (Textbereich fehlt).".into());
-    }
-    let body = &b[start..];
-    let mut html = String::new();
-    let mut para = String::new();
-    let mut cur = Attrs::default();
-    let mut open = Attrs::default();
-    let mut page_break = false;
-    let mut have_text = false;
-    fn tags(a: &Attrs) -> (String, String) {
-        let mut o = String::new();
-        let mut c = String::new();
-        for (on, t) in [(a.bold, "b"), (a.italic, "i"), (a.under, "u"), (a.strike, "s"), (a.sup, "sup"), (a.sub, "sub")] {
-            if on {
-                o.push_str(&format!("<{t}>"));
-                c.insert_str(0, &format!("</{t}>"));
-            }
-        }
-        (o, c)
-    }
-    let push = |para: &mut String, open: &mut Attrs, cur: &Attrs, s: &str| {
-        if open != cur {
-            para.push_str(&tags(open).1);
-            para.push_str(&tags(cur).0);
-            *open = cur.clone();
-        }
-        para.push_str(&esc(s));
-    };
-    let mut i = 0;
-    while i < body.len() {
-        let c = body[i];
-        i += 1;
-        match c {
-            0x0A | 0x0D | 0x0C | 0x0B | 0x80..=0xBF => {
-                match c {
-                    0x0A | 0x0C => {
-                        para.push_str(&tags(&open).1);
-                        open = Attrs::default();
-                        let st = if page_break { " style=\"break-before:page\"" } else { "" };
-                        html.push_str(&format!("<p{st}>{para}</p>\n"));
-                        para.clear();
-                        page_break = c == 0x0C;
-                    }
-                    0x0D | 0x0B | 0x80 | 0x8A => push(&mut para, &mut open, &cur, " "),
-                    0x81 => push(&mut para, &mut open, &cur, "\u{a0}"),
-                    0x82 | 0x83 | 0x84 | 0x95 => push(&mut para, &mut open, &cur, if c == 0x84 || c == 0x95 { "\u{ad}" } else { "\u{2011}" }),
-                    0x92 => push(&mut para, &mut open, &cur, "\t"),
-                    _ => {}
-                }
-            }
-            0x09 => push(&mut para, &mut open, &cur, "\t"),
-            0x20..=0x7E => {
-                have_text = true;
-                let mut s = String::new();
-                s.push(c as char);
-                while i < body.len() && (0x20..=0x7E).contains(&body[i]) {
-                    s.push(body[i] as char);
-                    i += 1;
-                }
-                push(&mut para, &mut open, &cur, &s);
-            }
-            0xC0..=0xFF => {
-                // Funktionsgruppe: beginnt und endet mit demselben Byte
-                let g = c;
-                let sub_g = body.get(i).copied().unwrap_or(0);
-                let end = if g >= 0xD0 {
-                    // variabel: [Gruppe][Untergruppe][Länge u16]…[Länge u16][Gruppe]
-                    let size = body.get(i + 1..i + 3).map(|s| u16::from_le_bytes([s[0], s[1]]) as usize).unwrap_or(0);
-                    let e = i + 2 + size;
-                    (e <= body.len() && e >= 1 && body.get(e - 1) == Some(&g)).then_some(e)
-                } else {
-                    (i..(i + 24).min(body.len())).find(|&k| body[k] == g).map(|k| k + 1)
-                };
-                match end {
-                    Some(e) => {
-                        let on = g == 0xC3;
-                        let off = g == 0xC4;
-                        if (on || off) && e == i + 2 {
-                            let v = on;
-                            match sub_g {
-                                5 => cur.sup = v,
-                                6 => cur.sub = v,
-                                8 => cur.italic = v,
-                                12 => cur.bold = v,
-                                13 => cur.strike = v,
-                                14 => cur.under = v,
-                                _ => {}
-                            }
-                        } else if g == 0xC0 && e == i + 3 {
-                            // Zeichen aus einem Zeichensatz: [C0][Zeichen][Satz][C0]
-                            let (ch, set) = (body[i], body[i + 1]);
-                            let r = match set {
-                                1 => wp_multinational(ch),
-                                4 => match ch {
-                                    // typografische Zeichen (Zeichensatz 4)
-                                    0x00 => Some('·'),
-                                    0x17 => Some('\u{2013}'),
-                                    0x18 => Some('\u{2014}'),
-                                    0x19 => Some('\u{2018}'),
-                                    0x1A => Some('\u{2019}'),
-                                    0x1B => Some('\u{201C}'),
-                                    0x1C => Some('\u{201D}'),
-                                    _ => None,
-                                },
-                                _ => None,
-                            };
-                            if let Some(r) = r {
-                                have_text = true;
-                                push(&mut para, &mut open, &cur, &r.to_string());
-                            }
-                        }
-                        i = e;
-                    }
-                    None => {}
-                }
-            }
-            _ => {}
-        }
-    }
-    para.push_str(&tags(&open).1);
-    if !para.is_empty() {
-        html.push_str(&format!("<p>{para}</p>\n"));
-    }
-    if !have_text && html.trim().is_empty() {
-        return Err("In der WordPerfect-Datei wurde kein Text gefunden.".into());
-    }
-    Ok(format!("<html><body>\n{html}</body></html>"))
-}
-
-/// Liest eine WordPerfect-Datei (`.wpd`, `.wp`).
+/// Liest eine WordPerfect-Datei (`.wpd`, `.wp`), siehe [`super::wpd`].
 pub fn import_wpd(b: &[u8]) -> Result<(Doc, Images), String> {
-    Ok(super::html::import(&wpd_html(b)?))
+    super::wpd::import(b)
 }
 
-// ---------------------------------------------------------------- Works
-
-/// Text-Läufe aus Bytes: 8-Bit (Windows-1252) oder UTF-16 (kleine Endung); Läufe unter `min` Zeichen fallen weg.
-fn text_runs(b: &[u8], min: usize) -> Vec<String> {
-    // UTF-16 oder 8-Bit? Viele Nullbytes an ungeraden Stellen sprechen für UTF-16.
-    let sample = &b[..b.len().min(65536)];
-    let zeros = sample.iter().skip(1).step_by(2).filter(|&&x| x == 0).count();
-    let utf16 = sample.len() > 16 && zeros * 3 > sample.len() / 2;
-    let chars: Vec<char> = if utf16 {
-        b.chunks_exact(2).map(|c| char::from_u32(u16::from_le_bytes([c[0], c[1]]) as u32).unwrap_or('\u{FFFD}')).collect()
-    } else {
-        b.iter().map(|&x| super::text::cp1252(x)).collect()
-    };
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let flush = |cur: &mut String, out: &mut Vec<String>| {
-        if cur.chars().filter(|c| !c.is_whitespace()).count() >= min {
-            out.push(std::mem::take(cur));
-        } else {
-            cur.clear();
-        }
-    };
-    for c in chars {
-        match c {
-            '\r' | '\n' | '\u{c}' => {
-                if !cur.is_empty() {
-                    cur.push('\n');
-                }
-            }
-            '\t' => cur.push('\t'),
-            c if (c as u32) >= 0x20 && c != '\u{FFFD}' && !(0x7F..0xA0).contains(&(c as u32)) && !('\u{E000}'..='\u{F8FF}').contains(&c) => cur.push(c),
-            _ => flush(&mut cur, &mut out),
-        }
-    }
-    flush(&mut cur, &mut out);
-    out
-}
-
-/// Liest eine Works-Textdatei (`.wps`): nur Text.
+/// Liest eine Works-Textdatei (`.wps`), siehe [`super::works`].
 pub fn import_works(b: &[u8]) -> Result<(Doc, Images), String> {
-    let data: Vec<u8> = match Cfb::open(b) {
-        Ok(c) => {
-            let names = c.paths();
-            let pick = ["CONTENTS", "Contents", "WksDoc", "WksSSWorkBook"].iter().find_map(|n| c.read(n)).or_else(|| {
-                // sonst der größte Strom
-                names.iter().filter_map(|n| c.read(n)).max_by_key(|d| d.len())
-            });
-            pick.ok_or("Die Works-Datei enthält keinen Text.")?
-        }
-        Err(_) => b.to_vec(),
-    };
-    let runs = text_runs(&data, 4);
-    if runs.is_empty() {
-        return Err("In der Works-Datei wurde kein lesbarer Text gefunden.".into());
-    }
-    // längster zusammenhängender Block zuerst: Works legt den Text am Stück ab; alles Kurze dahinter ist Kopfdaten
-    let mut text = String::new();
-    for r in runs {
-        if !text.is_empty() {
-            text.push('\n');
-        }
-        text.push_str(r.trim_end_matches('\n'));
-    }
-    Ok((super::text::import_text(&text), Images::new()))
+    super::works::import(b)
 }
 
 // ---------------------------------------------------------------- Pages
@@ -649,82 +421,7 @@ pub fn import_pages(b: &[u8]) -> Result<(Doc, Images), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ownwrite::io::text::fixtures::{all_text, check, para_with, run_with};
-
-    /// Minimale WordPerfect-6-Datei: Kopf mit Zeiger auf den Textbereich, dann Text mit Attributgruppen.
-    fn wpd(body: &[u8]) -> Vec<u8> {
-        let mut v = vec![0u8; 32];
-        v[..4].copy_from_slice(&[0xFF, b'W', b'P', b'C']);
-        v[4..8].copy_from_slice(&32u32.to_le_bytes());
-        v[8] = 1;
-        v[9] = 10;
-        v[10] = 2;
-        v.extend_from_slice(body);
-        v
-    }
-
-    #[test]
-    fn wpd_text_absaetze_und_attribute() {
-        let mut body: Vec<u8> = Vec::new();
-        body.extend_from_slice(b"Hallo ");
-        body.extend_from_slice(&[0xC3, 12, 0xC3]); // fett an
-        body.extend_from_slice(b"fette");
-        body.extend_from_slice(&[0xC4, 12, 0xC4]); // fett aus
-        body.extend_from_slice(b" Welt");
-        body.push(0x0A);
-        body.extend_from_slice(&[0xC3, 8, 0xC3]);
-        body.extend_from_slice(b"Zweiter");
-        body.extend_from_slice(&[0xC4, 8, 0xC4]);
-        body.extend_from_slice(&[0xC0, 5, 1, 0xC0]); // ä
-        body.push(0x0A);
-        body.extend_from_slice(b"Dritter");
-        let (d, _) = import_wpd(&wpd(&body)).unwrap();
-        check(&d);
-        let t = all_text(&d);
-        assert!(t.contains("Hallo fette Welt"), "{t}");
-        assert!(t.contains("Zweiterä") && t.contains("Dritter"), "{t}");
-        assert!(run_with(&d, "fette").unwrap().a.p.bold == Some(true));
-        assert!(run_with(&d, "Zweiter").unwrap().a.p.italic == Some(true));
-        assert!(para_with(&d, "Dritter").is_some());
-    }
-
-    #[test]
-    fn wpd_fehler_ohne_absturz() {
-        assert!(import_wpd(b"nichts").is_err());
-        let f = wpd(b"Abc");
-        let mut g = f.clone();
-        g[4..8].copy_from_slice(&9999u32.to_le_bytes());
-        assert!(import_wpd(&g).is_err());
-        let mut g = f.clone();
-        g[12] = 1;
-        assert!(import_wpd(&g).unwrap_err().contains("verschlüsselt"));
-        let mut seed = 5u64;
-        for _ in 0..200 {
-            let mut g = wpd(b"Text \xC3\x0C\xC3 mehr \xD1\x01\x05\x00\x00\x00\xD1 Ende\n");
-            for _ in 0..6 {
-                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-                let i = 16 + (seed >> 33) as usize % (g.len() - 16);
-                g[i] = (seed >> 9) as u8;
-            }
-            let _ = import_wpd(&g);
-        }
-    }
-
-    #[test]
-    fn works_text_aus_verbunddatei_und_roh() {
-        let text = "Erster Absatz aus Works.\r\nZweiter Absatz.\r\n";
-        let cf = crate::ownwrite::io::cfb::write(&[("CONTENTS", &[&[0xFF, 0x00, 0x02, 0x00, 0x01][..], text.as_bytes(), &[0, 1, 2][..]].concat())]);
-        let (d, _) = import_works(&cf).unwrap();
-        let t = all_text(&d);
-        assert!(t.contains("Erster Absatz aus Works.") && t.contains("Zweiter Absatz."), "{t}");
-        let (d, _) = import_works(text.as_bytes()).unwrap();
-        assert!(all_text(&d).contains("Zweiter Absatz."));
-        // UTF-16
-        let u: Vec<u8> = text.encode_utf16().flat_map(|c| c.to_le_bytes()).collect();
-        let (d, _) = import_works(&u).unwrap();
-        assert!(all_text(&d).contains("Erster Absatz aus Works."));
-        assert!(import_works(&[1, 2, 3]).is_err());
-    }
+    use crate::ownwrite::io::text::fixtures::{all_text, check};
 
     fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
         let v: Vec<(String, Vec<u8>, bool)> = files.iter().map(|(n, d)| (n.to_string(), d.to_vec(), true)).collect();

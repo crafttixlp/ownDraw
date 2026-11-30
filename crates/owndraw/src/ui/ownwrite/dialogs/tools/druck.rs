@@ -1,5 +1,6 @@
 //! Druck- und PDF-Dialoge: „Drucken“ (Seitenbereich, Exemplare, mehrere Seiten je Blatt, Broschüre, Kommentare) und die
-//! PDF-Optionen (Seiten, Bildqualität, Lesezeichen, Verknüpfungen, Kommentare, Formularfelder, Ansicht beim Öffnen).
+//! PDF-Optionen (Seiten, Bildqualität, Lesezeichen, Verknüpfungen, Kommentare, Formularfelder, Ansicht beim Öffnen,
+//! PDF/A, Tagged PDF, eingebettete Schriften und Kennwortschutz).
 
 use super::*;
 use owndraw_core::export::pdfv::{PdfLayout, PdfZoom};
@@ -198,6 +199,29 @@ pub fn pdf_options(ui: &mut egui::Ui, xo: &mut ExportOpts, pages: usize, has_com
         });
         widgets::check(ui, &mut o.show_outline, "Lesezeichen-Leiste anzeigen");
         widgets::check(ui, &mut o.fit_window, "Fenster an die Seite anpassen");
+    });
+    widgets::group(ui, "Archiv und Barrierefreiheit", |ui| {
+        widgets::check(ui, &mut o.pdfa, "PDF/A-2b (für die Langzeitarchivierung)");
+        widgets::check(ui, &mut o.tagged, "Tagged PDF (Struktur für Vorlesehilfen: Überschriften, Absätze, Tabellen, Bilder mit Alternativtext)");
+        widgets::check(ui, &mut o.embed_fonts, "Schriften einbetten (Text bleibt im PDF markier- und durchsuchbar)");
+        if !o.embed_fonts {
+            widgets::hint(ui, "Ohne eingebettete Schriften wird Text als Umriss gezeichnet: sieht überall gleich aus, lässt sich aber nicht kopieren.");
+        }
+    });
+    widgets::group(ui, "Sicherheit", |ui| {
+        if o.pdfa {
+            widgets::hint(ui, "PDF/A erlaubt keinen Kennwortschutz. Schalte PDF/A aus, um ein Kennwort zu setzen.");
+            return;
+        }
+        super::pw_field(ui, "Kennwort zum Öffnen", &mut o.user_pw, "leer = ohne Kennwort");
+        super::pw_field(ui, "Kennwort für Rechte", &mut o.owner_pw, "leer = wie zum Öffnen");
+        if !o.user_pw.is_empty() || !o.owner_pw.is_empty() {
+            widgets::check(ui, &mut o.allow_print, "Drucken erlauben");
+            widgets::check(ui, &mut o.allow_copy, "Kopieren von Text und Bildern erlauben");
+            widgets::check(ui, &mut o.allow_modify, "Ändern erlauben");
+            widgets::check(ui, &mut o.allow_annot, "Kommentare und Formulare erlauben");
+            widgets::hint(ui, "Verschlüsselt mit AES-128. Die Kennwörter werden nicht gespeichert.");
+        }
     });
 }
 

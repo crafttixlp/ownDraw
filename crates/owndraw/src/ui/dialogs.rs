@@ -1,4 +1,4 @@
-//! Modale Dialoge: Umbenennen, Bestätigen, Ebenen-Animation und „Neu“ (unendlich/Seiten).
+//! Modale Dialoge: Umbenennen, Bestätigen, Ebenen-Animation, „Neu“ (unendlich/Seiten) und Kennwort zum Öffnen.
 
 use crate::app::Shared;
 use crate::platform::FileRef;
@@ -47,6 +47,8 @@ pub enum Dialog {
     Confirm { title: &'static str, text: String, ok: &'static str, action: ConfirmAction },
     Anim(AnimDlg),
     New(NewDlg),
+    /// Kennwort für eine verschlüsselte Datei (`error` = Hinweis nach falschem Kennwort).
+    Password { file: FileRef, text: String, error: String, focus: bool },
 }
 
 /// Ergebnis eines bestätigten Dialogs.
@@ -56,6 +58,8 @@ pub enum Outcome {
     Anim(AnimDlg),
     /// Neues Dokument anlegen (Parameter, Speicherort selbst wählen?, auf dem Server?).
     Create(NewParams, bool, bool),
+    /// Datei mit diesem Kennwort öffnen.
+    Password(FileRef, String),
 }
 
 impl Dialog {
@@ -101,6 +105,23 @@ pub fn show(ctx: &egui::Context, sh: &mut Shared) -> Option<Outcome> {
                 ui.add_space(style::sp::S);
                 let (o, cl) = buttons(ui, h, "OK", Kind::Primary, true);
                 ok |= o || enter;
+                close |= cl || esc;
+            }
+            Dialog::Password { file, text, error, focus } => {
+                let what = format!("„{}“ ist mit einem Kennwort geschützt.", file.display_name());
+                header(ui, "Kennwort eingeben", Some(&what));
+                ui.add_space(style::sp::XS);
+                let r = ui.add(egui::TextEdit::singleline(text).password(true).desired_width(f32::INFINITY).font(egui::FontId::proportional(style::fs::BODY + 0.5)).margin(egui::Margin::symmetric(12, 10)));
+                if *focus {
+                    r.request_focus();
+                    *focus = false;
+                }
+                if !error.is_empty() {
+                    ui.label(egui::RichText::new(error.as_str()).size(style::fs::SMALL).color(c(p.danger_text)));
+                }
+                ui.add_space(style::sp::S);
+                let (o, cl) = buttons(ui, h, "Öffnen", Kind::Primary, !text.is_empty());
+                ok |= o || (enter && !text.is_empty());
                 close |= cl || esc;
             }
             Dialog::Confirm { title, text, ok: okl, action } => {
@@ -303,6 +324,7 @@ pub fn show(ctx: &egui::Context, sh: &mut Shared) -> Option<Outcome> {
                 Some(Outcome::Rename(what, t))
             }
             Dialog::Confirm { action, .. } => Some(Outcome::Confirm(action)),
+            Dialog::Password { file, text, .. } => Some(Outcome::Password(file, text)),
             Dialog::Anim(a) => Some(Outcome::Anim(a)),
             Dialog::New(mut n) => {
                 n.params.name = n.params.name.trim().to_string();

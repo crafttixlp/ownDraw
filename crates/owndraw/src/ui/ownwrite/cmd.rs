@@ -408,6 +408,14 @@ pub enum Cmd {
     ViewBookmarks,
     AutoCaption,
     UserData,
+    // ---- Paket Q3: Dateien, PDF, Sicherheit, Verknüpfungen ----
+    /// PDF mit den zuletzt gewählten Einstellungen, ohne Optionsdialog.
+    PdfDirect,
+    /// Gliederung als PowerPoint-Präsentation.
+    OutlinePptx,
+    DocConverter,
+    NewHtml,
+    EditLinks,
 }
 
 /// Art der Elemente für „Vorherige/Nächste …“ (Navigationsleiste).
@@ -1125,6 +1133,11 @@ pub const CMDS: &[Info] = &[
     c(Cmd::ViewBookmarks, "Textmarken", "Textmarken anzeigen", "", Icon::None, "", "lesezeichen fähnchen klammern"),
     c(Cmd::AutoCaption, "Automatische Beschriftung…", "Automatische Beschriftung", "", Icon::None, f::OFFICE_OBJECTS, "autobeschriftung bildunterschrift tabelle"),
     c(Cmd::UserData, "Benutzerdaten…", "Benutzerdaten", "", Icon::None, "", "absender name anschrift firma"),
+    c(Cmd::PdfDirect, "PDF direkt exportieren…", "PDF direkt exportieren", "", Icon::Pdf, "", "pdf schnell ohne optionen sofort"),
+    c(Cmd::OutlinePptx, "Gliederung an Präsentation…", "Gliederung an Präsentation", "", Icon::None, f::OFFICE_FORMATS, "pptx powerpoint folien vortrag überschriften"),
+    c(Cmd::DocConverter, "Dokumentkonverter…", "Dokumentkonverter", "", Icon::None, f::OFFICE_FORMATS, "umwandeln mehrere dateien stapel zip format"),
+    c(Cmd::NewHtml, "HTML-Dokument", "Neues HTML-Dokument", "", Icon::None, "", "webseite weblayout html neu"),
+    c(Cmd::EditLinks, "Verknüpfungen…", "Verknüpfungen bearbeiten", "", Icon::None, "", "verknüpfte bereiche bilder dateien aktualisieren lösen"),
 ];
 
 /// Eintrag im Menübaum.
@@ -1172,6 +1185,7 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::NewFax),
             M::C(Cmd::NewAgenda),
             M::C(Cmd::BusinessCards),
+            M::C(Cmd::NewHtml),
         ]),
         M::C(Cmd::Open),
         M::Sub("Zuletzt benutzte Dokumente", &[
@@ -1191,6 +1205,9 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::ManageTemplates),
         ]),
         M::C(Cmd::Versions),
+        M::Sub("Assistenten", &[
+            M::C(Cmd::DocConverter),
+        ]),
         M::Sep,
         M::C(Cmd::Save),
         M::C(Cmd::SaveAs),
@@ -1198,6 +1215,7 @@ pub const MENUS: &[(&str, &[M])] = &[
         M::Sep,
         M::C(Cmd::Export),
         M::C(Cmd::ExportPdf),
+        M::C(Cmd::PdfDirect),
         M::C(Cmd::ExportDocx),
         M::C(Cmd::ExportOdt),
         M::C(Cmd::Share),
@@ -1206,6 +1224,7 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::OutlineClip),
             M::C(Cmd::AutoAbstract),
             M::C(Cmd::HtmlDocs),
+            M::C(Cmd::OutlinePptx),
         ]),
         M::Sep,
         M::C(Cmd::PrintPreview),
@@ -1244,6 +1263,7 @@ pub const MENUS: &[(&str, &[M])] = &[
         M::C(Cmd::Find),
         M::C(Cmd::Replace),
         M::C(Cmd::GotoPage),
+        M::C(Cmd::EditLinks),
         M::Sub("Navigieren", &[
             M::C(Cmd::NextPage),
             M::C(Cmd::PrevPage),

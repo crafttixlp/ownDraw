@@ -1010,6 +1010,9 @@ pub struct Image {
     /// Farbkorrektur, Bildmodus und Filter (nicht zerstörend: die Bilddatei bleibt unverändert).
     #[serde(skip_serializing_if = "ImageFx::is_plain")]
     pub fx: ImageFx,
+    /// Verknüpfte Datei (Pfad oder Adresse); „Bearbeiten ▸ Verknüpfungen“ liest das Bild daraus neu ein.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub link: String,
 }
 
 /// Bildmodus.
@@ -1688,7 +1691,17 @@ pub struct Settings {
     pub line_num: LineNumOpts,
     /// Zählweise der Beschriftungskategorien (Nummernkreise); fehlt eine Kategorie, zählt sie 1, 2, 3.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub seq: Vec<SeqDecl>,
+    pub seq: Vec<SeqDecl>,    /// Schreibschutz-Kennwort als Hash (`io::encrypt::modify_hash`, leer = keins): die Datei öffnet schreibgeschützt.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub modify_pw: String,
+    /// Schriften beim Speichern als ODT bzw. DOCX in die Datei einbetten.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub embed_fonts: bool,
+    /// Schriftfamilien, die in der geöffneten Datei eingebettet waren.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub embedded_fonts: Vec<String>,    /// HTML-Dokument (Datei ▸ Neu ▸ HTML-Dokument): öffnet im Weblayout, „Speichern unter“ schlägt HTML vor.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub web_doc: bool,
 }
 
 /// Lage der Zeilennummern.
@@ -1750,6 +1763,10 @@ impl Default for Settings {
             outline_list: String::new(),
             line_num: LineNumOpts::default(),
             seq: Vec::new(),
+            modify_pw: String::new(),
+            embed_fonts: false,
+            embedded_fonts: Vec::new(),
+            web_doc: false,
         }
     }
 }

@@ -7,7 +7,7 @@ use super::{dialogs, opts, Cmd, Writer};
 use crate::app::Shared;
 use owndraw_core::ownwrite::edit;
 use owndraw_core::ownwrite::track;
-use owndraw_core::ownwrite::{lists, nav, Block, Doc, Inline, Pos, Section, BODY, OBJ};
+use owndraw_core::ownwrite::{lists, nav, Doc, Inline, Pos, Section, BODY, OBJ};
 
 /// Befehle, die das Dokument nicht ändern (auch bei Schreibschutz möglich).
 pub fn passive(c: Cmd) -> bool {
@@ -124,9 +124,16 @@ pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool
             sh.toast("Seitenformatierung aktualisiert.");
         }
         UpdateLinks => {
-            let n = w.d.stories.values().flat_map(|s| s.blocks.iter()).filter_map(Block::as_para).map(|p| p.runs.iter().filter(|r| !r.a.link.is_empty()).count()).sum::<usize>();
-            w.relayout();
-            sh.toast(&if n == 0 { "Das Dokument enthält keine Hyperlinks.".to_string() } else { format!("{n} Hyperlinks geprüft; Verknüpfungen zu Dateien werden beim Öffnen gelesen.") });
+            let total = w.d.sections.values().filter(|s| !s.link.trim().is_empty()).count() + w.d.frames.values().filter(|f| matches!(&f.kind, owndraw_core::ownwrite::FrameKind::Image(im) if !im.link.trim().is_empty())).count();
+            if total == 0 {
+                sh.toast("Das Dokument hat keine Verknüpfungen zu Dateien (Bereiche oder Bilder).");
+            } else if w.read_only() {
+                sh.toast("Das Dokument ist schreibgeschützt.");
+            } else {
+                let (n, errs) = super::files::update_all_links(w, sh);
+                w.relayout();
+                sh.toast_for(&if errs.is_empty() { format!("{n} Verknüpfungen aus ihren Dateien aktualisiert.") } else { format!("{n} aktualisiert, {} fehlgeschlagen: {}", errs.len(), errs[0]) }, 4.0);
+            }
         }
         SyncLabels => {
             let n = w.apply(now, |d| owndraw_core::ownwrite::templates::sync_cells(d));

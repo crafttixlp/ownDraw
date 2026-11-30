@@ -309,6 +309,27 @@ impl Platform for DesktopPlatform {
         Some(ClipData::Text(t))
     }
 
+    fn clipboard_html(&self) -> Option<String> {
+        let mut g = self.clipboard.lock().ok()?;
+        let cb = g.as_mut()?;
+        cb.get().html().ok().filter(|h| !h.trim().is_empty())
+    }
+
+    fn clipboard_set_html(&self, html: &str, text: &str) -> bool {
+        let Ok(mut g) = self.clipboard.lock() else { return false };
+        if g.is_none() {
+            *g = arboard::Clipboard::new().ok();
+        }
+        let Some(cb) = g.as_mut() else { return false };
+        let ok = cb.set_html(html, Some(text)).is_ok();
+        if ok {
+            if let Ok(mut items) = internal().lock() {
+                items.forget();
+            }
+        }
+        ok
+    }
+
     fn clipboard_set(&self, d: ClipData) {
         let Ok(mut g) = self.clipboard.lock() else { return };
         if g.is_none() {

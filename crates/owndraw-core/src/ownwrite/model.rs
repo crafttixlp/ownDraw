@@ -1021,6 +1021,12 @@ pub struct Image {
     /// Farbkorrektur, Bildmodus und Filter (nicht zerstörend: die Bilddatei bleibt unverändert).
     #[serde(skip_serializing_if = "ImageFx::is_plain")]
     pub fx: ImageFx,
+    /// Klickbare Bereiche (ImageMap).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub map: Vec<super::gfx::MapArea>,
+    /// Verknüpfte Quelldatei (Schlüssel/Pfad; leer = eingebettet).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub src: String,
 }
 
 /// Bildmodus.
@@ -1130,6 +1136,8 @@ pub enum ShapeKind {
     Plus,
     Bracket,
     Brace,
+    /// Eine der weiteren Formen aus `shapes.rs` (gespeichert als Kennung).
+    Std(super::shapes::StdShape),
 }
 
 impl ShapeKind {
@@ -1156,6 +1164,15 @@ impl ShapeKind {
             ShapeKind::Plus => "Kreuz",
             ShapeKind::Bracket => "Eckige Klammer",
             ShapeKind::Brace => "Geschweifte Klammer",
+            ShapeKind::Std(s) => s.def().label,
+        }
+    }
+    /// Offener Pfad (nur Linie, keine Füllung).
+    pub fn is_open(self) -> bool {
+        match self {
+            ShapeKind::Line | ShapeKind::Bracket | ShapeKind::Brace => true,
+            ShapeKind::Std(s) => s.def().open,
+            _ => false,
         }
     }
 }
@@ -1182,10 +1199,20 @@ pub enum ChartKind {
     Area,
     Pie,
     Scatter,
+    /// Blasen: Reihenpaare (Y, Größe) über X-Werten.
+    Bubble,
+    /// Netz (Radar).
+    Radar,
+    /// Kurs: Hoch, Tief, Schluss (mit Eröffnung: Kerzen).
+    Stock,
+    /// Säulen mit der letzten Reihe als Linie.
+    BarLine,
+    /// Ring.
+    Donut,
 }
 
 impl ChartKind {
-    pub const ALL: [ChartKind; 6] = [ChartKind::Bar, ChartKind::HBar, ChartKind::Line, ChartKind::Area, ChartKind::Pie, ChartKind::Scatter];
+    pub const ALL: [ChartKind; 11] = [ChartKind::Bar, ChartKind::HBar, ChartKind::Line, ChartKind::Area, ChartKind::Pie, ChartKind::Scatter, ChartKind::Bubble, ChartKind::Radar, ChartKind::Stock, ChartKind::BarLine, ChartKind::Donut];
     pub fn label(self) -> &'static str {
         match self {
             ChartKind::Bar => "Säulen",
@@ -1194,6 +1221,11 @@ impl ChartKind {
             ChartKind::Area => "Flächen",
             ChartKind::Pie => "Kreis",
             ChartKind::Scatter => "Punkte (XY)",
+            ChartKind::Bubble => "Blasen",
+            ChartKind::Radar => "Netz",
+            ChartKind::Stock => "Kurs (Hoch-Tief-Schluss)",
+            ChartKind::BarLine => "Säule und Linie",
+            ChartKind::Donut => "Ring",
         }
     }
 }
@@ -1214,6 +1246,14 @@ pub enum FrameKind {
     Chart { kind: ChartKind, title: String, data: Vec<Vec<String>>, legend: bool },
     /// Schriftgrafik (Fontwork): Text in Bogen/Welle.
     Fontwork { text: String, font: String, fill: u32, stroke: u32, curve: f32 },
+    /// QR-Code oder Strichcode (Vektorgrafik).
+    Code { kind: super::barcode::CodeKind, content: String, ecc: super::qr::Ecc, quiet: bool, fg: u32, bg: u32, text: bool },
+    /// Signaturzeile.
+    Signature { name: String, title: String, email: String, hint: String },
+    /// Freiform-/Polygon-/Kurvenpfad mit Knoten.
+    Path { nodes: Vec<super::gfx::PathNode>, closed: bool, fill: u32, stroke: u32, sw: f32 },
+    /// Mitgelieferte Vektor-Clipart (`Thema/Name`).
+    Clip { id: String },
 }
 
 /// Rahmen: verankertes Objekt (Bild, Textrahmen, Form, Diagramm, Formel, Zeichnung).
@@ -1245,10 +1285,19 @@ pub struct Frame {
     pub margin: [f32; 4],
     pub borders: Borders,
     pub bg: u32,
+    /// Erweiterte Fläche: bei Formen die Füllung, sonst der Hintergrund (überschreibt `bg`/`fill` der Form).
+    #[serde(skip_serializing_if = "crate::ownwrite::fill::Fill::is_none")]
+    pub fill: crate::ownwrite::fill::Fill,
     /// Drehung in Grad (im Uhrzeigersinn).
     pub rot: f32,
     /// Deckkraft 0..=255.
     pub opacity: u8,
+    /// Ziehpunkt der Form (0..1; `None` = Standard der Form).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adj: Option<f32>,
+    /// Diagrammoptionen (Achsentitel, Skalierung, Gitternetz, Beschriftung, Legende, Farben).
+    #[serde(skip_serializing_if = "super::chart::ChartOpts::is_default")]
+    pub chart: super::chart::ChartOpts,
     /// Alternativtext / Titel (Barrierefreiheit).
     pub alt: String,
     pub title: String,
@@ -1366,8 +1415,11 @@ impl Default for Frame {
             margin: [0.0; 4],
             borders: Borders::default(),
             bg: 0,
+            fill: Default::default(),
             rot: 0.0,
             opacity: 255,
+            adj: None,
+            chart: Default::default(),
             alt: String::new(),
             title: String::new(),
             link: String::new(),
@@ -1409,6 +1461,11 @@ impl Frame {
             FrameKind::Formula { .. } => "Formel",
             FrameKind::Chart { .. } => "Diagramm",
             FrameKind::Fontwork { .. } => "Schriftgrafik",
+            FrameKind::Code { kind, .. } => if kind.is_qr() { "QR-Code" } else { "Strichcode" },
+            FrameKind::Signature { .. } => "Signaturzeile",
+            FrameKind::Path { closed: true, .. } => "Polygon",
+            FrameKind::Path { .. } => "Kurve",
+            FrameKind::Clip { .. } => "Clipart",
         }
     }
 }
@@ -1509,6 +1566,8 @@ pub struct Section {
     pub hidden: bool,
     pub protect: bool,
     pub bg: u32,
+    #[serde(skip_serializing_if = "crate::ownwrite::fill::Fill::is_none")]
+    pub fill: crate::ownwrite::fill::Fill,
     /// Einzug vor/hinter dem Bereich (pt).
     pub indent_l: f32,
     pub indent_r: f32,

@@ -48,6 +48,12 @@ pub(crate) enum Drag {
     Row { story: u32, b: usize, r: usize, top: f32 },
     /// Rahmen oder Form aufziehen: Startpunkt auf Seite `page` in pt.
     Draw { page: usize, x: f32, y: f32, start: Pos2 },
+    /// Griff des letzten Kurvenpunkts ziehen.
+    PolyHandle,
+    /// Gelben Ziehpunkt einer Form ziehen.
+    Adj { id: u32 },
+    /// Knoten oder Griff eines Pfads ziehen (`which`: 0 Knoten, 1 Griff davor, 2 Griff danach).
+    Node { id: u32, idx: usize, which: u8 },
     /// Anfasser einer Auswahl (Finger): `end` = das Ende der Schreibmarke wird gezogen, sonst der Anker.
     Handle { end: bool },
     /// Steuerelement im Entwurfsmodus: Verschieben (Modus 0) bzw. Größe ändern (1 Ecke, 2 Breite, 3 Höhe); `w0`/`h0` = Größe
@@ -67,6 +73,8 @@ pub struct State {
     fscale: Option<f32>,
     /// Rastertexturen der Objekte: ID → (Schlüssel, Textur).
     tex: HashMap<u32, (u64, egui::TextureHandle)>,
+    /// Texturen der Flächen (Verlauf, Bild, Muster, Schraffur): Schlüssel aus Fläche und Größe.
+    fill_tex: HashMap<u64, egui::TextureHandle>,
     /// Dekodierte Bilder nach Dateiname (`None` = nicht lesbar).
     imgs: HashMap<String, Option<egui::TextureHandle>>,
     /// Rastertexturen gedrehter Gruppen: (Seite, Gruppe) → (Schlüssel, Textur, ungedrehtes Rechteck).
@@ -204,7 +212,7 @@ pub fn page_crop(pg: &owndraw_core::ownwrite::layout::Page) -> (f32, f32) {
     let mut bot = top;
     for it in &pg.items {
         let (y0, y1) = match it {
-            Item::Fill { r, .. } => (r.y, r.bottom()),
+            Item::Fill { r, .. } | Item::Area { r, .. } => (r.y, r.bottom()),
             Item::Line(l) => (l.y, l.y + l.h),
             Item::Frame(f) => (f.r.y, f.r.bottom()),
             Item::Inline(i) => (i.r.y, i.r.bottom()),

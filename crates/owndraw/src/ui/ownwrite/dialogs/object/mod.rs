@@ -9,6 +9,7 @@ mod chart;
 mod compress;
 mod draw;
 mod form;
+mod grafik;
 mod formula;
 mod misc;
 mod props;
@@ -106,6 +107,15 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
         Cmd::Drawing => Some(Box::new(draw::DrawingDlg::new(w))),
         Cmd::Fontwork => Some(Box::new(draw::FontworkDlg::new(w))),
         Cmd::InsertGallery => Some(Box::new(misc::GalleryDlg::new())),
+        Cmd::InsertCode => Some(Box::new(grafik::CodeDlg::new(w))),
+        Cmd::Signature => Some(Box::new(grafik::SignatureDlg::new(w))),
+        Cmd::ImageMap => match w.sel_image() {
+            Some(id) => Some(Box::new(grafik::ImageMapDlg::new(w, id))),
+            None => {
+                sh.toast("Wähle zuerst ein Bild aus.");
+                None
+            }
+        },
         Cmd::EditObject => {
             let Some(id) = w.sel_frame() else {
                 sh.toast("Wähle zuerst ein Objekt aus.");
@@ -116,6 +126,8 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
                 Some(FrameKind::Formula { .. }) => Some(Box::new(formula::FormulaDlg::new(w))),
                 Some(FrameKind::Drawing { .. }) => Some(Box::new(draw::DrawingDlg::new(w))),
                 Some(FrameKind::Fontwork { .. }) => Some(Box::new(draw::FontworkDlg::new(w))),
+                Some(FrameKind::Code { .. }) => Some(Box::new(grafik::CodeDlg::new(w))),
+                Some(FrameKind::Signature { .. }) => Some(Box::new(grafik::SignatureDlg::new(w))),
                 Some(_) => Some(Box::new(props::FramePropsDlg::edit(w, id))),
                 None => None,
             }

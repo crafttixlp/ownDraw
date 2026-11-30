@@ -333,10 +333,14 @@ pub fn para_card(ui: &mut Ui, card: usize, ed: &mut Ed<ParaProps>, names: &Names
         }
         _ => {
             widgets::group(ui, "Hintergrund", |ui| {
-                let mut col = ed.cur.bg.filter(|b| *b != 0);
-                if widgets::color_grid(ui, "pd-bg", &mut col, "Keine Füllung") {
-                    ed.cur.bg = Some(col.unwrap_or(0));
-                    ed.set.bg = Some(col.unwrap_or(0));
+                let none = owndraw_core::ownwrite::Fill::default();
+                let mut f = owndraw_core::ownwrite::Fill::eff(ed.cur.bg.unwrap_or(0), ed.cur.fill.as_ref().unwrap_or(&none));
+                if widgets::fill_edit(ui, "pd-fill", &mut f, &names.imgs) {
+                    let (bg, fl) = f.store();
+                    ed.cur.bg = Some(bg);
+                    ed.set.bg = Some(bg);
+                    ed.cur.fill = Some(fl.clone());
+                    ed.set.fill = Some(fl);
                 }
             });
         }

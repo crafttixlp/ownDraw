@@ -35,26 +35,26 @@ fn xf_of(n: Option<N>) -> Option<Xf> {
 
 fn shape_of(prst: &str) -> ShapeKind {
     match prst {
-        "roundRect" | "round1Rect" | "round2SameRect" | "snipRoundRect" => ShapeKind::Round,
-        "ellipse" | "oval" | "donut" => ShapeKind::Ellipse,
-        "triangle" | "rtTriangle" => ShapeKind::Triangle,
+        "roundRect" | "snipRoundRect" => ShapeKind::Round,
+        "ellipse" | "oval" => ShapeKind::Ellipse,
+        "triangle" => ShapeKind::Triangle,
         "diamond" => ShapeKind::Diamond,
-        "rightArrow" | "notchedRightArrow" | "stripedRightArrow" => ShapeKind::Arrow,
-        "star4" | "star5" | "star6" | "star8" | "star10" | "star12" | "star16" | "star24" | "star32" => ShapeKind::Star,
+        "rightArrow" => ShapeKind::Arrow,
+        "star5" | "star10" => ShapeKind::Star,
         "line" | "straightConnector1" | "bentConnector2" | "bentConnector3" => ShapeKind::Line,
-        "wedgeRectCallout" | "wedgeRoundRectCallout" | "wedgeEllipseCallout" | "cloudCallout" | "borderCallout1" => ShapeKind::Callout,
-        "homePlate" | "pentagon" => ShapeKind::Pentagon,
+        "wedgeRectCallout" => ShapeKind::Callout,
+        "pentagon" => ShapeKind::Pentagon,
         "hexagon" => ShapeKind::Hexagon,
         "heart" => ShapeKind::Heart,
         "cloud" => ShapeKind::Cloud,
         "leftArrow" => ShapeKind::ArrowLeft,
         "upArrow" => ShapeKind::ArrowUp,
         "downArrow" => ShapeKind::ArrowDown,
-        "leftRightArrow" | "upDownArrow" => ShapeKind::DoubleArrow,
+        "leftRightArrow" => ShapeKind::DoubleArrow,
         "mathPlus" | "plus" | "cross" => ShapeKind::Plus,
         "bracketPair" | "leftBracket" | "rightBracket" => ShapeKind::Bracket,
         "bracePair" | "leftBrace" | "rightBrace" => ShapeKind::Brace,
-        _ => ShapeKind::Rect,
+        _ => crate::ownwrite::shapes::StdShape::by_ooxml(prst).map(ShapeKind::Std).unwrap_or(ShapeKind::Rect),
     }
 }
 
@@ -138,6 +138,56 @@ impl<'a> R<'a> {
         }
         if let Some(g) = ch(sp, "gradFill") {
             return g.descendants().find(|d| d.is_element() && d.tag_name().name() == "gs").and_then(|gs| self.dml_color(gs));
+        }
+        None
+    }
+
+    /// Verlauf oder Muster eines `spPr` als Fläche (einfarbige Füllungen bleiben beim Farbfeld).
+    fn fill_ext(&self, sp: Option<N>) -> Option<crate::ownwrite::fill::Fill> {
+        use crate::ownwrite::fill::{Fill, FillKind, GradKind, HatchKind};
+        let sp = sp?;
+        if let Some(g) = ch(sp, "gradFill") {
+            let stops: Vec<u32> = g.descendants().filter(|d| d.is_element() && d.tag_name().name() == "gs").filter_map(|gs| self.dml_color(gs)).collect();
+            let (c0, c1) = (*stops.first()?, *stops.last()?);
+            let mut f = Fill { kind: FillKind::Gradient, color: c0, color2: c1, ..Fill::default() };
+            if let Some(p) = ch(g, "path") {
+                f.grad = if wa(p, "path") == Some("rect") { GradKind::Square } else { GradKind::Radial };
+                // DrawingML läuft von der Mitte nach außen
+                std::mem::swap(&mut f.color, &mut f.color2);
+                if let Some(r) = ch(p, "fillToRect") {
+                    f.cx = (an(r, "l").unwrap_or(50000.0) / 1000.0) as f32;
+                    f.cy = (an(r, "t").unwrap_or(50000.0) / 1000.0) as f32;
+                }
+            } else {
+                if let Some(l) = ch(g, "lin") {
+                    f.angle = ((an(l, "ang").unwrap_or(5400000.0) / 60000.0) as f32 - 90.0).rem_euclid(360.0);
+                }
+                if stops.len() == 3 && stops[0] == stops[2] && stops[0] != stops[1] {
+                    f.grad = GradKind::Axial;
+                    f.color = stops[0];
+                    f.color2 = stops[1];
+                }
+            }
+            return Some(f);
+        }
+        if let Some(p) = ch(sp, "pattFill") {
+            let fg = ch(p, "fgClr").and_then(|c| self.dml_color(c)).unwrap_or(0xFF000000);
+            let bg = ch(p, "bgClr").and_then(|c| self.dml_color(c)).unwrap_or(0xFFFFFFFF);
+            let prst = wa(p, "prst").unwrap_or("pct50");
+            let hatch = |kind: HatchKind, angle: f32| Fill { kind: FillKind::Hatch, color: fg, color2: bg, hatch: kind, angle, hatch_gap: 3.0, ..Fill::default() };
+            return Some(match prst {
+                "horz" | "ltHorz" | "dkHorz" | "narHorz" | "dashHorz" => hatch(HatchKind::Single, 0.0),
+                "vert" | "ltVert" | "dkVert" | "narVert" | "dashVert" => hatch(HatchKind::Single, 90.0),
+                "upDiag" | "ltUpDiag" | "dkUpDiag" | "wdUpDiag" | "dashUpDiag" => hatch(HatchKind::Single, 45.0),
+                "dnDiag" | "ltDnDiag" | "dkDnDiag" | "wdDnDiag" | "dashDnDiag" => hatch(HatchKind::Single, 135.0),
+                "cross" | "smGrid" | "lgGrid" | "dotGrid" => hatch(HatchKind::Double, 0.0),
+                "diagCross" | "smCheck" | "lgCheck" | "openDmnd" | "solidDmnd" => hatch(HatchKind::Double, 45.0),
+                other => {
+                    let n: u32 = other.strip_prefix("pct").and_then(|n| n.parse().ok()).unwrap_or(50);
+                    let idx = if n <= 7 { 0 } else if n <= 15 { 1 } else if n <= 37 { 2 } else { 3 };
+                    Fill { kind: FillKind::Pattern, color: fg, color2: bg, pattern: crate::ownwrite::fill::PATTERNS[idx].1, ..Fill::default() }
+                }
+            });
         }
         None
     }
@@ -416,6 +466,9 @@ impl<'a> R<'a> {
             fr.auto_h = ch(b, "spAutoFit").is_some();
         }
         let fill_c = fill.unwrap_or(0);
+        if let Some(fx) = self.fill_ext(sp) {
+            fr.fill = fx;
+        }
         let (sw, stroke) = ln.unwrap_or((0.0, 0));
         if txbox || linked || (shape == ShapeKind::Rect && story != 0 && ch(c, "style").is_none()) {
             let story = if story == 0 && !linked { self.text_story(c, depth) } else if story == 0 { self.doc.new_story("Rahmeninhalt") } else { story };
@@ -448,10 +501,14 @@ impl<'a> R<'a> {
                     ChartKind::Bar
                 }
             }
-            "lineChart" | "line3DChart" | "stockChart" => ChartKind::Line,
+            "lineChart" | "line3DChart" => ChartKind::Line,
+            "stockChart" => ChartKind::Stock,
             "areaChart" | "area3DChart" => ChartKind::Area,
-            "pieChart" | "pie3DChart" | "doughnutChart" | "ofPieChart" => ChartKind::Pie,
-            "scatterChart" | "bubbleChart" => ChartKind::Scatter,
+            "pieChart" | "pie3DChart" | "ofPieChart" => ChartKind::Pie,
+            "doughnutChart" => ChartKind::Donut,
+            "radarChart" => ChartKind::Radar,
+            "scatterChart" => ChartKind::Scatter,
+            "bubbleChart" => ChartKind::Bubble,
             _ => ChartKind::Bar,
         };
         let vals = |n: N| -> Vec<String> { n.descendants().filter(|x| x.is_element() && x.tag_name().name() == "pt").map(|pt| ch(pt, "v").and_then(|v| v.text()).unwrap_or("").to_string()).collect() };
@@ -466,6 +523,11 @@ impl<'a> R<'a> {
                 }
             }
             cols.push(ch(ser, "val").or_else(|| ch(ser, "yVal")).map(vals).unwrap_or_default());
+            // Blasen: Größe als zusätzliche Spalte
+            if kind == ChartKind::Bubble {
+                names.push(String::new());
+                cols.push(ch(ser, "bubbleSize").map(vals).unwrap_or_default());
+            }
         }
         if cols.is_empty() {
             return None;
@@ -483,6 +545,57 @@ impl<'a> R<'a> {
         let legend = d.descendants().any(|n| n.is_element() && n.tag_name().name() == "legend");
         let mut fr = base.clone();
         fr.kind = FrameKind::Chart { kind, title, data, legend };
+        // Optionen: Stapelung, Achsentitel, Gitternetz, Legendenlage, Skalierung, Reihenfarben
+        let opts = &mut fr.chart;
+        opts.stack = match ch(kind_node, "grouping").and_then(|g| wa(g, "val")) {
+            Some("stacked") => crate::ownwrite::Stack::Stacked,
+            Some("percentStacked") => crate::ownwrite::Stack::Percent,
+            _ => crate::ownwrite::Stack::None,
+        };
+        let axis_title = |axis: &str| -> String { plot.children().filter(|n| n.is_element() && n.tag_name().name() == axis).find_map(|a| ch(a, "title")).map(|t| t.descendants().filter(|x| x.is_element() && x.tag_name().name() == "t").filter_map(|x| x.text()).collect::<String>()).unwrap_or_default() };
+        opts.x_title = axis_title("catAx");
+        opts.y_title = axis_title("valAx");
+        if opts.x_title.is_empty() && opts.y_title.is_empty() && kind == ChartKind::Scatter {
+            let mut vals = plot.children().filter(|n| n.is_element() && n.tag_name().name() == "valAx");
+            opts.x_title = vals.next().and_then(|a| ch(a, "title")).map(|t| t.descendants().filter(|x| x.is_element() && x.tag_name().name() == "t").filter_map(|x| x.text()).collect()).unwrap_or_default();
+            opts.y_title = vals.next().and_then(|a| ch(a, "title")).map(|t| t.descendants().filter(|x| x.is_element() && x.tag_name().name() == "t").filter_map(|x| x.text()).collect()).unwrap_or_default();
+        }
+        if let Some(va) = plot.children().find(|n| n.is_element() && n.tag_name().name() == "valAx") {
+            if let Some(sc) = ch(va, "scaling") {
+                opts.y_log = ch(sc, "logBase").is_some();
+                opts.y_min = ch(sc, "min").and_then(|m| wa(m, "val")).and_then(|v| v.parse().ok());
+                opts.y_max = ch(sc, "max").and_then(|m| wa(m, "val")).and_then(|v| v.parse().ok());
+            }
+            opts.y_step = ch(va, "majorUnit").and_then(|m| wa(m, "val")).and_then(|v| v.parse().ok());
+            opts.grid_major = ch(va, "majorGridlines").is_some();
+            opts.grid_minor = ch(va, "minorGridlines").is_some();
+        }
+        if let Some(lp) = d.descendants().find(|n| n.is_element() && n.tag_name().name() == "legendPos").and_then(|n| wa(n, "val")) {
+            opts.legend_pos = match lp {
+                "t" => crate::ownwrite::LegendPos::Top,
+                "l" => crate::ownwrite::LegendPos::Left,
+                "r" | "tr" => crate::ownwrite::LegendPos::Right,
+                _ => crate::ownwrite::LegendPos::Bottom,
+            };
+        }
+        if let Some(dl) = d.descendants().find(|n| n.is_element() && n.tag_name().name() == "dLbls") {
+            let on = |k: &str| ch(dl, k).and_then(|n| wa(n, "val")).is_some_and(|v| v == "1" || v == "true");
+            opts.labels = if on("showPercent") {
+                crate::ownwrite::DataLabel::Percent
+            } else if on("showVal") {
+                crate::ownwrite::DataLabel::Value
+            } else if on("showCatName") {
+                crate::ownwrite::DataLabel::Category
+            } else {
+                crate::ownwrite::DataLabel::Auto
+            };
+        }
+        for (i, ser) in kind_node.children().filter(|n| n.is_element() && n.tag_name().name() == "ser").enumerate() {
+            if let Some(c) = ch(ser, "spPr").and_then(|sp| ch(sp, "solidFill")).and_then(|sf| self.dml_color(sf)) {
+                opts.colors.resize(opts.colors.len().max(i + 1), 0);
+                opts.colors[i] = c;
+            }
+        }
         Some(fr)
     }
 

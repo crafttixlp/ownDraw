@@ -5,6 +5,7 @@
 //! Eintrag in `crates/owndraw/tutorial.json` (`covers`: „ownwrite:<name>“).
 
 use owndraw_core::features as f;
+use owndraw_core::ownwrite::shapes::StdShape;
 use owndraw_core::ownwrite::{Anchor, ControlKind, ImageFilter, ImageMode, ShapeKind, Wrap};
 
 /// Befehl.
@@ -107,6 +108,18 @@ pub enum Cmd {
     Formula,
     Drawing,
     Shape(ShapeKind),
+    PolygonTool,
+    CurveTool,
+    EditPoints,
+    NodeInsert,
+    NodeDelete,
+    NodeToggle,
+    InsertCode,
+    Signature,
+    ImageMap,
+    LinkImage,
+    UnlinkImage,
+    UpdateImageLinks,
     InsertGallery,
     Section,
     InsertFile,
@@ -769,6 +782,18 @@ pub const CMDS: &[Info] = &[
     c(Cmd::Shape(ShapeKind::Callout), "Sprechblase", "Sprechblase", "", Icon::ShCallout, f::OFFICE_OBJECTS, "legende"),
     c(Cmd::Shape(ShapeKind::Bracket), "Eckige Klammer", "Eckige Klammer", "", Icon::None, f::OFFICE_OBJECTS, ""),
     c(Cmd::Shape(ShapeKind::Brace), "Geschweifte Klammer", "Geschweifte Klammer", "", Icon::None, f::OFFICE_OBJECTS, ""),
+    c(Cmd::PolygonTool, "Polygon zeichnen", "Polygon zeichnen", "", Icon::None, f::OFFICE_OBJECTS, "vieleck freiform"),
+    c(Cmd::CurveTool, "Kurve zeichnen", "Kurve zeichnen", "", Icon::None, f::OFFICE_OBJECTS, "bezier freiform"),
+    c(Cmd::EditPoints, "Punkte bearbeiten", "Punkte bearbeiten", "", Icon::None, f::OFFICE_OBJECTS, "knoten bezier"),
+    c(Cmd::NodeInsert, "Knoten einfügen", "Knoten einfügen", "", Icon::None, f::OFFICE_OBJECTS, "punkt"),
+    c(Cmd::NodeDelete, "Knoten löschen", "Knoten löschen", "", Icon::None, f::OFFICE_OBJECTS, "punkt"),
+    c(Cmd::NodeToggle, "Knoten glätten/Ecke", "Knoten glätten", "", Icon::None, f::OFFICE_OBJECTS, "ecke kurve"),
+    c(Cmd::InsertCode, "QR-Code und Strichcode…", "QR-Code und Strichcode", "", Icon::None, f::OFFICE_OBJECTS, "barcode ean ean-13 code128 code39 upc"),
+    c(Cmd::Signature, "Signaturzeile…", "Signaturzeile", "", Icon::None, f::OFFICE_OBJECTS, "unterschrift"),
+    c(Cmd::ImageMap, "ImageMap…", "ImageMap", "", Icon::None, f::OFFICE_OBJECTS, "klickbare bereiche bildkarte link"),
+    c(Cmd::LinkImage, "Bild verknüpfen…", "Bild verknüpfen", "", Icon::None, f::OFFICE_OBJECTS, "verknüpfung extern datei"),
+    c(Cmd::UnlinkImage, "Verknüpfung lösen", "Verknüpfung lösen", "", Icon::None, f::OFFICE_OBJECTS, "bild einbetten"),
+    c(Cmd::UpdateImageLinks, "Verknüpfte Bilder aktualisieren", "Verknüpfte Bilder aktualisieren", "", Icon::None, f::OFFICE_OBJECTS, "neu laden"),
     c(Cmd::InsertGallery, "Galerie…", "Aus Galerie einfügen", "", Icon::None, f::OFFICE_OBJECTS, ""),
     c(Cmd::Section, "Bereich…", "Bereich", "", Icon::Section, "", "spalten abschnitt"),
     c(Cmd::InsertFile, "Text aus Datei…", "Text aus Datei", "", Icon::None, "", "dokument einfügen odt docx"),
@@ -1225,13 +1250,145 @@ pub fn keys_of(i: &Info) -> &'static str {
 
 /// Beschreibung zu einem Befehl.
 pub fn info(cmd: Cmd) -> Option<&'static Info> {
-    CMDS.iter().find(|i| i.cmd == cmd)
+    if let Some(i) = CMDS.iter().find(|i| i.cmd == cmd) {
+        return Some(i);
+    }
+    match cmd {
+        Cmd::Shape(ShapeKind::Std(s)) => std_infos().get(s.0 as usize),
+        _ => None,
+    }
+}
+
+/// Befehlsbeschreibungen der Formen aus der Formentabelle (nicht einzeln in [`CMDS`]).
+fn std_infos() -> &'static [Info] {
+    static V: std::sync::OnceLock<Vec<Info>> = std::sync::OnceLock::new();
+    V.get_or_init(|| {
+        StdShape::all()
+            .map(|s| {
+                let d = s.def();
+                let name: &'static str = Box::leak(format!("Form {}", d.label).into_boxed_str());
+                Info { cmd: Cmd::Shape(ShapeKind::Std(s)), label: d.label, name, keys: "", icon: Icon::None, feat: f::OFFICE_OBJECTS, find: d.cat.label() }
+            })
+            .collect()
+    })
 }
 
 /// Beschriftung eines Befehls (leer, falls unbekannt).
 pub fn label(cmd: Cmd) -> &'static str {
     info(cmd).map(|i| i.label).unwrap_or("")
 }
+
+const SH_BASIC: &[M] = &[
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(0)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(1)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(2)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(3)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(4)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(5)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(6)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(7)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(8)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(9)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(10)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(11)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(12)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(13)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(14)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(15)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(16)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(17)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(18)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(19)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(20)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(21)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(22)))),
+];
+const SH_SYMBOL: &[M] = &[
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(23)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(24)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(25)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(26)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(27)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(28)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(29)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(30)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(31)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(32)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(33)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(34)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(35)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(36)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(37)))),
+];
+const SH_ARROW: &[M] = &[
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(38)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(39)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(40)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(41)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(42)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(43)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(44)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(45)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(46)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(47)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(48)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(49)))),
+];
+const SH_STAR: &[M] = &[
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(50)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(51)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(52)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(53)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(54)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(55)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(56)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(57)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(58)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(59)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(60)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(61)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(62)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(63)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(64)))),
+];
+const SH_CALLOUT: &[M] = &[
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(65)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(66)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(67)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(68)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(69)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(70)))),
+];
+const SH_FLOW: &[M] = &[
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(71)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(72)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(73)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(74)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(75)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(76)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(77)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(78)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(79)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(80)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(81)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(82)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(83)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(84)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(85)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(86)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(87)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(88)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(89)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(90)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(91)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(92)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(93)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(94)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(95)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(96)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(97)))),
+    M::C(Cmd::Shape(ShapeKind::Std(StdShape(98)))),
+];
 
 /// Die Menüleiste: (Titel, Einträge). Befehle ohne Menü (nur Leiste/Tastatur) stehen nicht darin.
 pub const MENUS: &[(&str, &[M])] = &[
@@ -1305,6 +1462,7 @@ pub const MENUS: &[(&str, &[M])] = &[
         ]),
         M::Sep,
         M::C(Cmd::SelectAll),
+        M::C(Cmd::ImageMap),
         M::Sub("Auswahlmodus", &[
             M::C(Cmd::SelMode(0)),
             M::C(Cmd::SelMode(1)),
@@ -1495,7 +1653,24 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::Shape(ShapeKind::Callout)),
             M::C(Cmd::Shape(ShapeKind::Bracket)),
             M::C(Cmd::Shape(ShapeKind::Brace)),
+            M::Sep,
+            M::Sub("Grundformen", SH_BASIC),
+            M::Sub("Symbolformen", SH_SYMBOL),
+            M::Sub("Pfeile", SH_ARROW),
+            M::Sub("Sterne und Banner", SH_STAR),
+            M::Sub("Legenden", SH_CALLOUT),
+            M::Sub("Flussdiagramm", SH_FLOW),
         ]),
+        M::Sub("Grafik", &[
+            M::C(Cmd::PolygonTool),
+            M::C(Cmd::CurveTool),
+            M::C(Cmd::EditPoints),
+            M::C(Cmd::NodeInsert),
+            M::C(Cmd::NodeDelete),
+            M::C(Cmd::NodeToggle),
+        ]),
+        M::C(Cmd::InsertCode),
+        M::C(Cmd::Signature),
         M::C(Cmd::InsertGallery),
         M::Sep,
         M::C(Cmd::Section),
@@ -1645,6 +1820,11 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::OriginalSize),
             M::C(Cmd::ReplaceImage),
             M::C(Cmd::SaveImage),
+            M::Sep,
+            M::C(Cmd::LinkImage),
+            M::C(Cmd::UnlinkImage),
+            M::C(Cmd::UpdateImageLinks),
+            M::C(Cmd::ImageMap),
         ]),
         M::Sub("Rahmen und Objekt", &[
             M::C(Cmd::FrameProps),

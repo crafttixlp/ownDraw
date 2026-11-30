@@ -213,7 +213,8 @@ fn page_preview(ui: &mut Ui, p: &PageProps, h: f32, foot: bool) {
     let k = ((rect.width() - 20.0) / p.w.max(1.0)).min((rect.height() - 20.0) / p.h.max(1.0)).max(0.01);
     let pr = Rect::from_center_size(rect.center(), vec2(p.w * k, p.h * k));
     pt.rect_filled(pr.translate(vec2(2.0, 3.0)), CornerRadius::ZERO, Color32::from_black_alpha(45));
-    let paper = if p.bg != 0 { c(p.bg | 0xFF00_0000) } else { Color32::WHITE };
+    let pbg = owndraw_core::ownwrite::Fill::eff(p.bg, &p.fill).approx();
+    let paper = if pbg >> 24 != 0 { c(pbg | 0xFF00_0000) } else { Color32::WHITE };
     pt.rect_filled(pr, CornerRadius::ZERO, paper);
     pt.rect_stroke(pr, CornerRadius::ZERO, Stroke::new(1.0, c(pal().line)), StrokeKind::Inside);
     let ink = Color32::from_rgb(170, 176, 186);
@@ -419,8 +420,8 @@ fn card_grid(ui: &mut Ui, p: &mut PageProps) {
 /// Karte „Fläche“.
 fn card_fill(ui: &mut Ui, p: &mut PageProps) {
     widgets::group(ui, "Hintergrund", |ui| {
-        widgets::row(ui, "Farbe", |ui| col0(ui, "pg-bg", &mut p.bg, "Keine Füllung"));
-        widgets::hint(ui, "Die Farbe füllt die ganze Seite, auch hinter Kopf- und Fußzeile.");
+        widgets::fill_field(ui, "pg-fill", &mut p.bg, &mut p.fill);
+        widgets::hint(ui, "Die Fläche füllt die ganze Seite, auch hinter Kopf- und Fußzeile.");
     });
 }
 
@@ -443,7 +444,7 @@ fn card_hf(ui: &mut Ui, hf: &mut HeaderFooter, footer: bool) {
             widgets::check(ui, &mut hf.auto_height, "Höhe automatisch anpassen");
         });
         widgets::group(ui, "Fläche", |ui| {
-            widgets::row(ui, "Farbe", |ui| col0(ui, &format!("{id}-bg"), &mut hf.bg, "Keine Füllung"));
+            widgets::fill_field(ui, &format!("{id}-fill"), &mut hf.bg, &mut hf.fill);
         });
         widgets::group(ui, "Umrandung", |ui| {
             widgets::borders_edit(ui, &format!("{id}-b"), &mut hf.borders, false);
@@ -779,7 +780,7 @@ fn section_form(ui: &mut Ui, sec: &mut Section, tab: &mut usize, id: &str) -> Se
         }
         3 => {
             widgets::group(ui, "Hintergrund", |ui| {
-                widgets::row(ui, "Farbe", |ui| col0(ui, &format!("{id}-bg"), &mut sec.bg, "Keine Füllung"));
+                widgets::fill_field(ui, &format!("{id}-fill"), &mut sec.bg, &mut sec.fill);
             });
         }
         _ => {

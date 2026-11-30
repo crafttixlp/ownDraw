@@ -31,6 +31,7 @@ pub mod menubar;
 mod objgroup;
 pub mod ops;
 pub mod opts;
+pub mod poly;
 pub mod ruler;
 pub mod sidebar;
 pub mod statusbar;
@@ -315,6 +316,8 @@ pub struct Writer {
     pub group_open: u32,
     /// Bild für den Aufzählungspunkt, bis zum Bestätigen im Listendialog.
     pub bullet_img: Option<String>,
+    /// Gewählte Bilddatei für eine Bildfläche (Name im Bildordner), wird vom Flächen-Editor abgeholt.
+    pub fill_img: Option<String>,
     /// Wunsch-x für Pfeil hoch/runter.
     pub(crate) goal_x: Option<f32>,
     /// Format für den nächsten getippten Text (Fett ohne Auswahl usw.).
@@ -365,6 +368,11 @@ pub struct Writer {
     pub form_rec: Option<usize>,
     /// Form, die als Nächstes auf der Seite aufgezogen wird („Rahmen aufziehen“, Formen).
     pub draw_tool: Option<ops::DrawTool>,
+    /// Polygon/Kurve im Entstehen: Knoten in Seitenkoordinaten (pt) und Seite.
+    pub poly: Vec<owndraw_core::ownwrite::gfx::PathNode>,
+    pub poly_page: usize,
+    /// „Punkte bearbeiten“: Rahmen und gewählter Knoten.
+    pub edit_pts: Option<(u32, usize)>,
     /// Eigene Ersetzungen der AutoKorrektur (Kürzel, Ersatz); `None` = noch nicht aus den Einstellungen gelesen.
     pub ac_user: Option<Vec<(String, String)>>,
     /// Eigene Ersetzungen je Sprache: (Sprachcode, Kürzel, Ersatz).
@@ -469,6 +477,7 @@ impl Writer {
             frame_extra: Vec::new(),
             group_open: 0,
             bullet_img: None,
+            fill_img: None,
             goal_x: None,
             pend: None,
             sel_mode: 0,
@@ -495,6 +504,9 @@ impl Writer {
             merge_row: None,
             form_rec: None,
             draw_tool: None,
+            poly: Vec::new(),
+            poly_page: 0,
+            edit_pts: None,
             ac_user: None,
             ac_lang: Vec::new(),
             opts: Default::default(),
@@ -809,6 +821,14 @@ impl Writer {
         if fresh && !self.read_only() && self.demo_cmds.is_empty() && self.opts.fonts.iter().any(|f| !f.name.trim().is_empty() || f.size > 0.0) {
             self.apply_base_fonts(sh.now);
         }
+        // verknüpfte Bilder neu lesen (nicht im Schreibschutz und nicht in Vorführungen)
+        if !self.read_only() && self.demo_cmds.is_empty() && self.d.frames.values().any(|f| matches!(&f.kind, owndraw_core::ownwrite::FrameKind::Image(im) if !im.src.is_empty())) {
+            let (ok, bad) = files::update_links(self, sh);
+            if bad > 0 {
+                sh.toast(&format!("{bad} verknüpfte Bilder nicht lesbar – das eingebettete Bild wird gezeigt."));
+            }
+            let _ = ok;
+        }
         self.tip_due = self.opts.tip_start && self.demo_cmds.is_empty() && self.demo_side.is_none() && !self.read_only();
         self.view.sidebar = self.demo_side.unwrap_or(!narrow(ctx) && ctx.content_rect().width() >= 1100.0);
         let demo = !self.demo_cmds.is_empty();
@@ -835,6 +855,24 @@ impl Writer {
         self.start(sh, &ctx);
         self.tick(sh);
         self.tick_tables(sh.now);
+        // Bilder des Dokuments für den Flächen-Editor bereitstellen (nur bei Änderung neu kopieren)
+        {
+            let sig = (self.doc.images.files.len(), self.doc.images.files.values().map(|b| b.len()).sum::<usize>());
+            let key = egui::Id::new("w-doc-images-sig");
+            if ctx.data(|d| d.get_temp::<(usize, usize)>(key)) != Some(sig) {
+                ctx.data_mut(|d| {
+                    d.insert_temp(key, sig);
+                    d.insert_temp(egui::Id::new("w-doc-images"), std::sync::Arc::new(self.doc.images.files.clone()));
+                });
+            }
+        }
+        // Bildfläche: Dateiwunsch des Flächen-Editors an die Shell, gewählten Namen zurückgeben
+        if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new("w-fill-img-pick"))).unwrap_or(false) {
+            sh.reqs.push(crate::app::Req::PickOpen { purpose: crate::app::PickPurpose::Writer(files::Pick::FillImage), kinds: vec![FileKind::Image] });
+        }
+        if let Some(n) = self.fill_img.take() {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("w-fill-img-new"), n));
+        }
         if let Some(t) = self.notice.take() {
             sh.toast(&t);
         }

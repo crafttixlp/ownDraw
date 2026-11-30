@@ -381,6 +381,9 @@ pub(crate) fn frame_text(f: &Frame) -> String {
         FrameKind::Chart { .. } => "[Diagramm]".into(),
         FrameKind::Drawing { .. } => "[Zeichnung]".into(),
         FrameKind::Fontwork { text, .. } => text.clone(),
+        FrameKind::Code { content, .. } => format!("[Code: {content}]"),
+        FrameKind::Signature { name, .. } => format!("[Signaturzeile: {name}]"),
+        FrameKind::Path { .. } | FrameKind::Clip { .. } => "[Grafik]".into(),
         FrameKind::Shape { story: 0, .. } => "[Objekt]".into(),
         FrameKind::Shape { .. } => String::new(),
     }

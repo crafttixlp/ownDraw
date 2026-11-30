@@ -75,6 +75,8 @@ pub enum DrawTool {
     Frame,
     TextBox,
     Shape(ShapeKind),
+    /// Polygon (Klicks) oder Kurve (Klicken und ziehen).
+    Poly { curve: bool },
 }
 
 /// Format an der Auswahl, einmal je Zustand berechnet (für Leisten, Menüs, Seitenleiste).
@@ -868,6 +870,24 @@ impl Writer {
             return true;
         }
         let (cmd, shift) = (m.command, m.shift);
+        // Polygon/Kurve zeichnen: Enter beendet, Rücktaste nimmt den letzten Punkt zurück
+        if !self.poly.is_empty() && matches!(self.draw_tool, Some(DrawTool::Poly { .. })) {
+            match key {
+                Key::Enter => {
+                    self.finish_poly(false, now);
+                    return true;
+                }
+                Key::Backspace | Key::Delete => {
+                    self.poly.pop();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        // Punkte bearbeiten: Entf löscht den gewählten Knoten
+        if self.edit_pts.is_some() && matches!(key, Key::Delete | Key::Backspace) {
+            return self.node_delete(now);
+        }
         // Objekt ausgewählt: Pfeile schieben, Enter geht in den Text, Esc hebt auf
         if let Some(id) = self.sel_frame() {
             let step = if m.alt { 0.5 } else { 3.0 };
@@ -927,7 +947,8 @@ impl Writer {
             Key::Tab => self.tab(shift, now),
             Key::Insert => self.overwrite = !self.overwrite,
             Key::Escape => {
-                if self.brush.take().is_some() || self.draw_tool.take().is_some() {
+                if self.brush.take().is_some() || self.draw_tool.take().is_some() || self.edit_pts.take().is_some() {
+                    self.poly.clear();
                     self.brush_multi = false;
                     self.brush_para = None;
                 } else if self.find.open {

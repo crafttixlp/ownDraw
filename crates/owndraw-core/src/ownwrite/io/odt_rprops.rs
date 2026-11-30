@@ -507,6 +507,9 @@ pub fn para_props(n: N, text_n: Option<N>) -> ParaProps {
     if let Some(bg) = at(n, "background-color").and_then(color) {
         p.bg = Some(bg);
     }
+    if let Some(j) = at(n, "ow-fill") {
+        p.fill = Some(fill_from(Some(j)));
+    }
     p.borders = borders(&n);
     if let Some(d) = child(n, "drop-cap") {
         let lines = at_u::<u8>(d, "lines").unwrap_or(0);
@@ -636,6 +639,21 @@ pub fn shape_of(t: &str) -> ShapeKindName {
         _ => "rect",
     };
     ShapeKindName(k)
+}
+
+/// Form zu einem `draw:type` (Namen aus ODF und OOXML), auch die weiteren Formen aus `shapes.rs`.
+pub fn shape_kind_of(t: &str) -> crate::ownwrite::model::ShapeKind {
+    use crate::ownwrite::model::ShapeKind;
+    let raw = t.trim();
+    let name = raw.strip_prefix("ooxml-").unwrap_or(raw);
+    if let Some(s) = crate::ownwrite::shapes::StdShape::by_ooxml(name) {
+        // ältere Namen behalten ihre ursprüngliche Form (z. B. „star5“, „heart“)
+        let old = shape_of(raw);
+        if old.0 == "rect" || old.0 == "star" && name != "star5" || old.0 == "callout" && name != "wedgeRectCallout" || old.0 == "pentagon" && name == "homePlate" || old.0 == "triangle" && name == "rtTriangle" || old.0 == "round" && name != "roundRect" || old.0 == "arrow" && name != "rightArrow" || old.0 == "ellipse" && name == "donut" || old.0 == "doublearrow" && name == "upDownArrow" {
+            return ShapeKind::Std(s);
+        }
+    }
+    shape_of(raw).kind()
 }
 
 /// Name einer Form im Modell (kleingeschrieben wie in serde).

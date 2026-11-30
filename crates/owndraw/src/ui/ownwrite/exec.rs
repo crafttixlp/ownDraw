@@ -133,7 +133,7 @@ impl Writer {
     /// Absatzhintergrund setzen (0 = keiner).
     pub fn set_para_bg(&mut self, col: u32, now: f64) {
         self.last_colors[2] = col;
-        self.set_para(&ParaProps { bg: Some(col), ..Default::default() }, now);
+        self.set_para(&ParaProps { bg: Some(col), fill: Some(Default::default()), ..Default::default() }, now);
     }
 
     /// Hintergrund der markierten Zellen setzen (0 = keiner).
@@ -143,7 +143,10 @@ impl Writer {
         if self.read_only() {
             return;
         }
-        self.apply(now, |d| table::set_cell_props(d, s, b, r0, c0, r1, c1, &|p| p.bg = col));
+        self.apply(now, |d| table::set_cell_props(d, s, b, r0, c0, r1, c1, &|p| {
+            p.bg = col;
+            p.fill = Default::default();
+        }));
     }
 
     /// Umrandung der markierten Zellen setzen.
@@ -242,7 +245,10 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
             (r0, c0) != (r1, c1)
         }),
         TextToTable => w.has_text_sel(),
-        ImageProps | Crop | OriginalSize | ReplaceImage | SaveImage => w.sel_image().is_some(),
+        ImageProps | Crop | OriginalSize | ReplaceImage | SaveImage | LinkImage | UnlinkImage | ImageMap => w.sel_image().is_some(),
+        EditPoints => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| matches!(f.kind, FrameKind::Path { .. })),
+        NodeInsert | NodeDelete | NodeToggle => w.edit_pts.is_some() && w.sel_frame() == w.edit_pts.map(|e| e.0),
+        UpdateImageLinks => w.d.frames.values().any(|f| matches!(&f.kind, FrameKind::Image(im) if !im.src.is_empty())),
         FrameProps | FrameName | AnchorTo(_) | WrapTo(_) | WrapBehind | ZFront | ZForward | ZBackward | ZBack | RotateLeft | RotateRight | FlipH | FlipV | ObjAlign(_) | EditObject => frm(),
         Caption => frm() || tbl(),
         FrameChain => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| matches!(f.kind, FrameKind::Text { .. }) && f.next == 0),
@@ -987,6 +993,34 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
             w.draw_tool = Some(DrawTool::Shape(k));
             sh.toast("Form auf der Seite aufziehen oder antippen (Esc bricht ab).");
             return true;
+        }
+        PolygonTool | CurveTool => {
+            w.poly.clear();
+            w.draw_tool = Some(DrawTool::Poly { curve: c == CurveTool });
+            sh.toast(if c == CurveTool { "Auf die Seite klicken; Ziehen formt die Kurve. Doppelklick oder Enter beendet, Esc bricht ab." } else { "Eckpunkte anklicken. Klick auf den ersten Punkt schließt, Doppelklick oder Enter beendet offen, Esc bricht ab." });
+            return true;
+        }
+        EditPoints => {
+            match w.sel_frame() {
+                Some(id) if w.edit_pts.map(|e| e.0) == Some(id) => w.edit_pts = None,
+                Some(id) => {
+                    w.edit_pts = Some((id, 0));
+                    sh.toast("Knoten ziehen; Entf löscht den gewählten Knoten, Menü Einfügen ▸ Grafik fügt ein oder glättet.");
+                }
+                None => {}
+            }
+            return true;
+        }
+        NodeInsert => {
+            w.node_insert(now);
+        }
+        NodeDelete => {
+            if !w.node_delete(now) {
+                sh.toast("Es bleiben mindestens zwei Knoten.");
+            }
+        }
+        NodeToggle => {
+            w.node_toggle(now);
         }
         TextBox => {
             w.draw_tool = Some(DrawTool::TextBox);

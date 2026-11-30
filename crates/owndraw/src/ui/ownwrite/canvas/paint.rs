@@ -397,6 +397,35 @@ fn image_mesh(p: &Painter, tex: egui::TextureId, r: Rect, rot: f32, uv: Rect, ti
     p.add(Shape::mesh(m));
 }
 
+/// Fläche (Verlauf, Bild, Muster, Schraffur) als Textur im Rechteck `r` zeichnen; Texturen werden zwischengespeichert.
+fn area(w: &Writer, st: &mut State, p: &Painter, r: Rect, fill: &owndraw_core::ownwrite::Fill, k: f32) {
+    if !r.is_positive() || !r.min.x.is_finite() || !r.min.y.is_finite() {
+        return;
+    }
+    let ppp = p.ctx().pixels_per_point();
+    let (fw, fh) = (r.width() / k.max(0.01), r.height() / k.max(0.01));
+    let mut hs = std::collections::hash_map::DefaultHasher::new();
+    format!("{fill:?}").hash(&mut hs);
+    ((fw * 4.0) as u32, (fh * 4.0) as u32, (k * ppp * 8.0) as u32).hash(&mut hs);
+    w.doc.images.files.get(&fill.image).map(|b| b.len()).hash(&mut hs);
+    let key = hs.finish();
+    if st.fill_tex.len() > 48 && !st.fill_tex.contains_key(&key) {
+        st.fill_tex.clear();
+    }
+    let ctx = p.ctx().clone();
+    let t = match st.fill_tex.get(&key) {
+        Some(t) => Some(t.clone()),
+        None => owndraw_core::ownwrite::fill::render_pixmap(fill, fw, fh, k * ppp, &w.doc.images.files).map(|pm| {
+            let t = pixmap_tex(&ctx, "wfill".into(), &pm);
+            st.fill_tex.insert(key, t.clone());
+            t
+        }),
+    };
+    if let Some(t) = t {
+        p.image(t.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+    }
+}
+
 fn pixmap_tex(ctx: &egui::Context, name: String, pm: &owndraw_core::tiny_skia::Pixmap) -> egui::TextureHandle {
     let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
     ctx.load_texture(name, img, egui::TextureOptions::LINEAR)
@@ -452,7 +481,7 @@ fn frame(w: &Writer, st: &mut State, p: &Painter, m: Map, fb: &wl::FrameBox) {
     let ctx = p.ctx().clone();
     // Bilder ohne Rand und Schatten direkt als Textur (Zuschnitt und Spiegeln über UV)
     if let FrameKind::Image(im) = &f.kind {
-        if !f.borders.any() && f.borders.shadow <= 0.0 {
+        if !f.borders.any() && f.borders.shadow <= 0.0 && !f.fill.is_set() {
             // Schlüssel enthält die Bildeinstellungen (Farbe, Modus, Filter), damit Änderungen sofort sichtbar werden
             let key = if im.fx.is_plain() { im.file.clone() } else { format!("{}#{}", im.file, serde_json::to_string(&im.fx).unwrap_or_default()) };
             let tex = st.imgs.entry(key.clone()).or_insert_with(|| w.doc.images.files.get(&im.file).and_then(|b| owndraw_core::ownwrite::imgfx::decode_fx(b, &im.fx)).map(|pm| pixmap_tex(&ctx, format!("wimg-{key}"), &pm))).clone();
@@ -850,6 +879,9 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
         }
         base.rect_filled(pr, CornerRadius::ZERO, if pg.bg != 0 { col(pg.bg, 0xFFFFFFFF) } else { Color32::WHITE });
         let pp = base.with_clip_rect(pr.intersect(clip));
+        if pg.bg_fill.is_set() {
+            area(w, st, &pp, full, &pg.bg_fill, k);
+        }
         // Textgitter
         if let Some(g) = pg.text_grid.as_ref().filter(|g| g.show) {
             let gc = { let c = col(g.color, 0xFFB0B0B0); Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 110) };
@@ -920,6 +952,12 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
                 Item::RotEnd => {}
                 Item::Fill { r, color } => {
                     p.rect_filled(m.r(r), CornerRadius::ZERO, col(*color, 0));
+                }
+                Item::Area { r, fill } => {
+                    let sr = m.r(r);
+                    if sr.intersects(p.clip_rect()) {
+                        area(w, st, &p, sr, fill, k);
+                    }
                 }
                 Item::Stroke { x0, y0, x1, y1, w: lw, color, style } => stroke_line(&p, m.p(*x0, *y0), m.p(*x1, *y1), lw * k, col(*color, INK), *style),
                 Item::ClipStart(r) => {

@@ -460,7 +460,10 @@ pub fn para_props_xml(p: &ParaProps) -> String {
     if let Some(n) = p.page_number {
         o.push_str(&a("style:page-number", &if n == 0 { "auto".to_string() } else { n.to_string() }));
     }
-    if let Some(bg) = p.bg {
+    if let Some(f) = p.fill.as_ref().filter(|f| f.is_set()) {
+        o.push_str(&a("fo:background-color", &hex(f.approx())));
+        o.push_str(&fill_attr(f));
+    } else if let Some(bg) = p.bg {
         o.push_str(&a("fo:background-color", &if bg == 0 { "transparent".to_string() } else { hex(bg) }));
     }
     if let Some(b) = &p.borders {
@@ -621,8 +624,9 @@ pub fn hf_style_xml(h: &HeaderFooter, header: bool) -> String {
     at.push_str(&a("fo:margin-right", &cm(h.margin_r)));
     at.push_str(&a(if header { "fo:margin-bottom" } else { "fo:margin-top" }, &cm(h.spacing)));
     at.push_str(&a("style:dynamic-spacing", "false"));
-    if h.bg != 0 {
-        at.push_str(&a("fo:background-color", &hex(h.bg)));
+    if h.bg != 0 || h.fill.is_set() {
+        at.push_str(&a("fo:background-color", &hex(if h.fill.is_set() { h.fill.approx() } else { h.bg })));
+        at.push_str(&fill_attr(&h.fill));
     }
     at.push_str(&border_attrs(&h.borders, true));
     format!("<{tag}><style:header-footer-properties{at}/></{tag}>")
@@ -654,8 +658,9 @@ pub fn page_layout_xml(name: &str, p: &PageProps) -> String {
             at.push_str(&a("od:gutter-pos", "top"));
         }
     }
-    if p.bg != 0 {
-        at.push_str(&a("fo:background-color", &hex(p.bg)));
+    if p.bg != 0 || p.fill.is_set() {
+        at.push_str(&a("fo:background-color", &hex(if p.fill.is_set() { p.fill.approx() } else { p.bg })));
+        at.push_str(&fill_attr(&p.fill));
     }
     at.push_str(&border_attrs(&p.borders, true));
     at.push_str(&a("style:writing-mode", if p.dir == TextDir::Rtl { "rl-tb" } else { "lr-tb" }));

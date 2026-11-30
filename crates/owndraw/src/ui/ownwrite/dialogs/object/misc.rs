@@ -252,7 +252,11 @@ impl Dialog for CaptionDlg {
 pub fn gallery_items() -> Vec<(&'static str, Vec<(ShapeKind, &'static str)>)> {
     let all = ShapeKind::ALL;
     let grp = |r: std::ops::Range<usize>| all[r].iter().map(|k| (*k, k.label())).collect::<Vec<_>>();
-    vec![("Grundformen", grp(0..11)), ("Linien und Pfeile", grp(11..17)), ("Sprechblase und Klammern", grp(17..20))]
+    let mut v = vec![("Grundformen", grp(0..11)), ("Linien und Pfeile", grp(11..17)), ("Sprechblase und Klammern", grp(17..20))];
+    for cat in owndraw_core::ownwrite::shapes::Cat::ALL {
+        v.push((cat.label(), owndraw_core::ownwrite::shapes::StdShape::in_cat(cat).map(|s| (ShapeKind::Std(s), s.def().label)).collect()));
+    }
+    v
 }
 
 /// Zeichnet den Umriss einer Form in `rect` (für Vorschaubilder).

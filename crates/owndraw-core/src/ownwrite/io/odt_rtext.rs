@@ -282,6 +282,7 @@ impl<'a> Rd<'a> {
         if let Some(sn) = at(n, "style-name") {
             let ch = self.chain("section", sn, "section-properties");
             s.bg = ch.g("background-color").and_then(color).unwrap_or(0);
+            s.fill = fill_from(ch.g("ow-fill"));
             s.indent_l = ch.gl("margin-left").unwrap_or(0.0);
             s.indent_r = ch.gl("margin-right").unwrap_or(0.0);
             if let Some(c) = ch.child("columns") {
@@ -402,6 +403,7 @@ impl<'a> Rd<'a> {
         if let Some(sn) = at(n, "style-name") {
             let ch = self.chain("section", sn, "section-properties");
             sec.bg = ch.g("background-color").and_then(color).unwrap_or(0);
+            sec.fill = fill_from(ch.g("ow-fill"));
             if let Some(c) = ch.child("columns") {
                 sec.cols = columns(c);
             }
@@ -1252,6 +1254,7 @@ impl<'a> Rd<'a> {
         let cp = self.chain("table-cell", sn, "table-cell-properties");
         let mut p = CellProps::default();
         p.bg = cp.g("background-color").and_then(color).unwrap_or(0);
+        p.fill = fill_from(cp.g("ow-fill"));
         let b = borders(&cp).unwrap_or_default();
         p.l = b.l;
         p.r = b.r;
@@ -1422,6 +1425,9 @@ impl<'a> Rd<'a> {
         f.alt = child(n, "desc").map(|t| t.text().unwrap_or("").to_string()).unwrap_or_default();
         f.link = self.cur_link.clone();
         f.keep_ratio = at(n, "keep-ratio") == Some("true");
+        f.fill = at(n, "frame-fill").and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
+        f.chart = at(n, "chart-opts").and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
+        f.adj = at(n, "shape-adj").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite());
         // Größe
         let mut x = at_len(n, "x");
         let mut y = at_len(n, "y");
@@ -1516,10 +1522,13 @@ impl<'a> Rd<'a> {
                             ShapeKindName("rect").kind()
                         }
                     }
-                    "custom-shape" => child(n, "enhanced-geometry").and_then(|e| at(e, "type")).map(|t| shape_of(t).kind()).unwrap_or_default(),
+                    "custom-shape" => child(n, "enhanced-geometry").and_then(|e| at(e, "type")).map(super::rprops::shape_kind_of).unwrap_or_default(),
                     _ => ShapeKindName("rect").kind(),
                 };
-                let shape = at(n, "shape").and_then(|s| serde_json::from_value::<ShapeKind>(serde_json::Value::String(s.to_string())).ok()).unwrap_or(shape);
+                let shape = at(n, "shape").and_then(|s| match s.strip_prefix("std:") {
+                    Some(id) => crate::ownwrite::shapes::StdShape::by_id(id).map(ShapeKind::Std),
+                    None => serde_json::from_value::<ShapeKind>(serde_json::Value::String(s.to_string())).ok(),
+                }).unwrap_or(shape);
                 let fill = match g.g("fill") {
                     Some("none") => 0,
                     _ => g.g("fill-color").and_then(color).unwrap_or(if g.g("fill").is_none() && shape != ShapeKind::Line { 0xFF729FCF } else { 0 }),
@@ -1602,7 +1611,7 @@ impl<'a> Rd<'a> {
         }
         let mirror = g.g("mirror").unwrap_or("");
         let fx = g.g("image-fx").and_then(|j| serde_json::from_str::<ImageFx>(j).ok()).unwrap_or_default();
-        Some(FrameKind::Image(Image { file, crop, nat_w: nw, nat_h: nh, flip_h: mirror.contains("horizontal"), flip_v: mirror.contains("vertical"), fx, ..Default::default() }))
+        Some(FrameKind::Image(Image { file, crop, nat_w: nw, nat_h: nh, flip_h: mirror.contains("horizontal"), flip_v: mirror.contains("vertical"), fx, map: g.g("image-map").and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default(), src: g.g("image-src").unwrap_or("").to_string() }))
     }
 
     fn add_image(&mut self, b: Vec<u8>, key: &str) -> Option<String> {

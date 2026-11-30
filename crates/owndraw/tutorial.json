@@ -422,7 +422,7 @@
           "id": "tx-sonderzeichen",
           "title": "Sonderzeichen, Leerzeichen und Trennlinien",
           "text": "Sonderzeichen wie Omega oder Pfeile fügst du aus einer Tabelle ein. Geschützte Leerzeichen und Bindestriche verhindern, dass ein Zeilenumbruch an der falschen Stelle entsteht, etwa zwischen „10“ und „km“.",
-          "how": ["Einfügen ▸ Sonderzeichen öffnet die Zeichentabelle; das Suchfeld findet Zeichen nach Namen.", "Einfügen ▸ Formatierungszeichen ▸ Geschütztes Leerzeichen (Strg+Umschalt+Leertaste), Geschützter Bindestrich (Strg+Umschalt+-), Weiches Trennzeichen (Strg+Alt+-), Schmales geschütztes Leerzeichen und Tabulator (Strg+Tab).", "Das weiche Trennzeichen trennt ein Wort nur, wenn es am Zeilenende sonst nicht passt.", "Einfügen ▸ Horizontale Linie zieht eine Trennlinie über die Seitenbreite.", "Mit „Formatierungszeichen“ (Ansicht) siehst du, wo solche Zeichen stehen."],
+          "how": ["Einfügen ▸ Sonderzeichen öffnet die Zeichentabelle; das Suchfeld findet Zeichen nach Namen.", "Einfügen ▸ Formatierungszeichen ▸ Geschütztes Leerzeichen (Strg+Umschalt+Leertaste), Geschützter Bindestrich (Strg+Umschalt+-), Weiches Trennzeichen (Strg+-), Schmales geschütztes Leerzeichen und Tabulator (Strg+Tab).", "Das weiche Trennzeichen trennt ein Wort nur, wenn es am Zeilenende sonst nicht passt.", "Einfügen ▸ Horizontale Linie zieht eine Trennlinie über die Seitenbreite.", "Mit „Formatierungszeichen“ (Ansicht) siehst du, wo solche Zeichen stehen."],
           "covers": ["ownwrite:Sonderzeichen", "ownwrite:Geschütztes Leerzeichen", "ownwrite:Geschützter Bindestrich", "ownwrite:Weiches Trennzeichen", "ownwrite:Schmales geschütztes Leerzeichen", "ownwrite:Tabulator", "ownwrite:Horizontale Linie"]
         },
         {
@@ -716,7 +716,7 @@
           "id": "tx-zoom",
           "title": "Zoom und Maßstab",
           "text": "Vergrößern erleichtert das Lesen, Verkleinern zeigt mehr Seiten. Der Zoomregler sitzt unten rechts.",
-          "how": ["Ansicht ▸ Maßstab ▸ Ganze Seite, Seitenbreite oder Optimale Ansicht.", "Ansicht ▸ Maßstab ▸ 50 %, 75 %, 100 %, 150 % oder 200 %.", "Ansicht ▸ Maßstab ▸ Vergrößern (Strg++) und Verkleinern (Strg+-).", "Ansicht ▸ Maßstab ▸ Maßstab öffnet den Dialog für einen eigenen Wert.", "Auf dem Handy zoomst du mit zwei Fingern."],
+          "how": ["Ansicht ▸ Maßstab ▸ Ganze Seite, Seitenbreite oder Optimale Ansicht.", "Ansicht ▸ Maßstab ▸ 50 %, 75 %, 100 %, 150 % oder 200 %.", "Ansicht ▸ Maßstab ▸ Vergrößern (Strg++) und Verkleinern (Strg+Alt+-).", "Ansicht ▸ Maßstab ▸ Maßstab öffnet den Dialog für einen eigenen Wert.", "Auf dem Handy zoomst du mit zwei Fingern."],
           "covers": ["ownwrite:Ganze Seite", "ownwrite:Seitenbreite", "ownwrite:Optimale Ansicht", "ownwrite:50 %", "ownwrite:75 %", "ownwrite:100 %", "ownwrite:150 %", "ownwrite:200 %", "ownwrite:Ansicht vergrößern", "ownwrite:Ansicht verkleinern", "ownwrite:Maßstab"]
         },
         {
@@ -877,8 +877,8 @@
           "id": "tx-navigation",
           "title": "Nach Elementart springen",
           "text": "Die Navigationsleiste springt zum vorherigen oder nächsten Element einer Art, ohne dass du den Navigator öffnen musst.",
-          "how": ["Wähle in der Leiste Navigation die Art (Überschrift, Tabelle, Rahmen, Bild, Textmarke, Kommentar, Feld, Fußnote).", "Die Pfeile springen dann zum vorherigen oder nächsten Element dieser Art."],
-          "covers": ["ownwrite:Nächste Überschrift", "ownwrite:Vorherige Überschrift", "ownwrite:Nächste Tabelle", "ownwrite:Vorherige Tabelle", "ownwrite:Nächster Rahmen", "ownwrite:Vorheriger Rahmen", "ownwrite:Nächstes Bild", "ownwrite:Vorheriges Bild", "ownwrite:Nächste Textmarke", "ownwrite:Vorherige Textmarke", "ownwrite:Nächster Kommentar", "ownwrite:Vorheriger Kommentar", "ownwrite:Nächstes Feld", "ownwrite:Vorheriges Feld", "ownwrite:Nächste Fußnote", "ownwrite:Vorherige Fußnote"]
+          "how": ["Wähle in der Leiste Navigation die Art (Seite, Überschrift, Tabelle, Rahmen, Bild, Textmarke, Kommentar, Feld, Änderung, Fußnote, Endnote, Bereich, Hyperlink, Verzeichnis, Zeichnung oder Querverweis).", "Die Pfeile springen dann zum vorherigen oder nächsten Element dieser Art."],
+          "covers": ["ownwrite:Nächste Überschrift", "ownwrite:Vorherige Überschrift", "ownwrite:Nächste Tabelle", "ownwrite:Vorherige Tabelle", "ownwrite:Nächster Rahmen", "ownwrite:Vorheriger Rahmen", "ownwrite:Nächstes Bild", "ownwrite:Vorheriges Bild", "ownwrite:Nächste Textmarke", "ownwrite:Vorherige Textmarke", "ownwrite:Nächster Kommentar", "ownwrite:Vorheriger Kommentar", "ownwrite:Nächstes Feld", "ownwrite:Vorheriges Feld", "ownwrite:Nächste Fußnote", "ownwrite:Vorherige Fußnote", "ownwrite:Nächster Bereich", "ownwrite:Vorheriger Bereich", "ownwrite:Nächster Hyperlink", "ownwrite:Vorheriger Hyperlink", "ownwrite:Nächstes Verzeichnis", "ownwrite:Vorheriges Verzeichnis", "ownwrite:Nächste Endnote", "ownwrite:Vorherige Endnote", "ownwrite:Nächste Zeichnung", "ownwrite:Vorherige Zeichnung", "ownwrite:Nächster Querverweis", "ownwrite:Vorheriger Querverweis"]
         },
         {
           "id": "tx-hilfe-mehr",
@@ -1179,8 +1179,8 @@
         {
           "id": "tx-q5-leisten",
           "title": "Symbolleisten anpassen und andocken",
-          "text": "Alle Symbolleisten lassen sich anpassen: Schaltflächen hinzufügen, umordnen, Trennlinien einfügen, eigene Leisten anlegen, umbenennen und löschen. Leisten dockst du oben, unten, links, rechts an oder lässt sie als frei bewegliches Fenster schweben; die Anordnung bleibt gespeichert. Die Leisten Suchen, Schriftgrafik, Formularentwurf und Schwärzen schaltest du unter Ansicht ▸ Symbolleisten ein.",
-          "how": ["Extras ▸ Anpassen ▸ Symbolleisten: Leiste wählen, Befehle hinzufügen oder verschieben, Trennlinien setzen.", "Am Griff einer Leiste ziehen: andocken oder als Fenster lösen. „Leisten sperren“ verhindert versehentliches Verschieben.", "Ansicht ▸ Symbolleisten ▸ Schwärzen zeigt die Leiste mit den Befehlen zum Schwärzen."],
+          "text": "Alle Symbolleisten lassen sich anpassen: Schaltflächen hinzufügen, umordnen, mit einem anderen Symbolbild versehen, Trennlinien einfügen, eigene Leisten anlegen, umbenennen und löschen. Leisten dockst du oben, unten, links, rechts an oder lässt sie als frei bewegliches Fenster schweben; die Anordnung bleibt gespeichert. Die Leisten Suchen, Schriftgrafik, Formularentwurf und Schwärzen schaltest du unter Ansicht ▸ Symbolleisten ein.",
+          "how": ["Extras ▸ Anpassen ▸ Symbolleisten: Leiste wählen, Befehle hinzufügen oder verschieben, Trennlinien setzen.", "Unter „Symbolbild“ wählst du für den markierten Knopf ein anderes Symbol aus den vorhandenen; „Standardsymbol“ stellt es zurück.", "Am Griff einer Leiste ziehen: andocken oder als Fenster lösen. „Leisten sperren“ verhindert versehentliches Verschieben.", "Ansicht ▸ Symbolleisten ▸ Schwärzen zeigt die Leiste mit den Befehlen zum Schwärzen."],
           "covers": ["ownwrite:Symbolleiste Suchen", "ownwrite:Symbolleiste Schriftgrafik", "ownwrite:Symbolleiste Formularentwurf", "ownwrite:Symbolleiste Schwärzen"]
         },
         {

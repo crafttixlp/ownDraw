@@ -1,0 +1,289 @@
+# Self-written synonym list (English) for OwnWrite. License: same as the program code (Apache-2.0).
+# Format: meaning | word, word, ...   (verbs in base form, nouns in singular, adjectives in base form)
+fast | quick, rapid, swift, speedy, brisk, hasty, fleet, nimble
+slow | sluggish, unhurried, leisurely, gradual, plodding, tardy, lethargic
+big | large, huge, enormous, vast, massive, giant, immense, great, substantial
+small | little, tiny, minor, compact, petite, miniature, slight, modest
+beautiful | pretty, lovely, attractive, gorgeous, stunning, handsome, elegant, charming
+ugly | unattractive, hideous, unsightly, plain, repulsive, grotesque
+good | fine, excellent, great, superb, wonderful, splendid, pleasant, satisfactory
+bad | poor, awful, terrible, dreadful, inferior, unpleasant, lousy, faulty
+new | fresh, modern, novel, recent, latest, original, current, brand-new
+old | ancient, aged, elderly, antique, outdated, obsolete, vintage, mature
+young | youthful, juvenile, immature, junior, fresh
+important | significant, essential, crucial, vital, key, major, critical, central
+easy | simple, effortless, straightforward, painless, uncomplicated, basic
+difficult | hard, tough, challenging, demanding, tricky, complex, troublesome, arduous
+strong | powerful, sturdy, robust, mighty, solid, tough, forceful, vigorous
+weak | feeble, frail, fragile, delicate, faint, powerless, flimsy
+happy | glad, cheerful, joyful, content, delighted, pleased, merry, thrilled
+sad | unhappy, sorrowful, gloomy, miserable, downcast, depressed, melancholy, heartbroken
+angry | furious, mad, irate, annoyed, enraged, cross, livid, irritated
+afraid | scared, frightened, fearful, terrified, anxious, nervous, alarmed
+brave | courageous, bold, fearless, heroic, daring, valiant, gallant
+clever | smart, intelligent, bright, wise, brilliant, sharp, quick-witted, gifted
+stupid | foolish, silly, dull, dim, ignorant, senseless, absurd
+tired | weary, exhausted, sleepy, fatigued, drained, worn out
+kind | gentle, generous, caring, considerate, friendly, thoughtful, benevolent
+friendly | amiable, pleasant, warm, genial, sociable, affable, cordial
+honest | truthful, sincere, candid, frank, upright, trustworthy, genuine
+wrong | incorrect, mistaken, false, inaccurate, erroneous, untrue
+right | correct, accurate, proper, exact, true, appropriate, precise
+true | accurate, factual, genuine, real, authentic, valid, honest
+certain | sure, definite, positive, confident, convinced, guaranteed
+possible | feasible, achievable, viable, conceivable, potential, attainable
+impossible | unthinkable, unattainable, hopeless, unworkable, out of the question
+interesting | fascinating, intriguing, engaging, absorbing, gripping, captivating
+boring | dull, tedious, monotonous, tiresome, dreary, uninteresting
+loud | noisy, deafening, thunderous, booming, blaring, piercing
+quiet | silent, hushed, still, peaceful, soft, muted, calm
+bright | brilliant, shining, luminous, radiant, vivid, dazzling, sunny
+dark | dim, gloomy, dusky, shadowy, murky, black, unlit
+hot | boiling, scorching, burning, blazing, sweltering, torrid, fiery
+cold | chilly, freezing, icy, frosty, cool, frigid, bitter
+wet | damp, soaked, moist, soggy, drenched, humid
+dry | arid, parched, dehydrated, barren, waterless
+clean | spotless, pure, tidy, fresh, hygienic, immaculate
+dirty | filthy, grubby, muddy, soiled, unclean, polluted, grimy
+expensive | costly, pricey, dear, high-priced, lavish, valuable
+cheap | inexpensive, affordable, low-cost, economical, budget, bargain
+rich | wealthy, affluent, prosperous, well-off, loaded, opulent
+poor | needy, penniless, impoverished, destitute, broke, deprived
+full | filled, packed, crowded, loaded, stuffed, complete
+empty | vacant, void, hollow, bare, unoccupied, deserted
+near | close, nearby, adjacent, neighboring, at hand
+far | distant, remote, faraway, removed, afar
+often | frequently, regularly, repeatedly, commonly, many times
+rarely | seldom, hardly ever, infrequently, scarcely, occasionally
+always | forever, constantly, continually, invariably, perpetually, every time
+never | not ever, at no time, under no circumstances
+maybe | perhaps, possibly, perchance, conceivably
+very | extremely, highly, really, truly, exceedingly, particularly, remarkably
+almost | nearly, practically, virtually, about, close to, all but
+now | currently, presently, at present, at the moment, today
+soon | shortly, presently, before long, in a while, anon
+suddenly | abruptly, unexpectedly, all of a sudden, without warning
+go | move, travel, proceed, depart, leave, head, journey
+walk | stroll, stride, march, hike, wander, pace, amble
+run | sprint, dash, race, jog, rush, hurry, bolt
+come | arrive, approach, appear, reach, show up, turn up
+see | notice, spot, observe, glimpse, view, behold, witness, perceive
+look | glance, gaze, stare, peek, watch, peer, regard
+hear | listen, catch, perceive, overhear, detect
+say | state, declare, tell, utter, remark, mention, announce, claim
+speak | talk, converse, chat, communicate, voice, address
+ask | inquire, question, request, query, enquire, quiz
+answer | reply, respond, retort, rejoin, react
+shout | yell, cry, scream, holler, bellow, call out
+think | consider, ponder, reflect, believe, suppose, reckon, contemplate
+believe | trust, suppose, think, assume, accept, credit, presume
+know | understand, realize, recognize, be aware of, grasp
+understand | comprehend, grasp, follow, realize, fathom, see, get
+learn | study, master, discover, absorb, memorize, find out
+teach | instruct, educate, train, tutor, coach, school
+make | create, produce, build, form, construct, manufacture, craft, generate
+build | construct, erect, assemble, create, establish, put up
+work | labor, toil, operate, function, perform, slave
+help | assist, aid, support, serve, back, benefit
+give | provide, offer, present, hand, donate, grant, supply
+take | grab, seize, grasp, accept, receive, pick up, carry
+get | obtain, receive, acquire, gain, fetch, secure, earn
+buy | purchase, acquire, obtain, procure, shop for
+sell | trade, market, vend, retail, peddle, auction
+find | discover, locate, detect, uncover, spot, come across
+search | look, seek, hunt, explore, scour, probe
+need | require, want, demand, lack, call for
+use | employ, utilize, apply, operate, exploit, wield
+start | begin, commence, launch, initiate, open, kick off, originate
+end | finish, conclude, stop, terminate, cease, close, complete
+finish | complete, end, conclude, wrap up, accomplish, achieve
+stop | halt, cease, quit, pause, discontinue, refrain, end
+keep | retain, hold, preserve, maintain, store, save
+stay | remain, linger, wait, stop, abide, continue
+live | exist, dwell, reside, inhabit, survive, breathe
+die | perish, expire, pass away, decease, succumb
+eat | consume, devour, dine, swallow, munch, feed
+drink | sip, gulp, swallow, sup, imbibe, quaff
+sleep | rest, doze, slumber, nap, snooze, drowse
+laugh | giggle, chuckle, chortle, grin, snicker, roar
+cry | weep, sob, wail, bawl, blubber, whimper
+love | adore, cherish, treasure, care for, be fond of
+hate | detest, loathe, despise, abhor, dislike
+like | enjoy, fancy, prefer, appreciate, relish, admire
+want | desire, wish, crave, long for, yearn for, fancy
+allow | permit, let, authorize, enable, approve, tolerate
+forbid | prohibit, ban, bar, prevent, disallow, outlaw
+show | display, present, exhibit, reveal, demonstrate, indicate
+explain | clarify, describe, illustrate, interpret, expound, justify
+describe | depict, portray, outline, characterize, report, detail
+compare | contrast, match, weigh, juxtapose, liken
+check | examine, inspect, verify, test, review, control, confirm
+change | alter, modify, transform, vary, adjust, convert, amend
+grow | increase, expand, develop, rise, swell, mature, flourish
+fall | drop, tumble, plunge, collapse, descend, sink, decline
+rise | climb, ascend, increase, soar, mount, lift
+open | unlock, unfasten, uncover, unseal, undo
+close | shut, seal, fasten, lock, secure, slam
+destroy | demolish, ruin, wreck, devastate, annihilate, shatter
+repair | fix, mend, restore, patch, renovate, service
+bring | carry, deliver, fetch, take, convey, transport
+send | dispatch, mail, post, forward, transmit, ship
+wait | stay, linger, pause, hold on, delay, hang on
+meet | encounter, greet, gather, assemble, come across, convene
+try | attempt, endeavor, strive, seek, test, essay, venture
+decide | determine, resolve, choose, settle, conclude, rule
+choose | select, pick, opt for, prefer, elect, appoint
+forget | overlook, neglect, omit, disregard, ignore
+remember | recall, recollect, remind, reminisce, memorize
+enjoy | like, relish, savor, appreciate, delight in
+worry | fret, brood, agonize, be anxious, trouble
+hope | wish, expect, anticipate, aspire, trust
+thank | appreciate, acknowledge, be grateful, credit
+ask for | request, beg, appeal, demand, solicit, plead
+house | home, dwelling, residence, building, abode, property
+room | chamber, space, area, hall, compartment
+street | road, avenue, lane, boulevard, way, alley
+city | town, metropolis, municipality, urban area
+country | nation, state, land, realm, homeland
+country (rural) | countryside, farmland, provinces, rural area
+person | individual, human, being, soul, character
+man | gentleman, fellow, guy, male, chap
+woman | lady, female, gal
+child | kid, youngster, youth, minor, offspring, infant
+friend | companion, pal, buddy, mate, ally, comrade, partner
+enemy | foe, opponent, rival, adversary, antagonist
+job | work, occupation, profession, career, position, employment, post
+task | assignment, duty, chore, mission, job, errand
+problem | difficulty, trouble, issue, obstacle, complication, hurdle
+solution | answer, remedy, resolution, fix, key
+mistake | error, blunder, slip, fault, oversight, flaw
+idea | thought, notion, concept, plan, suggestion, inspiration
+plan | scheme, strategy, design, project, intention, blueprint
+goal | aim, objective, target, purpose, aspiration, ambition
+reason | cause, motive, grounds, explanation, rationale, justification
+result | outcome, consequence, effect, product, conclusion
+success | achievement, triumph, victory, accomplishment, win
+victory | triumph, win, conquest, success
+defeat | loss, failure, setback, downfall
+beginning | start, outset, opening, origin, onset, dawn
+middle | center, midpoint, core, heart, halfway
+part | piece, section, portion, segment, fragment, share
+group | team, band, crowd, party, cluster, collection, set
+amount | quantity, total, sum, volume, number, extent
+number | figure, digit, numeral, count, total
+money | cash, funds, currency, capital, wealth, finance
+price | cost, charge, fee, rate, value
+value | worth, importance, merit, benefit, price
+time | period, moment, duration, era, interval, span
+moment | instant, second, minute, flash, split second
+day | date, daytime, twenty-four hours
+journey | trip, voyage, tour, travel, excursion, expedition
+car | automobile, vehicle, motorcar, auto
+book | volume, publication, novel, title, tome
+letter | message, note, correspondence, mail
+message | note, communication, news, notice, memo, word
+information | data, details, facts, knowledge, intelligence, news
+question | query, inquiry, problem, issue, doubt
+conversation | talk, chat, discussion, dialogue, discourse
+argument | quarrel, dispute, row, disagreement, debate, clash
+fear | dread, terror, anxiety, fright, panic, worry
+joy | delight, happiness, pleasure, bliss, glee, cheer
+fun | enjoyment, amusement, entertainment, pleasure, play
+dream | vision, fantasy, wish, ambition, illusion
+peace | calm, quiet, harmony, tranquility, serenity, truce
+noise | sound, racket, din, clamor, commotion, uproar
+strength | power, force, might, energy, vigor, muscle
+power | authority, control, influence, command, might
+law | rule, regulation, statute, act, decree, legislation
+rule | regulation, principle, guideline, law, standard
+school | academy, college, institute, educational institution
+teacher | instructor, tutor, educator, professor, coach, mentor
+boss | manager, leader, chief, director, supervisor, employer
+company | firm, business, corporation, enterprise, organization
+shop | store, boutique, outlet, market, retailer
+meal | food, dish, dinner, lunch, repast
+water | liquid, fluid, aqua
+fire | blaze, flames, inferno, burning, conflagration
+air | atmosphere, breeze, sky, wind
+wind | breeze, gust, gale, draft, blast
+rain | shower, drizzle, downpour, precipitation, storm
+mountain | peak, hill, summit, mount, ridge
+sea | ocean, deep, waters, main
+river | stream, brook, creek, waterway
+forest | woods, woodland, jungle, grove
+animal | creature, beast, living thing, critter
+dog | hound, canine, pooch, puppy, mutt
+body | figure, form, frame, physique, build
+head | skull, mind, brain, leader, chief
+heart | core, center, soul, essence, spirit
+feeling | emotion, sentiment, sense, sensation, mood, impression
+opinion | view, belief, judgment, attitude, standpoint, thought
+wish | desire, want, longing, hope, yearning, request
+truth | fact, reality, honesty, accuracy, verity
+lie | falsehood, untruth, fib, fabrication, deception
+secret | mystery, confidential matter, riddle, enigma
+difference | distinction, contrast, gap, variation, discrepancy
+similarity | likeness, resemblance, equality, correspondence
+chance | opportunity, possibility, prospect, opening, occasion
+connection | link, relationship, bond, tie, association, contact
+relationship | bond, link, association, partnership, affair
+development | progress, growth, advance, evolution, expansion
+progress | advance, improvement, headway, development, growth
+improvement | enhancement, progress, upgrade, betterment, refinement
+meaning | sense, significance, definition, import, message
+example | instance, sample, illustration, case, model
+subject | topic, theme, matter, issue, material
+thing | object, item, article, matter, entity
+kind (type) | sort, type, variety, category, class, form
+way | method, manner, approach, means, route, path
+method | technique, procedure, system, process, approach
+danger | risk, threat, hazard, peril, menace
+tool | instrument, device, implement, utensil, gadget
+cooperation | teamwork, collaboration, partnership, assistance
+meeting | gathering, conference, assembly, session, encounter
+report | account, statement, record, review, description
+text | wording, passage, content, document, script
+document | paper, file, record, certificate, form
+window | pane, opening, glass, casement
+door | entrance, entry, gate, doorway, portal
+picture | image, photo, painting, illustration, drawing
+song | tune, melody, ballad, number, air
+game | match, contest, sport, play, amusement
+war | conflict, battle, combat, fighting, hostilities
+party | celebration, festival, feast, event, gathering
+firm | solid, hard, stable, rigid, steady, secure
+soft | gentle, tender, smooth, fluffy, mild, delicate
+hard | solid, rigid, firm, stiff, tough, strict
+smooth | even, flat, sleek, polished, glossy
+rough | coarse, uneven, bumpy, harsh, rugged
+round | circular, spherical, curved, rounded
+wide | broad, extensive, spacious, expansive, vast
+narrow | thin, slim, tight, slender, limited
+thick | fat, heavy, dense, chunky, stout
+thin | slim, slender, skinny, lean, fine, narrow
+long | lengthy, extended, prolonged, elongated
+short | brief, concise, compact, curt, abrupt
+deep | profound, bottomless, intense, low
+high | tall, elevated, lofty, towering
+low | short, small, shallow, humble, base
+same | identical, equal, alike, equivalent, similar, matching
+different | distinct, various, unlike, diverse, dissimilar, other
+whole | entire, complete, full, total, intact, undivided
+enough | sufficient, adequate, ample, plenty
+many | numerous, countless, several, various, plentiful
+few | scarce, rare, hardly any, not many, sparse
+gladly | willingly, happily, readily, with pleasure
+unfortunately | sadly, regrettably, alas, unluckily
+nevertheless | however, nonetheless, still, yet, even so, all the same
+therefore | thus, hence, consequently, so, accordingly, as a result
+but | however, yet, still, though, although
+also | too, as well, besides, additionally, likewise, furthermore
+besides | moreover, furthermore, in addition, also, what is more
+first | initially, at first, to begin with, originally, firstly
+finally | eventually, at last, lastly, in the end, ultimately
+immediately | instantly, at once, right away, straightaway, promptly
+today | nowadays, currently, these days, this day
+tomorrow | the next day, the following day, the future
+here | present, in this place, at this spot
+there | in that place, yonder, over there, thither
+everywhere | all over, throughout, far and wide, universally, anywhere

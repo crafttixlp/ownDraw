@@ -524,8 +524,32 @@ impl Writer {
             }
             let before = self.text_before(48);
             // eigene Ersetzungen gehen vor: das Wort vor der Schreibmarke wird an einer Wortgrenze ersetzt
-            let own = (ch.is_whitespace() || ".,;:!?)".contains(ch)).then(|| before.rsplit(char::is_whitespace).next().unwrap_or("")).filter(|t| !t.is_empty()).and_then(|t| self.ac_user.as_ref()?.iter().find(|(k, _)| k == t)).map(|(k, v)| lang::Correction { remove: k.chars().count(), insert: v.clone(), consume_typed: false });
-            if let Some(c) = own.or_else(|| lang::autocorrect_with(&before, ch, &self.ac)) {
+            // Sprache der Textstelle: wählt die Ersetzungstabelle (eigene Einträge je Sprache, Tippfehlertabelle)
+            let boundary = ch.is_whitespace() || ".,;:!?)".contains(ch);
+            let code = if boundary {
+                let sp = lang::doc::para_scopes(&self.d, self.cur);
+                match lang::doc::scope_in(&sp, self.cur.o.saturating_sub(1)) {
+                    lang::Scope::Lang(l) => l.code(),
+                    _ => "",
+                }
+            } else {
+                ""
+            };
+            let tok = boundary.then(|| before.rsplit(char::is_whitespace).next().unwrap_or("")).filter(|t| !t.is_empty());
+            let own = tok
+                .and_then(|t| {
+                    let by_lang = self.ac_lang.iter().find(|(l, k, _)| !code.is_empty() && l == code && k == t).map(|(_, k, v)| (k, v));
+                    by_lang.or_else(|| self.ac_user.as_ref()?.iter().find(|(k, _)| k == t).map(|(k, v)| (k, v)))
+                })
+                .map(|(k, v)| lang::Correction { remove: k.chars().count(), insert: v.clone(), consume_typed: false });
+            let acx;
+            let ac = if code.is_empty() {
+                &self.ac
+            } else {
+                acx = lang::AcOpts { lang: code.to_string(), ..self.ac.clone() };
+                &acx
+            };
+            if let Some(c) = own.or_else(|| lang::autocorrect_with(&before, ch, ac)) {
                 let mut p0 = self.cur;
                 p0.o = p0.o.saturating_sub(c.remove);
                 let p = edit::delete(&mut self.d, p0, self.cur);
@@ -807,7 +831,10 @@ impl Writer {
     pub fn key(&mut self, key: Key, m: Modifiers, sh: &mut Shared, ctx: &egui::Context) -> bool {
         let now = sh.now;
         // Wortergänzung: Enter übernimmt den Vorschlag
-        if key == Key::Enter && !m.any() && super::extra::accept_completion(self, now) {
+        if matches!(key, Key::Enter | Key::Tab) && !m.any() && super::extra::accept_completion(self, now, key) {
+            return true;
+        }
+        if m.alt && matches!(key, Key::ArrowDown | Key::ArrowUp) && super::extra::cycle_completion(self, key == Key::ArrowDown) {
             return true;
         }
         let (cmd, shift) = (m.command, m.shift);

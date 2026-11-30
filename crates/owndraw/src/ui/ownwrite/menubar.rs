@@ -9,7 +9,7 @@
 #![allow(dead_code)]
 
 use super::cmd::{self, Cmd, Icon, CMDS, M};
-use super::{exec, icons, narrow, Writer};
+use super::{dialogs, exec, icons, narrow, Writer};
 use crate::app::Shared;
 use crate::autosave::AutosaveStatus;
 use crate::style::{self, c, fs, pal, sp};
@@ -653,10 +653,26 @@ fn misspelled_at(w: &Writer) -> Option<(owndraw_core::ownwrite::Pos, owndraw_cor
     }
     let t = edit::text_of(&w.d, a, b);
     let word = t.trim().to_string();
-    if word.is_empty() || !word.chars().next().is_some_and(|c| c.is_alphabetic()) || lang::is_correct(&word) {
+    let sc = lang::Scope::from_tag(&lang::doc::tag_at(&w.d, a));
+    if word.is_empty() || !word.chars().next().is_some_and(|c| c.is_alphabetic()) || lang::is_correct_in(&word, sc) {
         return None;
     }
     Some((a, b, word))
+}
+
+/// Grammatikhinweis unter der Schreibmarke: (Absatzanfang, Absatztext, Hinweis).
+fn grammar_at(w: &Writer) -> Option<(owndraw_core::ownwrite::Pos, String, owndraw_core::ownwrite::grammar::Issue)> {
+    if !w.view.auto_spell || w.read_only() || w.sel_frame().is_some() || w.cells.is_some() {
+        return None;
+    }
+    let p0 = owndraw_core::ownwrite::Pos::new(w.cur.s, w.cur.b, 0);
+    let text = w.d.para(p0)?.text();
+    let spans = lang::doc::para_scopes(&w.d, p0);
+    let first = text.chars().position(|c| c.is_alphabetic()).unwrap_or(0);
+    let lang::Scope::Lang(l) = lang::doc::scope_in(&spans, first) else { return None };
+    let o = w.cur.o;
+    let issue = owndraw_core::ownwrite::grammar::check(&text, l).into_iter().find(|i| o >= i.start && o <= i.end.max(i.start + 1))?;
+    Some((p0, text, issue))
 }
 
 /// Inhalt des Kontextmenüs der Dokumentansicht (Rechtsklick, langes Drücken).
@@ -666,7 +682,8 @@ pub fn context(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
     let ctx = ui.ctx().clone();
     // Rechtschreibung
     if let Some((a, b, word)) = misspelled_at(w) {
-        let sugg = lang::suggest(&word, 5);
+        let sc = lang::Scope::from_tag(&lang::doc::tag_at(&w.d, a));
+        let sugg = lang::suggest_in(&word, 5, sc);
         let width = sugg.iter().map(|s| 38.0 + measure(ui, s, fs::BODY) + 20.0).fold(260.0_f32, f32::max).min(ctx.content_rect().width() - 24.0);
         ui.set_width(width);
         for s in &sugg {
@@ -687,6 +704,66 @@ pub fn context(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
             st.pre(ui);
             item(w, ui, sh, Cmd::Spelling);
         }
+        st.pend = true;
+    }
+    // Grammatik: Hinweis an der Schreibmarke mit Vorschlag, „Regel ignorieren“ und „Erklärung“
+    if let Some((a, text, issue)) = grammar_at(w) {
+        st.pre(ui);
+        ui.set_width(ui.available_width().max(280.0));
+        ui.label(egui::RichText::new(&issue.msg).size(fs::SMALL).color(c(pal().dim)));
+        if let (Some(f), Some(sug)) = (issue.fix.clone(), issue.suggestion(&text)) {
+            if row(ui, nar, Row { bold: true, ..Row::new(&sug) }).clicked() {
+                ui.close();
+                let now = sh.now;
+                w.apply(now, |d| {
+                    let (p0, p1) = (owndraw_core::ownwrite::Pos::new(a.s, a.b, f.start), owndraw_core::ownwrite::Pos::new(a.s, a.b, f.end));
+                    let at = d.para(p0).map(|p| p.attr_at(p0.o)).unwrap_or_default();
+                    let p = owndraw_core::ownwrite::edit::delete(d, p0, p1);
+                    if !f.text.is_empty() {
+                        owndraw_core::ownwrite::edit::insert_text(d, p, &f.text, &at);
+                    }
+                });
+            }
+        }
+        if row(ui, nar, Row::new("Regel ignorieren")).clicked() {
+            ui.close();
+            owndraw_core::ownwrite::grammar::set_rule_enabled(issue.rule, false);
+            dialogs::tools::save_spell_settings(sh);
+            w.relayout();
+        }
+        if row(ui, nar, Row::new("Erklärung")).clicked() {
+            ui.close();
+            w.dlg = Some(Box::new(dialogs::tools::GrammarInfoDlg { rule: issue.rule }));
+        }
+        st.pend = true;
+    }
+    // Synonyme zum Wort unter der Schreibmarke
+    if let Some((a, b, word, entry)) = dialogs::tools::synonyms_at(w).filter(|_| !w.read_only() && w.sel_frame().is_none() && w.cells.is_none()) {
+        st.pre(ui);
+        ui.menu_button("Synonyme", |ui| {
+            let mut shown_n = 0;
+            for g in &entry.groups {
+                for syn in g.words.iter().take(4) {
+                    if shown_n >= 10 {
+                        break;
+                    }
+                    shown_n += 1;
+                    if row(ui, nar, Row::new(syn)).clicked() {
+                        ui.close();
+                        w.select(a, b);
+                        let text = owndraw_core::ownwrite::thes::fit_case(&word, syn);
+                        let ac = std::mem::replace(&mut w.view.auto_correct, false);
+                        w.type_text(&text, sh.now);
+                        w.view.auto_correct = ac;
+                    }
+                }
+            }
+            if row(ui, nar, Row::new("Thesaurus…")).clicked() {
+                ui.close();
+                let ctx = ui.ctx().clone();
+                w.run(Cmd::Thesaurus, sh, &ctx);
+            }
+        });
         st.pend = true;
     }
     // Zwischenablage: immer da, nicht mögliche grau

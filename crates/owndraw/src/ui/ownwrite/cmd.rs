@@ -415,6 +415,8 @@ pub enum Cmd {
     WrapOutside,
     ParaLtr,
     ParaRtl,
+    Thesaurus,
+    AutoGrammar,
 }
 
 /// Art der Elemente für „Vorherige/Nächste …“ (Navigationsleiste).
@@ -1139,6 +1141,8 @@ pub const CMDS: &[Info] = &[
     c(Cmd::WrapOutside, "Nur außen", "Umlauf nur außen", "", Icon::None, f::OFFICE_OBJECTS, "kontur außen"),
     c(Cmd::ParaLtr, "Von links nach rechts", "Textrichtung links nach rechts", "", Icon::None, "", "schreibrichtung ltr absatz"),
     c(Cmd::ParaRtl, "Von rechts nach links", "Textrichtung rechts nach links", "", Icon::None, "", "schreibrichtung rtl hebräisch arabisch absatz"),
+    c(Cmd::Thesaurus, "Thesaurus…", "Thesaurus", "Strg+F7", Icon::None, "", "synonyme wortschatz ähnliche wörter"),
+    c(Cmd::AutoGrammar, "Grammatikprüfung", "Automatische Grammatikprüfung", "", Icon::None, "", "blaue wellenlinie stil regeln"),
 ];
 
 /// Eintrag im Menübaum.
@@ -1769,11 +1773,14 @@ pub const MENUS: &[(&str, &[M])] = &[
     ("Extras", &[
         M::C(Cmd::Spelling),
         M::C(Cmd::AutoSpell),
+        M::C(Cmd::AutoGrammar),
         M::Sub("Sprache", &[
             M::C(Cmd::LangSelection),
             M::C(Cmd::LangPara),
             M::C(Cmd::LangAll),
             M::C(Cmd::Hyphenation),
+            M::Sep,
+            M::C(Cmd::Thesaurus),
         ]),
         M::Sep,
         M::C(Cmd::WordCount),

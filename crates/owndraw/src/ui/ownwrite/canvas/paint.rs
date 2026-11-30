@@ -1158,7 +1158,12 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
     out
 }
 
-/// Rechtschreibung einer Zeile: rote Wellenlinie unter falschen Wörtern.
+thread_local! {
+    /// Grammatikhinweise je Absatz (Story, Block): (Schlüsseltext, Hinweise).
+    static GRAM: std::cell::RefCell<std::collections::HashMap<(u32, usize), (String, Vec<(usize, usize)>)>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Rechtschreibung und Grammatik einer Zeile: rote Wellenlinie unter falschen Wörtern, blaue unter Grammatikhinweisen.
 fn spell_line(w: &Writer, st: &mut State, p: &Painter, m: Map, l: &Line) {
     if l.end <= l.start {
         return;
@@ -1167,29 +1172,53 @@ fn spell_line(w: &Writer, st: &mut State, p: &Painter, m: Map, l: &Line) {
     let Some(para) = w.d.para(pos) else { return };
     let text = para.text();
     let key = (l.story, l.b);
-    let fresh = st.spell.get(&key).is_none_or(|(t, _)| *t != text);
+    // Schlüssel: Text, Sprachbereiche und Einstellungen der Prüfung (ändern sich ohne Textänderung)
+    let spans = lang::doc::para_scopes(&w.d, pos);
+    let sig = format!("{text}\u{1}{}\u{1}{}", lang::doc::signature(&spans), lang::generation());
+    let fresh = st.spell.get(&key).is_none_or(|(t, _)| *t != sig);
     if fresh {
         if st.spell.len() > 4000 {
             st.spell.clear();
         }
-        let bad = lang::misspelled(&text);
-        st.spell.insert(key, (text, bad));
+        let bad = lang::misspelled_in(&text, &|i| lang::doc::scope_in(&spans, i));
+        st.spell.insert(key, (sig.clone(), bad));
+        // Grammatik: Sprache des ersten Buchstabens
+        let first = text.chars().position(|c| c.is_alphabetic()).unwrap_or(0);
+        let gram: Vec<(usize, usize)> = match lang::doc::scope_in(&spans, first) {
+            lang::Scope::Lang(lg) => owndraw_core::ownwrite::grammar::check(&text, lg).into_iter().map(|i| (i.start, i.end.max(i.start + 1))).collect(),
+            _ => Vec::new(),
+        };
+        GRAM.with(|g| {
+            let mut g = g.borrow_mut();
+            if g.len() > 4000 {
+                g.clear();
+            }
+            g.insert(key, (sig, gram));
+        });
     }
-    let Some((_, bad)) = st.spell.get(&key) else { return };
     let typing = (w.cur.s == l.story && w.cur.b == l.b).then_some(w.cur.o);
-    let red = c(style::pal().danger);
-    for &(a, e) in bad {
-        if typing.is_some_and(|o| o >= a && o <= e) {
-            continue;
+    let draw = |bad: &[(usize, usize)], col: Color32| {
+        for &(a, e) in bad {
+            if typing.is_some_and(|o| o >= a && o <= e) {
+                continue;
+            }
+            let (s0, e0) = (a.max(l.start), e.min(l.end));
+            if s0 >= e0 {
+                continue;
+            }
+            let (Some(x0), Some(x1)) = (l.xs.get(s0 - l.start), l.xs.get(e0 - l.start)) else { continue };
+            let y = m.p(0.0, l.base).y + (l.h * 0.12 * m.k).max(2.0);
+            wave(p, m.p(*x0, 0.0).x, m.p(*x1, 0.0).x, y, 1.3, 2.5, Stroke::new(1.0, col));
         }
-        let (s0, e0) = (a.max(l.start), e.min(l.end));
-        if s0 >= e0 {
-            continue;
-        }
-        let (Some(x0), Some(x1)) = (l.xs.get(s0 - l.start), l.xs.get(e0 - l.start)) else { continue };
-        let y = m.p(0.0, l.base).y + (l.h * 0.12 * m.k).max(2.0);
-        wave(p, m.p(*x0, 0.0).x, m.p(*x1, 0.0).x, y, 1.3, 2.5, Stroke::new(1.0, red));
+    };
+    if let Some((_, bad)) = st.spell.get(&key) {
+        draw(bad, c(style::pal().danger));
     }
+    GRAM.with(|g| {
+        if let Some((_, bad)) = g.borrow().get(&key) {
+            draw(bad, Color32::from_rgb(60, 120, 235));
+        }
+    });
 }
 
 /// Formatierungszeichen einer Zeile: · Leerzeichen, Pfeil für Tabulator, ↵ Zeilenumbruch, ¶ Absatzende.

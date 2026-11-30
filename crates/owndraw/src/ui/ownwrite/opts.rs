@@ -114,6 +114,11 @@ pub struct Opts {
     pub guides: bool,
     pub direct_cursor: bool,
     pub word_complete: bool,
+    /// Wortergänzung: Mindestlänge des getippten Anfangs, Anzahl Vorschläge, Annehmen mit (0 Enter, 1 Tab, 2 beides), Wörter sammeln.
+    pub wc_min: u32,
+    pub wc_count: u32,
+    pub wc_accept: u8,
+    pub wc_collect: bool,
     // ---- Formatierungshilfen: welche Zeichen angezeigt werden ----
     pub mk_spaces: bool,
     pub mk_tabs: bool,
@@ -160,6 +165,10 @@ impl Default for Opts {
             guides: true,
             direct_cursor: false,
             word_complete: false,
+            wc_min: 3,
+            wc_count: 1,
+            wc_accept: 0,
+            wc_collect: true,
             mk_spaces: true,
             mk_tabs: true,
             mk_paras: true,

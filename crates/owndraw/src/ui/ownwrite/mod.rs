@@ -351,6 +351,8 @@ pub struct Writer {
     pub draw_tool: Option<ops::DrawTool>,
     /// Eigene Ersetzungen der AutoKorrektur (Kürzel, Ersatz); `None` = noch nicht aus den Einstellungen gelesen.
     pub ac_user: Option<Vec<(String, String)>>,
+    /// Eigene Ersetzungen je Sprache: (Sprachcode, Kürzel, Ersatz).
+    pub ac_lang: Vec<(String, String, String)>,
     /// Persönliche Einstellungen (Optionen, ausgeblendete Knöpfe, Tastenkürzel).
     pub opts: opts::Opts,
     /// Eingeklappte Kapitel: Blockindizes der Überschriften im Haupttext (nur Bildschirm).
@@ -471,6 +473,7 @@ impl Writer {
             merge_row: None,
             draw_tool: None,
             ac_user: None,
+            ac_lang: Vec::new(),
             opts: Default::default(),
             folds: Vec::new(),
             whats_this: false,
@@ -796,7 +799,9 @@ impl Writer {
         }
         if self.ac_user.is_none() {
             self.ac_user = Some(dialogs::format::autocorrect_entries(sh));
+            self.ac_lang = dialogs::format::autocorrect_lang_entries(sh);
             self.ac = dialogs::format::autocorrect_opts(sh);
+            dialogs::tools::load_spell_settings(sh);
         }
         if self.dlg.is_none() && self.palette.is_none() && self.rename.is_none() {
             exec::shortcuts(self, &ctx, sh);

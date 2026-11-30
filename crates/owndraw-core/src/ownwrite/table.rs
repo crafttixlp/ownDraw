@@ -1702,6 +1702,12 @@ pub enum SortKind {
 /// zusammenhängen, bleiben als Einheit zusammen. `skip_header`: Überschriftzeilen (mindestens die erste) bleiben oben.
 /// Zeilen ohne Zahl/Datum kommen bei den Arten Zahl/Datum ans Ende.
 pub fn sort_rows_ex(doc: &mut Doc, story: u32, b: usize, col: usize, desc: bool, kind: SortKind, skip_header: bool) {
+    sort_rows_coll(doc, story, b, col, desc, kind, skip_header, super::lang::collate::Collation::De);
+}
+
+/// Wie [`sort_rows_ex`] mit Sortierregel einer Sprache (`rule`).
+#[allow(clippy::too_many_arguments)]
+pub fn sort_rows_coll(doc: &mut Doc, story: u32, b: usize, col: usize, desc: bool, kind: SortKind, skip_header: bool, rule: super::lang::collate::Collation) {
     edit(doc, story, b, |doc, t| {
         if col >= t.ncols() {
             return;
@@ -1741,7 +1747,7 @@ pub fn sort_rows_ex(doc: &mut Doc, story: u32, b: usize, col: usize, desc: bool,
         }
         units.sort_by(|a, b| {
             let o = if kind == SortKind::Text {
-                natural_cmp(&a.1, &b.1)
+                super::lang::collate::natural_cmp(&a.1, &b.1, rule)
             } else {
                 match (a.0, b.0) {
                     (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),

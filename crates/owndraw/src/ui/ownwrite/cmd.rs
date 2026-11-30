@@ -484,6 +484,9 @@ pub enum Cmd {
     Dictionaries,
     /// Absatz: Textrichtung oben nach unten (senkrecht).
     ParaTtb,
+    // ---- Paket R2: Live-Zusammenarbeit ----
+    /// Teilen-Dialog des Server-Dokuments (Mitglieder, Einladungslinks); lokal: auf den Server laden.
+    LiveShare,
 }
 
 /// Art der Elemente für „Vorherige/Nächste …“ (Navigationsleiste).
@@ -1288,6 +1291,7 @@ pub const CMDS: &[Info] = &[
     c(Cmd::UserManual, "Benutzerhandbuch", "Benutzerhandbuch", "", Icon::None, "", "handbuch anleitung hilfe textdokument"),
     c(Cmd::Dictionaries, "Wörterbücher verwalten…", "Wörterbücher verwalten", "", Icon::None, "", "hunspell thesaurus importieren sprache wörterbuch aff dic dat"),
     c(Cmd::ParaTtb, "Oben nach unten", "Textrichtung oben nach unten", "", Icon::None, "", "schreibrichtung senkrecht vertikal chinesisch japanisch absatz"),
+    c(Cmd::LiveShare, "Teilen und einladen…", "Teilen und einladen", "", Icon::Share, f::OFFICE_LIVE, "live zusammenarbeit gleichzeitig mitschreiben einladungslink gast mitglieder server"),
 ];
 
 /// Eintrag im Menübaum.
@@ -1504,6 +1508,7 @@ pub const MENUS: &[(&str, &[M])] = &[
         M::C(Cmd::ExportDocx),
         M::C(Cmd::ExportOdt),
         M::C(Cmd::Share),
+        M::C(Cmd::LiveShare),
         M::Sub("Senden", &[
             M::C(Cmd::SendMail),
             M::C(Cmd::OutlineClip),

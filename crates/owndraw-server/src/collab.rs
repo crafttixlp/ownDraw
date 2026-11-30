@@ -6,6 +6,9 @@
 //! aus `owndraw_core::collab`), verteilt sie an alle Teilnehmer (auch an den Absender, als Bestätigung) und
 //! speichert gedrosselt ([`SAVE_EVERY`]) sowie beim Verlassen des letzten Teilnehmers. Schreiben dürfen
 //! `owner`/`edit`, solange die Lizenz der Besitzerin/des Besitzers gültig ist; `view` empfängt nur.
+//!
+//! Textdokumente (`kind: "text"`) bekommen einen Text-Raum: Stand als OwnWrite-Modell, Operationen `tops` (siehe
+//! `owndraw_core::ownwrite::collab`), die der Server gegen später eingeordnete transformiert, Schreibmarken `tcursor`.
 
 use crate::auth::{read_limited, Auth};
 use crate::boards::{board_path, board_row, license_msg_owner, visible, write_atomic};
@@ -22,6 +25,7 @@ use axum::Json;
 use futures_util::{SinkExt, StreamExt};
 use owndraw_core::collab::{self as oc, BoardState, Op};
 use owndraw_core::doc::Document;
+use owndraw_core::ownwrite::collab as ow;
 use rusqlite::params;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -36,6 +40,9 @@ pub const SAVE_EVERY: Duration = Duration::from_secs(5);
 const LICENSE_RECHECK: Duration = Duration::from_secs(30);
 /// Protokollversion (Feld `proto` im Hello).
 pub const PROTO: u32 = 1;
+/// Kennungen (Stories, Rahmen …) je Teilnehmer eines Text-Raums: eigener Block, damit gleichzeitig angelegte
+/// Objekte nie dieselbe Kennung bekommen.
+pub const ID_BLOCK: u32 = 1 << 14;
 const COLORS: [&str; 8] = ["#e5484d", "#3e63dd", "#30a46c", "#f76b15", "#8e4ec6", "#12a594", "#d6409f", "#c2a000"];
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -83,6 +90,10 @@ struct RoomState {
     next_peer: u64,
     /// Raum aufgelöst (letzter Teilnehmer weg oder Board gelöscht).
     closed: bool,
+    /// Textdokument: Stand und Verlauf der Operationen (dann sind `items`/`board` unbenutzt).
+    text: Option<ow::Server>,
+    /// Nächster freier Kennungsblock für Teilnehmer eines Text-Raums.
+    id_alloc: u32,
 }
 
 impl RoomState {
@@ -231,6 +242,9 @@ impl Hub {
         .await
         .map_err(ApiError::internal)?
         .map_err(|e| ApiError::internal(format!("Board {board_id} nicht lesbar: {e}")))?;
+        let mut doc = doc;
+        let text = doc.text.take().map(|t| ow::Server::new(owndraw_core::ownwrite::Doc::from_json(&t)));
+        let id_alloc = text.as_ref().map(|t| t.doc.next_id / ID_BLOCK + 1).unwrap_or(1).saturating_mul(ID_BLOCK);
         let items = items_with_uids(&doc.board);
         let board = BoardState::from_board_json(&doc.board, &owndraw_core::doc::mode_to_json(&doc.mode));
         let room = Arc::new(Room {
@@ -248,6 +262,8 @@ impl Hub {
                 peers: Vec::new(),
                 next_peer: 1,
                 closed: false,
+                text,
+                id_alloc,
             }),
         });
         let mut rooms = lock(&self.rooms);
@@ -281,20 +297,29 @@ impl Hub {
 
 /// Serialisiert den Stand (mit neuer Vorschau) und schreibt ihn, falls es Änderungen gibt.
 async fn save(s: &AppState, room: &Arc<Room>) {
-    let (mut doc, owner) = {
+    let (mut doc, td, owner) = {
         let mut st = lock(&room.st);
         if !st.dirty || st.closed {
             return;
         }
         st.dirty = false;
         let mut d = st.doc.clone();
-        d.board = st.board_json();
-        d.mode = owndraw_core::doc::mode_from_manifest(&st.board.mode);
-        (d, st.owner_id.clone())
+        let td = st.text.as_ref().map(|t| t.doc.clone());
+        if td.is_none() {
+            d.board = st.board_json();
+            d.mode = owndraw_core::doc::mode_from_manifest(&st.board.mode);
+        }
+        (d, td, st.owner_id.clone())
     };
     let res = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
         doc.meta.modified = owndraw_core::doc::rfc3339(owndraw_core::store::now_ms());
-        doc.thumb = render_thumb(&doc).or(doc.thumb.take());
+        match td {
+            Some(td) => {
+                doc.thumb = render_text_thumb(&td, &doc).or(doc.thumb.take());
+                doc.text = Some(td.to_json());
+            }
+            None => doc.thumb = render_thumb(&doc).or(doc.thumb.take()),
+        }
         owndraw_core::doc::write_owndraw(&doc).map_err(|e| e.to_string())
     })
     .await;
@@ -357,6 +382,15 @@ fn render_thumb(doc: &Document) -> Option<Vec<u8>> {
     r.ok().flatten()
 }
 
+/// Vorschaubild eines Textdokuments (erste Seite).
+fn render_text_thumb(td: &owndraw_core::ownwrite::Doc, doc: &Document) -> Option<Vec<u8>> {
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let lay = owndraw_core::ownwrite::layout::layout(td, &owndraw_core::ownwrite::Cx::default());
+        owndraw_core::ownwrite::render::thumb(td, &lay, &doc.images.files)
+    }));
+    r.ok().flatten()
+}
+
 // ---------- WebSocket ----------
 
 /// Browser schicken bei WebSockets immer `Origin`; er muss zur eigenen Adresse passen (Schutz vor fremden Seiten,
@@ -402,6 +436,15 @@ async fn session(s: AppState, sock: WebSocket, board_id: String, user: db::UserR
             return;
         }
     };
+    // Live im Textdokument kann der Admin ausschalten
+    let is_text = lock(&room.st).text.is_some();
+    if is_text {
+        if let Err(e) = crate::features::check(&s, Some(&user), owndraw_core::features::OFFICE_LIVE).await {
+            let _ = sink.send(Message::Text(json!({"t": "error", "code": e.code, "message": e.message}).to_string().into())).await;
+            let _ = sink.send(Message::Close(Some(CloseFrame { code: 4000, reason: e.code.into() }))).await;
+            return;
+        }
+    }
     let (tx, mut rx) = mpsc::unbounded_channel::<Out>();
     let peer_id = {
         let mut st = lock(&room.st);
@@ -419,9 +462,21 @@ async fn session(s: AppState, sock: WebSocket, board_id: String, user: db::UserR
             "version": st.version,
             "peers": st.peers.iter().map(Peer::json).collect::<Vec<_>>(),
         });
-        // Board per Zuweisung: `json!` würde den ganzen Objektbaum (unter der Raum-Sperre) noch einmal kopieren.
-        hello["board"] = st.board_json();
-        hello["mode"] = st.board.mode.clone();
+        if st.text.is_some() {
+            let base = st.id_alloc;
+            st.id_alloc = st.id_alloc.saturating_add(ID_BLOCK);
+            if let Some(t) = &st.text {
+                hello["kind"] = json!("text");
+                hello["seq"] = json!(t.seq);
+                hello["cids"] = json!(t.recent_cids(64));
+                hello["id_base"] = json!(base);
+                hello["text"] = t.doc.to_json();
+            }
+        } else {
+            // Board per Zuweisung: `json!` würde den ganzen Objektbaum (unter der Raum-Sperre) noch einmal kopieren.
+            hello["board"] = st.board_json();
+            hello["mode"] = st.board.mode.clone();
+        }
         peer.send(&hello);
         st.broadcast(&json!({"t": "join", "peer": peer.json()}), None);
         st.peers.push(peer);
@@ -519,6 +574,10 @@ async fn handle(s: &AppState, room: &Arc<Room>, peer_id: u64, text: &str) {
                 drop(st);
                 return nack(room, peer_id, &cid, "license_required", &license_msg_owner(false));
             }
+            if st.text.is_some() {
+                drop(st);
+                return nack(room, peer_id, &cid, "invalid", "Textdokumente nehmen nur Text-Operationen an.");
+            }
             for op in &ops {
                 match op {
                     Op::Item(c) => oc::apply(&mut st.items, c, |v| oc::uid_of_json(v).unwrap_or(0)),
@@ -534,6 +593,61 @@ async fn handle(s: &AppState, room: &Arc<Room>, peer_id: u64, text: &str) {
             let mut m = json!({"t": "ops", "seq": seq, "peer": peer_id, "cid": cid});
             m["ops"] = oc::ops_to_json(&ops);
             st.broadcast(&m, None);
+        }
+        Some("tops") => {
+            let cid = m.get("cid").cloned().unwrap_or(Value::Null);
+            let (role, recheck, owner) = {
+                let st = lock(&room.st);
+                let Some(p) = st.peers.iter().find(|p| p.id == peer_id) else { return };
+                (p.role.clone(), st.license_at.elapsed() >= LICENSE_RECHECK, st.owner_id.clone())
+            };
+            if role == "view" {
+                return nack(room, peer_id, &cid, "forbidden", "Du darfst dieses Dokument nur ansehen.");
+            }
+            if recheck {
+                let ok = s.db.call(move |c| Ok(db::active_license_of(c, &owner, now())?.is_some())).await.unwrap_or(false);
+                let mut st = lock(&room.st);
+                st.license_at = Instant::now();
+                st.set_write_ok(ok);
+            }
+            let Some(ops) = m.get("ops").and_then(ow::ops_from_json) else {
+                return nack(room, peer_id, &cid, "invalid", "Ungültige Operation.");
+            };
+            let base = m.get("base").and_then(Value::as_u64).unwrap_or(0);
+            let key = m.get("key").and_then(Value::as_str).unwrap_or("").chars().take(80).collect::<String>();
+            let mut st = lock(&room.st);
+            if !st.write_ok {
+                drop(st);
+                return nack(room, peer_id, &cid, "license_required", &license_msg_owner(false));
+            }
+            let Some(t) = st.text.as_mut() else {
+                drop(st);
+                return nack(room, peer_id, &cid, "invalid", "Kein Textdokument.");
+            };
+            match t.receive(base, &key, ops) {
+                Ok((seq, applied)) => {
+                    st.seq = seq;
+                    st.dirty = true;
+                    let mut out = json!({"t": "tops", "seq": seq, "peer": peer_id, "cid": cid});
+                    out["ops"] = ow::ops_to_json(&applied);
+                    st.broadcast(&out, None);
+                }
+                Err(ow::Reject::Resync) => {
+                    drop(st);
+                    nack(room, peer_id, &cid, "resync", "Der Stand ist veraltet. Die Verbindung wird neu aufgebaut.");
+                }
+            }
+        }
+        Some("tcursor") => {
+            // Schreibmarke/Auswahl im Textdokument: nur weiterreichen
+            let pos = |k: &str| {
+                let p = m.get(k)?;
+                let n = |f: &str| p.get(f).and_then(Value::as_u64);
+                Some(json!({"s": n("s")?.min(u32::MAX as u64), "b": n("b")?, "o": n("o")?}))
+            };
+            let (cur, anchor) = (pos("cur").unwrap_or(Value::Null), pos("anchor").unwrap_or(Value::Null));
+            let st = lock(&room.st);
+            st.broadcast(&json!({"t": "tcursor", "peer": peer_id, "cur": cur, "anchor": anchor}), Some(peer_id));
         }
         Some("cursor") => {
             let f = |k: &str| m.get(k).and_then(Value::as_f64).filter(|v| v.is_finite());

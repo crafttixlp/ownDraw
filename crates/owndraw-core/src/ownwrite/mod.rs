@@ -11,6 +11,7 @@ pub mod abstracts;
 pub mod barcode;
 pub mod chart;
 pub mod clipart;
+pub mod collab;
 pub mod gfx;
 
 pub mod qr;

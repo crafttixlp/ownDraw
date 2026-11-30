@@ -526,6 +526,11 @@ fn run_inner(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) {
         sh.toast(crate::locks::HINT);
         return;
     }
+    // Teilen und einladen ändert das Dokument nicht (auch mit Leserecht)
+    if c == Cmd::LiveShare {
+        super::live::share_cmd(w, sh);
+        return;
+    }
     if w.protect_mode() == Some(2) && matches!(c, Cmd::TrackRecord | Cmd::TrackAccept | Cmd::TrackReject | Cmd::TrackAcceptAll | Cmd::TrackRejectAll) {
         sh.toast("Das Dokument ist geschützt: Änderungen werden immer aufgezeichnet und können nur ohne Schutz angenommen werden.");
         return;
@@ -1553,7 +1558,7 @@ mod tests {
                 w.demo(&[lage]);
                 let c = i.cmd;
                 w.layout();
-                if matches!(c, Cmd::Close | Cmd::Print | Cmd::Share) {
+                if matches!(c, Cmd::Close | Cmd::Print | Cmd::Share | Cmd::LiveShare) {
                     any = true;
                     continue;
                 }

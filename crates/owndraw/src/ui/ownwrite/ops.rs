@@ -328,6 +328,22 @@ impl Writer {
         .to_string()
     }
 
+    /// Live-Zusammenarbeit: fremde Operationen `r` (gelten für den aktuellen Stand) in die Rückgängig- und
+    /// Wiederherstellen-Stände übernehmen, damit Rückgängig nur eigene Schritte zurücknimmt. Höchstens `keep`
+    /// Rückgängig-Schritte bleiben erhalten.
+    pub(crate) fn live_rebase_history(&mut self, r: &[owndraw_core::ownwrite::collab::TOp], keep: usize) {
+        use owndraw_core::ownwrite::collab as ow;
+        if self.undo.len() > keep {
+            self.undo.drain(..self.undo.len() - keep);
+        }
+        let cur = &self.d;
+        for s in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+            s.d = ow::rebase(&s.d, cur, r);
+            s.cur = ow::clamp_pos(&s.d, ow::map_pos(r, s.cur, false));
+            s.anchor = ow::clamp_pos(&s.d, ow::map_pos(r, s.anchor, false));
+        }
+    }
+
     /// Beschreibungen der Rückgängig-Schritte, der jüngste zuerst.
     pub fn undo_steps(&self) -> Vec<String> {
         self.undo.iter().rev().map(|s| s.desc.clone()).collect()

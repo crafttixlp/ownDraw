@@ -51,7 +51,7 @@ pub struct Peer {
     seen: f64,
 }
 
-struct ShareDlg {
+pub(crate) struct ShareDlg {
     email: String,
     edit: bool,
     /// Einladungslink: Rolle und Laufzeit (Zahl + Einheit oder unbefristet).
@@ -606,21 +606,28 @@ impl Live {
     }
 
     fn share_dialog(&mut self, ctx: &egui::Context, sh: &mut Shared) {
-        let Some(d) = self.share.as_mut() else { return };
+        share_dialog(&mut self.share, &self.board_id, "Board teilen", ctx, sh);
+    }
+}
+
+/// Teilen-Dialog (Mitglieder, Einladung per E-Mail und per Link) für ein Server-Board oder -Textdokument.
+pub(crate) fn share_dialog(share: &mut Option<ShareDlg>, board_id: &str, title: &str, ctx: &egui::Context, sh: &mut Shared) {
+    {
+        let Some(d) = share.as_mut() else { return };
         let h = sh.env.btn;
         let mut close = false;
         let width = (ctx.content_rect().width() - 24.0).clamp(260.0, 460.0);
         let (members, busy, err, invites, new_link) = api::with(|n| {
-            let m = n.members.as_ref().filter(|(id, _)| *id == self.board_id).map(|(_, l)| l.clone());
-            let i = n.invites.as_ref().filter(|(id, _)| *id == self.board_id).map(|(_, l)| l.clone());
-            let nl = n.new_link.as_ref().filter(|(id, _)| *id == self.board_id).map(|(_, u)| u.clone());
+            let m = n.members.as_ref().filter(|(id, _)| *id == board_id).map(|(_, l)| l.clone());
+            let i = n.invites.as_ref().filter(|(id, _)| *id == board_id).map(|(_, l)| l.clone());
+            let nl = n.new_link.as_ref().filter(|(id, _)| *id == board_id).map(|(_, u)| u.clone());
             (m, n.busy, n.form_error.clone(), i, nl)
         });
         let pal = style::pal();
-        let id = self.board_id.clone();
+        let id = board_id.to_string();
         egui::Modal::new(egui::Id::unique("share-dlg")).frame(style::card()).show(ctx, |ui| {
             ui.set_width(width - 40.0);
-            ui.label(egui::RichText::new("Board teilen").heading().strong());
+            ui.label(egui::RichText::new(title).heading().strong());
             ui.label(egui::RichText::new("Per E-Mail Eingeladene brauchen ein Konto, aber keine Lizenz. Mit einem Link können auch Gäste teilnehmen. Änderungen erscheinen bei allen sofort.").size(12.5).color(c(pal.dim)));
             ui.add_space(8.0);
             style::caption(ui, "Mitglieder");
@@ -763,11 +770,13 @@ impl Live {
             });
         });
         if close {
-            self.share = None;
+            *share = None;
             api::with(|n| n.form_error = None);
         }
     }
+}
 
+impl Live {
     /// Versionskonflikt beim Speichern per PUT (ohne Live-Verbindung): neu laden anbieten.
     fn conflict_dialog(&mut self, ed: &mut Editor, ctx: &egui::Context, sh: &mut Shared) {
         let id = self.board_id.clone();

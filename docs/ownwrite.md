@@ -35,6 +35,7 @@ Dialoge, Formatvorlagen). Dieses Dokument ist die verbindliche Landkarte für al
 | `io/` (weitere) | `encrypt.rs` (Kennwortschutz ODF/OOXML, Schreibschutz), `package.rs` (Schriften einbetten, Schreibschutz in ODT/DOCX), `cfb.rs` (Verbunddateien), `doc97.rs` (Word 97–2003), `word2003.rs` (Word-2003-XML), `ebook.rs` (EPUB/DocBook lesen), `pdfin.rs` (PDF-Textebene lesen), `wiki.rs` (MediaWiki), `pptx.rs` (Gliederung an Präsentation) |
 | `master.rs`, `xforms.rs` | Globaldokument (Einträge, Teildokumente einfügen/verschieben, Aufteilen nach Überschrift, Zusammenführen) und XML-Formular (XForms-Modell: Instanz als XML-Baum, Bindungen mit Pfad/Typ/Pflicht/Bedingung/Berechnung, Übermittlungen, ODF `xforms:model`) |
 | `printers.rs`, `userdict.rs` | Druckerliste (`lpstat`/PowerShell) und `lp`-Argumente (Drucker, Schacht, beidseitig, Farbe); eigene Hunspell-Wörterbücher (`.aff`/`.dic`) und Thesaurus (`.dat`) der Benutzer, in `lang.rs`/`thes.rs` eingehängt; geladene Schriften als Ausweichkette in `fonts.rs` |
+| `collab.rs` | Live-Zusammenarbeit: Operationen (`TOp`), Diff zweier Stände, Anwenden, Transformieren (OT), Abgleich `Client` und `Server`; Protokoll in `docs/web-api.md` |
 | `crypt.rs`, `pdfout.rs` | Eigene Kryptografie (SHA-1/2, MD5, HMAC, PBKDF2, AES, Blowfish, RC4); PDF-Ausgabe mit PDF/A, Tags, eingebetteten Schriften und Kennwort |
 
 ## Oberfläche: Module
@@ -52,6 +53,7 @@ Dialoge, Formatvorlagen). Dieses Dokument ist die verbindliche Landkarte für al
 | `sidebar/` | Bereiche Eigenschaften, Seite, Formatvorlagen, Galerie, Navigator, Vorlageninspektor |
 | `dialogs/` | Dialoge in Gruppen `format/`, `insert/`, `object/`, `tools/`, `page.rs`, `table.rs` |
 | `globaldok.rs` | Befehle zu Globaldokument und XML-Formular, Übermitteln, Makros an Feldern/Rahmen auslösen, Vorschau schwebender Rahmen (Navigator-Globalansicht: `sidebar/globalnav.rs`, Datennavigator: `sidebar/xforms.rs`) |
+| `live.rs` | Live-Zusammenarbeit für Dokumente am Server: Verbindung, eigene Änderungen senden, fremde übernehmen (Schreibmarke und Rückgängig-Stände werden nachgeführt), fremde Schreibmarken, Teilnehmer in der Statusleiste, Datei ▸ Teilen und einladen |
 | `widgets.rs`, `icons.rs`, `demo.rs` | Gemeinsame Bedienelemente, gezeichnete Icons, Beispieldokument und Demo-Bausteine |
 
 Bildschirmfotos ohne Fenster:
@@ -92,3 +94,5 @@ in vier Lagen aus und prüft, dass das Dokument heil bleibt.
   `layout/mod.rs`) etwas braucht, ergänzt es **nur additiv** (neues Feld mit `#[serde(default)]`, neue Funktion) und
   nennt es im Abschlussbericht.
 * Jede neue Editor-Funktion braucht einen Eintrag in `crates/owndraw/tutorial.json` (siehe `CONTRIBUTING.md`).
+* Live-Zusammenarbeit: Neue Felder in `Doc` müssen in `ownwrite::collab` (`PARTS`) aufgenommen werden, sonst werden sie
+  live nicht übertragen (der Test `alle_dokumentteile_werden_abgeglichen` prüft das).

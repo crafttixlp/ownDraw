@@ -64,6 +64,8 @@ pub const OFFICE_REVIEW: &str = "office_review";
 pub const OFFICE_MAIL: &str = "office_mail";
 /// Office: Speichern und Einfügen als ODT, RTF, HTML, Markdown.
 pub const OFFICE_FORMATS: &str = "office_formats";
+/// Office: Live-Zusammenarbeit im Textdokument.
+pub const OFFICE_LIVE: &str = "office_live";
 
 /// Alle sperrbaren Einträge (Werkzeuge in Leisten-Reihenfolge, danach Funktionen).
 pub const ALL: &[Feature] = &[
@@ -101,6 +103,7 @@ pub const ALL: &[Feature] = &[
     feature(OFFICE_REVIEW, "Office: Überprüfen", "Kommentare, Änderungen nachverfolgen, Versionsverlauf und Vergleichen."),
     feature(OFFICE_MAIL, "Office: Sendungen", "Seriendruck, Formularfelder, Umschläge und Etiketten."),
     feature(OFFICE_FORMATS, "Office: Weitere Formate", "Textdokumente als ODT, RTF, HTML oder Markdown speichern und solche Dateien einfügen."),
+    feature(OFFICE_LIVE, "Office: Live-Zusammenarbeit", "Mehrere Personen bearbeiten ein Textdokument am Server gleichzeitig (Schreibmarken, Teilnehmer). Gesperrt: Textdokumente speichern nur per Autosave."),
 ];
 
 /// Eintrag nach Kennung.

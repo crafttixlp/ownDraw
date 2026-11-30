@@ -34,13 +34,11 @@ pub struct NewParams {
     pub format: PageFormat,
     pub landscape: bool,
     pub bg: PageBg,
-    /// Textdokument (OwnWrite) statt Board.
-    pub text: bool,
 }
 
 impl Default for NewParams {
     fn default() -> Self {
-        NewParams { name: String::new(), pages: true, format: PageFormat::A4, landscape: false, bg: PageBg::Lined, text: false }
+        NewParams { name: String::new(), pages: true, format: PageFormat::A4, landscape: false, bg: PageBg::Lined }
     }
 }
 
@@ -59,25 +57,6 @@ impl NewParams {
 
 /// Neues leeres Dokument.
 pub fn new_document(p: &NewParams) -> Document {
-    if p.text {
-        let (mut w, mut h) = match p.format {
-            PageFormat::A5 => (419.53, 595.28),
-            PageFormat::Letter => (612.0, 792.0),
-            _ => (595.28, 841.89),
-        };
-        if p.landscape {
-            std::mem::swap(&mut w, &mut h);
-        }
-        let mut d = Document::new_text(&p.name);
-        let mut td = d.text.as_ref().map(owndraw_core::ownwrite::Doc::from_json).unwrap_or_default();
-        if let Some(ps) = td.styles.page_style_mut("Standard") {
-            ps.p.w = w;
-            ps.p.h = h;
-        }
-        td.meta.created = rfc3339_now();
-        d.text = Some(td.to_json());
-        return d;
-    }
     Document::new(&p.name, p.mode())
 }
 
@@ -221,7 +200,7 @@ mod tests {
 
     #[test]
     fn neu_parameter_und_dokument() {
-        let p = NewParams { name: "T".into(), pages: true, format: PageFormat::A5, landscape: true, bg: PageBg::Grid, text: false };
+        let p = NewParams { name: "T".into(), pages: true, format: PageFormat::A5, landscape: true, bg: PageBg::Grid };
         match p.mode() {
             BoardMode::Pages(s) => {
                 assert_eq!((s.w, s.h), (595.0, 420.0));

@@ -3,7 +3,7 @@
 use super::{elide, fmt_time};
 use crate::app::{PickPurpose, Req, Shared};
 use crate::layout::FormFactor;
-use crate::platform::FileRef;
+use crate::platform::{FileKind, FileRef};
 use crate::recent::Recent;
 use crate::session;
 use crate::style::{self, c};
@@ -105,7 +105,7 @@ pub fn show(ui: &mut egui::Ui, sh: &mut Shared, st: &mut StartState, recent: &Re
                     sh.reqs.push(Req::NewDialog);
                 }
                 if ui.add_sized([btn_w, h], egui::Button::new(egui::RichText::new("Öffnen …").color(c(p.accent)).strong()).fill(c(p.accent_soft)).corner_radius(CornerRadius::same(14))).clicked() {
-                    sh.reqs.push(Req::PickOpen { purpose: PickPurpose::OpenDoc, kinds: crate::ui::ownwrite::open_kinds() });
+                    sh.reqs.push(Req::PickOpen { purpose: PickPurpose::OpenDoc, kinds: vec![FileKind::Owndraw, FileKind::Xopp] });
                 }
             });
             {
@@ -471,7 +471,7 @@ fn empty_state(ui: &mut egui::Ui, sh: &mut Shared, h: f32) {
                         sh.reqs.push(Req::NewDialog);
                     }
                     if icon_label_btn(ui, &mut sh.icons, owndraw_core::icons::FOLDER, b, "", BtnKind::Outline, h).clicked() {
-                        sh.reqs.push(Req::PickOpen { purpose: PickPurpose::OpenDoc, kinds: crate::ui::ownwrite::open_kinds() });
+                        sh.reqs.push(Req::PickOpen { purpose: PickPurpose::OpenDoc, kinds: vec![FileKind::Owndraw, FileKind::Xopp] });
                     }
                 });
             });
@@ -660,7 +660,7 @@ fn show_modern(ui: &mut egui::Ui, sh: &mut Shared, st: &mut StartState, recent: 
                 };
                 let open = |ui: &mut egui::Ui, sh: &mut Shared| {
                     if icon_label_btn(ui, &mut sh.icons, icons::FOLDER, "Öffnen …", "Board aus einer Datei öffnen", BtnKind::Outline, h).clicked() {
-                        sh.reqs.push(Req::PickOpen { purpose: PickPurpose::OpenDoc, kinds: crate::ui::ownwrite::open_kinds() });
+                        sh.reqs.push(Req::PickOpen { purpose: PickPurpose::OpenDoc, kinds: vec![FileKind::Owndraw, FileKind::Xopp] });
                     }
                 };
                 // rechtsbündig (rtl): erster Knopf steht ganz rechts, daher in beiden Fällen dieselbe Reihenfolge
@@ -776,7 +776,7 @@ fn show_modern(ui: &mut egui::Ui, sh: &mut Shared, st: &mut StartState, recent: 
                     sh.icons.paint(ui, Rect::from_center_size(ic, Vec2::splat(48.0)), icons::PLUS, if hov { p.on_accent } else { p.accent }, false, 22.0);
                     let pt = ui.painter();
                     pt.text(r.center() + Vec2::new(0.0, 26.0), Align2::CENTER_CENTER, "Neues Board", egui::FontId::proportional(fs::BODY), c(p.text));
-                    pt.text(r.center() + Vec2::new(0.0, 46.0), Align2::CENTER_CENTER, if crate::locks::locked(owndraw_core::features::OFFICE) { "Unendlich oder Seiten" } else { "Board oder OwnWrite" }, egui::FontId::proportional(fs::SMALL), c(p.dim));
+                    pt.text(r.center() + Vec2::new(0.0, 46.0), Align2::CENTER_CENTER, "Unendlich oder Seiten", egui::FontId::proportional(fs::SMALL), c(p.dim));
                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         sh.reqs.push(Req::NewDialog);
                     }

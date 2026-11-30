@@ -18,14 +18,6 @@ miniz_oxide = "0.9"
 sha2 = "0.10"
 roxmltree = "0.20"
 flate2 = "1"
-# Digitale Signaturen (OwnWrite, ownwrite/sig): RSA und ECDSA P-256 der RustCrypto-Gruppe, reines Rust,
-# Lizenz jeweils MIT OR Apache-2.0; ohne getrandom (Zufall kommt aus ownwrite::crypt::random_bytes)
-rsa = { version = "0.10", default-features = false, features = ["encoding", "pkcs1v15"] }
-p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc", "pkcs8"] }
-rand_core = "0.10"
-# ältere PKCS#12-Dateien (.p12/.pfx): Triple-DES und RC2, ebenfalls RustCrypto, MIT OR Apache-2.0
-des = "0.9"
-rc2 = "0.9"
 
 # SIMD nur außerhalb des Browsers (WebAssembly ohne simd128-Ziel)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

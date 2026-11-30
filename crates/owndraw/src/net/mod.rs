@@ -392,20 +392,6 @@ pub fn request(method: &'static str, path: String, body: Option<Body>, headers: 
     );
 }
 
-/// Kann die Plattform Daten an beliebige Adressen senden (XML-Formular übermitteln)? Im Browser nicht.
-pub const CAN_POST_URL: bool = cfg!(not(target_arch = "wasm32"));
-
-/// Sendet Daten an eine beliebige Adresse (`http`/`https`); `done` läuft im UI-Thread. Im Browser: Fehler.
-pub fn post_url(url: &str, method: &'static str, content_type: &str, body: Vec<u8>, done: impl FnOnce(Result<Resp, String>) + 'static) {
-    #[cfg(not(target_arch = "wasm32"))]
-    tr::post_url(url.to_string(), method, content_type.to_string(), body, Box::new(done));
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (url, method, content_type, body);
-        done(Err("Im Browser kann OwnWrite nicht an fremde Adressen senden.".into()));
-    }
-}
-
 /// Server meldet „Konto gesperrt“: Meldung vormerken und lokal abmelden (der Server hat die Sitzung schon beendet).
 fn account_blocked(admin_message: &str) {
     #[cfg(not(target_arch = "wasm32"))]

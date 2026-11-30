@@ -9,13 +9,10 @@
 //! - Java → Rust: die Java-Klasse ruft native Methoden (`nativeOnPicked`, `nativeOnPause`, `nativeOnOpen`,
 //!   `nativeOnDrop`, `nativeOnDragHover`, definiert im Crate `owndraw-android`), die hier über
 //!   [`bridge`] in eine globale Warteschlange schreiben; [`Platform::poll`]/[`Platform::take_drops`] leeren sie.
-//! - Medienwiedergabe: `android.media.MediaPlayer` je Medium (siehe [`media`]), gesteuert über die Wiedergabeleiste
-//!   im Dokument. Videos laufen dabei nur mit Ton; das Bild zeigt „Vollbild“ im Wiedergabeprogramm des Systems.
 
 use super::{ClipData, Drop, FileKind, FileRef, Platform, PlatformEvent, Tag};
 use jni::objects::{GlobalRef, JObject, JObjectArray, JString, JValue};
 use jni::{JNIEnv, JavaVM};
-use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, OnceLock};
@@ -77,8 +74,6 @@ pub mod bridge {
     /// `poll()` abgeholt und den nächsten Frame begonnen hat – so ist synchrones Speichern im Frame
     /// abgeschlossen, bevor Android die App in den Hintergrund schiebt.
     pub fn on_pause() {
-        // Laufende Medien anhalten, solange die App im Hintergrund ist (Fortsetzen über die Wiedergabeleiste).
-        media::pause_all();
         let (m, cv) = queue();
         let mut q = m.lock().unwrap_or_else(|e| e.into_inner());
         q.events.push(PlatformEvent::Pause);
@@ -341,11 +336,6 @@ fn open_mimes(kinds: &[FileKind]) -> Vec<&'static str> {
                 add("application/gzip");
                 add("application/x-gzip");
                 add("application/octet-stream");
-            }
-            FileKind::TextDoc => {
-                for m in ["application/vnd.oasis.opendocument.text", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/rtf", "text/rtf", "text/html", "text/markdown", "text/plain", "application/octet-stream"] {
-                    add(m);
-                }
             }
             _ => add(k.mime()),
         }
@@ -868,45 +858,6 @@ impl Platform for AndroidPlatform {
         r.map_err(|e| format!("Teilen fehlgeschlagen: {e}"))
     }
 
-    fn media_inline(&self) -> bool {
-        true
-    }
-
-    /// Eigene Wiedergabe über `MediaPlayer`; scheitert sie, öffnet das Wiedergabeprogramm des Systems.
-    fn media_play(&self, key: &str, name: &str, _mime: &str, data: &[u8], _video: bool, volume: f32, repeat: bool) -> Result<(), String> {
-        match media::play(&self.cache_dir.join("medien"), key, name, data, volume, repeat) {
-            Ok(()) => Ok(()),
-            Err(e) => {
-                log::warn!("MediaPlayer: {e} – öffne das Wiedergabeprogramm des Systems");
-                self.media_open_system(name, data)
-            }
-        }
-    }
-
-    fn media_video_inline(&self) -> bool {
-        false
-    }
-
-    fn media_pause(&self, key: &str) {
-        media::pause(key);
-    }
-
-    fn media_stop(&self, key: &str) {
-        media::stop(key);
-    }
-
-    fn media_config(&self, key: &str, volume: f32, repeat: bool) {
-        media::config(key, volume, repeat);
-    }
-
-    fn media_seek(&self, key: &str, pos: f32) {
-        media::seek(key, pos);
-    }
-
-    fn media_status(&self, key: &str) -> Option<super::MediaStatus> {
-        media::status(key)
-    }
-
     fn print_pdf(&self, name: &str, data: &[u8]) -> Result<String, String> {
         let p = self.export_tmp(name, data)?;
         let r = with_env(|env, act| {
@@ -1007,169 +958,4 @@ pub fn stylus_devices() -> Vec<i32> {
         Ok(out)
     });
     log_err("Eingabegeräte", r).unwrap_or_default()
-}
-
-/// Medienwiedergabe über `android.media.MediaPlayer` (ein Player je Medium, Schlüssel wie in der Wiedergabeleiste).
-///
-/// Jeder JNI-Aufruf läuft über [`with_env`]: Java-Ausnahmen (z. B. `IllegalStateException`, `IOException` bei nicht
-/// abspielbaren Dateien) werden abgefangen, gelöscht und als Fehler gemeldet. Ein Player, der einen Fehler meldet,
-/// wird freigegeben; die Leiste zeigt dann wieder „Abspielen“. Ohne Oberfläche (`setDisplay`) spielt der Player bei
-/// Videos nur den Ton.
-pub mod media {
-    use super::*;
-
-    struct Player {
-        mp: GlobalRef,
-        /// Länge und Prüfsumme der Daten: andere Daten unter gleichem Schlüssel → neuer Player.
-        len: usize,
-        sum: u64,
-    }
-
-    fn players() -> std::sync::MutexGuard<'static, HashMap<String, Player>> {
-        static P: OnceLock<Mutex<HashMap<String, Player>>> = OnceLock::new();
-        P.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Ruft eine Methode ohne Rückgabewert am Player auf.
-    fn call(mp: &GlobalRef, name: &str, sig: &str, args: &[JValue]) -> io::Result<()> {
-        with_env(|env, _| {
-            env.call_method(mp, name, sig, args)?;
-            Ok(())
-        })
-    }
-
-    /// Lautstärke (0..1, beide Kanäle) und Wiederholen setzen.
-    fn apply_config(env: &mut JNIEnv, mp: &JObject, volume: f32, repeat: bool) -> R<()> {
-        let v = if volume.is_finite() { volume.clamp(0.0, 1.0) } else { 1.0 };
-        env.call_method(mp, "setVolume", "(FF)V", &[JValue::Float(v), JValue::Float(v)])?;
-        env.call_method(mp, "setLooping", "(Z)V", &[JValue::Bool(u8::from(repeat))])?;
-        Ok(())
-    }
-
-    /// Gibt den Player frei (Fehler werden nur protokolliert).
-    fn release(p: Player) {
-        if let Err(e) = call(&p.mp, "release", "()V", &[]) {
-            log::warn!("MediaPlayer.release: {e}");
-        }
-    }
-
-    /// Dateiname im Cache für das Medium `key`.
-    fn cache_file(dir: &Path, key: &str, name: &str) -> PathBuf {
-        let clean: String = name.chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' }).collect();
-        let clean = if clean.trim_matches('_').is_empty() { "medium".to_string() } else { clean };
-        let key: String = key.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-        dir.join(format!("{key}-{clean}"))
-    }
-
-    /// Spielt ab bzw. setzt fort (gleiche Daten: Pause → weiter, Ende → von vorn); sonst neuer Player.
-    pub fn play(dir: &Path, key: &str, name: &str, data: &[u8], volume: f32, repeat: bool) -> io::Result<()> {
-        let (len, sum) = (data.len(), fnv1a(data));
-        let mut map = players();
-        if let Some(p) = map.get(key) {
-            if p.len == len && p.sum == sum {
-                let mp = p.mp.clone();
-                let r = with_env(|env, _| {
-                    apply_config(env, mp.as_obj(), volume, repeat)?;
-                    env.call_method(&mp, "start", "()V", &[])?;
-                    Ok(())
-                });
-                match r {
-                    Ok(()) => return Ok(()),
-                    Err(e) => log::warn!("MediaPlayer fortsetzen: {e} – neuer Player"),
-                }
-            }
-            if let Some(old) = map.remove(key) {
-                release(old);
-            }
-        }
-        std::fs::create_dir_all(dir)?;
-        let file = cache_file(dir, key, name);
-        std::fs::write(&file, data)?;
-        let path = file.to_string_lossy().into_owned();
-        let mp = with_env(|env, _| {
-            let mp = env.new_object("android/media/MediaPlayer", "()V", &[])?;
-            let r = (|| -> R<()> {
-                let p = jstr(env, &path)?;
-                env.call_method(&mp, "setDataSource", "(Ljava/lang/String;)V", &[JValue::Object(&p)])?;
-                apply_config(env, &mp, volume, repeat)?;
-                // Lokale Datei: synchrones prepare() ist kurz und braucht keinen Rückruf.
-                env.call_method(&mp, "prepare", "()V", &[])?;
-                env.call_method(&mp, "start", "()V", &[])?;
-                Ok(())
-            })();
-            if let Err(Fail(e)) = r {
-                // Ausnahme sichern, dann den halb eingerichteten Player freigeben.
-                let e = take_exception(env).unwrap_or(e);
-                if env.call_method(&mp, "release", "()V", &[]).is_err() {
-                    let _ = env.exception_clear();
-                }
-                return Err(Fail(e));
-            }
-            Ok(env.new_global_ref(&mp)?)
-        })?;
-        map.insert(key.to_string(), Player { mp, len, sum });
-        Ok(())
-    }
-
-    /// Führt `f` mit dem Player `key` aus; scheitert es, wird der Player freigegeben.
-    fn with_player<T>(key: &str, what: &str, f: impl FnOnce(&mut JNIEnv, &JObject) -> R<T>) -> Option<T> {
-        let mut map = players();
-        let mp = map.get(key)?.mp.clone();
-        match with_env(|env, _| f(env, mp.as_obj())) {
-            Ok(v) => Some(v),
-            Err(e) => {
-                log::warn!("MediaPlayer.{what}: {e}");
-                if let Some(p) = map.remove(key) {
-                    release(p);
-                }
-                None
-            }
-        }
-    }
-
-    pub fn pause(key: &str) {
-        with_player(key, "pause", |env, mp| {
-            // pause() ist nur während der Wiedergabe erlaubt.
-            if env.call_method(mp, "isPlaying", "()Z", &[])?.z()? {
-                env.call_method(mp, "pause", "()V", &[])?;
-            }
-            Ok(())
-        });
-    }
-
-    /// Hält alle laufenden Wiedergaben an (App geht in den Hintergrund).
-    pub fn pause_all() {
-        let keys: Vec<String> = players().keys().cloned().collect();
-        for k in keys {
-            pause(&k);
-        }
-    }
-
-    pub fn stop(key: &str) {
-        let p = players().remove(key);
-        if let Some(p) = p {
-            release(p);
-        }
-    }
-
-    pub fn config(key: &str, volume: f32, repeat: bool) {
-        with_player(key, "config", |env, mp| apply_config(env, mp, volume, repeat));
-    }
-
-    pub fn seek(key: &str, pos: f32) {
-        let ms = if pos.is_finite() { (pos.max(0.0) as f64 * 1000.0).min(i32::MAX as f64) as i32 } else { 0 };
-        with_player(key, "seekTo", |env, mp| {
-            env.call_method(mp, "seekTo", "(I)V", &[JValue::Int(ms)])?;
-            Ok(())
-        });
-    }
-
-    pub fn status(key: &str) -> Option<super::super::MediaStatus> {
-        with_player(key, "status", |env, mp| {
-            let playing = env.call_method(mp, "isPlaying", "()Z", &[])?.z()?;
-            let pos = env.call_method(mp, "getCurrentPosition", "()I", &[])?.i()?;
-            let dur = env.call_method(mp, "getDuration", "()I", &[])?.i()?;
-            Ok(super::super::MediaStatus { playing, pos: pos.max(0) as f32 / 1000.0, dur: dur.max(0) as f32 / 1000.0 })
-        })
-    }
 }

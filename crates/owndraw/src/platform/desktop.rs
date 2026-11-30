@@ -30,8 +30,6 @@ pub struct DesktopPlatform {
     /// Einmal erzeugt und gehalten (Wayland/X11 verlieren sonst den Inhalt).
     clipboard: Mutex<Option<arboard::Clipboard>>,
     last_pointer: Mutex<Option<(f32, f32)>>,
-    /// Laufende Medienwiedergaben (mpv/ffplay, siehe [`super::player`]).
-    players: super::player::Players,
 }
 
 impl DesktopPlatform {
@@ -44,7 +42,6 @@ impl DesktopPlatform {
             last_dir: Arc::new(Mutex::new(None)),
             clipboard: Mutex::new(arboard::Clipboard::new().ok()),
             last_pointer: Mutex::new(None),
-            players: super::player::Players::default(),
         }
     }
 
@@ -109,7 +106,6 @@ pub fn filter_name(k: FileKind) -> &'static str {
         FileKind::Pdf => "PDF-Dokumente (*.pdf)",
         FileKind::Zip => "ZIP-Archive (*.zip)",
         FileKind::Export(f) => f.label(),
-        FileKind::TextDoc => "Textdokumente (ODT, Word, RTF, HTML, Markdown, Text)",
         FileKind::Any => "Alle Dateien",
     }
 }
@@ -404,131 +400,9 @@ impl Platform for DesktopPlatform {
         let _ = open::that_detached(url);
     }
 
-    fn media_inline(&self) -> bool {
-        super::player::prog().is_some()
-    }
-
-    /// Mit mpv/ffplay als gesteuerter Prozess, sonst im Programm des Systems.
-    fn media_play(&self, key: &str, name: &str, _mime: &str, data: &[u8], video: bool, volume: f32, repeat: bool) -> Result<(), String> {
-        let dir = self.cache_dir().join("medien");
-        std::fs::create_dir_all(&dir).map_err(|e| format!("Abspielen fehlgeschlagen: {e}"))?;
-        let clean: String = name.chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') { c } else { '_' }).collect();
-        let clean = if clean.trim().is_empty() { "medium".to_string() } else { clean };
-        let p = dir.join(format!("{key}-{clean}"));
-        // nur neu schreiben, wenn sich der Inhalt geändert hat (das Programm liest die Datei evtl. noch)
-        if std::fs::metadata(&p).map(|m| m.len() != data.len() as u64).unwrap_or(true) {
-            std::fs::write(&p, data).map_err(|e| format!("Abspielen fehlgeschlagen: {e}"))?;
-        }
-        match super::player::prog() {
-            Some(prog) => self.players.play(prog, key, &p, name, video, volume, repeat),
-            None => {
-                self.open_url(&p.display().to_string());
-                Ok(())
-            }
-        }
-    }
-
-    fn media_pause(&self, key: &str) {
-        self.players.pause(key);
-    }
-
-    fn media_stop(&self, key: &str) {
-        self.players.stop(key);
-    }
-
-    fn media_config(&self, key: &str, volume: f32, repeat: bool) {
-        if let Some(prog) = super::player::prog() {
-            self.players.config(prog, key, volume, repeat);
-        }
-    }
-
-    fn media_seek(&self, key: &str, pos: f32) {
-        if let Some(prog) = super::player::prog() {
-            self.players.seek(prog, key, pos);
-        }
-    }
-
-    fn media_status(&self, key: &str) -> Option<super::MediaStatus> {
-        self.players.status(key)
-    }
-
-    fn can_pick_printer(&self) -> bool {
-        true
-    }
-
-    fn printers(&self) -> Vec<String> {
-        use owndraw_core::ownwrite::printers as pr;
-        if cfg!(windows) {
-            run_timeout("powershell", &["-NoProfile", "-Command", "Get-Printer | ForEach-Object { $_.Name }"], 5).map(|o| pr::parse_lines(&o)).unwrap_or_default()
-        } else {
-            run_timeout("lpstat", &["-a"], 5).map(|o| pr::parse_lpstat(&o)).unwrap_or_default()
-        }
-    }
-
-    fn default_printer(&self) -> Option<String> {
-        if cfg!(windows) {
-            let o = run_timeout("powershell", &["-NoProfile", "-Command", "(Get-CimInstance Win32_Printer | Where-Object Default).Name"], 5)?;
-            owndraw_core::ownwrite::printers::parse_lines(&o).into_iter().next()
-        } else {
-            run_timeout("lpstat", &["-d"], 5).and_then(|o| owndraw_core::ownwrite::printers::parse_default(&o))
-        }
-    }
-
-    fn print_pdf_with(&self, name: &str, data: &[u8], props: &owndraw_core::ownwrite::printers::PrintProps) -> Result<String, String> {
-        let dir = self.cache_dir().join("drucken");
-        std::fs::create_dir_all(&dir).map_err(|e| format!("Drucken fehlgeschlagen: {e}"))?;
-        let p = dir.join(name.replace(['/', '\\'], "_"));
-        std::fs::write(&p, data).map_err(|e| format!("Drucken fehlgeschlagen: {e}"))?;
-        let who = if props.printer.trim().is_empty() { "Standarddrucker".to_string() } else { format!("Drucker „{}“", props.printer.trim()) };
-        if cfg!(windows) {
-            // Windows: über den PDF-Betrachter des Systems an den gewählten Drucker (Schacht/Duplex stellt der Treiber ein)
-            let quoted = props.printer.trim().replace('\'', "''");
-            let file = p.display().to_string().replace('\'', "''");
-            let cmd = if quoted.is_empty() { format!("Start-Process -FilePath '{file}' -Verb Print") } else { format!("Start-Process -FilePath '{file}' -Verb PrintTo -ArgumentList '\"{quoted}\"'") };
-            let ok = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &cmd]).status().map(|s| s.success()).unwrap_or(false);
-            return if ok { Ok(format!("An {who} gesendet")) } else { Err("Drucken fehlgeschlagen: PowerShell konnte den Auftrag nicht senden".into()) };
-        }
-        let out = std::process::Command::new("lp").args(props.lp_args()).arg("--").arg(&p).output();
-        match out {
-            Ok(o) if o.status.success() => Ok(format!("An {who} gesendet")),
-            Ok(o) => Err(format!("Drucken fehlgeschlagen: {}", String::from_utf8_lossy(&o.stderr).trim())),
-            Err(_) => {
-                // kein „lp“ vorhanden: wie bisher im PDF-Betrachter öffnen
-                self.print_pdf(name, data)
-            }
-        }
-    }
-
     fn is_touch(&self) -> bool {
         std::env::var("OWNDRAW_TOUCH").map(|v| v == "1").unwrap_or(false)
     }
-}
-
-/// Führt ein Programm aus und liefert seine Standardausgabe; nach `secs` Sekunden wird es beendet (z. B. Druckdienst
-/// antwortet nicht). `None` bei Fehlern.
-fn run_timeout(prog: &str, args: &[&str], secs: u64) -> Option<String> {
-    use std::io::Read;
-    let mut child = std::process::Command::new(prog).args(args).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
-    let mut out = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = out.read_to_string(&mut s);
-        s
-    });
-    let start = std::time::Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if start.elapsed().as_secs() >= secs => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(30)),
-            Err(_) => return None,
-        }
-    }
-    reader.join().ok()
 }
 
 #[cfg(test)]

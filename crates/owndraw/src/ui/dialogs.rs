@@ -1,4 +1,4 @@
-//! Modale Dialoge: Umbenennen, Bestätigen, Ebenen-Animation, „Neu“ (unendlich/Seiten) und Kennwort zum Öffnen.
+//! Modale Dialoge: Umbenennen, Bestätigen, Ebenen-Animation, „Neu“ (unendlich/Seiten) und Hinweise.
 
 use crate::app::Shared;
 use crate::platform::FileRef;
@@ -47,12 +47,8 @@ pub enum Dialog {
     Confirm { title: &'static str, text: String, ok: &'static str, action: ConfirmAction },
     Anim(AnimDlg),
     New(NewDlg),
-    /// Kennwort für eine verschlüsselte Datei (`error` = Hinweis nach falschem Kennwort).
-    Password { file: FileRef, text: String, error: String, focus: bool },
-    /// PDF-Datei öffnen: als Zeichnung (Seiten als Hintergrund) oder als bearbeitbaren Text.
-    PdfOpen { file: FileRef, text: bool },
-    /// Textdatei mit gewählter Kodierung und Zeilenende öffnen.
-    TextOpen { file: FileRef, enc: owndraw_core::ownwrite::io::textenc::ReadEnc, eol: owndraw_core::ownwrite::io::textenc::ReadEol },
+    /// Hinweis mit „OK“ (z. B. Textdokumente öffnest du in OwnWrite).
+    Notice { title: &'static str, text: String },
 }
 
 /// Ergebnis eines bestätigten Dialogs.
@@ -62,12 +58,6 @@ pub enum Outcome {
     Anim(AnimDlg),
     /// Neues Dokument anlegen (Parameter, Speicherort selbst wählen?, auf dem Server?).
     Create(NewParams, bool, bool),
-    /// Datei mit diesem Kennwort öffnen.
-    Password(FileRef, String),
-    /// PDF öffnen (`true` = als Text).
-    PdfOpen(FileRef, bool),
-    /// Textdatei mit Kodierung und Zeilenende öffnen.
-    TextOpen(FileRef, owndraw_core::ownwrite::io::textenc::ReadEnc, owndraw_core::ownwrite::io::textenc::ReadEol),
 }
 
 impl Dialog {
@@ -115,72 +105,15 @@ pub fn show(ctx: &egui::Context, sh: &mut Shared) -> Option<Outcome> {
                 ok |= o || enter;
                 close |= cl || esc;
             }
-            Dialog::Password { file, text, error, focus } => {
-                let what = format!("„{}“ ist mit einem Kennwort geschützt.", file.display_name());
-                header(ui, "Kennwort eingeben", Some(&what));
-                ui.add_space(style::sp::XS);
-                let r = ui.add(egui::TextEdit::singleline(text).password(true).desired_width(f32::INFINITY).font(egui::FontId::proportional(style::fs::BODY + 0.5)).margin(egui::Margin::symmetric(12, 10)));
-                if *focus {
-                    r.request_focus();
-                    *focus = false;
-                }
-                if !error.is_empty() {
-                    ui.label(egui::RichText::new(error.as_str()).size(style::fs::SMALL).color(c(p.danger_text)));
-                }
+            Dialog::Notice { title, text } => {
+                header(ui, title, Some(text.as_str()));
                 ui.add_space(style::sp::S);
-                let (o, cl) = buttons(ui, h, "Öffnen", Kind::Primary, !text.is_empty());
-                ok |= o || (enter && !text.is_empty());
-                close |= cl || esc;
-            }
-            Dialog::PdfOpen { file, text } => {
-                let what = format!("Wie soll „{}“ geöffnet werden?", file.display_name());
-                header(ui, "PDF öffnen", Some(&what));
-                ui.add_space(style::sp::XS);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::splat(style::sp::S);
-                    if style::chip(ui, "Zeichnen", !*text, h).clicked() {
-                        *text = false;
-                    }
-                    if style::chip(ui, "Text", *text, h).clicked() {
-                        *text = true;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if style::primary_btn(ui, "OK", h).clicked() {
+                        close = true;
                     }
                 });
-                let hint = if *text { "Der Text der PDF-Datei wird als Textdokument geöffnet und lässt sich bearbeiten. Absätze, Überschriften, Tabellen und einfache Zeichnungen werden erkannt." } else { "Die Seiten werden als Hintergrund geöffnet, darauf kannst du zeichnen und schreiben." };
-                ui.add(egui::Label::new(style::hint(hint)).wrap());
-                ui.add_space(style::sp::S);
-                let (o, cl) = buttons(ui, h, "Öffnen", Kind::Primary, true);
-                ok |= o || enter;
-                close |= cl || esc;
-            }
-            Dialog::TextOpen { file, enc, eol } => {
-                use owndraw_core::ownwrite::io::textenc::{ReadEnc, ReadEol};
-                let what = format!("Kodierung und Zeilenende von „{}“ wählen.", file.display_name());
-                header(ui, "Textdatei öffnen", Some(&what));
-                ui.add_space(style::sp::XS);
-                style::caption(ui, "Kodierung");
-                egui::ScrollArea::vertical().max_height((max_body - 220.0).max(80.0)).auto_shrink([false, true]).show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::splat(style::sp::S);
-                        for e in ReadEnc::ALL {
-                            if style::chip(ui, e.label(), *enc == e, h).clicked() {
-                                *enc = e;
-                            }
-                        }
-                    });
-                });
-                style::caption(ui, "Zeilenende");
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::splat(style::sp::S);
-                    for e in ReadEol::ALL {
-                        if style::chip(ui, e.label(), *eol == e, h).clicked() {
-                            *eol = e;
-                        }
-                    }
-                });
-                ui.add_space(style::sp::S);
-                let (o, cl) = buttons(ui, h, "Öffnen", Kind::Primary, true);
-                ok |= o || enter;
-                close |= cl || esc;
+                close |= enter || esc;
             }
             Dialog::Confirm { title, text, ok: okl, action } => {
                 header(ui, title, Some(text.as_str()));
@@ -238,39 +171,25 @@ pub fn show(ctx: &egui::Context, sh: &mut Shared) -> Option<Outcome> {
                 close |= cl || esc;
             }
             Dialog::New(n) => {
-                header(ui, if n.params.text { "Neues Textdokument" } else { "Neues Board" }, Some("Was möchtest du erstellen?"));
+                header(ui, "Neues Board", Some("Was möchtest du erstellen?"));
                 egui::ScrollArea::vertical().max_height(max_body).auto_shrink([false, true]).show(ui, |ui| {
-                    // Art: Karten (Unendlich, Seiten, Textdokument)
-                    let office = !crate::locks::locked(owndraw_core::features::OFFICE);
-                    if !office {
-                        n.params.text = false;
-                    }
+                    // Art: Karten (Unendlich, Seiten)
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = style::sp::S;
-                        let cards: &[(u8, &str, &str)] = &[(0, "Unendlich", "Frei zeichnen, beliebig groß"), (1, "Seiten", "Feste Seiten wie Papier"), (2, "OwnWrite", "Textdokument schreiben")];
-                        let cards = if office { cards } else { &cards[..2] };
+                        let cards: &[(u8, &str, &str)] = &[(0, "Unendlich", "Frei zeichnen, beliebig groß"), (1, "Seiten", "Feste Seiten wie Papier")];
                         let nc = cards.len() as f32;
                         let cw = (ui.available_width() - style::sp::S * (nc - 1.0)) / nc;
                         for &(kind, title, sub) in cards {
                             let pages = kind == 1;
                             let (r, resp) = ui.allocate_exact_size(Vec2::new(cw, 108.0), Sense::click());
-                            let sel = if n.params.text { kind == 2 } else { kind < 2 && n.params.pages == pages };
+                            let sel = n.params.pages == pages;
                             let pt = ui.painter();
                             let rr = egui::CornerRadius::same(10);
                             pt.rect_filled(r, rr, c(if sel { p.active } else if resp.hovered() { p.hover } else { p.card }));
                             pt.rect_stroke(r, rr, Stroke::new(if sel { 1.5 } else { 1.0 }, c(if sel { p.accent } else { p.line })), egui::StrokeKind::Inside);
                             // kleines Sinnbild
                             let ic = egui::Rect::from_center_size(r.center_top() + Vec2::new(0.0, 30.0), Vec2::new(40.0, 32.0));
-                            if kind == 2 {
-                                let pr = egui::Rect::from_center_size(ic.center(), Vec2::new(24.0, 31.0));
-                                pt.rect_filled(pr, 2.0, c(0xFFFBFBF8));
-                                pt.rect_stroke(pr, 2.0, Stroke::new(1.0, c(p.dim)), egui::StrokeKind::Inside);
-                                for l in 0..5 {
-                                    let y = pr.top() + 7.0 + l as f32 * 4.5;
-                                    let x1 = if l == 4 { pr.center().x } else { pr.right() - 4.0 };
-                                    pt.line_segment([egui::pos2(pr.left() + 4.0, y), egui::pos2(x1, y)], Stroke::new(1.4, c(if l == 0 { p.accent } else { p.dim })));
-                                }
-                            } else if pages {
+                            if pages {
                                 for k in 0..2 {
                                     let pr = egui::Rect::from_min_size(ic.min + Vec2::new(5.0 + k as f32 * 14.0, 2.0), Vec2::new(20.0, 28.0));
                                     pt.rect_filled(pr, 2.0, c(0xFFFBFBF8));
@@ -286,8 +205,7 @@ pub fn show(ctx: &egui::Context, sh: &mut Shared) -> Option<Outcome> {
                             pt.text(r.center() + Vec2::new(0.0, 26.0), egui::Align2::CENTER_CENTER, title, egui::FontId::proportional(style::fs::BODY), c(p.text));
                             pt.text(r.center() + Vec2::new(0.0, 44.0), egui::Align2::CENTER_CENTER, tsub, egui::FontId::proportional(style::fs::CAPTION), c(p.dim));
                             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                                n.params.text = kind == 2;
-                                n.params.pages = kind != 0;
+                                n.params.pages = pages;
                             }
                         }
                     });
@@ -308,7 +226,7 @@ pub fn show(ctx: &egui::Context, sh: &mut Shared) -> Option<Outcome> {
                             }
                         });
                     }
-                    if n.params.pages && !n.params.text {
+                    if n.params.pages {
                         style::caption(ui, "Hintergrund");
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = Vec2::splat(style::sp::S);
@@ -382,9 +300,7 @@ pub fn show(ctx: &egui::Context, sh: &mut Shared) -> Option<Outcome> {
                 Some(Outcome::Rename(what, t))
             }
             Dialog::Confirm { action, .. } => Some(Outcome::Confirm(action)),
-            Dialog::Password { file, text, .. } => Some(Outcome::Password(file, text)),
-            Dialog::PdfOpen { file, text } => Some(Outcome::PdfOpen(file, text)),
-            Dialog::TextOpen { file, enc, eol } => Some(Outcome::TextOpen(file, enc, eol)),
+            Dialog::Notice { .. } => None,
             Dialog::Anim(a) => Some(Outcome::Anim(a)),
             Dialog::New(mut n) => {
                 n.params.name = n.params.name.trim().to_string();

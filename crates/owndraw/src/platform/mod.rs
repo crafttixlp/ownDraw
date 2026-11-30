@@ -190,8 +190,6 @@ pub enum FileKind {
     Zip,
     /// Ein Export-Format des Kerns (Export-Fenster).
     Export(owndraw_core::export::formats::Fmt),
-    /// Textdokumente fremder Programme (ODT, Word, RTF, HTML, Markdown, reiner Text) – nur zum Öffnen.
-    TextDoc,
     Any,
 }
 
@@ -233,7 +231,6 @@ impl FileKind {
             FileKind::Pdf => &["pdf"],
             FileKind::Zip => &["zip"],
             FileKind::Export(f) => fmt_exts(f),
-            FileKind::TextDoc => &["odt", "ott", "fodt", "odm", "docx", "dotx", "docm", "dotm", "doc", "dot", "rtf", "html", "htm", "xhtml", "md", "markdown", "txt", "epub", "xml", "wpd", "wp", "wps", "pages"],
             FileKind::Any => &[],
         }
     }
@@ -246,7 +243,6 @@ impl FileKind {
             FileKind::Pdf => "application/pdf",
             FileKind::Zip => "application/zip",
             FileKind::Export(f) => f.mime(),
-            FileKind::TextDoc => "application/vnd.oasis.opendocument.text",
             FileKind::Any => "*/*",
         }
     }
@@ -295,15 +291,6 @@ pub enum PlatformEvent {
     OpenFile(FileRef),
     /// App geht in den Hintergrund (Android onPause) → sofort speichern.
     Pause,
-}
-
-/// Zustand der Medienwiedergabe (nur wo die Plattform sie selbst steuert, siehe [`Platform::media_inline`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct MediaStatus {
-    pub playing: bool,
-    /// Position und Dauer in Sekunden (Dauer 0 = unbekannt).
-    pub pos: f32,
-    pub dur: f32,
 }
 
 pub trait Platform {
@@ -362,46 +349,6 @@ pub trait Platform {
     fn share_file(&self, _name: &str, _mime: &str, _data: &[u8]) -> Result<(), String> {
         Err("Teilen ist hier nicht verfügbar".into())
     }
-    /// Steuert die Plattform die Wiedergabe selbst (Browser, Android, Desktop mit mpv/ffplay)? Dann gehen Pause, Stopp,
-    /// Lautstärke, Springen und Wiederholen;
-    /// sonst öffnet [`Platform::media_play`] die Datei im Programm des Systems.
-    fn media_inline(&self) -> bool {
-        false
-    }
-    /// Spielt Audio oder Video ab. `key` kennzeichnet die Wiedergabe (z. B. Rahmen-Nummer). Vorgabe: Datei im Cache
-    /// ablegen und mit dem Systemprogramm öffnen (Desktop, Android: Intent über [`Platform::open_url`]).
-    #[allow(clippy::too_many_arguments)]
-    fn media_play(&self, _key: &str, name: &str, _mime: &str, data: &[u8], _video: bool, _volume: f32, _repeat: bool) -> Result<(), String> {
-        self.media_open_system(name, data)
-    }
-    /// Legt die Mediendatei im Cache ab und öffnet sie im Wiedergabeprogramm des Systems (auch Rückfall, wenn die
-    /// eigene Wiedergabe scheitert, und „Vollbild“ für Videos, deren Bild die Plattform nicht selbst zeigt).
-    fn media_open_system(&self, name: &str, data: &[u8]) -> Result<(), String> {
-        let dir = self.cache_dir().join("medien");
-        std::fs::create_dir_all(&dir).map_err(|e| format!("Abspielen fehlgeschlagen: {e}"))?;
-        let clean: String = name.chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') { c } else { '_' }).collect();
-        let p = dir.join(if clean.trim().is_empty() { "medium".to_string() } else { clean });
-        std::fs::write(&p, data).map_err(|e| format!("Abspielen fehlgeschlagen: {e}"))?;
-        self.open_url(&p.display().to_string());
-        Ok(())
-    }
-    /// Zeigt die eigene Wiedergabe bei Videos auch das Bild (Browser, mpv/ffplay)? Sonst (Android) läuft nur der Ton,
-    /// und die Wiedergabeleiste bietet „Vollbild“ im Programm des Systems an.
-    fn media_video_inline(&self) -> bool {
-        true
-    }
-    /// Pausiert die Wiedergabe `key` (nur mit [`Platform::media_inline`]).
-    fn media_pause(&self, _key: &str) {}
-    /// Beendet die Wiedergabe `key` (nur mit [`Platform::media_inline`]).
-    fn media_stop(&self, _key: &str) {}
-    /// Stellt Lautstärke (0..1) und Wiederholen der laufenden Wiedergabe ein.
-    fn media_config(&self, _key: &str, _volume: f32, _repeat: bool) {}
-    /// Zustand der Wiedergabe `key`.
-    fn media_status(&self, _key: &str) -> Option<MediaStatus> {
-        None
-    }
-    /// Springt in der Wiedergabe `key` an Stelle `pos` (Sekunden; nur mit [`Platform::media_inline`]).
-    fn media_seek(&self, _key: &str, _pos: f32) {}
     /// Druckt ein PDF. Vorgabe: im PDF-Betrachter des Systems öffnen (dort drucken). Ok = Hinweis für die Anzeige.
     fn print_pdf(&self, name: &str, data: &[u8]) -> Result<String, String> {
         let dir = self.cache_dir().join("drucken");
@@ -411,25 +358,7 @@ pub trait Platform {
         self.open_url(&p.display().to_string());
         Ok("PDF geöffnet – dort drucken".into())
     }
-    /// Namen der installierten Drucker (leer, wenn das System keine Druckerliste hergibt: Web, Android).
-    fn printers(&self) -> Vec<String> {
-        Vec::new()
-    }
-    /// Standarddrucker des Systems, falls bekannt.
-    fn default_printer(&self) -> Option<String> {
-        None
-    }
-    /// Druckt ein PDF auf einem gewählten Drucker mit Druckereigenschaften. Vorgabe (Web, Android): wie [`Platform::print_pdf`].
-    fn print_pdf_with(&self, name: &str, data: &[u8], _props: &owndraw_core::ownwrite::printers::PrintProps) -> Result<String, String> {
-        self.print_pdf(name, data)
-    }
-    /// Kann dieses System Drucker einzeln ansprechen (Druckerliste, Eigenschaften)?
-    fn can_pick_printer(&self) -> bool {
-        false
-    }
 }
 
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 pub mod desktop;
-#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
-pub mod player;

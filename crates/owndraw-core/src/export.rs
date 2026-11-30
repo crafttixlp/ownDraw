@@ -13,6 +13,7 @@ pub mod formats;
 pub mod interchange;
 pub mod layered;
 pub mod office;
+mod pdfcrypt;
 pub mod pdfv;
 pub mod raster;
 pub mod vector;

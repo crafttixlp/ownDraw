@@ -3,11 +3,13 @@
 //! * **WordPerfect 5.x/6+** (Kennung `FF 57 50 43`): Der Textbereich beginnt an der Stelle, auf die der Kopf zeigt. Gelesen
 //!   werden Text, Absätze (harter Zeilenumbruch), harte Seitenumbrüche, harte Leerzeichen/Bindestriche und die Attribute
 //!   fett, kursiv, unterstrichen, durchgestrichen, hoch- und tiefgestellt. Funktionsgruppen (feste und variable Länge)
-//!   werden übersprungen; Kopf- und Fußzeilen, Tabellen und Grafiken gehen nicht mit.
+//!   werden übersprungen; Kopf- und Fußzeilen, Tabellen und Grafiken gehen nicht mit (die Funktionscodes dafür sind ohne
+//!   Referenzdateien nicht belastbar bekannt).
 //! * **Microsoft Works** (`.wps`): Der Text wird aus dem Inhaltsstrom (Verbunddatei) bzw. der Datei selbst gelesen
 //!   (8-Bit oder UTF-16); Absätze nach den Zeilenenden. Formate gehen nicht mit.
 //! * **Pages** (`.pages`, ZIP): Pages ’09 liefert `index.xml` (Absätze, Zeilenumbrüche, Tabulatoren), neuere Fassungen
-//!   `Index/*.iwa` (Snappy-komprimierte Protobuf-Archive; der Text steckt in den Textspeichern). Ist beides nicht lesbar,
+//!   `Index/*.iwa` (Snappy-komprimierte Protobuf-Archive; der Text steckt in den Textspeichern). ’09 liefert auch Tabellen
+//!   (`tabular-model`) und Bilder (`data`-Pfade), neuere Fassungen die Bilder aus `Data/`. Ist beides nicht lesbar,
 //!   kommt die Vorschau (`preview.pdf` als Text, sonst `preview.jpg` als Bild).
 //!
 //! Alles ist bestmöglich: Unbekanntes wird übersprungen, kaputte Dateien führen zu Fehlern, nie zu Abstürzen.
@@ -464,11 +466,93 @@ fn iwa_texts(d: &[u8]) -> Vec<String> {
     out
 }
 
-fn pages_index_xml(xml: &str) -> Result<String, String> {
+/// Attribut einer Pages-Angabe unabhängig vom Namensraum (`sf:path`, `sfa:s` …).
+fn pg_attr<'a>(n: roxmltree::Node<'a, '_>, name: &str) -> Option<&'a str> {
+    n.attributes().find(|a| a.name() == name).map(|a| a.value())
+}
+
+/// Bildtyp einer Pages-Datei aus dem Namen (`None` für Nichtbilder und Vorschaubilder).
+fn pages_image_mime(path: &str) -> Option<&'static str> {
+    let l = path.to_ascii_lowercase();
+    if l.contains("thumb") || l.contains("-small") || l.contains("preview") {
+        return None;
+    }
+    match l.rsplit('.').next()? {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        _ => None,
+    }
+}
+
+/// `<img>` für eine Bilddatei des Pakets (`None`, wenn sie fehlt oder kein Bild ist).
+fn pages_img(path: &str, file: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<String> {
+    let mime = pages_image_mime(path)?;
+    let d = file(path)?;
+    (!d.is_empty()).then(|| format!("<p><img src=\"data:{mime};base64,{}\"></p>\n", b64_enc(&d)))
+}
+
+/// Tabelle aus einem `tabular-model` (Pages ’09): Zellen aus dem Datenspeicher, zeilenweise nach der Spaltenzahl des Rasters.
+fn pages_table(m: roxmltree::Node) -> Option<String> {
+    let cols = m.descendants().filter(|n| n.is_element() && n.tag_name().name() == "grid").find_map(|g| pg_attr(g, "numcols")?.trim().parse::<usize>().ok())?;
+    if cols == 0 || cols > 64 {
+        return None;
+    }
+    let ds = m.descendants().find(|n| n.is_element() && n.tag_name().name() == "datasource")?;
+    let mut cells: Vec<String> = Vec::new();
+    for c in ds.children().filter(|c| c.is_element()).take(100_000) {
+        let t = match c.tag_name().name() {
+            "t" => c.descendants().find(|d| d.is_element() && d.tag_name().name() == "ct").and_then(|d| pg_attr(d, "s")).map(str::to_string).or_else(|| c.text().map(str::to_string)).unwrap_or_default(),
+            "n" | "d" | "b" | "f" => pg_attr(c, "s").or_else(|| pg_attr(c, "v")).unwrap_or("").to_string(),
+            _ => String::new(),
+        };
+        cells.push(t);
+    }
+    if cells.is_empty() {
+        return None;
+    }
+    let mut h = String::from("<table border=\"1\">\n");
+    for row in cells.chunks(cols) {
+        h.push_str("<tr>");
+        for k in 0..cols {
+            h.push_str(&format!("<td>{}</td>", esc(row.get(k).map(String::as_str).unwrap_or(""))));
+        }
+        h.push_str("</tr>\n");
+    }
+    h.push_str("</table>\n");
+    Some(h)
+}
+
+fn pages_index_xml(xml: &str, file: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<String, String> {
     let x = roxmltree::Document::parse(xml).map_err(|_| "Die Pages-Datei (index.xml) ist beschädigt.".to_string())?;
     let mut html = String::from("<html><body>\n");
     let mut n = 0;
-    for p in x.descendants().filter(|n| n.is_element() && n.tag_name().name() == "p") {
+    let mut used: Vec<String> = Vec::new();
+    for p in x.descendants().filter(|n| n.is_element() && matches!(n.tag_name().name(), "p" | "tabular-model" | "data")) {
+        if p.ancestors().skip(1).any(|a| a.is_element() && a.tag_name().name() == "tabular-model") {
+            continue;
+        }
+        match p.tag_name().name() {
+            "tabular-model" => {
+                if let Some(t) = pages_table(p) {
+                    n += 1;
+                    html.push_str(&t);
+                }
+                continue;
+            }
+            "data" => {
+                // eingebettetes Bild: Pfad im Paket (jede Datei nur einmal)
+                if let Some(path) = pg_attr(p, "path").filter(|q| !used.iter().any(|u| u == q)) {
+                    if let Some(i) = pages_img(path, file) {
+                        used.push(path.to_string());
+                        n += 1;
+                        html.push_str(&i);
+                    }
+                }
+                continue;
+            }
+            _ => {}
+        }
         let mut s = String::new();
         for c in p.descendants().filter(|c| c.is_element() || c.is_text()) {
             if c.is_text() {
@@ -511,7 +595,7 @@ pub fn import_pages(b: &[u8]) -> Result<(Doc, Images), String> {
         })
     });
     if let Some(x) = xml {
-        if let Ok(h) = pages_index_xml(&String::from_utf8_lossy(&x)) {
+        if let Ok(h) = pages_index_xml(&String::from_utf8_lossy(&x), &find) {
             return Ok(super::html::import(&h));
         }
     }
@@ -531,6 +615,14 @@ pub fn import_pages(b: &[u8]) -> Result<(Doc, Images), String> {
         for t in texts {
             for l in t.replace('\u{fffc}', "").replace('\u{2028}', "\n").split(['\n', '\r', '\u{2029}']) {
                 h.push_str(&format!("<p>{}</p>\n", esc(l)));
+            }
+        }
+        // Bilder aus dem Ordner „Data“ (Vorschaubilder ausgenommen), in Dateinamenreihenfolge am Ende
+        let mut imgs: Vec<&String> = e.iter().map(|(n, _)| n).filter(|n| n.starts_with("Data/") && pages_image_mime(n).is_some()).collect();
+        imgs.sort();
+        for n in imgs.into_iter().take(200) {
+            if let Some(i) = pages_img(n, &find) {
+                h.push_str(&i);
             }
         }
         h.push_str("</body></html>");
@@ -648,6 +740,44 @@ mod tests {
         check(&d);
         let t = all_text(&d);
         assert!(t.contains("Titel der Seite") && t.contains("Zeile") && t.contains("zwei und"), "{t}");
+    }
+
+    #[test]
+    fn pages_09_tabelle_und_bild() {
+        let xml = r#"<?xml version="1.0"?><sl:document xmlns:sl="http://developer.apple.com/namespaces/sl" xmlns:sf="http://developer.apple.com/namespaces/sf" xmlns:sfa="http://developer.apple.com/namespaces/sfa"><sf:text-storage><sf:text-body><sf:p>Vor der Tabelle</sf:p><sf:tabular-model><sf:grid sf:numcols="2" sf:numrows="2"><sf:datasource><sf:t><sf:ct sfa:s="A1"/></sf:t><sf:t><sf:ct sfa:s="B1"/></sf:t><sf:t><sf:ct sfa:s="A2"/></sf:t><sf:n sfa:v="42"/></sf:datasource></sf:grid></sf:tabular-model><sf:image-media><sf:data sf:path="Data/bild.png"/><sf:data sf:path="Data/bild-small.png"/></sf:image-media><sf:p>Nach dem Bild</sf:p></sf:text-body></sf:text-storage></sl:document>"#;
+        let png = crate::ownwrite::io::text::fixtures::png(4, 3);
+        let z = zip_of(&[("index.xml", xml.as_bytes()), ("Data/bild.png", &png[..]), ("Data/bild-small.png", &png[..])]);
+        let (d, imgs) = import_pages(&z).unwrap();
+        check(&d);
+        let t = all_text(&d);
+        assert!(t.contains("Vor der Tabelle") && t.contains("A1") && t.contains("B1") && t.contains("A2") && t.contains("42") && t.contains("Nach dem Bild"), "{t}");
+        assert!(d.body().blocks.iter().any(|b| matches!(b, crate::ownwrite::model::Block::Table(t) if t.rows.len() == 2)), "keine Tabelle mit zwei Zeilen");
+        assert_eq!(d.frames.len(), 1, "genau ein Bild (Vorschaubild ausgenommen)");
+        assert_eq!(imgs.len(), 1);
+    }
+
+    #[test]
+    fn pages_iwa_bilder_aus_dem_datenordner() {
+        // Text wie im IWA-Test, dazu zwei Bilder und ein Vorschaubild im Ordner „Data“
+        let text = "Text im Archiv";
+        let mut payload = vec![(3 << 3) | 2, text.len() as u8];
+        payload.extend_from_slice(text.as_bytes());
+        let mi = [1 << 3, 0xD1, 0x0F, 3 << 3, payload.len() as u8];
+        let mut info = vec![1 << 3, 7, (2 << 3) | 2, mi.len() as u8];
+        info.extend_from_slice(&mi);
+        let mut raw = vec![info.len() as u8];
+        raw.extend_from_slice(&info);
+        raw.extend_from_slice(&payload);
+        let mut sn = vec![raw.len() as u8, (60 << 2) as u8, (raw.len() - 1) as u8];
+        sn.extend_from_slice(&raw);
+        let mut iwa = vec![0, sn.len() as u8, 0, 0];
+        iwa.extend_from_slice(&sn);
+        let jpg = crate::ownwrite::io::text::fixtures::png(5, 5);
+        let z = zip_of(&[("Index/Document.iwa", &iwa), ("Data/a-1.png", &jpg[..]), ("Data/b-2.png", &crate::ownwrite::io::text::fixtures::png(6, 6)[..]), ("Data/a-1-small-3.png", &jpg[..])]);
+        let (d, imgs) = import_pages(&z).unwrap();
+        assert!(all_text(&d).contains("Text im Archiv"));
+        assert_eq!(d.frames.len(), 2);
+        assert_eq!(imgs.len(), 2);
     }
 
     fn pb_varint(mut v: u64, o: &mut Vec<u8>) {

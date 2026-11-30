@@ -1053,9 +1053,17 @@ impl W<'_> {
                 let rid = self.add_chart(|wd| super::wnative::chart_xml(kind, &title, &d2, legend, &opts, wd), super::wnative::chart_xlsx(data));
                 format!(r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="{rid}"/></a:graphicData></a:graphic>"#)
             }
-            FrameKind::Formula { src } if fr.anchor == Anchor::AsChar => {
+            FrameKind::Formula { src } => {
                 if let Some(m) = super::wnative::formula_omml(src) {
-                    return m;
+                    if fr.anchor == Anchor::AsChar {
+                        return m;
+                    }
+                    // verankerte Formel: durchsichtiges Textfeld mit `m:oMathPara`, damit Word sie nativ bearbeiten kann
+                    let g = self.wsp(fr, "rect", 0, r#"<a:ln><a:noFill/></a:ln>"#, 0, true, 1, None);
+                    let txt = format!(r#"<wps:txbx><w:txbxContent><w:p><w:pPr><w:jc w:val="center"/></w:pPr><m:oMathPara>{m}</m:oMathPara></w:p></w:txbxContent></wps:txbx>"#);
+                    let graphic = g.replacen("<wps:bodyPr", &format!("{txt}<wps:bodyPr"), 1);
+                    let d = self.wrap_drawing(fr, n, &name, &graphic);
+                    return format!("<w:r>{rpr}{d}</w:r>");
                 }
                 match super::object_png(doc, fr, self.imgs) {
                     Some(png) => {

@@ -298,6 +298,19 @@ pub fn char_props(n: N, fonts: &HashMap<String, String>) -> CharProps {
             if let Some(p) = at_len(n, "padding") {
                 c.char_border_pad = Some(p);
             }
+            if let Some(sh) = at(n, "char-border-shadow") {
+                let mut off = 0.0f32;
+                for t in sh.split_whitespace() {
+                    if let Some(col) = color(t) {
+                        c.char_border_shadow_color = Some(col);
+                    } else if let Some(l) = len_pt(t) {
+                        off = off.max(l.abs());
+                    }
+                }
+                if off > 0.0 {
+                    c.char_border_shadow = Some(off.min(50.0));
+                }
+            }
         }
     }
     if let Some(t) = at(n, "char-transparency").and_then(pct) {

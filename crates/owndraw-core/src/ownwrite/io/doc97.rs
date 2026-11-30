@@ -377,7 +377,70 @@ pub fn import(bytes: &[u8]) -> Result<(Doc, Images), String> {
     let html = to_html(bytes)?;
     let (mut doc, imgs) = super::html::import(&html);
     markers_to_fields(&mut doc);
+    sections_apply(&mut doc);
     Ok((doc, imgs))
+}
+
+/// Beginn einer Abschnittsgruppe: Seitenformat und Kopf-/Fußzeilen (HTML), die für alle Abschnitte der Gruppe gelten.
+struct SecGroup {
+    cp: usize,
+    page: Option<[f32; 6]>,
+    header: Option<String>,
+    footer: Option<String>,
+}
+
+impl SecGroup {
+    fn same_as(&self, o: &SecGroup) -> bool {
+        self.page == o.page && self.header == o.header && self.footer == o.footer
+    }
+}
+
+/// Marker vor dem ersten Absatz eines neuen Abschnitts (gefolgt von der Nummer der Gruppe); `sections_apply` macht daraus
+/// Seitenwechsel mit der Seitenvorlage „Abschnitt N“.
+const MARK_SEC: char = '\u{E012}';
+
+/// Entfernt die Abschnittsmarker und setzt am folgenden Block Seitenumbruch und Seitenvorlage.
+fn sections_apply(doc: &mut Doc) {
+    use crate::ownwrite::model::Block;
+    use crate::ownwrite::props::Break;
+    let mut i = 0;
+    while i < doc.body().blocks.len() {
+        let mark = match &doc.body().blocks[i] {
+            Block::Para(p) => {
+                let t: String = p.runs.iter().map(|r| r.t.as_str()).collect();
+                t.strip_prefix(MARK_SEC).and_then(|n| n.trim().parse::<usize>().ok())
+            }
+            _ => None,
+        };
+        let Some(g) = mark else {
+            i += 1;
+            continue;
+        };
+        let st = format!("Abschnitt {g}");
+        let has_style = doc.styles.page_style(&st).is_some();
+        let b = &mut doc.story_mut(crate::ownwrite::model::BODY).blocks;
+        b.remove(i);
+        match b.get_mut(i) {
+            Some(Block::Para(p)) => {
+                let p = std::sync::Arc::make_mut(p);
+                p.p.break_before = Some(Break::Page);
+                if has_style {
+                    p.p.page_style = Some(st);
+                }
+            }
+            Some(Block::Table(t)) => {
+                let t = std::sync::Arc::make_mut(t);
+                t.p.break_before = Break::Page;
+                if has_style {
+                    t.p.page_style = st;
+                }
+            }
+            None => {}
+        }
+    }
+    if doc.body().blocks.is_empty() {
+        doc.story_mut(crate::ownwrite::model::BODY).blocks.push(Block::para(crate::ownwrite::model::Para::new("Textkörper")));
+    }
 }
 
 /// Marker für das Seitennummernfeld / die Seitenzahl in Kopf- und Fußzeilen (nach dem Import durch Felder ersetzt).
@@ -562,13 +625,18 @@ fn plc_cps(t: &[u8], fc: usize, lcb: usize, item: usize) -> Vec<usize> {
 }
 
 /// Seitenformat des ersten Abschnitts: (Breite, Höhe, oben, rechts, unten, links) in Punkt.
-fn read_section(wd: &[u8], t: &[u8], fc: usize, lcb: usize) -> Option<[f32; 6]> {
-    let b = t.get(fc..fc.saturating_add(lcb).min(t.len()))?;
+/// Alle Abschnitte (PlcfSed): Beginn (Zeichenposition) und Seitenformat (Breite, Höhe, Ränder oben/rechts/unten/links).
+fn read_sections(wd: &[u8], t: &[u8], fc: usize, lcb: usize) -> Vec<(usize, Option<[f32; 6]>)> {
+    let Some(b) = t.get(fc..fc.saturating_add(lcb).min(t.len())) else { return Vec::new() };
     if b.len() < 16 {
-        return None;
+        return Vec::new();
     }
-    let n = (b.len() - 4) / 16;
-    let sed = 4 * (n + 1);
+    let n = ((b.len() - 4) / 16).min(500);
+    (0..n).map(|k| (u32_at(b, 4 * k) as usize, section_page(wd, b, n, k))).collect()
+}
+
+fn section_page(wd: &[u8], b: &[u8], n: usize, k: usize) -> Option<[f32; 6]> {
+    let sed = 4 * (n + 1) + 12 * k;
     let sepx = u32_at(b, sed + 2) as usize;
     if sepx == 0xFFFF_FFFF || sepx + 2 > wd.len() {
         return None;
@@ -1077,16 +1145,65 @@ fn to_html(bytes: &[u8]) -> Result<String, String> {
     let header = story(7).or_else(|| story(6)).or_else(|| story(10));
     let footer = story(9).or_else(|| story(8)).or_else(|| story(11));
     let (fc, l) = pair(6);
-    let page = read_section(&wd, &table, fc, l);
+    let secs = read_sections(&wd, &table, fc, l);
+    let page = secs.first().and_then(|s| s.1);
+    // Abschnitte: Seitenformat und Kopf-/Fußzeilen je Abschnitt (leere Geschichten erben vom vorigen Abschnitt);
+    // aufeinanderfolgende gleiche Abschnitte bilden eine Gruppe
+    let mut groups: Vec<SecGroup> = Vec::new();
+    {
+        let (mut eh, mut ef) = (header.clone(), footer.clone());
+        for (k, (cp, pg)) in secs.iter().enumerate() {
+            if *cp >= ccp_text {
+                break;
+            }
+            if k > 0 {
+                let base = 6 + 6 * k;
+                eh = story(base + 1).or_else(|| story(base)).or_else(|| story(base + 4)).or(eh);
+                ef = story(base + 3).or_else(|| story(base + 2)).or_else(|| story(base + 5)).or(ef);
+            }
+            let spec = SecGroup { cp: if k == 0 { 0 } else { *cp }, page: pg.or(page), header: eh.clone(), footer: ef.clone() };
+            if groups.last().is_none_or(|g| !g.same_as(&spec)) {
+                groups.push(spec);
+            }
+        }
+    }
     let mut html = String::from("<html><head>");
-    if let Some([w, h, t, r, b, le]) = page {
-        html.push_str(&format!("<style>@page{{size:{w}pt {h}pt;margin:{t}pt {r}pt {b}pt {le}pt}}</style>"));
+    if page.is_some() || groups.len() > 1 {
+        html.push_str("<style>");
+        if let Some([w, h, t, r, b, le]) = page {
+            html.push_str(&format!("@page{{size:{w}pt {h}pt;margin:{t}pt {r}pt {b}pt {le}pt}}"));
+        }
+        for (g, sg) in groups.iter().enumerate().skip(1) {
+            let [w, h, t, r, b, le] = sg.page.unwrap_or([595.3, 841.9, 70.9, 70.9, 70.9, 70.9]);
+            html.push_str(&format!("@page ow-sec{g}{{size:{w}pt {h}pt;margin:{t}pt {r}pt {b}pt {le}pt}}"));
+        }
+        html.push_str("</style>");
     }
     html.push_str("</head><body>\n");
     if let Some(h) = &header {
         html.push_str(&format!("<header class=\"owndraw-header\">\n{h}</header>\n"));
     }
-    html.push_str(&dc.render(0, ccp_text, true));
+    for (g, sg) in groups.iter().enumerate().skip(1) {
+        if let Some(h) = &sg.header {
+            html.push_str(&format!("<header class=\"owndraw-header\" data-page=\"ow-sec{g}\">\n{h}</header>\n"));
+        }
+        if let Some(f) = &sg.footer {
+            html.push_str(&format!("<footer class=\"owndraw-footer\" data-page=\"ow-sec{g}\">\n{f}</footer>\n"));
+        }
+    }
+    if groups.len() > 1 {
+        for (g, sg) in groups.iter().enumerate() {
+            let end = groups.get(g + 1).map_or(ccp_text, |n| n.cp.min(ccp_text));
+            // Abschnittsende (Seitenwechsel-Zeichen) gehört nicht in den Text: der Wechsel kommt aus der Seitenvorlage
+            let hi = if end > sg.cp && dc.chars.get(end - 1).is_some_and(|c| c.0 == '\u{c}') { end - 1 } else { end };
+            if g > 0 {
+                html.push_str(&format!("<p>{MARK_SEC}{g}</p>\n"));
+            }
+            html.push_str(&dc.render(sg.cp, hi, true));
+        }
+    } else {
+        html.push_str(&dc.render(0, ccp_text, true));
+    }
     html.push_str(&dc.notes("foot", ftn_at, &fn_txt, dc.fn_refs.len()));
     html.push_str(&dc.notes("end", edn_at, &en_txt, dc.en_refs.len()));
     if let Some(f) = &footer {
@@ -1293,6 +1410,8 @@ pub(crate) mod tests {
         /// Breite, Höhe, oben, rechts, unten, links in Twips
         page: Option<[u16; 6]>,
         landscape: bool,
+        /// Zweiter Abschnitt: Beginn (Zeichenposition im Haupttext), Seitenformat in Twips, Kopf- und Fußzeile
+        sec2: Option<(usize, [u16; 6], &'a str, &'a str)>,
     }
 
     fn mini_doc(m: &Mini) -> Vec<u8> {
@@ -1319,7 +1438,10 @@ pub(crate) mod tests {
         // Kopf-/Fußzeilen: 6 leere Trenner, dann je Abschnitt 6 Geschichten
         let hdd_start = text.len();
         let mut hcps = vec![0u32];
-        let stories = ["", "", "", "", "", "", "", m.header, "", m.footer, "", ""];
+        let mut stories: Vec<&str> = vec!["", "", "", "", "", "", "", m.header, "", m.footer, "", ""];
+        if let Some((_, _, h2, f2)) = m.sec2 {
+            stories.extend(["", h2, "", f2, "", ""]);
+        }
         for st in stories {
             if !st.is_empty() {
                 text.extend(b8(st));
@@ -1375,12 +1497,30 @@ pub(crate) mod tests {
             wd.extend_from_slice(&(g.len() as u16).to_le_bytes());
             wd.extend_from_slice(&g);
             let sed = t.len();
-            t.extend_from_slice(&0u32.to_le_bytes());
-            t.extend_from_slice(&(main_len as u32).to_le_bytes());
-            t.extend_from_slice(&0u16.to_le_bytes());
-            t.extend_from_slice(&(sepx_at as u32).to_le_bytes());
-            t.extend_from_slice(&0u16.to_le_bytes());
-            t.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+            let mut sepxs = vec![sepx_at];
+            let mut cps = vec![0u32];
+            if let Some((cp, p2, _, _)) = m.sec2 {
+                let at = wd.len();
+                let mut g: Vec<u8> = Vec::new();
+                for (sp, v) in [(0xB01Fu16, p2[0]), (0xB020, p2[1]), (0x9023, p2[2]), (0xB022, p2[3]), (0x9024, p2[4]), (0xB021, p2[5])] {
+                    g.extend_from_slice(&sp.to_le_bytes());
+                    g.extend_from_slice(&v.to_le_bytes());
+                }
+                wd.extend_from_slice(&(g.len() as u16).to_le_bytes());
+                wd.extend_from_slice(&g);
+                sepxs.push(at);
+                cps.push(cp as u32);
+            }
+            cps.push(main_len as u32);
+            for c in &cps {
+                t.extend_from_slice(&c.to_le_bytes());
+            }
+            for at in &sepxs {
+                t.extend_from_slice(&0u16.to_le_bytes());
+                t.extend_from_slice(&(*at as u32).to_le_bytes());
+                t.extend_from_slice(&0u16.to_le_bytes());
+                t.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+            }
             set(&mut wd, 6, sed, t.len() - sed);
         }
         let plc = |t: &mut Vec<u8>, cps: &[u32], data: &[u8]| -> (usize, usize) {
@@ -1476,6 +1616,31 @@ pub(crate) mod tests {
         assert!(fields.iter().any(|i| matches!(i, crate::ownwrite::model::Inline::Field(crate::ownwrite::model::Field::PageCount))));
         assert!((ps.w - 841.9).abs() < 0.2 && (ps.h - 595.3).abs() < 0.2, "{} x {}", ps.w, ps.h);
         assert!((ps.mt - 56.7).abs() < 0.2 && (ps.ml - 60.0).abs() < 0.2 && (ps.mr - 50.0).abs() < 0.2 && (ps.mb - 42.5).abs() < 0.2, "{} {} {} {}", ps.mt, ps.ml, ps.mr, ps.mb);
+    }
+
+    #[test]
+    fn doc_abschnitte_mit_eigener_seitenvorlage_und_kopfzeile() {
+        let main = "Erster Abschnitt\r\u{c}Zweiter Abschnitt\rNoch ein Absatz\r";
+        let cp = main.find('\u{c}').unwrap() + 1;
+        let f = mini_doc(&Mini { main, header: "Kopf eins", footer: "Fuss eins", page: Some([11906, 16838, 1134, 1134, 1134, 1134]), sec2: Some((cp, [16838, 11906, 850, 850, 850, 850], "Kopf zwei", "Fuss zwei")), ..Mini::default() });
+        let (d, _) = import(&f).unwrap();
+        crate::ownwrite::io::text::fixtures::check(&d);
+        let p1 = &d.styles.page_or_default("Standard").p;
+        assert!((p1.w - 595.3).abs() < 0.2 && d.story(p1.header.story).plain().contains("Kopf eins"));
+        let st = d.styles.page_style("Abschnitt 1").expect("Seitenvorlage des zweiten Abschnitts");
+        let p2 = &st.p;
+        assert!((p2.w - 841.9).abs() < 0.2 && (p2.h - 595.3).abs() < 0.2, "{} x {}", p2.w, p2.h);
+        assert!(p2.header.on && d.story(p2.header.story).plain().contains("Kopf zwei"));
+        assert!(p2.footer.on && d.story(p2.footer.story).plain().contains("Fuss zwei"));
+        // der zweite Abschnitt beginnt auf neuer Seite mit der neuen Vorlage
+        let para = crate::ownwrite::io::text::fixtures::para_with(&d, "Zweiter Abschnitt").unwrap();
+        assert_eq!(para.p.page_style.as_deref(), Some("Abschnitt 1"));
+        assert_eq!(para.p.break_before, Some(crate::ownwrite::props::Break::Page));
+        assert!(!crate::ownwrite::io::text::fixtures::all_text(&d).contains('\u{E012}'));
+        // gleiche Abschnitte werden nicht getrennt
+        let f = mini_doc(&Mini { main, header: "Kopf eins", page: Some([11906, 16838, 1134, 1134, 1134, 1134]), sec2: Some((cp, [11906, 16838, 1134, 1134, 1134, 1134], "", "")), ..Mini::default() });
+        let (d, _) = import(&f).unwrap();
+        assert!(d.styles.page_style("Abschnitt 1").is_none());
     }
 
     #[test]

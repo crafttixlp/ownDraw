@@ -732,6 +732,8 @@ fn rundreise_zeicheneffekte_absatzextras_und_objekte() {
     c.rotate_fit = Some(true);
     c.char_border = Some(Border::solid(1.0, 0xFF112233));
     c.char_border_pad = Some(2.0);
+    c.char_border_shadow = Some(3.0);
+    c.char_border_shadow_color = Some(0xFF334455);
     c.strike_color = Some(0xFFAA0000);
     c.overline_color = Some(0xFF00AA00);
     c.overline = Some(LineKind::Single);
@@ -767,6 +769,8 @@ fn rundreise_zeicheneffekte_absatzextras_und_objekte() {
     assert_eq!(rc.rotate, Some(90));
     assert_eq!(rc.rotate_fit, Some(true));
     assert_eq!(rc.char_border.map(|b| b.color), Some(0xFF112233));
+    assert_eq!(rc.char_border_shadow, Some(3.0));
+    assert_eq!(rc.char_border_shadow_color, Some(0xFF334455));
     assert_eq!(rc.strike_color, Some(0xFFAA0000));
     assert_eq!(rc.overline_color, Some(0xFF00AA00));
     assert_eq!(rc.transparency, Some(40.0));
@@ -995,4 +999,31 @@ fn globaldokument_xforms_makro_und_schwebender_rahmen_rundreise() {
     let mut c = String::new();
     z.by_name("content.xml").unwrap().read_to_string(&mut c).unwrap();
     assert!(c.contains("<draw:floating-frame") && c.contains("script:event-name=\"dom:click\"") && c.contains("<xforms:model") && c.contains("text:section-source"));
+}
+
+#[test]
+fn rahmenvorlage_flaeche_transparenz_groesse_rundlauf() {
+    use crate::ownwrite::fill::{Fill, FillKind};
+    let mut d = Doc::new();
+    d.story_mut(BODY).blocks = vec![Block::para(Para::with_text("Textkörper", "Text"))];
+    d.styles.frame.push(FrameStyle {
+        name: "Meine Vorlage".into(),
+        user: true,
+        fill: Fill { kind: FillKind::Gradient, color: 0xFF102030, color2: 0xFF405060, angle: 45.0, ..Default::default() },
+        transparency: 25,
+        w_mode: SizeMode::Rel,
+        w: 60.0,
+        h_mode: SizeMode::Auto,
+        ..Default::default()
+    });
+    d.styles.frame.push(FrameStyle { name: "Absolut".into(), user: true, parent: "Meine Vorlage".into(), own: FS_SIZE, w_mode: SizeMode::Abs, w: 200.0, h_mode: SizeMode::Abs, h: 90.0, ..Default::default() });
+    let bytes = export(&d, &Images::new()).unwrap();
+    let (r, _) = import(&bytes).unwrap();
+    let s = r.styles.frame_style("Meine Vorlage").expect("Rahmenvorlage");
+    assert_eq!(s.fill.kind, FillKind::Gradient);
+    assert_eq!(s.fill.color2, 0xFF405060);
+    assert_eq!(s.transparency, 25);
+    assert_eq!((s.w_mode, s.w, s.h_mode), (SizeMode::Rel, 60.0, SizeMode::Auto));
+    let a = r.styles.frame_style("Absolut").expect("Rahmenvorlage");
+    assert_eq!((a.w_mode, a.w, a.h_mode, a.h, a.own), (SizeMode::Abs, 200.0, SizeMode::Abs, 90.0, FS_SIZE));
 }

@@ -1,5 +1,6 @@
 //! Werkzeug Tabelle: Platzieren (Zeilen × Spalten aus dem Popover), Zellen auf dem Blatt beschriften
 //! (Inline-Texteditor aus text.rs), Zeilen/Spalten an der aktuellen Zelle hinzufügen und entfernen.
+//! Werkzeug Checkliste: Tabelle mit Kästchen-Spalte (`Table::ck`); Kästchen antippen hakt ab, Enter beginnt den nächsten Eintrag.
 
 use super::text::TextEdState;
 use super::Editor;
@@ -54,6 +55,40 @@ impl Editor {
         }
     }
 
+    /// Tippen mit dem Checklisten-Werkzeug ins Leere: neue Checkliste mit einem Eintrag, gleich beschriften.
+    pub(super) fn place_checklist(&mut self, wx: f32, wy: f32) {
+        match self.board.add_checklist(wx, wy, 1) {
+            Some(id) => {
+                self.board.set_tool(board::SELECT);
+                self.leave_xtool();
+                self.board.select_only(id);
+                self.edit_cell(id, 0, 1);
+            }
+            None => self.x_notice("Die Ebene ist gesperrt. Entsperre sie, um eine Checkliste einzufügen."),
+        }
+    }
+
+    /// Tippen in eine Checkliste: Kästchen hakt ab; Text bearbeitet den Eintrag, wenn die Liste schon ausgewählt war.
+    pub(super) fn check_tap(&mut self, id: u64, r: usize, cc: usize, edit: bool) {
+        self.xs.table.cell = Some((id, r, 1));
+        if cc == 0 {
+            if !self.board.toggle_check(id, r) {
+                self.x_notice("Die Ebene ist gesperrt. Entsperre sie, um abzuhaken.");
+            }
+            self.board.invalidate();
+        } else if edit {
+            self.edit_cell(id, r, 1);
+        }
+    }
+
+    /// Nach Enter in einem Eintrag: neuen Eintrag darunter anlegen und beschriften.
+    pub(super) fn next_entry(&mut self, id: u64, r: usize) {
+        if self.board.add_row(id, r + 1) {
+            self.board.invalidate();
+            self.edit_cell(id, r + 1, 1);
+        }
+    }
+
     /// Zelle direkt auf dem Blatt bearbeiten.
     pub(super) fn edit_cell(&mut self, id: u64, r: usize, cc: usize) {
         if self.text.is_some() {
@@ -61,6 +96,8 @@ impl Editor {
         }
         let Some(it) = self.board.items.iter().find(|it| it.id == id) else { return };
         let Kind::Table(t) = &it.kind else { return };
+        // Checkliste: immer die Textspalte
+        let cc = if t.is_check() { 1 } else { cc };
         if r >= t.rows() || cc >= t.cols() {
             return;
         }
@@ -102,6 +139,9 @@ impl Editor {
 pub(super) fn sel_buttons(ui: &mut Ui, ed: &mut Editor, sh: &mut Shared, btn: f32) {
     let Some((id, r, cc)) = ed.sel_table() else { return };
     let p = style::pal();
+    if ed.board.is_checklist(id) {
+        return check_buttons(ui, ed, sh, btn, id, r);
+    }
     if icon_btn(ui, &mut sh.icons, ic::TEXT, p.text, false, false, btn, "Zelle bearbeiten (oder in die Zelle tippen)").clicked() {
         ed.edit_cell(id, r, cc);
     }
@@ -123,6 +163,31 @@ pub(super) fn sel_buttons(ui: &mut Ui, ed: &mut Editor, sh: &mut Shared, btn: f3
     if cell.is_some() {
         ed.xs.table.cell = cell;
     }
+}
+
+/// Knöpfe der Auswahlleiste bei einer ausgewählten Checkliste (r = aktueller Eintrag).
+fn check_buttons(ui: &mut Ui, ed: &mut Editor, sh: &mut Shared, btn: f32, id: u64, r: usize) {
+    let p = style::pal();
+    if icon_btn(ui, &mut sh.icons, ic::TEXT, p.text, false, false, btn, "Eintrag bearbeiten (oder auf den Text tippen)").clicked() {
+        ed.edit_cell(id, r, 1);
+    }
+    let h = (btn - 8.0).max(30.0);
+    let rows = dims(&ed.board, id).map(|d| d.0).unwrap_or(1);
+    if style::chip(ui, "Abhaken", false, h).on_hover_text("Aktuellen Eintrag abhaken oder wieder öffnen (oder aufs Kästchen tippen)").clicked() {
+        ed.board.toggle_check(id, r);
+        ed.board.invalidate();
+    }
+    if style::chip(ui, "+ Eintrag", false, h).on_hover_text("Neuen Eintrag unter dem aktuellen einfügen").clicked() {
+        ed.next_entry(id, r);
+    }
+    if rows > 1 && style::chip(ui, "− Eintrag", false, h).on_hover_text("Aktuellen Eintrag entfernen").clicked() && ed.board.remove_row(id, r) {
+        ed.xs.table.cell = Some((id, r.min(rows - 2), 1));
+    }
+}
+
+/// Hinweis im Popover der Checkliste.
+pub(super) fn check_options(ui: &mut Ui) {
+    ui.label(egui::RichText::new("Tippe aufs Blatt für eine neue Liste und schreib los. Enter beginnt den nächsten Eintrag, ein Tipp aufs Kästchen hakt ab.").size(12.0).color(c(style::pal().dim)));
 }
 
 /// Optionen des Werkzeugs: Zeilen und Spalten.
@@ -158,5 +223,39 @@ mod tests {
             _ => panic!(),
         }
         assert_eq!(ed.sel_table(), Some((id, 1, 0)));
+    }
+
+    #[test]
+    fn checkliste_schreiben_abhaken_naechster() {
+        use owndraw_core::item::{Item, Kind};
+        let mut ed = editor(false);
+        ed.place_checklist(10.0, 10.0);
+        let id = ed.board.sel[0];
+        assert!(ed.board.is_checklist(id));
+        assert_eq!(ed.text.as_ref().and_then(|t| t.cell), Some((id, 0, 1)));
+        ed.text.as_mut().unwrap().text = "Milch".into();
+        ed.finish_text();
+        ed.next_entry(id, 0);
+        ed.text.as_mut().unwrap().text = "Brot".into();
+        ed.finish_text();
+        ed.check_tap(id, 0, 0, false);
+        let get = |ed: &crate::ui::editor::Editor| match &ed.board.items.iter().find(|i| i.id == id).unwrap().kind {
+            Kind::Table(t) => t.clone(),
+            _ => panic!(),
+        };
+        let t = get(&ed);
+        assert_eq!((t.rows(), t.cell(0, 1), t.cell(1, 1)), (2, "Milch", "Brot"));
+        assert_eq!(t.ck, vec![true, false]);
+        // Spalten lassen sich bei Checklisten nicht ändern
+        assert!(!ed.board.add_col(id, 1));
+        // JSON-Rundreise behält die Häkchen
+        let it = ed.board.items.iter().find(|i| i.id == id).unwrap();
+        let back = Item::from_json(&it.json()).unwrap();
+        match back.kind {
+            Kind::Table(b) => assert_eq!(b.ck, vec![true, false]),
+            _ => panic!(),
+        }
+        ed.board.undo();
+        assert_eq!(get(&ed).ck, vec![false, false]);
     }
 }

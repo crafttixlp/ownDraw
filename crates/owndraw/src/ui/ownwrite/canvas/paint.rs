@@ -513,6 +513,23 @@ fn control(p: &Painter, fs: f32, k: f32, ctl: &owndraw_core::ownwrite::Control, 
         let cp = p.with_clip_rect(Rect::from_min_size(r.min, Vec2::new(rw, r.height())).shrink(1.0).intersect(p.clip_rect()));
         if shown.is_empty() {
             text_at(&cp, r.min.x + 3.0 * k, if multi { r.min.y + (2.0 + asc) * k } else { base }, &ctl.label, fid.clone(), hint);
+        } else if multi && ctl.kind == ControlKind::Rich && !ctl.rich.is_empty() {
+            // formatierter Inhalt: Fett, Kursiv, Unterstrichen
+            for (n, ln) in forms::rich_lines(ctl).iter().enumerate() {
+                let y = r.min.y + (2.0 + asc.min(size) + n as f32 * size * 1.25) * k;
+                if y > r.max.y {
+                    break;
+                }
+                let mut x = r.min.x + 3.0 * k;
+                for sp in ln {
+                    let f = FontKey { fam: Family::Sans, bold: sp.bold, italic: sp.italic };
+                    let wd = text_at(&cp, x, y, &sp.text, super::font_id(f, size * k * fs), ink);
+                    if sp.underline {
+                        cp.line_segment([Pos2::new(x, y + 1.5 * k), Pos2::new(x + wd, y + 1.5 * k)], Stroke::new((0.8 * k).max(1.0), ink));
+                    }
+                    x += wd;
+                }
+            }
         } else if multi {
             for (n, ln) in shown.lines().enumerate() {
                 let y = r.min.y + (2.0 + asc.min(size) + n as f32 * size * 1.25) * k;
@@ -620,6 +637,37 @@ fn control(p: &Painter, fs: f32, k: f32, ctl: &owndraw_core::ownwrite::Control, 
         ControlKind::Label => {
             text_at(&p.with_clip_rect(r.intersect(p.clip_rect())), r.min.x, base, &caption, fid, ink);
         }
+        ControlKind::Table => {
+            boxed();
+            let cols = forms::table_cols(ctl);
+            let rows = forms::table_rows(ctl);
+            let rh = forms::TABLE_ROW_H * k;
+            let cw = r.width() / cols as f32;
+            let ts = size.min(forms::TABLE_ROW_H * 0.72);
+            let grid = Color32::from_rgb(0xD1, 0xD5, 0xDB);
+            let (reg, bold) = (FontKey { fam: Family::Sans, bold: false, italic: false }, FontKey { fam: Family::Sans, bold: true, italic: false });
+            p.rect_filled(Rect::from_min_max(r.min + Vec2::splat(0.5), Pos2::new(r.max.x - 0.5, (r.min.y + rh).min(r.max.y - 0.5))), CornerRadius::ZERO, Color32::from_rgb(0xE5, 0xE7, 0xEB));
+            for ci in 0..cols {
+                let x0 = r.min.x + cw * ci as f32;
+                if ci > 0 {
+                    p.line_segment([Pos2::new(x0, r.min.y + 0.5), Pos2::new(x0, r.max.y - 0.5)], Stroke::new(0.6, grid));
+                }
+                let cp = p.with_clip_rect(Rect::from_min_max(Pos2::new(x0 + 1.0, r.min.y), Pos2::new(x0 + cw - 1.0, r.max.y)).intersect(p.clip_rect()));
+                text_at(&cp, x0 + 3.0 * k, r.min.y + rh * 0.5 + ts * 0.35 * k, &forms::table_col_title(ctl, ci), super::font_id(bold, ts * k * fs), ink);
+            }
+            for (i, row) in rows.iter().enumerate() {
+                let y0 = r.min.y + rh * (i as f32 + 1.0);
+                if y0 + rh * 0.5 > r.max.y {
+                    break;
+                }
+                p.line_segment([Pos2::new(r.min.x + 0.5, y0), Pos2::new(r.max.x - 0.5, y0)], Stroke::new(0.6, grid));
+                for (ci, cell) in row.iter().enumerate() {
+                    let x0 = r.min.x + cw * ci as f32;
+                    let cp = p.with_clip_rect(Rect::from_min_max(Pos2::new(x0 + 1.0, r.min.y), Pos2::new(x0 + cw - 1.0, r.max.y)).intersect(p.clip_rect()));
+                    text_at(&cp, x0 + 3.0 * k, y0 + rh * 0.5 + ts * 0.35 * k, cell, super::font_id(reg, ts * k * fs), ink);
+                }
+            }
+        }
     }
     if ctl.noprint {
         // Hinweis auf dem Bildschirm: wird nicht gedruckt
@@ -631,6 +679,15 @@ fn control(p: &Painter, fs: f32, k: f32, ctl: &owndraw_core::ownwrite::Control, 
         let mut pts = vec![rr.left_top(), rr.right_top(), rr.right_bottom(), rr.left_bottom(), rr.left_top()];
         pts.dedup();
         p.extend(Shape::dashed_line(&pts, Stroke::new(1.0, col), 3.0, 2.0));
+        // Griffe zum Ändern der Größe: rechts, unten, Ecke
+        if !matches!(ctl.kind, ControlKind::Check | ControlKind::Radio) {
+            let hs = 2.5 * k.max(1.0);
+            for c0 in [Pos2::new(rr.max.x, rr.center().y), Pos2::new(rr.center().x, rr.max.y), rr.right_bottom()] {
+                let hr = Rect::from_center_size(c0, Vec2::splat(hs * 2.0));
+                p.rect_filled(hr, CornerRadius::ZERO, Color32::WHITE);
+                p.rect_stroke(hr, CornerRadius::ZERO, Stroke::new(1.0, col), egui::StrokeKind::Inside);
+            }
+        }
     }
 }
 

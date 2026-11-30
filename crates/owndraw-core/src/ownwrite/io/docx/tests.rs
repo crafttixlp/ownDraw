@@ -548,3 +548,37 @@ fn dotx_hat_vorlagen_typ_und_laesst_sich_lesen() {
     let (r, _) = import(&b).unwrap();
     assert_eq!(r.body().para(0).unwrap().text(), "Muster");
 }
+
+#[test]
+fn papierschacht_rundreise() {
+    let mut d = Doc::new();
+    d.styles.page_style_mut("Standard").unwrap().p.tray = "Schacht 3".into();
+    let bytes = export(&d, &Images::default()).unwrap();
+    let (r, _) = import(&bytes).unwrap();
+    let t: Vec<String> = r.styles.page.iter().map(|p| p.p.tray.clone()).collect();
+    assert!(t.iter().any(|x| x == "Schacht 3"), "{t:?}");
+}
+
+#[test]
+fn kommentar_formatierung_rundreise() {
+    let mut d = Doc::new();
+    d.stories.insert(BODY, Story::from_paras(vec![Para::with_text("Standard", "Text zum Kommentieren")]));
+    crate::ownwrite::notes::add_comment(&mut d, Pos::body(0, 0), Pos::body(0, 4), "Hans", "2024-04-02T09:30", "Das ist [b]wichtig[/b]\nZeile [i]zwei[/i] [u]hier[/u]");
+    let bytes = export(&d, &Images::default()).unwrap();
+    let (r, _) = import(&bytes).unwrap();
+    assert_eq!(r.comments.len(), 1);
+    assert_eq!(r.comments[0].text, "Das ist [b]wichtig[/b]\nZeile [i]zwei[/i] [u]hier[/u]");
+}
+
+#[test]
+fn zweizeilig_mit_klammern_rundreise() {
+    let mut doc = Doc::new();
+    let mut p = Para::with_text("Standard", "ABCD");
+    p.runs[0].a.p.two_lines = Some(true);
+    p.runs[0].a.p.two_brackets = Some(3);
+    doc.story_mut(BODY).blocks = vec![Block::para(p)];
+    let bytes = export(&doc, &Images::new()).unwrap();
+    let (back, _) = import(&bytes).unwrap();
+    let rc = &back.story(BODY).para(0).unwrap().runs[0].a.p;
+    assert_eq!((rc.two_lines, rc.two_brackets), (Some(true), Some(3)));
+}

@@ -173,17 +173,22 @@ pub struct FormPropsDlg {
     url: String,
     mail: String,
     fmt: u8,
+    open_design: bool,
+    auto_focus: bool,
 }
 
 impl FormPropsDlg {
     pub fn new(w: &Writer) -> Self {
         let f = &w.d.set.form;
-        FormPropsDlg { name: f.name.clone(), url: f.url.clone(), mail: f.mail.clone(), fmt: f.fmt }
+        FormPropsDlg { name: f.name.clone(), url: f.url.clone(), mail: f.mail.clone(), fmt: f.fmt, open_design: f.open_design, auto_focus: f.auto_focus }
     }
 
     fn store(&self, w: &mut Writer, now: f64) {
         let (name, url, mail, fmt) = (self.name.trim().to_string(), self.url.trim().to_string(), self.mail.trim().to_string(), self.fmt);
+        let (open_design, auto_focus) = (self.open_design, self.auto_focus);
         w.apply(now, |d| {
+            d.set.form.open_design = open_design;
+            d.set.form.auto_focus = auto_focus;
             d.set.form.name = name;
             d.set.form.url = url;
             d.set.form.mail = mail;
@@ -202,6 +207,11 @@ impl Dialog for FormPropsDlg {
                 wd::row(ui, "Datenformat", |ui| {
                     wd::seg(ui, &mut self.fmt, &[(0u8, "CSV"), (1u8, "JSON")]);
                 });
+            });
+            wd::group(ui, "Beim Öffnen", |ui| {
+                wd::check(ui, &mut self.open_design, "Im Entwurfsmodus öffnen");
+                wd::check(ui, &mut self.auto_focus, "Automatischer Steuerelement-Fokus");
+                wd::hint(ui, "Der Entwurfsmodus erlaubt, Steuerelemente zu wählen, zu verschieben und in der Größe zu ändern. Mit dem automatischen Fokus springt die Schreibmarke beim Öffnen zum ersten Feld; danach wechselt die Tab-Taste in der Aktivierungsreihenfolge von Feld zu Feld.");
             });
             wd::group(ui, "Absenden", |ui| {
                 wd::row(ui, "E-Mail an", |ui| {

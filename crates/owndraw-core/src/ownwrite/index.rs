@@ -137,6 +137,21 @@ fn sort_key(s: &str, case: bool) -> String {
     }
 }
 
+/// Schreibweise eines Stichworts nach Option (0 wie eingegeben, 1 Anfangsbuchstabe groß, 2 alles klein).
+fn key_case(s: &str, mode: u8) -> String {
+    match mode {
+        1 => {
+            let mut c = s.chars();
+            match c.next() {
+                Some(f) => f.to_uppercase().chain(c).collect(),
+                None => String::new(),
+            }
+        }
+        2 => s.to_lowercase(),
+        _ => s.to_string(),
+    }
+}
+
 /// Beschriftung der Seite mit Index `i` (ab 0).
 fn page_name(lay: &Layout, i: usize) -> String {
     lay.pages.get(i).map(|p| p.label.clone()).filter(|l| !l.is_empty()).unwrap_or_else(|| (i + 1).to_string())
@@ -150,11 +165,11 @@ fn page_of(lay: &Layout, s: u32, b: usize) -> String {
 /// Seitenliste „3, 7–9“: Folgen ab drei aufeinanderfolgenden Seiten werden zum Bereich zusammengefasst.
 #[cfg(test)]
 fn page_list(lay: &Layout, pages: &[Option<usize>]) -> String {
-    page_parts(lay, &pages.iter().map(|p| (*p, false)).collect::<Vec<_>>()).into_iter().map(|(t, _)| t).collect::<Vec<_>>().join(", ")
+    page_parts(lay, &pages.iter().map(|p| (*p, false)).collect::<Vec<_>>(), false).into_iter().map(|(t, _)| t).collect::<Vec<_>>().join(", ")
 }
 
 /// Wie [`page_list`], aber je Teil mit „fett“ (eine Seite mit Haupteintrag; ein Bereich, wenn eine Seite darin einer ist).
-fn page_parts(lay: &Layout, pages: &[(Option<usize>, bool)]) -> Vec<(String, bool)> {
+fn page_parts(lay: &Layout, pages: &[(Option<usize>, bool)], ff: bool) -> Vec<(String, bool)> {
     let mut known: Vec<(usize, bool)> = Vec::new();
     for (p, m) in pages {
         let Some(p) = p else { continue };
@@ -174,7 +189,10 @@ fn page_parts(lay: &Layout, pages: &[(Option<usize>, bool)]) -> Vec<(String, boo
         while j + 1 < known.len() && known[j + 1].0 == known[j].0 + 1 {
             j += 1;
         }
-        if j - i >= 2 {
+        if ff && j > i {
+            // „5 f.“ (zwei Seiten) bzw. „5 ff.“ (mehr)
+            out.push((format!("{} {}", page_name(lay, known[i].0), if j - i == 1 { "f." } else { "ff." }), known[i..=j].iter().any(|k| k.1)));
+        } else if j - i >= 2 {
             out.push((format!("{}–{}", page_name(lay, known[i].0), page_name(lay, known[j].0)), known[i..=j].iter().any(|k| k.1)));
         } else {
             out.extend(known[i..=j].iter().map(|p| (page_name(lay, p.0), p.1)));
@@ -313,7 +331,7 @@ fn collect(doc: &Doc, def: &IndexDef, lay: &Layout) -> Vec<Entry> {
                         if !index.is_empty() {
                             continue;
                         }
-                        let path: Vec<String> = [key.trim(), key2.trim(), entry.trim()].into_iter().filter(|x| !x.is_empty()).map(str::to_string).collect();
+                        let path: Vec<String> = [key.trim(), key2.trim(), entry.trim()].into_iter().filter(|x| !x.is_empty()).map(|x| key_case(x, def.key_case)).collect();
                         if path.is_empty() {
                             continue;
                         }
@@ -323,13 +341,14 @@ fn collect(doc: &Doc, def: &IndexDef, lay: &Layout) -> Vec<Entry> {
                 }
             }
             marks.sort_by(|a, b| a.keys.cmp(&b.keys));
+            let ff = def.pages_ff;
             let mut last_letter = None;
             let mut emitted: Vec<String> = Vec::new();
             let mut i = 0;
             while i < marks.len() {
                 // alle Marken mit demselben Pfad
-                let mut j = i;
-                while j < marks.len() && marks[j].keys == marks[i].keys {
+                let mut j = i + 1;
+                while !def.no_merge && j < marks.len() && marks[j].keys == marks[i].keys {
                     j += 1;
                 }
                 let m = &marks[i];
@@ -343,8 +362,21 @@ fn collect(doc: &Doc, def: &IndexDef, lay: &Layout) -> Vec<Entry> {
                 let depth = m.keys.len();
                 let same = emitted.iter().zip(&m.keys).take_while(|(a, b)| a == b).count();
                 emitted.truncate(same);
+                // ohne Zusammenfassen steht jede Marke einzeln (auch der gleiche Pfad noch einmal)
+                if def.no_merge && same == depth && depth > 0 {
+                    emitted.truncate(depth - 1);
+                }
+                let same = if def.no_merge { same.min(depth.saturating_sub(1)) } else { same };
                 for d in same..depth {
-                    let pages = if d + 1 == depth && def.page_numbers { Some(page_parts(lay, &marks[i..j].iter().map(|x| (x.page, x.main)).collect::<Vec<_>>())) } else { None };
+                    let pages = if d + 1 == depth && def.page_numbers {
+                        Some(page_parts(lay, &marks[i..j].iter().map(|x| (x.page, x.main)).collect::<Vec<_>>(), ff))
+                    } else if d + 1 < depth && def.page_numbers && def.keys_as_entries {
+                        // Schlüssel als eigener Eintrag: Seiten aller Marken unter diesem Schlüssel
+                        let under: Vec<(Option<usize>, bool)> = marks.iter().filter(|x| x.keys.len() > d && x.keys[..=d] == m.keys[..=d]).map(|x| (x.page, x.main)).collect();
+                        Some(page_parts(lay, &under, ff))
+                    } else {
+                        None
+                    };
                     out.push(Entry { page: pages, level: d as u8 + 1, indent: 14.0 * d as f32, ..Entry::new(m.path[d].clone(), "Stichwortverzeichnis 1") });
                     emitted.push(m.keys[d].clone());
                 }
@@ -496,7 +528,13 @@ fn build(doc: &mut Doc, sec: u32, def: &IndexDef, lay: &Layout) -> Vec<Para> {
     if !def.title.trim().is_empty() {
         out.push(Para { sec, ..Para::with_text(title_style, &def.title) });
     }
-    for e in entries {
+    for mut e in entries {
+        // Reiter „Vorlagen“: gewählte Absatzvorlage der Ebene (Trenner bleiben schlicht)
+        if e.style != "Stichwortverzeichnis Trenner" {
+            if let Some(s) = def.level_styles.get(e.level.max(1) as usize - 1).filter(|s| !s.trim().is_empty() && doc.styles.para_style(s).is_some()) {
+                e.style = s.clone();
+            }
+        }
         // Trenner (Buchstaben) im Stichwortverzeichnis bleiben schlicht
         let tokens = if e.style == "Stichwortverzeichnis Trenner" { vec![Token::Entry] } else { structure_for(def, e.level) };
         let mut props = ParaProps::default();
@@ -855,6 +893,19 @@ mod tests {
     }
 
     #[test]
+    fn ebenen_vorlagen_im_verzeichnis() {
+        let mut d = sample();
+        d.styles.para.push(super::super::style::ParaStyle { name: "Mein Eintrag".into(), parent: "Standard".into(), ..Default::default() });
+        let def = IndexDef { levels: 2, level_styles: vec!["Mein Eintrag".into(), "gibt es nicht".into()], ..IndexDef::default() };
+        let sec = insert_index(&mut d, Pos::body(0, 0), def, &Layout::default());
+        let blocks: Vec<&Para> = d.body().blocks.iter().filter(|b| b.sec() == sec).filter_map(|b| b.as_para()).collect();
+        assert_eq!(blocks[0].style, "Inhaltsverzeichnis Überschrift");
+        assert_eq!(blocks[1].style, "Mein Eintrag");
+        // unbekannte Vorlage: Standard bleibt
+        assert_eq!(blocks[3].style, "Inhaltsverzeichnis 2");
+    }
+
+    #[test]
     fn inhaltsverzeichnis_mit_seiten_und_links() {
         let mut d = sample();
         let lay = lay_sample(&d);
@@ -1048,6 +1099,51 @@ mod tests {
         def.structure = vec!["E \" – S. \" #".into()];
         update_index(&mut d, sec, &lay);
         assert!(section_texts(&d, sec).contains(&"apfel – S. 1, 2".to_string()));
+    }
+
+    #[test]
+    fn stichwortverzeichnis_optionen_zusammenfassen_ff_schreibweise_schluessel() {
+        let mut d = Doc::new();
+        let paras = vec![
+            text_para("Textkörper", "Eins ", vec![mark2("apfel", "", "", false), mark2("Birne", "Obst", "", false)]),
+            text_para("Textkörper", "Zwei ", vec![mark2("apfel", "", "", false), mark2("Quitte", "Obst", "", false)]),
+            Para::with_text("Textkörper", "Ende"),
+        ];
+        d.stories.insert(BODY, Story::from_paras(paras));
+        let e = d.end(BODY);
+        let sec = insert_index(&mut d, e, IndexDef { kind: IndexKind::Alphabetical, title: "S".into(), ..IndexDef::default() }, &Layout::default());
+        let lay = lay_for(&d, &[&["Eins"], &["Zwei"]]);
+        let set = |d: &mut Doc, f: &dyn Fn(&mut IndexDef)| f(d.sections.get_mut(&sec).unwrap().index.as_mut().unwrap());
+        // f./ff.
+        set(&mut d, &|x| x.pages_ff = true);
+        update_index(&mut d, sec, &lay);
+        assert!(section_texts(&d, sec).contains(&"apfel\t1 f.".to_string()), "{:?}", section_texts(&d, sec));
+        // nicht zusammenfassen
+        set(&mut d, &|x| {
+            x.pages_ff = false;
+            x.no_merge = true;
+        });
+        update_index(&mut d, sec, &lay);
+        let t = section_texts(&d, sec);
+        assert_eq!(t.iter().filter(|x| x.starts_with("apfel")).count(), 2, "{t:?}");
+        assert!(t.contains(&"apfel\t1".to_string()) && t.contains(&"apfel\t2".to_string()));
+        // Schreibweise
+        set(&mut d, &|x| {
+            x.no_merge = false;
+            x.key_case = 1;
+        });
+        update_index(&mut d, sec, &lay);
+        assert!(section_texts(&d, sec).contains(&"Apfel\t1, 2".to_string()));
+        set(&mut d, &|x| x.key_case = 2);
+        update_index(&mut d, sec, &lay);
+        assert!(section_texts(&d, sec).contains(&"quitte\t2".to_string()), "{:?}", section_texts(&d, sec));
+        // Schlüssel als eigener Eintrag mit Seiten
+        set(&mut d, &|x| {
+            x.key_case = 0;
+            x.keys_as_entries = true;
+        });
+        update_index(&mut d, sec, &lay);
+        assert!(section_texts(&d, sec).contains(&"Obst\t1, 2".to_string()), "{:?}", section_texts(&d, sec));
     }
 
     #[test]

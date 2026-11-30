@@ -177,6 +177,7 @@ impl Engine {
                 }
                 if let Some(pos) = find_target(doc, t) {
                     if let Some(p) = lay.pages.get(lay.page_of(pos)) {
+                        targets.insert(format!("{k}#"), p.number.to_string());
                         targets.insert(k, p.label.clone());
                     }
                 }
@@ -315,7 +316,11 @@ impl<'a> Pass<'a> {
             }
             _ => {}
         }
-        let fx = FieldCx { doc: self.doc, nums: self.nums, cx: self.cx, pos, page, page_label: label, pages, page_of: &page_of };
+        let page_no_of = |t: &RefTarget| {
+            self.used_targets.borrow_mut().push(t.clone());
+            self.prev.targets.get(&format!("{}#", tkey(t))).cloned()
+        };
+        let fx = FieldCx { doc: self.doc, nums: self.nums, cx: self.cx, pos, page, page_label: label, pages, page_of: &page_of, page_no_of: &page_no_of };
         fields::field_text(f, &fx)
     }
 
@@ -2088,6 +2093,54 @@ mod tests {
     }
 
     #[test]
+    fn merkmale_ligatur_bruch_und_tabellenziffern() {
+        let seg_text = |cp: CharProps, t: &str| -> (String, f32) {
+            let l = layout(&doc_with(vec![fx_para(cp, t)]), &cx());
+            let ln = l.pages[0].lines().next().unwrap();
+            (ln.segs.iter().map(|s| s.text.as_str()).collect::<String>(), ln.segs.iter().map(|s| s.w).sum())
+        };
+        let (plain, _) = seg_text(CharProps::default(), "fish 1/2 flat");
+        assert_eq!(plain, "fish 1/2 flat");
+        let (t, _) = seg_text(CharProps { feat_liga: Some(true), ..Default::default() }, "fish flat");
+        assert!(t.contains('\u{FB01}') && t.contains('\u{FB02}') && !t.contains("fi"), "{t:?}");
+        let (t, _) = seg_text(CharProps { feat_frac: Some(true), ..Default::default() }, "x 1/2 und 3/4 und 21/2");
+        assert!(t.contains('\u{BD}') && t.contains('\u{BE}') && t.contains("21/2"), "{t:?}");
+        // Tabellenziffern: „111“ und „888“ gleich breit
+        let tab = CharProps { feat_tabular: Some(true), ..Default::default() };
+        let (_, w1) = seg_text(tab.clone(), "111");
+        let (_, w8) = seg_text(tab, "888");
+        assert!((w1 - w8).abs() < 0.01, "{w1} vs {w8}");
+        let (_, p1) = seg_text(CharProps::default(), "111");
+        let (_, p8) = seg_text(CharProps::default(), "888");
+        assert!(p1 <= p8);
+    }
+
+    #[test]
+    fn zweizeiliger_text_steht_halb_gross_uebereinander_mit_klammern() {
+        let norm = layout(&doc_with(vec![Para::with_text("Standard", "ABCDEF")]), &cx());
+        let sw = norm.pages[0].lines().next().unwrap().segs[0].size;
+        let two = CharProps { two_lines: Some(true), two_brackets: Some(1), ..Default::default() };
+        let l = layout(&doc_with(vec![fx_para(two, "ABCDEF")]), &cx());
+        let ln = l.pages[0].lines().next().unwrap();
+        let texts: Vec<&str> = ln.segs.iter().map(|s| s.text.as_str()).collect();
+        assert!(texts.contains(&"ABC") && texts.contains(&"DEF"), "{texts:?}");
+        assert!(texts.contains(&"(") && texts.contains(&")"), "Klammern: {texts:?}");
+        let half = ln.segs.iter().find(|s| s.text == "ABC").unwrap();
+        assert!((half.size - sw / 2.0).abs() < 0.01, "halbe Größe: {} vs {sw}", half.size);
+        let (up, down) = (ln.segs.iter().find(|s| s.text == "ABC").unwrap(), ln.segs.iter().find(|s| s.text == "DEF").unwrap());
+        assert!(up.dy < down.dy, "obere Zeile liegt über der unteren");
+        check_lines(&l);
+        // ohne Klammern, ungerade Länge, kein Absturz bei sehr langem Text
+        let two = CharProps { two_lines: Some(true), ..Default::default() };
+        let l = layout(&doc_with(vec![fx_para(two, "ABCDE")]), &cx());
+        let t: Vec<String> = l.pages[0].lines().next().unwrap().segs.iter().map(|s| s.text.clone()).collect();
+        assert!(t.contains(&"ABC".to_string()) && t.contains(&"DE".to_string()), "{t:?}");
+        let d = doc_with(vec![fx_para(CharProps { two_lines: Some(true), two_brackets: Some(9), ..Default::default() }, &text(200))]);
+        let l = layout(&d, &cx());
+        check_lines(&l);
+    }
+
+    #[test]
     fn absatzumrandung_verbinden_oder_trennen() {
         let mk = |merge: bool| {
             let bd = Borders::all(Border::solid(1.0, 0xFF000000), 2.0);
@@ -2365,10 +2418,10 @@ mod tests {
         p.insert_inline(13, Inline::BookmarkEnd("m".into()), &Attr::default());
         p.insert(14, " Ende", &Attr::default());
         assert!(seg_texts(&layout(&d, &cx()), 0).concat().contains("geheim"));
-        d.bookmark_props.insert("m".into(), BookmarkProps { hidden: true, cond: String::new() });
+        d.bookmark_props.insert("m".into(), BookmarkProps { hidden: true, ..Default::default() });
         let t = seg_texts(&layout(&d, &cx()), 0).concat();
         assert!(!t.contains("geheim") && t.contains("Ende"), "{t}");
-        d.bookmark_props.insert("m".into(), BookmarkProps { hidden: true, cond: "1 == 2".into() });
+        d.bookmark_props.insert("m".into(), BookmarkProps { hidden: true, cond: "1 == 2".into(), ..Default::default() });
         assert!(seg_texts(&layout(&d, &cx()), 0).concat().contains("geheim"));
     }
 }

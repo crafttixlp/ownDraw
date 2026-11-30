@@ -231,7 +231,7 @@ mod tests {
     #[test]
     fn anrede_nach_geschlecht() {
         assert_eq!((gender_of("Frau"), gender_of("Herr"), gender_of("w"), gender_of("M"), gender_of(""), gender_of("divers")), (0, 1, 0, 1, 2, 2));
-        let mut d = MergeData { name: String::new(), head: vec!["Anrede".into(), "Vorname".into(), "Nachname".into()], rows: vec![vec!["Frau".into(), "Eva".into(), "Kern".into()], vec!["Herr".into(), "Max".into(), "Muster".into()], vec!["".into(), "Sam".into(), "Rot".into()]] };
+        let mut d = MergeData { name: String::new(), head: vec!["Anrede".into(), "Vorname".into(), "Nachname".into()], rows: vec![vec!["Frau".into(), "Eva".into(), "Kern".into()], vec!["Herr".into(), "Max".into(), "Muster".into()], vec!["".into(), "Sam".into(), "Rot".into()]], skip: Vec::new() };
         assert!(add_salutation(&mut d, "Briefanrede", "Anrede", "Vorname", "Nachname", &Salutation::default()));
         assert_eq!(d.head.last().unwrap(), "Briefanrede");
         let v: Vec<&str> = d.rows.iter().map(|r| r.last().unwrap().as_str()).collect();

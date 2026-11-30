@@ -7,7 +7,7 @@ use super::{caption, now_iso, snippet, width};
 use crate::app::Shared;
 use crate::style::{c, fs, pal};
 use owndraw_core::ownwrite::numbering::Numbers;
-use owndraw_core::ownwrite::{notes, richtext, Pos};
+use owndraw_core::ownwrite::{notes, Pos};
 
 /// Dialog „Fuß- oder Endnote“ (einfügen) bzw. „Fuß-/Endnote bearbeiten“.
 pub struct NoteDlg {
@@ -132,21 +132,22 @@ pub struct CommentDlg {
     text: String,
     author: String,
     time: String,
-    /// Markierung im Eingabefeld (Zeichenstellen).
-    sel: (usize, usize),
+    /// Bearbeitungspuffer mit Auszeichnung je Zeichen (`text` ist der Stand mit Marken beim Speichern).
+    buf: widgets::RichBuf,
 }
 
 impl CommentDlg {
     /// `reply`: Antwort auf den Kommentar an der Schreibmarke.
     pub fn new(w: &Writer, sh: &Shared, reply: bool) -> CommentDlg {
         let id = w.cur_comment();
-        let mut d = CommentDlg { reply, id: if reply { id } else { None }, text: String::new(), author: author(sh), time: now_iso(), sel: (0, 0) };
+        let mut d = CommentDlg { reply, id: if reply { id } else { None }, text: String::new(), author: author(sh), time: now_iso(), buf: Default::default() };
         if !reply {
             if let Some(id) = id {
                 d.id = Some(id);
                 d.text = w.d.comments.iter().find(|x| x.id == id).map(|x| x.text.clone()).unwrap_or_default();
             }
         }
+        d.buf = widgets::RichBuf::from_markup(&d.text);
         d
     }
 }
@@ -157,7 +158,7 @@ impl Dialog for CommentDlg {
         let (title, ok) = if self.reply { ("Antworten", "Antworten") } else if editing { ("Kommentar bearbeiten", "Speichern") } else { ("Kommentar", "Einfügen") };
         let orig = if self.reply { self.id.and_then(|id| w.d.comments.iter().find(|x| x.id == id)).cloned() } else { None };
         let sel_text = if !self.reply && !editing && w.has_text_sel() { snippet(&owndraw_core::ownwrite::edit::text_of(&w.d, w.sel().0, w.sel().1), 60) } else { String::new() };
-        let enabled = !self.text.trim().is_empty();
+        let enabled = !self.buf.text.trim().is_empty();
         let r = widgets::Dlg::new("w-comment", title).width(width(ctx, 480.0)).ok(ok).ok_enabled(enabled).enter_ok(false).show(ctx, |ui| {
             if let Some(o) = &orig {
                 widgets::group(ui, "Ursprünglicher Kommentar", |ui| {
@@ -176,24 +177,12 @@ impl Dialog for CommentDlg {
                 });
             }
             widgets::group(ui, if self.reply { "Deine Antwort" } else { "Kommentar" }, |ui| {
-                let r = widgets::text_multi(ui, &mut self.text, if self.reply { "Deine Antwort …" } else { "Dein Kommentar …" }, 5);
-                if !r.has_focus() && self.text.is_empty() {
+                let r = widgets::rich_edit(ui, "w-comment-text", &mut self.buf, if self.reply { "Deine Antwort …" } else { "Dein Kommentar …" }, 5);
+                if !r.has_focus() && self.buf.text.is_empty() {
                     r.request_focus();
                 }
-                // Auszeichnung der markierten Stelle: fett, kursiv, unterstrichen
-                let sel = egui::text_edit::TextEditState::load(ui.ctx(), r.id).and_then(|st| st.cursor.char_range()).map(|cr| (cr.primary.index.0, cr.secondary.index.0));
-                if let Some(s) = sel {
-                    self.sel = s;
-                }
-                ui.horizontal(|ui| {
-                    for (label, kind) in [("Fett", 0u8), ("Kursiv", 1), ("Unterstrichen", 2)] {
-                        if crate::style::outline_btn(ui, label, 30.0).clicked() {
-                            let (a, b) = (richtext::plain_index(&self.text, self.sel.0.min(self.sel.1)), richtext::plain_index(&self.text, self.sel.0.max(self.sel.1)));
-                            self.text = richtext::toggle(&self.text, a, b, kind);
-                        }
-                    }
-                });
-                caption(ui, "Markierten Text auszeichnen: erscheint als [b]fett[/b], [i]kursiv[/i], [u]unterstrichen[/u] und wird im Kommentar so angezeigt.");
+                self.text = self.buf.markup();
+                caption(ui, "Markierten Text mit Fett, Kursiv oder Unterstrichen auszeichnen; die Formatierung bleibt im Kommentar und beim Speichern als ODT oder DOCX erhalten.");
                 caption(ui, &format!("{} · {}", self.author, show_time(&self.time)));
             });
         });

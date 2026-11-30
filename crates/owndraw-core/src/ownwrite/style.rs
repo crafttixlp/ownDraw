@@ -55,6 +55,64 @@ pub struct ParaStyle {
     /// Vom Benutzer angelegt (löschbar).
     pub user: bool,
     pub hidden: bool,
+    /// „Automatisch aktualisieren“: direkte Formatierung eines Absatzes dieser Vorlage wird zur Vorlage.
+    #[serde(skip_serializing_if = "is_false_b")]
+    pub auto_update: bool,
+    /// Bedingte Vorlage (Karte „Bedingung“): Wirkt der Absatz in einem dieser Zusammenhänge, gilt statt dessen die
+    /// genannte Vorlage (die erste passende Bedingung gewinnt).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conds: Vec<StyleCond>,
+}
+
+fn is_false_b(b: &bool) -> bool {
+    !*b
+}
+
+/// Zusammenhang, in dem eine bedingte Absatzvorlage greift.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CondCtx {
+    Table,
+    Header,
+    Footer,
+    Footnote,
+    Frame,
+    Section,
+    /// Gliederungsebene 1..=10 (Wert in [`StyleCond::level`]).
+    Outline,
+    /// Aufzählung/Nummerierung (Liste).
+    List,
+}
+
+impl CondCtx {
+    pub const ALL: [CondCtx; 8] = [CondCtx::Table, CondCtx::Header, CondCtx::Footer, CondCtx::Footnote, CondCtx::Frame, CondCtx::Section, CondCtx::Outline, CondCtx::List];
+    pub fn label(self) -> &'static str {
+        match self {
+            CondCtx::Table => "Tabelle",
+            CondCtx::Header => "Kopfzeile",
+            CondCtx::Footer => "Fußzeile",
+            CondCtx::Footnote => "Fußnote",
+            CondCtx::Frame => "Rahmen",
+            CondCtx::Section => "Bereich",
+            CondCtx::Outline => "Gliederungsebene",
+            CondCtx::List => "Liste",
+        }
+    }
+}
+
+/// Eine Bedingung: Zusammenhang (bei Gliederungsebene mit Ebene 1..=10) → Absatzvorlage.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StyleCond {
+    pub ctx: CondCtx,
+    pub level: u8,
+    pub style: String,
+}
+
+impl Default for StyleCond {
+    fn default() -> Self {
+        StyleCond { ctx: CondCtx::Table, level: 1, style: String::new() }
+    }
 }
 
 /// Zeichenvorlage.
@@ -66,6 +124,9 @@ pub struct CharStyle {
     pub c: CharProps,
     pub user: bool,
     pub hidden: bool,
+    /// „Automatisch aktualisieren“: direkte Formatierung von Text mit dieser Vorlage wird zur Vorlage.
+    #[serde(skip_serializing_if = "is_false_b")]
+    pub auto_update: bool,
 }
 
 /// Seitenvorlage.
@@ -109,7 +170,36 @@ pub struct FrameStyle {
     pub borders: Borders,
     pub bg: u32,
     pub user: bool,
+    /// Abstand vom Bezug (bei „Von links“ / „Von oben“).
+    #[serde(skip_serializing_if = "is_zero_f")]
+    pub x: f32,
+    #[serde(skip_serializing_if = "is_zero_f")]
+    pub y: f32,
+    /// Verknüpft mit (erbt von); leer = eigenständig.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub parent: String,
+    /// Bei verknüpften Vorlagen: welche Werte die Vorlage selbst setzt (`FS_ANCHOR` …); der Rest kommt von der Elternvorlage.
+    #[serde(skip_serializing_if = "is_zero_u16")]
+    pub own: u16,
+    /// Aus der Liste ausgeblendet.
+    #[serde(skip_serializing_if = "is_false_b")]
+    pub hidden: bool,
 }
+
+fn is_zero_u16(v: &u16) -> bool {
+    *v == 0
+}
+
+/// Bits von [`FrameStyle::own`].
+pub const FS_ANCHOR: u16 = 1;
+pub const FS_WRAP: u16 = 2;
+pub const FS_HALIGN: u16 = 4;
+pub const FS_VALIGN: u16 = 8;
+pub const FS_MARGIN: u16 = 16;
+pub const FS_BORDERS: u16 = 32;
+pub const FS_BG: u16 = 64;
+pub const FS_POS: u16 = 128;
+pub const FS_ALL: u16 = 255;
 
 /// Format eines Tabellenteils in einer Tabellenvorlage.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -132,6 +222,15 @@ pub struct CellFmt {
     /// Zahlenformat der Zellen dieses Teils (AutoFormat-Schalter „Zahlenformat“).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub num: Option<super::numfmt::NumFmt>,
+    /// Schriftart der Zellen dieses Teils (leer = nicht ändern) und Größe in pt (0 = nicht ändern).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub font: String,
+    #[serde(skip_serializing_if = "is_zero_f")]
+    pub size: f32,
+}
+
+fn is_zero_f(v: &f32) -> bool {
+    *v == 0.0
 }
 
 /// Tabellenvorlage (AutoFormat): Formate für Kopfzeile, Fußzeile, erste/letzte Spalte, gerade/ungerade Zeilen.
@@ -195,6 +294,57 @@ impl StyleSheet {
     }
     pub fn frame_style(&self, name: &str) -> Option<&FrameStyle> {
         self.frame.iter().find(|s| s.name == name)
+    }
+    /// Rahmenvorlage mit den geerbten Werten der Elternvorlagen (Zyklen werden abgebrochen).
+    pub fn frame_style_resolved(&self, name: &str) -> Option<FrameStyle> {
+        let mut chain: Vec<&FrameStyle> = Vec::new();
+        let mut cur = self.frame_style(name)?;
+        loop {
+            chain.push(cur);
+            if cur.parent.is_empty() || chain.len() > 20 {
+                break;
+            }
+            match self.frame_style(&cur.parent) {
+                Some(p) if !chain.iter().any(|c| c.name == p.name) => cur = p,
+                _ => break,
+            }
+        }
+        chain.reverse();
+        let mut out = chain[0].clone();
+        for s in &chain[1..] {
+            if s.own & FS_ANCHOR != 0 {
+                out.anchor = s.anchor;
+            }
+            if s.own & FS_WRAP != 0 {
+                out.wrap = s.wrap;
+            }
+            if s.own & FS_HALIGN != 0 {
+                out.halign = s.halign;
+            }
+            if s.own & FS_VALIGN != 0 {
+                out.valign = s.valign;
+            }
+            if s.own & FS_MARGIN != 0 {
+                out.margin = s.margin;
+            }
+            if s.own & FS_BORDERS != 0 {
+                out.borders = s.borders;
+            }
+            if s.own & FS_BG != 0 {
+                out.bg = s.bg;
+            }
+            if s.own & FS_POS != 0 {
+                out.x = s.x;
+                out.y = s.y;
+            }
+        }
+        let leaf = chain[chain.len() - 1];
+        out.name = leaf.name.clone();
+        out.parent = leaf.parent.clone();
+        out.own = leaf.own;
+        out.user = leaf.user;
+        out.hidden = leaf.hidden;
+        Some(out)
     }
     /// Seitenvorlage oder – falls unbekannt – „Standard“ bzw. Grundwerte.
     pub fn page_or_default(&self, name: &str) -> PageStyle {
@@ -342,11 +492,11 @@ pub const LIST_OUTLINE: &str = "Kapitelnummerierung";
 const CM: f32 = 28.3465;
 
 fn ps(name: &str, parent: &str, next: &str, cat: StyleCat, c: CharProps, p: ParaProps) -> ParaStyle {
-    ParaStyle { name: name.into(), parent: parent.into(), next: next.into(), c, p, cat, user: false, hidden: false }
+    ParaStyle { name: name.into(), parent: parent.into(), next: next.into(), c, p, cat, user: false, hidden: false, auto_update: false, conds: Vec::new() }
 }
 
 fn cs(name: &str, c: CharProps) -> CharStyle {
-    CharStyle { name: name.into(), parent: String::new(), c, user: false, hidden: false }
+    CharStyle { name: name.into(), parent: String::new(), c, user: false, hidden: false, auto_update: false }
 }
 
 fn list(name: &str, f: &dyn Fn(u8) -> ListLevel) -> ListStyle {
@@ -383,6 +533,7 @@ pub fn builtin() -> StyleSheet {
         ps("Fußzeile", "Kopf- und Fußzeile", "", StyleCat::Special, c0(), p0()),
         ps("Fußnote", "Standard", "", StyleCat::Special, CharProps { size: Some(10.0), ..c0() }, ParaProps { indent_left: Some(0.6 * CM), indent_first: Some(-0.6 * CM), ..p0() }),
         ps("Endnote", "Standard", "", StyleCat::Special, CharProps { size: Some(10.0), ..c0() }, ParaProps { indent_left: Some(0.6 * CM), indent_first: Some(-0.6 * CM), ..p0() }),
+        ps("Kommentar", "Standard", "", StyleCat::Special, CharProps { size: Some(10.0), ..c0() }, p0()),
         ps("Beschriftung", "Standard", "", StyleCat::Special, CharProps { size: Some(12.0), italic: Some(true), ..c0() }, ParaProps { space_before: Some(6.0), space_after: Some(6.0), ..p0() }),
         ps("Abbildung", "Beschriftung", "", StyleCat::Special, c0(), p0()),
         ps("Tabelle", "Beschriftung", "", StyleCat::Special, c0(), p0()),
@@ -499,7 +650,7 @@ pub fn builtin() -> StyleSheet {
         list("Gliederung 1.1.1", &|l| ListLevel { show_levels: l + 1, ..lvl(NumKind::Arabic, "", l) }),
         list(LIST_OUTLINE, &|l| ListLevel { show_levels: l + 1, label_at: 0.0, text_at: 0.0, follow: Follow::Space, ..lvl(NumKind::Arabic, "", l) }),
     ];
-    let fr = |name: &str, anchor: Anchor, wrap: Wrap, halign: HAlign| FrameStyle { name: name.into(), anchor, wrap, halign, valign: VAlignF::Top, margin: [0.0; 4], borders: Borders::default(), bg: 0, user: false };
+    let fr = |name: &str, anchor: Anchor, wrap: Wrap, halign: HAlign| FrameStyle { name: name.into(), anchor, wrap, halign, valign: VAlignF::Top, margin: [0.0; 4], borders: Borders::default(), bg: 0, user: false, x: 0.0, y: 0.0, parent: String::new(), own: 0, hidden: false };
     let frame = vec![
         FrameStyle { borders: Borders::all(Border::solid(0.5, 0xFF000000), 4.25), margin: [5.67; 4], ..fr("Rahmen", Anchor::Para, Wrap::Parallel, HAlign::Center) },
         fr("Bild", Anchor::Para, Wrap::None, HAlign::Center),

@@ -975,14 +975,18 @@ impl<'a> Pass<'a> {
     /// Format, Geometrie und Zeilen eines Absatzes bei der aktuellen Bereichsbreite (mit Zwischenspeicher).
     fn para_setup(&mut self, fl: &Flow, s: u32, b: usize, arc: &Arc<Para>, note: Option<u32>) -> ParaSetup {
         let doc = self.doc;
-        let p: &Para = arc;
+        // bedingte Absatzvorlage: der Absatz wird mit der Vorlage des Zusammenhangs gesetzt
+        let cond = super::super::styleops::cond_style(doc, s, arc);
+        let cond_para: Option<Para> = cond.as_ref().map(|name| Para { style: name.clone(), ..(**arc).clone() });
+        let p: &Para = cond_para.as_ref().unwrap_or(arc);
         let nums = self.nums;
         let list = nums.label(s, b);
         let note = note.and_then(|id| doc.notes.get(&id).map(|n| (nums.note(id), if n.end { doc.set.endnotes.label_style.clone() } else { doc.set.footnotes.label_style.clone() })));
         let dynamic = p.runs.iter().any(|r| matches!(r.a.inl, Some(Inline::Field(_) | Inline::Note(_) | Inline::Frame(_))));
         let gkey = if fl.paged && fl.root == BODY { self.pages.get(fl.page).map(|pb| pb.props.grid.mode != GridMode::None).unwrap_or(false) } else { false };
         let gcell = if gkey { self.line_grid(fl, &doc.styles.para_fmt(p)).map(|g| g.cell.to_bits() as u64).unwrap_or(0) } else { 0 };
-        let key = (Arc::as_ptr(arc) as usize, fl.w.to_bits(), label_hash(list, &note, fl.dark) ^ gcell.rotate_left(17));
+        let cond_h = cond.as_ref().map(|c| c.bytes().fold(7u64, |h, x| h.wrapping_mul(31).wrapping_add(x as u64))).unwrap_or(0);
+        let key = (Arc::as_ptr(arc) as usize, fl.w.to_bits(), label_hash(list, &note, fl.dark) ^ gcell.rotate_left(17) ^ cond_h.rotate_left(33));
         if !dynamic {
             let gen = self.cache.gen;
             if let Some(e) = self.cache.map.get_mut(&key) {

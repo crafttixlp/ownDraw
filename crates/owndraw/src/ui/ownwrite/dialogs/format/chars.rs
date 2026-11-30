@@ -11,7 +11,7 @@ use owndraw_core::ownwrite::fonts::FontKey;
 use owndraw_core::ownwrite::{edit, Border, BorderStyle, Caps, CharFmt, CharProps, Emphasis, LineKind, Relief, Strike, VPos};
 
 /// Namen der Zeichen-Karten (Reihenfolge = `char_card`).
-pub const CHAR_TABS: [&str; 5] = ["Schrift", "Schrifteffekte", "Position", "Hervorhebung", "Umrandung"];
+pub const CHAR_TABS: [&str; 7] = ["Schrift", "Schrifteffekte", "Position", "Hervorhebung", "Umrandung", "Asiatisches Layout", "Merkmale"];
 
 fn some<T: Default>() -> Option<T> {
     Some(T::default())
@@ -24,6 +24,8 @@ fn mask(card: usize) -> CharProps {
         1 => CharProps { color: some(), overline: some(), strike: some(), underline: some(), underline_color: some(), strike_color: some(), overline_color: some(), words_only: some(), caps: some(), outline: some(), shadow: some(), hidden: some(), relief: some(), emphasis: some(), emphasis_below: some(), transparency: some(), blink: some(), ..Default::default() },
         2 => CharProps { pos: some(), pos_raise: some(), pos_scale: some(), scale_w: some(), spacing: some(), kerning: some(), rotate: some(), rotate_fit: some(), ..Default::default() },
         3 => CharProps { highlight: some(), ..Default::default() },
+        5 => CharProps { two_lines: some(), two_brackets: some(), ..Default::default() },
+        6 => CharProps { feat_liga: some(), feat_frac: some(), feat_tabular: some(), ..Default::default() },
         _ => CharProps { char_border: some(), char_border_pad: some(), char_border_shadow: some(), char_border_shadow_color: some(), ..Default::default() },
     }
 }
@@ -133,6 +135,23 @@ pub fn char_card(ui: &mut Ui, card: usize, ed: &mut Ed<CharProps>, reset: &str) 
                 widgets::hint(ui, "Der Schatten gehört zur Umrandung und erscheint nur, wenn die Zeichen umrandet sind.");
             });
             let _ = BorderStyle::Solid;
+        }
+        5 => {
+            widgets::group(ui, "Zweizeilig", |ui| {
+                flag!(ui, ed, two_lines, "Zwei Zeilen in einer");
+                if ed.cur.two_lines == Some(true) {
+                    widgets::row(ui, "Einschließen mit", |ui| fld!(ed, two_brackets, 0u8, |v| widgets::combo(ui, "cd-twob", &mut v, &[(0u8, "Keine Klammern"), (1, "( )"), (2, "[ ]"), (3, "< >"), (4, "{ }")])));
+                }
+                widgets::hint(ui, "Der markierte Text steht in halber Größe auf zwei Zeilen innerhalb einer Textzeile (bis zu 24 Zeichen am Stück), z. B. für Anmerkungen.");
+            });
+        }
+        6 => {
+            widgets::group(ui, "Merkmale", |ui| {
+                flag!(ui, ed, feat_liga, "Ligaturen (fi, fl)");
+                flag!(ui, ed, feat_frac, "Brüche (1/2, 1/4, 3/4)");
+                flag!(ui, ed, feat_tabular, "Tabellenziffern (alle Ziffern gleich breit)");
+                widgets::hint(ui, "Die mitgelieferten Schriften enthalten keine OpenType-Merkmalstabellen. Ligaturen, Brüche und Tabellenziffern bildet der Satz deshalb aus den vorhandenen Zeichen der Schrift; Mediävalziffern und weitere Merkmale gibt es nicht. Kapitälchen findest du bei den Schrifteffekten.");
+            });
         }
         _ => {
             widgets::group(ui, "Hervorhebung", |ui| {
@@ -277,7 +296,7 @@ impl CharDlg {
 
 impl Dialog for CharDlg {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
-        let tabs = ["Schrift", "Schrifteffekte", "Position", "Hyperlink", "Hervorhebung", "Umrandung"];
+        let tabs = ["Schrift", "Schrifteffekte", "Position", "Hyperlink", "Hervorhebung", "Umrandung", "Asiatisches Layout", "Merkmale"];
         let r = widgets::Dlg::new("w-char", "Zeichen").width(dw(ctx, 600.0)).extra(&["Zurücksetzen"]).show(ctx, |ui| {
             widgets::tabs(ui, &mut self.tab, &tabs);
             match self.tab {
@@ -295,7 +314,9 @@ impl Dialog for CharDlg {
                     });
                 }
                 4 => char_card(ui, 3, &mut self.ed, "Auf Vorlage zurücksetzen"),
-                _ => char_card(ui, 4, &mut self.ed, "Auf Vorlage zurücksetzen"),
+                5 => char_card(ui, 4, &mut self.ed, "Auf Vorlage zurücksetzen"),
+                6 => char_card(ui, 5, &mut self.ed, "Auf Vorlage zurücksetzen"),
+                _ => char_card(ui, 6, &mut self.ed, "Auf Vorlage zurücksetzen"),
             }
             ui.add_space(sp::M);
             let mut p = self.ed.cur.clone();

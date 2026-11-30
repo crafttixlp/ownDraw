@@ -398,6 +398,9 @@ impl<'a> W<'a> {
                 if d.main_bold {
                     at.push_str(" text:main-entry-style-name=\"Main_20_index_20_entry\"");
                 }
+                if d.no_merge || d.pages_ff || d.key_case != 0 || d.keys_as_entries {
+                    at.push_str(&format!(" od:index-opts=\"{}{}{}{}\"", d.no_merge as u8, d.pages_ff as u8, d.key_case.min(2), d.keys_as_entries as u8));
+                }
             }
             IndexKind::Objects => {
                 at.push_str(&format!(" text:use-math-objects=\"{}\" text:use-chart-objects=\"{}\" text:use-draw-objects=\"{}\" text:use-spreadsheet-objects=\"false\" text:use-other-objects=\"false\"", d.objects[0], d.objects[1], d.objects[2]));
@@ -413,6 +416,8 @@ impl<'a> W<'a> {
         o.push_str(&format!("<text:index-title-template text:style-name=\"{}\">{}</text:index-title-template>", odf_name(Fam::Para, &format!("{}", de_name_for(head))), esc(&d.title)));
         let leader = if d.leader == ' ' { " ".to_string() } else { d.leader.to_string() };
         let _ = &leader;
+        // Reiter „Vorlagen“: gewählte Absatzvorlage der Ebene statt der Standardvorlage
+        let lvl_style = |l: usize, default: String| -> String { d.level_styles.get(l.wrapping_sub(1)).filter(|s| !s.trim().is_empty()).map(|s| odf_name(Fam::Para, s)).unwrap_or(default) };
         let tpl = |lvl: String, style: String| -> String {
             use crate::ownwrite::index::{structure_for, Token};
             let mut t = format!("<{entry}{} text:style-name=\"{style}\">", if lvl.is_empty() { String::new() } else { format!(" text:outline-level=\"{lvl}\"") });
@@ -433,7 +438,7 @@ impl<'a> W<'a> {
         match d.kind {
             IndexKind::Toc => {
                 for l in 1..=d.levels.clamp(1, 10) {
-                    o.push_str(&tpl(l.to_string(), enc_name(&format!("{estyle}{l}"))));
+                    o.push_str(&tpl(l.to_string(), lvl_style(l as usize, enc_name(&format!("{estyle}{l}")))));
                 }
                 let mut lv: Vec<u8> = d.from_styles.iter().map(|x| x.1).collect();
                 lv.sort();
@@ -447,7 +452,7 @@ impl<'a> W<'a> {
                 }
             }
             IndexKind::Bibliography => {}
-            _ => o.push_str(&tpl(if matches!(d.kind, IndexKind::Alphabetical | IndexKind::User) { "1".into() } else { String::new() }, enc_name(&format!("{estyle}1")))),
+            _ => o.push_str(&tpl(if matches!(d.kind, IndexKind::Alphabetical | IndexKind::User) { "1".into() } else { String::new() }, lvl_style(1, enc_name(&format!("{estyle}1"))))),
         }
         o.push_str(&format!("</{tag}>"));
         o
@@ -707,14 +712,46 @@ impl<'a> W<'a> {
         Some(self.auto.get("T", "text", &cs, "", &inner))
     }
 
-    fn annotation_xml(&self, id: u32) -> String {
-        let Some(c) = self.doc.comments.iter().find(|c| c.id == id) else { return String::new() };
-        let paras = |t: &str| -> String { t.split('\n').map(|l| format!("<text:p text:style-name=\"Standard\">{}</text:p>", self.plain_text(l))).collect() };
+    /// Absatz eines Kommentars mit Marken als `text:p` mit `text:span` (Fett, Kursiv, Unterstrichen als automatische Vorlagen).
+    fn comment_para_xml(&mut self, line: &str) -> String {
+        use crate::ownwrite::richtext;
+        let mut o = String::new();
+        for sp in richtext::parse(line) {
+            let mut prev = true;
+            let t = text_xml(&sp.text, &mut prev);
+            if !(sp.bold || sp.italic || sp.underline) {
+                o.push_str(&t);
+                continue;
+            }
+            let mut inner = String::from("<style:text-properties");
+            if sp.bold {
+                inner.push_str(" fo:font-weight=\"bold\" style:font-weight-asian=\"bold\" style:font-weight-complex=\"bold\"");
+            }
+            if sp.italic {
+                inner.push_str(" fo:font-style=\"italic\" style:font-style-asian=\"italic\" style:font-style-complex=\"italic\"");
+            }
+            if sp.underline {
+                inner.push_str(" style:text-underline-style=\"solid\" style:text-underline-width=\"auto\" style:text-underline-color=\"font-color\"");
+            }
+            inner.push_str("/>");
+            let name = self.auto.get("T", "text", "", "", &inner);
+            o.push_str(&format!("<text:span text:style-name=\"{name}\">{t}</text:span>"));
+        }
+        // Absatzvorlage „Kommentar“ (falls das Dokument sie hat)
+        let sn = if self.doc.styles.para_style("Kommentar").is_some() { odf_name(Fam::Para, "Kommentar") } else { "Standard".to_string() };
+        format!("<text:p text:style-name=\"{sn}\">{o}</text:p>")
+    }
+
+    fn annotation_xml(&mut self, id: u32) -> String {
+        let Some(c) = self.doc.comments.iter().find(|c| c.id == id).cloned() else { return String::new() };
+        let paras = |me: &mut Self, t: &str| -> String { t.split('\n').map(|l| me.comment_para_xml(l)).collect() };
         let name = format!("__Annotation__{id}");
         let date = |t: &str| if t.is_empty() { String::new() } else { format!("<dc:date>{}</dc:date>", esc(&iso_out(t))) };
-        let mut o = format!("<office:annotation office:name=\"{name}\"{}><dc:creator>{}</dc:creator>{}{}</office:annotation>", if c.done { " loext:resolved=\"true\"" } else { "" }, esc(&c.author), date(&c.time), paras(&crate::ownwrite::richtext::plain(&c.text)));
+        let body = paras(self, &c.text);
+        let mut o = format!("<office:annotation office:name=\"{name}\"{}><dc:creator>{}</dc:creator>{}{}</office:annotation>", if c.done { " loext:resolved=\"true\"" } else { "" }, esc(&c.author), date(&c.time), body);
         for (i, r) in c.replies.iter().enumerate() {
-            o.push_str(&format!("<office:annotation office:name=\"{name}_r{i}\" loext:parent=\"{name}\"><dc:creator>{}</dc:creator>{}{}</office:annotation>", esc(&r.author), date(&r.time), paras(&crate::ownwrite::richtext::plain(&r.text))));
+            let body = paras(self, &r.text);
+            o.push_str(&format!("<office:annotation office:name=\"{name}_r{i}\" loext:parent=\"{name}\"><dc:creator>{}</dc:creator>{}{}</office:annotation>", esc(&r.author), date(&r.time), body));
         }
         o
     }
@@ -825,6 +862,7 @@ impl<'a> W<'a> {
             Field::Ref { target, show } => {
                 let fmt = match show {
                     RefShow::Page => "page",
+                    RefShow::PageStyle => "page-style",
                     RefShow::Number => "chapter",
                     RefShow::Text => "text",
                     RefShow::Label => "category-and-value",
@@ -1067,6 +1105,9 @@ impl<'a> W<'a> {
         }
         if f.wrap_first {
             o.push_str(&a("od:wrap-first", "true"));
+        }
+        if !f.style.is_empty() {
+            o.push_str(&a("od:frame-style", &f.style));
         }
         if f.group != 0 {
             o.push_str(&a("od:group", &f.group.to_string()));
@@ -1421,6 +1462,14 @@ impl<'a> W<'a> {
             if !s.next.is_empty() {
                 at.push_str(&a("style:next-style-name", &odf_name(Fam::Para, &s.next)));
             }
+            if s.auto_update {
+                at.push_str(" style:auto-update=\"true\"");
+            }
+            if !s.conds.is_empty() {
+                if let Ok(j) = serde_json::to_string(&s.conds) {
+                    at.push_str(&a("od:conds", &j));
+                }
+            }
             let class = match s.cat {
                 StyleCat::Text => "text",
                 StyleCat::Chapter => "chapter",
@@ -1457,6 +1506,9 @@ impl<'a> W<'a> {
             if !s.parent.is_empty() {
                 at.push_str(&a("style:parent-style-name", &odf_name(Fam::Char, &s.parent)));
             }
+            if s.auto_update {
+                at.push_str(" style:auto-update=\"true\"");
+            }
             let inner = text_props_xml(&s.c, None, &mut self.fonts);
             st.push_str(&if inner.is_empty() { format!("<style:style{at}/>") } else { format!("<style:style{at}>{inner}</style:style>") });
         }
@@ -1471,7 +1523,15 @@ impl<'a> W<'a> {
                 Anchor::Page => "page",
                 Anchor::Frame => "frame",
             };
-            st.push_str(&format!("<style:style style:name=\"{}\"{} style:family=\"graphic\" style:parent-style-name=\"Graphics\"><style:graphic-properties text:anchor-type=\"{anchor}\"{g}/></style:style>", odf_name(Fam::Frame, &s.name), display_attr(Fam::Frame, &s.name)));
+            let mut ext = String::new();
+            if !s.parent.is_empty() {
+                ext.push_str(&a("od:frame-parent", &odf_name(Fam::Frame, &s.parent)));
+                ext.push_str(&a("od:frame-own", &s.own.to_string()));
+            }
+            if s.hidden {
+                ext.push_str(" od:frame-hidden=\"true\"");
+            }
+            st.push_str(&format!("<style:style style:name=\"{}\"{} style:family=\"graphic\" style:parent-style-name=\"Graphics\"{ext}><style:graphic-properties text:anchor-type=\"{anchor}\"{g}/></style:style>", odf_name(Fam::Frame, &s.name), display_attr(Fam::Frame, &s.name)));
         }
         let cname = |n: &str| odf_name(Fam::Char, n);
         for l in &doc.styles.list {
@@ -1633,6 +1693,9 @@ impl<'a> W<'a> {
         }
         if let Some(m) = &doc.merge {
             extra.insert("merge".into(), serde_json::to_value(m).unwrap_or_default());
+        }
+        if !doc.bookmark_props.is_empty() {
+            extra.insert("bookmark_props".into(), serde_json::to_value(&doc.bookmark_props).unwrap_or_default());
         }
         if !doc.set.protect.is_empty() {
             extra.insert("protect".into(), serde_json::Value::String(doc.set.protect.clone()));

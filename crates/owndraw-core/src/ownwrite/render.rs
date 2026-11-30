@@ -269,6 +269,19 @@ fn text_at(ops: &mut Vec<VOp>, s: &str, x: f32, base: f32, size: f32, color: u32
     fill(ops, glyph_path(&pos, font, size, base, 1.0), color);
 }
 
+/// Text in wählbarem Schnitt; liefert die Breite.
+fn text_at_style(ops: &mut Vec<VOp>, s: &str, x: f32, base: f32, size: f32, color: u32, bold: bool, italic: bool) -> f32 {
+    let font = FontKey { fam: Family::Sans, bold, italic };
+    let mut pen = x;
+    let pos: Vec<(char, f32)> = s.chars().map(|ch| {
+        let p = pen;
+        pen += fonts::advance(font, ch, size);
+        (ch, p)
+    }).collect();
+    fill(ops, glyph_path(&pos, font, size, base, 1.0), color);
+    pen - x
+}
+
 fn text_width(s: &str, size: f32) -> f32 {
     fonts::width(FontKey { fam: Family::Sans, bold: false, italic: false }, s, size)
 }
@@ -323,6 +336,23 @@ fn control_ops(doc: &Doc, ops: &mut Vec<VOp>, c: &Control, r: &Rect, imgs: &Imag
         clipped(ops, r.x + 1.0, r.x + rw - 1.0, &|ops| {
             if v.is_empty() {
                 text_at(ops, &c.label, r.x + 3.0, base, size, HINT);
+            } else if c.kind == ControlKind::Rich && !c.rich.is_empty() {
+                // formatierter Inhalt: Fett, Kursiv, Unterstrichen
+                let lh = size * 1.25;
+                for (k, ln) in super::forms::rich_lines(c).iter().enumerate() {
+                    let y = r.y + 2.0 + asc.min(size) + k as f32 * lh;
+                    if y > r.bottom() {
+                        break;
+                    }
+                    let mut x = r.x + 3.0;
+                    for sp in ln {
+                        let wd = text_at_style(ops, &sp.text, x, y, size, ink, sp.bold, sp.italic);
+                        if sp.underline {
+                            rect_op(ops, x, y + 1.2, x + wd, y + 1.2 + (size / 16.0).max(0.5), ink);
+                        }
+                        x += wd;
+                    }
+                }
             } else if c.kind == ControlKind::Rich || !line1 {
                 let lh = size * 1.25;
                 for (k, ln) in v.lines().enumerate() {
@@ -463,6 +493,39 @@ fn control_ops(doc: &Doc, ops: &mut Vec<VOp>, c: &Control, r: &Rect, imgs: &Imag
         }
         ControlKind::Label => {
             clipped(ops, r.x, r.right(), &|ops| text_at(ops, &caption, r.x, base, size, ink));
+        }
+        ControlKind::Table => {
+            boxed(ops);
+            let cols = super::forms::table_cols(c);
+            let rows = super::forms::table_rows(c);
+            let rh = super::forms::TABLE_ROW_H;
+            let cw = r.w / cols as f32;
+            let ts = size.min(rh * 0.72);
+            // Titelzeile
+            rect_op(ops, r.x + 0.5, r.y + 0.5, r.right() - 0.5, (r.y + rh).min(r.bottom() - 0.5), 0xFFE5E7EB);
+            for k in 0..cols {
+                let x0 = r.x + cw * k as f32;
+                if k > 0 {
+                    rect_op(ops, x0 - 0.3, r.y + 0.5, x0 + 0.3, r.bottom() - 0.5, 0xFFD1D5DB);
+                }
+                let t = super::forms::table_col_title(c, k);
+                clipped(ops, x0 + 1.0, x0 + cw - 1.0, &|ops| {
+                    text_at_style(ops, &t, x0 + 3.0, r.y + rh * 0.5 + ts * 0.35, ts, ink, true, false);
+                });
+            }
+            for (i, row) in rows.iter().enumerate() {
+                let y0 = r.y + rh * (i as f32 + 1.0);
+                if y0 + rh * 0.5 > r.bottom() {
+                    break;
+                }
+                rect_op(ops, r.x + 0.5, y0 - 0.3, r.right() - 0.5, y0 + 0.3, 0xFFD1D5DB);
+                for (k, cell) in row.iter().enumerate() {
+                    let x0 = r.x + cw * k as f32;
+                    clipped(ops, x0 + 1.0, x0 + cw - 1.0, &|ops| {
+                        text_at_style(ops, cell, x0 + 3.0, y0 + rh * 0.5 + ts * 0.35, ts, ink, false, false);
+                    });
+                }
+            }
         }
     }
 }
@@ -616,8 +679,27 @@ pub fn pdf(doc: &Doc, lay: &Layout, title: &str, imgs: &Images) -> Vec<u8> {
 
 /// PDF einer Auswahl von Seiten (Nummern ab 0; ungültige werden übergangen).
 pub fn pdf_pages(doc: &Doc, lay: &Layout, title: &str, imgs: &Images, pages: &[usize]) -> Vec<u8> {
-    let v: Vec<(Vec<VOp>, f32, f32)> = pages.iter().filter_map(|&i| paper_ops(doc, lay, i, imgs)).collect();
+    let v: Vec<(Vec<VOp>, f32, f32)> = pages.iter().filter_map(|&i| paper_ops(doc, lay, i, imgs).map(|p| feed_page(doc, lay, i, p))).collect();
     crate::export::pdfv::pdf(&v, false, title)
+}
+
+/// Einzug in den Drucker (Seitenvorlage: Drehung und Versatz, z. B. Briefumschlag): Die Seite wird im PDF gedreht und
+/// verschoben, damit sie so im Drucker liegt. Ohne diese Angaben unverändert.
+fn feed_page(doc: &Doc, lay: &Layout, i: usize, page: (Vec<VOp>, f32, f32)) -> (Vec<VOp>, f32, f32) {
+    let (ops, w, h) = page;
+    let Some(ps) = lay.pages.get(i).and_then(|p| doc.styles.page_style(&p.style)) else { return (ops, w, h) };
+    let (rot, dx, dy) = (ps.p.feed_rot % 360, if ps.p.feed_dx.is_finite() { ps.p.feed_dx } else { 0.0 }, if ps.p.feed_dy.is_finite() { ps.p.feed_dy } else { 0.0 });
+    if rot == 0 && dx == 0.0 && dy == 0.0 {
+        return (ops, w, h);
+    }
+    let shift = Transform::from_translate(dx, dy);
+    let (turn, nw, nh) = match rot {
+        90 => (Transform::from_row(0.0, 1.0, -1.0, 0.0, h, 0.0), h, w),
+        180 => (Transform::from_row(-1.0, 0.0, 0.0, -1.0, w, h), w, h),
+        270 => (Transform::from_row(0.0, -1.0, 1.0, 0.0, 0.0, w), h, w),
+        _ => (Transform::identity(), w, h),
+    };
+    (objects::transform_ops(ops, shift.post_concat(turn)), nw, nh)
 }
 
 /// SVG einer Seite (mit weißem Papier).

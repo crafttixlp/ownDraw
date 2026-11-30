@@ -1507,6 +1507,96 @@ impl<'a> Dlg<'a> {
 
 // ------------------------------------------------------------------------------------------------ Tests
 
+/// Bearbeitungspuffer mit Auszeichnung je Zeichen (Kommentare, Rich-Text-Inhaltssteuerelement). Gespeichert wird als
+/// Text mit Marken (`[b]…[/b]`), siehe `richtext`.
+#[derive(Clone, Debug, Default)]
+pub struct RichBuf {
+    pub text: String,
+    pub fm: Vec<u8>,
+    /// Zuletzt gesehene Auswahl (Zeichenstellen).
+    pub sel: (usize, usize),
+}
+
+impl RichBuf {
+    pub fn from_markup(s: &str) -> Self {
+        let (text, fm) = owndraw_core::ownwrite::richtext::to_chars(s);
+        RichBuf { text, fm, sel: (0, 0) }
+    }
+
+    pub fn markup(&self) -> String {
+        owndraw_core::ownwrite::richtext::from_chars(&self.text, &self.fm)
+    }
+}
+
+/// Mehrzeiliges Bearbeitungsfeld mit Knöpfen Fett, Kursiv, Unterstrichen, die die Auszeichnung der markierten Stelle
+/// umschalten. Der Text erscheint im Feld schon formatiert (Fett: Farbe und weiterer Abstand, weil die
+/// Oberflächenschrift keinen Fettschnitt hat). Rückgabe: Antwort des Textfelds.
+pub fn rich_edit(ui: &mut Ui, id: &str, buf: &mut RichBuf, hint: &str, rows: usize) -> Response {
+    use owndraw_core::ownwrite::richtext as rt;
+    let old = buf.text.clone();
+    let fm = buf.fm.clone();
+    let (txt, strong) = (c(pal().text), ui.visuals().strong_text_color());
+    let mut layouter = move |ui: &Ui, text: &dyn egui::TextBuffer, wrap: f32| -> std::sync::Arc<egui::Galley> {
+        let text = text.as_str();
+        let mut job = egui::text::LayoutJob::default();
+        job.wrap.max_width = wrap;
+        let mut cur = String::new();
+        let mut cf = 0u8;
+        let flush = |job: &mut egui::text::LayoutJob, cur: &mut String, f: u8| {
+            if cur.is_empty() {
+                return;
+            }
+            let col = if f & rt::FETT != 0 { strong } else { txt };
+            let mut tf = egui::TextFormat::simple(FontId::proportional(fs::BODY), col);
+            tf.italics = f & rt::KURSIV != 0;
+            if f & rt::UNTERSTRICHEN != 0 {
+                tf.underline = Stroke::new(1.0, col);
+            }
+            if f & rt::FETT != 0 {
+                tf.extra_letter_spacing = 0.35;
+            }
+            job.append(cur, 0.0, tf);
+            cur.clear();
+        };
+        for (i, ch) in text.chars().enumerate() {
+            let f = fm.get(i).copied().unwrap_or(0);
+            if f != cf {
+                flush(&mut job, &mut cur, cf);
+                cf = f;
+            }
+            cur.push(ch);
+        }
+        flush(&mut job, &mut cur, cf);
+        ui.fonts_mut(|f| f.layout_job(job))
+    };
+    let r = ui.add(
+        TextEdit::multiline(&mut buf.text)
+            .id_salt(id)
+            .desired_width(f32::INFINITY)
+            .desired_rows(rows)
+            .layouter(&mut layouter)
+            .background_color(c(pal().sunken))
+            .hint_text(egui::RichText::new(hint).color(c(pal().disabled)))
+            .margin(Margin::symmetric(10, 6)),
+    );
+    field_stroke(ui, &r);
+    if buf.text != old {
+        buf.fm = rt::adjust(&old, &buf.text, &buf.fm);
+    }
+    if let Some(cr) = egui::text_edit::TextEditState::load(ui.ctx(), r.id).and_then(|st| st.cursor.char_range()) {
+        buf.sel = (cr.primary.index.0, cr.secondary.index.0);
+    }
+    ui.horizontal(|ui| {
+        for (label, bit) in [("Fett", rt::FETT), ("Kursiv", rt::KURSIV), ("Unterstrichen", rt::UNTERSTRICHEN)] {
+            if style::outline_btn(ui, label, 30.0).clicked() {
+                let (a, b) = (buf.sel.0.min(buf.sel.1), buf.sel.0.max(buf.sel.1));
+                rt::toggle_chars(&mut buf.fm, a, b, bit);
+            }
+        }
+    });
+    r
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

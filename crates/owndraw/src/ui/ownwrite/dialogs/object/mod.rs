@@ -120,6 +120,13 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
                 None => None,
             }
         }
+        Cmd::ControlWizard => match misc::ControlWizardDlg::new(w) {
+            Some(d) => Some(Box::new(d)),
+            None => {
+                sh.toast("Setze die Schreibmarke zuerst an ein Formularfeld.");
+                None
+            }
+        },
         Cmd::FormNavigator => Some(Box::new(form::NavigatorDlg::new(w))),
         Cmd::FormTabOrder => Some(Box::new(form::TabOrderDlg::new(w))),
         Cmd::FormProps => Some(Box::new(form::FormPropsDlg::new(w))),

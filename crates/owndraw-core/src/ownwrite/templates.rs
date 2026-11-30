@@ -102,7 +102,7 @@ fn pstyle(d: &mut Doc, name: &str, f: &dyn Fn(&mut ParaStyle)) {
 
 fn add_style(d: &mut Doc, name: &str, parent: &str, next: &str, c: CharProps, p: ParaProps) {
     d.styles.para.retain(|s| s.name != name);
-    d.styles.para.push(ParaStyle { name: name.into(), parent: parent.into(), next: next.into(), c, p, cat: StyleCat::Custom, user: true, hidden: false });
+    d.styles.para.push(ParaStyle { name: name.into(), parent: parent.into(), next: next.into(), c, p, cat: StyleCat::Custom, user: true, hidden: false, auto_update: false, conds: Vec::new() });
 }
 
 fn page(d: &mut Doc, f: &dyn Fn(&mut PageProps)) {

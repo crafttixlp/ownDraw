@@ -343,6 +343,17 @@ impl<'a> Rd<'a> {
             for tpl in s.children().filter(|c| c.is_element() && ln(*c).ends_with("-entry-template")) {
                 use crate::ownwrite::index::{default_structure, structure_text, Token};
                 let lvl = at_u::<usize>(tpl, "outline-level").unwrap_or(1).clamp(1, 10);
+                // eigene Absatzvorlage der Ebene (nicht die Standardvorlagen „… Verzeichnis N“)
+                if let Some(sn) = at(tpl, "style-name") {
+                    let name = self.map_style(Fam::Para, "paragraph", sn);
+                    let std = name.rsplit_once(' ').is_some_and(|(a, n)| a.to_lowercase().ends_with("verzeichnis") && n.parse::<u8>().is_ok());
+                    if !std && !name.is_empty() {
+                        while def.level_styles.len() < lvl {
+                            def.level_styles.push(String::new());
+                        }
+                        def.level_styles[lvl - 1] = name;
+                    }
+                }
                 let toks: Vec<Token> = tpl
                     .children()
                     .filter(|c| c.is_element())
@@ -365,6 +376,15 @@ impl<'a> Rd<'a> {
                 }
             }
             def.case_sensitive = at(s, "ignore-case") == Some("false");
+            if let Some(o) = at(s, "index-opts") {
+                let b: Vec<u8> = o.bytes().map(|c| c.wrapping_sub(b'0')).collect();
+                if b.len() == 4 {
+                    def.no_merge = b[0] == 1;
+                    def.pages_ff = b[1] == 1;
+                    def.key_case = b[2].min(2);
+                    def.keys_as_entries = b[3] == 1;
+                }
+            }
             if kind == IndexKind::Objects {
                 def.objects = [at(s, "use-math-objects") == Some("true"), at(s, "use-chart-objects") == Some("true"), at(s, "use-draw-objects") == Some("true")];
             }
@@ -761,12 +781,31 @@ impl<'a> Rd<'a> {
         pb.inline(Inline::Note(id), &m);
     }
 
+    /// Absatz eines Kommentars als Text mit Marken (`[b]`, `[i]`, `[u]`): Fett, Kursiv und Unterstrichen bleiben erhalten.
+    fn markup(&mut self, p: N<'a>) -> String {
+        let mut sub = Pb::new();
+        self.inline_children(p, &Attr::default(), &mut sub);
+        let spans: Vec<crate::ownwrite::richtext::Span> = sub
+            .runs
+            .iter()
+            .filter(|r| r.a.inl.is_none())
+            .map(|r| crate::ownwrite::richtext::Span {
+                text: r.t.clone(),
+                bold: r.a.p.bold == Some(true),
+                italic: r.a.p.italic == Some(true),
+                underline: r.a.p.underline.is_some_and(|u| u != crate::ownwrite::LineKind::None),
+            })
+            .collect();
+        crate::ownwrite::richtext::join(&spans)
+    }
+
     fn annotation(&mut self, n: N<'a>, a: &Attr, pb: &mut Pb) {
         let name = at(n, "name").unwrap_or("").to_string();
         let txt = |t: &str| child(n, t).map(|x| x.text().unwrap_or("").trim().to_string()).unwrap_or_default();
         let author = txt("creator");
         let time = iso_in(&txt("date"));
-        let text = n.children().filter(|c| c.is_element() && matches!(ln(*c), "p" | "h")).map(|p| self.plain(p)).collect::<Vec<_>>().join("\n");
+        let paras: Vec<N<'a>> = n.children().filter(|c| c.is_element() && matches!(ln(*c), "p" | "h")).collect();
+        let text = paras.into_iter().map(|p| self.markup(p)).collect::<Vec<_>>().join("\n");
         if let Some(parent) = at(n, "parent").and_then(|p| self.ann_by_name.get(p)).copied() {
             if let Some(c) = self.doc.comments.get_mut(parent) {
                 c.replies.push(Reply { author, time, text });
@@ -852,6 +891,7 @@ impl<'a> Rd<'a> {
     fn ref_show(f: Option<&str>) -> RefShow {
         match f {
             Some("page") => RefShow::Page,
+            Some("page-style") => RefShow::PageStyle,
             Some("value") | Some("number") | Some("number-no-context") | Some("number-all-superior") | Some("chapter") => RefShow::Number,
             Some("category-and-value") => RefShow::Label,
             Some("caption") => RefShow::Caption,
@@ -1322,6 +1362,7 @@ impl<'a> Rd<'a> {
             _ => None,
         };
         f.wrap_first = g.g("wrap-first") == Some("true");
+        f.style = g.g("frame-style").unwrap_or("").to_string();
         f.group = g.g("group").and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0);
         f.line = match g.g("line-style") {
             Some("dashed") => StrokeStyle::Dashed,

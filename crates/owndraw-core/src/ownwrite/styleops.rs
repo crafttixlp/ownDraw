@@ -294,8 +294,11 @@ pub fn new_style(doc: &mut Doc, kind: StyleKind, name: &str, parent: &str) -> Re
             doc.styles.list.push(ListStyle { name, levels, user: true, hidden: false });
         }
         StyleKind::Frame => {
-            let base = doc.styles.frame_style(parent).cloned().unwrap_or_default();
-            doc.styles.frame.push(FrameStyle { name, user: true, ..base });
+            // „Neu auf dieser Basis“: verknüpft, alle Werte kommen zunächst von der Basis
+            let base = doc.styles.frame_style_resolved(parent).unwrap_or_default();
+            let link = if doc.styles.frame_style(parent).is_some() { parent.to_string() } else { String::new() };
+            let own = 0;
+            doc.styles.frame.push(FrameStyle { name, user: true, hidden: false, parent: link, own, ..base });
         }
         StyleKind::Table => {
             let base = doc.styles.table_style(if has { parent } else { "Standard" }).cloned().unwrap_or_default();
@@ -339,7 +342,7 @@ pub fn new_from_selection(doc: &mut Doc, kind: StyleKind, name: &str, pos: Pos) 
         StyleKind::Para => {
             let (props, keep) = split_breaks(&para.p);
             let c = common_char(&para);
-            doc.styles.para.push(ParaStyle { name: name.clone(), parent: para.style.clone(), next: String::new(), c: c.clone(), p: props, cat: StyleCat::Custom, user: true, hidden: false });
+            doc.styles.para.push(ParaStyle { name: name.clone(), parent: para.style.clone(), next: String::new(), c: c.clone(), p: props, cat: StyleCat::Custom, user: true, hidden: false, auto_update: false, conds: Vec::new() });
             if let Some(p) = doc.para_mut(pos) {
                 p.style = name;
                 p.p = keep;
@@ -351,7 +354,7 @@ pub fn new_from_selection(doc: &mut Doc, kind: StyleKind, name: &str, pos: Pos) 
         }
         StyleKind::Char => {
             let a = para.attr_at(pos.o);
-            doc.styles.chr.push(CharStyle { name, parent: if exists(doc, StyleKind::Char, &a.cs) { a.cs.clone() } else { String::new() }, c: a.p, user: true, hidden: false });
+            doc.styles.chr.push(CharStyle { name, parent: if exists(doc, StyleKind::Char, &a.cs) { a.cs.clone() } else { String::new() }, c: a.p, user: true, hidden: false, auto_update: false });
         }
         StyleKind::Page => {
             let cur = some_str(&para.p.page_style).map(String::from).or_else(|| Some(doc.styles.para_fmt(&para).page_style).filter(|s| !s.is_empty())).or_else(|| if pos.s == BODY && pos.b == 0 { Some(doc.set.first_page_style.clone()) } else { None }).unwrap_or_else(|| "Standard".into());
@@ -366,7 +369,7 @@ pub fn new_from_selection(doc: &mut Doc, kind: StyleKind, name: &str, pos: Pos) 
         }
         StyleKind::Frame => {
             let base = match doc.owner(pos.s) {
-                Owner::Frame(id) => doc.frames.get(&id).map(|f| FrameStyle { name: String::new(), anchor: f.anchor, wrap: f.wrap, halign: f.halign, valign: f.valign, margin: f.margin, borders: f.borders, bg: f.bg, user: true }),
+                Owner::Frame(id) => doc.frames.get(&id).map(|f| FrameStyle { name: String::new(), anchor: f.anchor, wrap: f.wrap, halign: f.halign, valign: f.valign, margin: f.margin, borders: f.borders, bg: f.bg, user: true, x: f.x, y: f.y, parent: String::new(), own: 0, hidden: false }),
                 _ => None,
             };
             let base = base.or_else(|| doc.styles.frame_style("Rahmen").cloned()).unwrap_or_default();
@@ -436,6 +439,63 @@ pub fn update_from_selection(doc: &mut Doc, kind: StyleKind, name: &str, pos: Po
         p.normalize();
     }
     true
+}
+
+/// Bedingte Absatzvorlage: Die Vorlage, die für den Absatz `b` der Story `s` tatsächlich gilt (`None` = die eigene).
+/// Die erste passende Bedingung der Vorlage gewinnt; die Zielvorlage muss es geben und wird nicht weiter aufgelöst.
+pub fn cond_style(doc: &Doc, s: u32, p: &Para) -> Option<String> {
+    let st = doc.styles.para_style(&p.style)?;
+    if st.conds.is_empty() {
+        return None;
+    }
+    let (root, owner) = doc.root_owner(s);
+    let direct_cell = matches!(doc.owner(s), Owner::Cell { .. });
+    let _ = root;
+    for c in &st.conds {
+        let hit = match c.ctx {
+            CondCtx::Table => direct_cell,
+            CondCtx::Header => matches!(owner, Owner::Header(_)),
+            CondCtx::Footer => matches!(owner, Owner::Footer(_)),
+            CondCtx::Footnote => matches!(owner, Owner::Note(_)),
+            CondCtx::Frame => matches!(owner, Owner::Frame(_)),
+            CondCtx::Section => p.sec != 0,
+            CondCtx::Outline => {
+                let f = doc.styles.para_fmt(p);
+                f.outline_level == c.level.clamp(1, 10)
+            }
+            CondCtx::List => !doc.styles.para_fmt(p).list.is_empty(),
+        };
+        if hit && !c.style.is_empty() && c.style != p.style && doc.styles.para_style(&c.style).is_some() {
+            return Some(c.style.clone());
+        }
+    }
+    None
+}
+
+/// „Automatisch aktualisieren“: Nach direkter Formatierung der Absätze zwischen `a` und `b` übernehmen Absatz- und
+/// Zeichenvorlagen mit dem Schalter die Formatierung. Rückgabe: Anzahl aktualisierter Vorlagen.
+pub fn auto_update(doc: &mut Doc, a: Pos, b: Pos) -> usize {
+    let (a, b) = ordered(a, b);
+    let mut n = 0;
+    for (s, k, _, _) in super::edit::deep_paras(doc, a, b) {
+        let Some(p) = doc.stories.get(&s).and_then(|st| st.para(k)).cloned() else { continue };
+        if doc.styles.para_style(&p.style).is_some_and(|x| x.auto_update) && update_from_selection(doc, StyleKind::Para, &p.style, Pos::new(s, k, 0)) {
+            n += 1;
+        }
+        let mut done: Vec<String> = Vec::new();
+        let mut off = 0;
+        for r in &p.runs {
+            let cs = &r.a.cs;
+            off += r.len();
+            if !cs.is_empty() && !done.contains(cs) && doc.styles.char_style(cs).is_some_and(|x| x.auto_update) {
+                done.push(cs.clone());
+                if update_from_selection(doc, StyleKind::Char, cs, Pos::new(s, k, off)) {
+                    n += 1;
+                }
+            }
+        }
+    }
+    n
 }
 
 // ---------------------------------------------------------------- Verweise umbiegen
@@ -676,7 +736,8 @@ pub fn set_hidden(doc: &mut Doc, kind: StyleKind, name: &str, hidden: bool) {
         StyleKind::Char => s.chr.iter_mut().filter(|x| x.name == name).for_each(|x| x.hidden = hidden),
         StyleKind::Page => s.page.iter_mut().filter(|x| x.name == name).for_each(|x| x.hidden = hidden),
         StyleKind::List => s.list.iter_mut().filter(|x| x.name == name).for_each(|x| x.hidden = hidden),
-        StyleKind::Frame | StyleKind::Table => {}
+        StyleKind::Frame => s.frame.iter_mut().filter(|x| x.name == name).for_each(|x| x.hidden = hidden),
+        StyleKind::Table => {}
     }
 }
 
@@ -808,6 +869,48 @@ mod tests {
         let mut d = Doc::new();
         d.story_mut(BODY).blocks = lines.iter().map(|t| Block::para(Para::with_text("Standard", t))).collect();
         d
+    }
+
+    #[test]
+    fn bedingte_vorlage_greift_im_zusammenhang() {
+        let mut d = doc_with(&["Text"]);
+        new_style(&mut d, StyleKind::Para, "Bedingt", "Textkörper").unwrap();
+        new_style(&mut d, StyleKind::Para, "In Tabelle", "Textkörper").unwrap();
+        new_style(&mut d, StyleKind::Para, "Ebene Zwei", "Textkörper").unwrap();
+        let st = d.styles.para.iter_mut().find(|s| s.name == "Bedingt").unwrap();
+        st.conds = vec![
+            StyleCond { ctx: CondCtx::Table, level: 1, style: "In Tabelle".into() },
+            StyleCond { ctx: CondCtx::Outline, level: 2, style: "Ebene Zwei".into() },
+            StyleCond { ctx: CondCtx::Footnote, level: 1, style: "gibt es nicht".into() },
+        ];
+        let p = Para::with_text("Bedingt", "x");
+        // im Haupttext keine Bedingung
+        assert_eq!(cond_style(&d, BODY, &p), None);
+        // in einer Tabellenzelle
+        let at = Pos::body(0, 0);
+        insert_table(&mut d, at, 2, 2, &TableOpts::default());
+        let cell_story = d.stories.keys().copied().find(|s| matches!(d.owner(*s), Owner::Cell { .. })).unwrap();
+        assert_eq!(cond_style(&d, cell_story, &p).as_deref(), Some("In Tabelle"));
+        // unbekannte Zielvorlage wird übergangen; eigene Vorlage ohne Bedingung bleibt
+        assert_eq!(cond_style(&d, BODY, &Para::with_text("Standard", "x")), None);
+    }
+
+    #[test]
+    fn automatisch_aktualisieren_uebernimmt_formatierung() {
+        let mut d = doc_with(&["Eins"]);
+        new_style(&mut d, StyleKind::Para, "Auto", "Textkörper").unwrap();
+        d.styles.para.iter_mut().find(|s| s.name == "Auto").unwrap().auto_update = true;
+        d.story_mut(BODY).para_mut(0).unwrap().style = "Auto".into();
+        // direkte Absatzformatierung
+        super::super::edit::set_para(&mut d, Pos::body(0, 0), Pos::body(0, 0), &ParaProps { align: Some(Align::Center), ..Default::default() });
+        assert_eq!(auto_update(&mut d, Pos::body(0, 0), Pos::body(0, 0)), 1);
+        assert_eq!(d.styles.para_style("Auto").unwrap().p.align, Some(Align::Center));
+        assert_eq!(d.para(Pos::body(0, 0)).unwrap().p.align, None);
+        // ohne Schalter passiert nichts
+        d.styles.para.iter_mut().find(|s| s.name == "Auto").unwrap().auto_update = false;
+        super::super::edit::set_para(&mut d, Pos::body(0, 0), Pos::body(0, 0), &ParaProps { align: Some(Align::Right), ..Default::default() });
+        assert_eq!(auto_update(&mut d, Pos::body(0, 0), Pos::body(0, 0)), 0);
+        assert_eq!(d.para(Pos::body(0, 0)).unwrap().p.align, Some(Align::Right));
     }
 
     #[test]

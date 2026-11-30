@@ -1098,6 +1098,99 @@
           "text": "Ein vorhandener Literaturverweis lässt sich auf eine andere Quelle umstellen, oder die Angaben der Quelle werden geändert.",
           "how": ["Verzeichnis ▸ Literaturverweis bearbeiten (oder Doppelklick über Feldbefehl bearbeiten).", "Unter „Weitere Angaben“: Herausgeber, Zeitschrift, Reihe, Band, Monat, Auflage, Institution, ISBN, DOI und Anmerkung."],
           "covers": ["ownwrite:Literaturverweis bearbeiten"]
+        },
+        {
+          "id": "tx-formular-assistent",
+          "title": "Formular: Assistent, Tab-Reihenfolge, Datensätze und Tabellenfeld",
+          "text": "Das Formular lässt sich jetzt wie ein kleines Eingabeprogramm benutzen: Die Tabulatortaste springt durch die Felder, ein Assistent legt Listen und Gruppen Schritt für Schritt an, ein Tabellenfeld nimmt mehrere Zeilen auf, und eine Navigationsleiste blättert durch die Datensätze der Serienbrief-Datenquelle.",
+          "how": [
+            "Beim Ausfüllen springt die Tabulatortaste zum nächsten Steuerelement, Umschalt+Tab zum vorigen – in der Reihenfolge von Formular ▸ Aktivierungsreihenfolge. Nach dem letzten Feld geht es wieder von vorn los.",
+            "Formular ▸ Formular-Eigenschaften: „Im Entwurfsmodus öffnen“ schaltet beim Öffnen des Dokuments gleich den Entwurfsmodus ein (es erscheint kein Dialog). „Automatischer Steuerelement-Fokus“ setzt die Schreibmarke beim Öffnen und nach „Formular zurücksetzen“ in das erste Feld.",
+            "Im Entwurfsmodus lassen sich Steuerelemente mit der Maus verschieben; die Ziehpunkte am Rand ändern die Größe.",
+            "Das Steuerelement „Rich-Text“ kennt Fett, Kursiv und Unterstrichen mit eigener Leiste und speichert die Formatierung mit.",
+            "Formular ▸ Steuerelement-Assistent… führt bei Listenfeld, Kombinationsfeld und Gruppierung durch die Schritte „Einträge“, „Vorgabe“ und „Name“.",
+            "Formular ▸ Tabellen-Steuerelement fügt ein Raster mit Spaltentiteln ein; im Formular lassen sich Zellen ausfüllen und über „Zeile hinzufügen“ weitere Zeilen anhängen.",
+            "Formular ▸ Datensatz-Navigationsleiste blendet unter dem Formular eine Leiste mit Vor, Zurück, Erster und Letzter ein. Die Felder zeigen die Werte des Datensatzes aus der Serienbrief-Datenquelle; Eingaben werden zum Datensatz zurückgeschrieben."
+          ],
+          "covers": [
+            "ownwrite:Steuerelement-Assistent",
+            "ownwrite:Datensatz-Navigationsleiste",
+            "ownwrite:Tabellen-Steuerelement"
+          ]
+        },
+        {
+          "id": "tx-serienbrief-assistent",
+          "title": "Serienbrief-Assistent: Ausgangsdokument, Layout und Empfänger",
+          "text": "Der Serienbrief-Assistent hat jetzt sieben Schritte und führt vom Ausgangsdokument bis zur Ausgabe.",
+          "how": [
+            "Schritt 1 „Ausgangsdokument“: das aktuelle Dokument, eine Vorlage oder ein anderes Dokument als Grundlage des Serienbriefs wählen.",
+            "Schritt 4 „Layout“: Adressblock und Anrede lassen sich per Ziehen in der Seitenvorschau verschieben und links, zentriert oder rechts ausrichten.",
+            "Schritt 5 „Empfänger“: einzelne Empfänger ausschließen; sie fehlen dann in Vorschau und Ausgabe.",
+            "Schritt 6 „Vorschau“: mit den Pfeilen durch die Datensätze blättern und jeden fertigen Brief prüfen."
+          ],
+          "covers": [
+            "extra:serienbrief-assistent"
+          ]
+        },
+        {
+          "id": "tx-tabelle-plus",
+          "title": "Tabelle: Plus-Griff und Tabellenvorlagen mit Schrift",
+          "text": "Zeilen und Spalten lassen sich direkt am Tabellenrand ergänzen, und Tabellenvorlagen legen auch Schriftart und Schriftgröße fest.",
+          "how": [
+            "Fährst du mit der Maus an den Rand einer Tabelle, erscheint dort ein kleines Plus. Ein Klick fügt an dieser Stelle eine Zeile oder Spalte ein.",
+            "Format ▸ Vorlagen ▸ Tabellenvorlage bearbeiten: für Tabellenkörper und Kopfzeile lassen sich Schriftart und Schriftgröße (0 = wie der Text) einstellen."
+          ],
+          "covers": [
+            "extra:tabelle-plus-griff"
+          ]
+        },
+        {
+          "id": "tx-textmarke-umschlag",
+          "title": "Kennwort für Textmarken, Verzeichnisvorlagen und Umschlag einfügen",
+          "text": "Weitere Einstellungen für Textmarken, Verzeichnisse, Briefumschläge und Seitenvorlagen.",
+          "how": [
+            "Einfügen ▸ Textmarke: „Kennwort…“ schützt eine Textmarke. Löschen, Umbenennen und Ändern der Eigenschaften fragen danach.",
+            "Einfügen ▸ Verzeichnis ▸ Reiter „Vorlagen“: jeder Ebene eine eigene Absatzvorlage zuweisen.",
+            "Verzeichnis (Stichwortverzeichnis): „Gleiche Einträge nicht zusammenfassen“, „Aufeinanderfolgende Seiten als f. und ff.“, „Schlüssel als eigene Einträge“ und die Schreibweise (wie eingegeben, Anfangsbuchstabe groß, klein) wählbar.",
+            "Einfügen ▸ Briefumschlag: „In Dokument einfügen“ setzt den Umschlag auf eine erste Seite mit eigener Seitenvorlage vor den Text. Der Reiter „Drucker“ stellt Drehung (wirkt auf die Seitenlage im PDF), Versatz und Papierschacht ein.",
+            "Format ▸ Seite ▸ Papierschacht: der Schacht wird mit der Seitenvorlage gespeichert (ODT und DOCX)."
+          ],
+          "covers": [
+            "extra:textmarke-kennwort",
+            "extra:umschlag-einfuegen",
+            "extra:papierschacht"
+          ]
+        },
+        {
+          "id": "tx-vorlagen-mehr",
+          "title": "Vorlagen: Bedingung, Automatik, Rahmenvorlagen und Zeichenmerkmale",
+          "text": "Absatz-, Zeichen- und Rahmenvorlagen können mehr, als nur Formatierung zu sammeln.",
+          "how": [
+            "Absatzvorlage bearbeiten ▸ Karte „Bedingung“: Steht ein Absatz in Tabelle, Kopf- oder Fußzeile, Fußnote, Rahmen, Bereich, einer Gliederungsebene oder Liste, gilt statt der Vorlage die gewählte andere Vorlage. Die erste passende Zeile gewinnt.",
+            "Karte „Verwalten“: „Automatisch aktualisieren“ übernimmt direkte Formatierung von Absätzen oder Text mit dieser Vorlage in die Vorlage.",
+            "Rahmenvorlagen lassen sich mit einer Basis verknüpfen: Mit Haken „Eigener Wert“ gilt der eigene Wert, sonst der der Basis. Verankerung, Ausrichtung und Abstand stehen in der Vorlage. Rahmen merken sich ihre Vorlage (Seitenleiste markiert sie, Objekteigenschaften zeigen „Verknüpft mit“); ändert sich die Vorlage, folgen Rahmen, die den Wert nicht selbst abgeändert haben. Rahmenvorlagen lassen sich ausblenden.",
+            "Die Absatzvorlage „Kommentar“ gibt Kommentartexten ihr Aussehen; Kommentare behalten Fett, Kursiv und Unterstrichen auch in ODT und DOCX.",
+            "Format ▸ Zeichen ▸ „Asiatisches Layout“: „Zwei Zeilen in einer“ setzt markierten Text in halber Größe auf zwei Zeilen, auf Wunsch mit Klammern.",
+            "Format ▸ Zeichen ▸ „Merkmale“: Ligaturen (fi, fl), Brüche (1/2, 1/4, 3/4) und Tabellenziffern. Die mitgelieferten Schriften haben keine OpenType-Merkmalstabellen; der Satz bildet diese Merkmale aus den vorhandenen Zeichen."
+          ],
+          "covers": [
+            "extra:vorlage-bedingung",
+            "extra:vorlage-automatisch",
+            "extra:rahmenvorlage-verknuepft",
+            "extra:zeichen-zweizeilig",
+            "extra:zeichen-merkmale"
+          ]
+        },
+        {
+          "id": "tx-querverweis-seitenvorlage",
+          "title": "Querverweis „Seite (wie Seitenvorlage)“",
+          "text": "Im Dialog „Querverweis“ gibt es neben „Seite“ (einfache Zahl) das Format „Seite (wie Seitenvorlage)“: Es zeigt die Seitenzahl im Zahlenformat der Seitenvorlage des Ziels, zum Beispiel „iv“ bei römischer Nummerierung.",
+          "how": [
+            "Einfügen ▸ Querverweis ▸ Darstellung „Seite (wie Seitenvorlage)“ wählen."
+          ],
+          "covers": [
+            "extra:querverweis-seitenvorlage"
+          ]
         }
       ]
     },

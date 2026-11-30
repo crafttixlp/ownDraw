@@ -69,6 +69,8 @@ pub struct FramePropsDlg {
     text_h: f32,
     fill_tr: f32,
     taken: Vec<String>,
+    /// Aufgelöste Rahmenvorlagen (für die Auswahl der verknüpften Vorlage).
+    fstyles: Vec<owndraw_core::ownwrite::style::FrameStyle>,
     tex: Cache,
 }
 
@@ -109,7 +111,7 @@ impl FramePropsDlg {
             tabs.push(Tab::Cols);
         }
         tabs.extend([Tab::Extra, Tab::Link]);
-        let mut d = FramePropsDlg { id, at: super::ins_pos(w), title, orig: f.clone(), f, tab: 0, tabs, ratio: 1.0, rel_w: false, rel_h: false, text_w, text_h, fill_tr: 0.0, taken, tex: None };
+        let mut d = FramePropsDlg { id, at: super::ins_pos(w), title, orig: f.clone(), f, tab: 0, tabs, ratio: 1.0, rel_w: false, rel_h: false, text_w, text_h, fill_tr: 0.0, taken, fstyles: w.d.styles.frame.iter().filter_map(|s| w.d.styles.frame_style_resolved(&s.name)).collect(), tex: None };
         d.sync();
         d
     }
@@ -145,6 +147,37 @@ impl FramePropsDlg {
     fn tab_pos(&mut self, ui: &mut Ui) {
         let img = matches!(self.f.kind, FrameKind::Image(_));
         let text = matches!(self.f.kind, FrameKind::Text { .. });
+        if !self.fstyles.is_empty() {
+            wd::group(ui, "Rahmenvorlage", |ui| {
+                let cur = self.f.style.clone();
+                let mut names: Vec<String> = self.fstyles.iter().filter(|s| !s.hidden || s.name == cur).map(|s| s.name.clone()).collect();
+                names.sort_by_key(|n| n.to_lowercase());
+                let mut pick = cur.clone();
+                wd::row(ui, "Verknüpft mit", |ui| super::super::format::name_combo(ui, "w-fp-style", &mut pick, &names, "Keine"));
+                if pick != cur {
+                    match self.fstyles.iter().find(|s| s.name == pick).cloned() {
+                        Some(st) => {
+                            // Werte der Vorlage übernehmen (sichtbar in den Reitern); abweichende Werte danach bleiben eigene
+                            self.f.style = st.name.clone();
+                            self.f.anchor = st.anchor;
+                            self.f.wrap = st.wrap;
+                            self.f.halign = st.halign;
+                            self.f.valign = st.valign;
+                            self.f.margin = st.margin;
+                            self.f.borders = st.borders;
+                            self.f.bg = st.bg;
+                            self.f.x = st.x;
+                            self.f.y = st.y;
+                        }
+                        None => self.f.style.clear(),
+                    }
+                }
+                if let Some(st) = self.fstyles.iter().find(|s| s.name == self.f.style) {
+                    let diff = self.f.anchor != st.anchor || self.f.wrap != st.wrap || self.f.halign != st.halign || self.f.valign != st.valign || self.f.margin != st.margin || self.f.borders != st.borders || self.f.bg != st.bg || self.f.x != st.x || self.f.y != st.y;
+                    wd::hint(ui, if diff { "Einige Werte weichen von der Vorlage ab und bleiben bei Änderungen der Vorlage erhalten." } else { "Alle Werte kommen aus der Vorlage; Änderungen der Vorlage wirken hier." });
+                }
+            });
+        }
         wd::group(ui, "Größe", |ui| {
             wd::row(ui, "Breite", |ui| {
                 if self.rel_w {

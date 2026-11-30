@@ -204,6 +204,8 @@ pub enum Pick {
     SectionLink(u32),
     /// Konkordanzdatei für den Verzeichnisdialog.
     Concordance,
+    /// Anderes Dokument als Ausgangsdokument des Serienbriefs (ersetzt den Text, die Datenquelle bleibt).
+    MergeBase,
 }
 
 /// Zuletzt gewählte Einstellungen für Export und Druck.
@@ -339,12 +341,14 @@ pub fn merge_mails(w: &Writer, to_field: &str, subject: &str, from: &str, range:
     let mut out = Vec::new();
     for i in a..b.max(a) {
         let to = data.rows.get(i).and_then(|r| r.get(ti)).map(|s| s.trim().to_string()).unwrap_or_default();
-        if to.is_empty() {
+        // ausgeschlossene Empfänger bekommen keine E-Mail
+        if to.is_empty() || data.skip.contains(&i) {
             continue;
         }
         let mut d = w.d.clone();
         if let Some(m) = d.merge.as_mut() {
             m.rows = vec![m.rows[i].clone()];
+            m.skip.clear();
         }
         let text = mailout::doc_text(&owndraw_core::ownwrite::merge::merge_all(&d));
         out.push((format!("{:03} {}.eml", i + 1, mailout::safe_name(&to)), mailout::eml(from, &to, subject, &text)));
@@ -597,6 +601,27 @@ pub fn insert_doc(w: &mut Writer, other: Doc, imgs: Images, now: f64) {
     w.changed(now);
 }
 
+/// Ersetzt den ganzen Inhalt durch `other` (Ausgangsdokument des Serienbriefs); die Datenquelle des Serienbriefs bleibt.
+/// Ein Rückgängig-Schritt.
+pub fn replace_base(w: &mut Writer, other: Doc, imgs: Images, now: f64) {
+    let mut nd = other;
+    for fr in nd.frames.values_mut() {
+        if let FrameKind::Image(im) = &mut fr.kind {
+            if let Some(bytes) = imgs.get(&im.file) {
+                let ext = ext_of(&im.file);
+                im.file = w.doc.images.add(bytes.clone(), if ext.is_empty() { "png" } else { &ext });
+            }
+        }
+    }
+    w.begin(Edit::Other, now);
+    nd.merge = w.d.merge.take();
+    nd.repair();
+    w.d = nd;
+    let p = owndraw_core::ownwrite::nav::story_start(&w.d, owndraw_core::ownwrite::BODY);
+    w.set_cur(p, false);
+    w.changed(now);
+}
+
 /// Liest ein Textdokument beliebigen Formats (auch `.owndraw`).
 fn read_any(sh: &Shared, f: &FileRef) -> Result<(Doc, Images), String> {
     let name = f.display_name();
@@ -758,6 +783,10 @@ pub fn apply_pick(w: &mut Writer, sh: &mut Shared, purpose: PickPurpose, f: File
                 let n = owndraw_core::ownwrite::index::parse_concordance(&text).len();
                 w.concord_in = Some((f.display_name(), text));
                 format!("Konkordanzdatei geladen: {n} Begriffe")
+            }),
+            Pick::MergeBase => read_any(sh, &f).map(|(d, imgs)| {
+                replace_base(w, d, imgs, now);
+                "Ausgangsdokument übernommen – die Datenquelle bleibt erhalten".into()
             }),
             Pick::MergeData => sh.platform.read(&f).map_err(|e| e.to_string()).map(|b| {
                 let data = owndraw_core::ownwrite::MergeData::from_csv(&io::text::decode_text(&b));

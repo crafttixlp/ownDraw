@@ -285,6 +285,192 @@ pub fn shown(c: &Control) -> String {
     }
 }
 
+// ---------------------------------------------------------------- Tabellen-Steuerelement, Rich-Text, Datensätze
+
+/// Anzahl der Spalten des Tabellen-Steuerelements (mindestens 1).
+pub fn table_cols(c: &Control) -> usize {
+    c.items.len().clamp(1, 12)
+}
+
+/// Titel der Spalte `k` (leer: „Spalte N“).
+pub fn table_col_title(c: &Control, k: usize) -> String {
+    match c.items.get(k) {
+        Some(t) if !t.trim().is_empty() => t.trim().to_string(),
+        _ => format!("Spalte {}", k + 1),
+    }
+}
+
+/// Zeilen des Tabellen-Steuerelements (jede Zeile auf die Spaltenzahl aufgefüllt bzw. gekürzt; mindestens eine Zeile).
+pub fn table_rows(c: &Control) -> Vec<Vec<String>> {
+    let n = table_cols(c);
+    let mut rows: Vec<Vec<String>> = c
+        .value
+        .split('\n')
+        .map(|l| {
+            let mut cells: Vec<String> = l.split('\t').map(|x| x.to_string()).collect();
+            cells.resize(n, String::new());
+            cells
+        })
+        .collect();
+    if rows.is_empty() {
+        rows.push(vec![String::new(); n]);
+    }
+    rows
+}
+
+/// Schreibt die Zeilen des Tabellen-Steuerelements zurück (Tabulatoren und Zeilenumbrüche in Zellen werden Leerzeichen;
+/// vollständig leere Zeilen am Ende fallen weg, eine bleibt immer).
+pub fn table_set(c: &mut Control, rows: &[Vec<String>]) {
+    let mut v: Vec<String> = rows.iter().map(|r| r.iter().map(|x| x.replace(['\t', '\n', '\r'], " ")).collect::<Vec<_>>().join("\t")).collect();
+    while v.len() > 1 && v.last().is_some_and(|l| l.replace('\t', "").trim().is_empty()) {
+        v.pop();
+    }
+    c.value = v.join("\n");
+}
+
+/// Zeilenhöhe des Tabellen-Steuerelements in pt (eine Zeile mehr für die Spaltentitel).
+pub const TABLE_ROW_H: f32 = 14.0;
+
+/// Gewünschte Höhe des Tabellen-Steuerelements in pt: Titelzeile plus alle Zeilen.
+pub fn table_height(c: &Control) -> f32 {
+    (table_rows(c).len().min(200) as f32 + 1.0) * TABLE_ROW_H + 2.0
+}
+
+/// Wie [`table_set`], behält aber auch leere Zeilen am Ende (für „Zeile hinzufügen“).
+pub fn table_set_exact(c: &mut Control, rows: &[Vec<String>]) {
+    let v: Vec<String> = rows.iter().take(200).map(|r| r.iter().map(|x| x.replace(['\t', '\n', '\r'], " ")).collect::<Vec<_>>().join("\t")).collect();
+    c.value = if v.is_empty() { String::new() } else { v.join("\n") };
+}
+
+/// Hängt eine leere Zeile an (höchstens 200 Zeilen). Rückgabe: neue Zeilenzahl.
+pub fn table_add_row(c: &mut Control) -> usize {
+    let mut rows = table_rows(c);
+    if rows.len() < 200 {
+        rows.push(vec![String::new(); table_cols(c)]);
+    }
+    // Wert direkt setzen, damit die leere letzte Zeile erhalten bleibt
+    c.value = rows.iter().map(|r| r.join("\t")).collect::<Vec<_>>().join("\n");
+    rows.len()
+}
+
+/// Entfernt die Zeile `i` (die letzte verbleibende wird geleert).
+pub fn table_del_row(c: &mut Control, i: usize) {
+    let mut rows = table_rows(c);
+    if i < rows.len() {
+        rows.remove(i);
+    }
+    if rows.is_empty() {
+        rows.push(vec![String::new(); table_cols(c)]);
+    }
+    c.value = rows.iter().map(|r| r.join("\t")).collect::<Vec<_>>().join("\n");
+}
+
+/// Setzt den formatierten Inhalt eines Rich-Text-Inhaltssteuerelements (Text mit Marken). `value` bekommt den Text ohne
+/// Marken; ohne Auszeichnung bleibt `rich` leer.
+pub fn set_rich(c: &mut Control, markup: &str) {
+    c.value = super::richtext::plain(markup);
+    c.rich = if super::richtext::has_marks(markup) { markup.to_string() } else { String::new() };
+}
+
+/// Inhalt eines Rich-Text-Steuerelements mit Marken (ohne Auszeichnung der reine Wert).
+pub fn rich_markup(c: &Control) -> String {
+    if c.rich.is_empty() { c.value.clone() } else { c.rich.clone() }
+}
+
+/// Inhalt eines Rich-Text-Steuerelements in Zeilen (am Zeilenumbruch geteilt) aus Stücken mit einheitlicher Auszeichnung.
+pub fn rich_lines(c: &Control) -> Vec<Vec<super::richtext::Span>> {
+    let mut lines: Vec<Vec<super::richtext::Span>> = vec![Vec::new()];
+    for sp in super::richtext::parse(&rich_markup(c)) {
+        for (i, part) in sp.text.split('\n').enumerate() {
+            if i > 0 {
+                lines.push(Vec::new());
+            }
+            if !part.is_empty() {
+                if let Some(l) = lines.last_mut() {
+                    l.push(super::richtext::Span { text: part.to_string(), ..sp.clone() });
+                }
+            }
+        }
+    }
+    lines
+}
+
+/// Nimmt das Steuerelement an der Tab-Taste teil (Eingabe oder Schaltfläche, nicht schreibgeschützt)?
+pub fn tab_stop(c: &Control) -> bool {
+    !c.readonly && !matches!(c.kind, ControlKind::Label | ControlKind::Group)
+}
+
+/// Nächstes (`back` = voriges) Steuerelement in Aktivierungsreihenfolge nach `from`; am Ende geht es von vorn weiter.
+/// Ohne Ausgangsposition (oder wenn dort keins steht) das erste bzw. letzte. `None`, wenn es keins gibt.
+pub fn next_control(doc: &Doc, from: Option<Pos>, back: bool) -> Option<Found> {
+    let order: Vec<Found> = tab_order(doc).into_iter().filter(|f| tab_stop(&f.ctl)).collect();
+    if order.is_empty() {
+        return None;
+    }
+    let n = order.len();
+    let i = from.and_then(|p| order.iter().position(|f| f.pos == p));
+    let k = match (i, back) {
+        (Some(i), false) => (i + 1) % n,
+        (Some(i), true) => (i + n - 1) % n,
+        (None, false) => 0,
+        (None, true) => n - 1,
+    };
+    order.into_iter().nth(k)
+}
+
+/// Schreibt die Werte der gleichnamigen Steuerelemente in Datensatz `row` der Datenquelle zurück (Kästchen als „ja“/„nein“).
+/// Rückgabe: Anzahl übernommener Werte.
+pub fn write_to_record(doc: &mut Doc, row: usize) -> usize {
+    let found = controls(doc);
+    let Some(m) = doc.merge.as_mut() else { return 0 };
+    if row >= m.rows.len() {
+        return 0;
+    }
+    let mut n = 0;
+    for f in found {
+        if f.ctl.name.trim().is_empty() || !has_value(f.ctl.kind) {
+            continue;
+        }
+        let Some(i) = m.head.iter().position(|h| h.trim().eq_ignore_ascii_case(f.ctl.name.trim())) else { continue };
+        let v = match f.ctl.kind {
+            ControlKind::Check | ControlKind::Radio => if is_empty(&f.ctl) { "nein".to_string() } else { "ja".to_string() },
+            _ => f.ctl.value.clone(),
+        };
+        let r = &mut m.rows[row];
+        if r.len() <= i {
+            r.resize(i + 1, String::new());
+        }
+        r[i] = v;
+        n += 1;
+    }
+    n
+}
+
+/// Trägt einen Datensatz (Spaltennamen und Werte) in die gleichnamigen Steuerelemente ein (Groß-/Kleinschreibung egal).
+/// Kästchen: „1“/„ja“/„true“ = angekreuzt. Rückgabe: Anzahl gefüllter Steuerelemente.
+pub fn fill_from_record(doc: &mut Doc, heads: &[String], row: &[String]) -> usize {
+    let mut n = 0;
+    for f in controls(doc) {
+        if f.ctl.name.trim().is_empty() || !has_value(f.ctl.kind) {
+            continue;
+        }
+        let Some(i) = heads.iter().position(|h| h.trim().eq_ignore_ascii_case(f.ctl.name.trim())) else { continue };
+        let v = row.get(i).cloned().unwrap_or_default();
+        let v = match f.ctl.kind {
+            ControlKind::Check | ControlKind::Radio => if matches!(v.trim().to_lowercase().as_str(), "1" | "ja" | "true" | "x") { "1".to_string() } else { "0".to_string() },
+            _ => v,
+        };
+        edit_control(doc, f.pos, |c| {
+            c.value = v.clone();
+            if c.kind == ControlKind::Rich {
+                c.rich.clear();
+            }
+        });
+        n += 1;
+    }
+    n
+}
+
 // ---------------------------------------------------------------- Daten exportieren
 
 fn csv_cell(s: &str) -> String {
@@ -333,6 +519,14 @@ pub fn collect(doc: &Doc) -> Vec<(String, String)> {
                 out.push((g, chosen.map(|o| if o.ctl.label.is_empty() { title(&o.ctl) } else { o.ctl.label.clone() }).unwrap_or_default()));
             }
             ControlKind::Check => out.push((name, if is_empty(&f.ctl) { "Nein".into() } else { "Ja".into() })),
+            ControlKind::Table => {
+                // jede Zelle eine eigene Angabe: „Name Z1 Spaltentitel“
+                for (r, row) in table_rows(&f.ctl).iter().enumerate() {
+                    for (k, cell) in row.iter().enumerate() {
+                        out.push((format!("{name} Z{} {}", r + 1, table_col_title(&f.ctl, k)), cell.clone()));
+                    }
+                }
+            }
             _ => out.push((name, f.ctl.value.clone())),
         }
     }
@@ -508,5 +702,79 @@ mod tests {
         assert!(m.starts_with("mailto:a@b.de?subject=Antrag%201&body="), "{m}");
         assert!(!m.contains(' '));
         assert!(collect(&Doc::new()).is_empty());
+    }
+
+    #[test]
+    fn tabellen_steuerelement() {
+        let mut t = c(ControlKind::Table, "Posten", "");
+        t.items = vec!["Art".into(), "Menge".into()];
+        assert_eq!(table_rows(&t), vec![vec![String::new(), String::new()]]);
+        table_set(&mut t, &[vec!["Stift".into(), "3".into()], vec!["a\tb".into(), "".into()], vec![String::new(), String::new()]]);
+        assert_eq!(table_rows(&t).len(), 2);
+        assert_eq!(table_rows(&t)[1][0], "a b");
+        assert_eq!(table_add_row(&mut t), 3);
+        table_del_row(&mut t, 0);
+        assert_eq!(table_rows(&t).len(), 2);
+        table_set_exact(&mut t, &[vec!["a".into(), "b".into()], vec![String::new(), String::new()]]);
+        assert_eq!(table_rows(&t).len(), 2);
+        assert!(table_height(&t) > 2.0 * TABLE_ROW_H);
+        table_del_row(&mut t, 99);
+        let mut leer = c(ControlKind::Table, "x", "");
+        table_del_row(&mut leer, 0);
+        assert_eq!(table_rows(&leer).len(), 1);
+        // Export: jede Zelle eine Angabe
+        let d = doc_with(vec![{ let mut u = c(ControlKind::Table, "Posten", ""); u.items = vec!["Art".into(), "Menge".into()]; table_set(&mut u, &[vec!["Stift".into(), "3".into()]]); u }]);
+        let col = collect(&d);
+        assert_eq!(col[0], ("Posten Z1 Art".to_string(), "Stift".to_string()));
+        assert_eq!(col[1].1, "3");
+    }
+
+    #[test]
+    fn tab_springt_in_reihenfolge() {
+        let mut a = c(ControlKind::Text, "a", "");
+        let b = c(ControlKind::Text, "b", "");
+        let mut l = c(ControlKind::Label, "l", "");
+        l.label = "x".into();
+        a.tab = 2;
+        let mut b2 = b.clone();
+        b2.tab = 1;
+        let d = doc_with(vec![a, b2, l]);
+        let o = tab_order(&d);
+        assert_eq!(o[0].ctl.name, "b");
+        let n1 = next_control(&d, None, false).unwrap();
+        assert_eq!(n1.ctl.name, "b");
+        let n2 = next_control(&d, Some(n1.pos), false).unwrap();
+        assert_eq!(n2.ctl.name, "a");
+        // Beschriftungen werden übersprungen, am Ende von vorn
+        assert_eq!(next_control(&d, Some(n2.pos), false).unwrap().ctl.name, "b");
+        assert_eq!(next_control(&d, Some(n1.pos), true).unwrap().ctl.name, "a");
+        assert!(next_control(&Doc::new(), None, false).is_none());
+    }
+
+    #[test]
+    fn datensatz_fuellt_gleichnamige_felder() {
+        let mut d = doc_with(vec![c(ControlKind::Text, "Name", ""), c(ControlKind::Check, "aktiv", "0"), c(ControlKind::Text, "ohne", "x")]);
+        let n = fill_from_record(&mut d, &["name".to_string(), "Aktiv".to_string()], &["Müller".to_string(), "ja".to_string()]);
+        assert_eq!(n, 2);
+        let v = controls(&d);
+        assert_eq!(v[0].ctl.value, "Müller");
+        assert_eq!(v[1].ctl.value, "1");
+        assert_eq!(v[2].ctl.value, "x");
+        // zurückschreiben
+        d.merge = Some(MergeData { head: vec!["Name".into(), "aktiv".into()], rows: vec![vec!["x".into(), "nein".into()]], ..Default::default() });
+        assert_eq!(write_to_record(&mut d, 0), 2);
+        assert_eq!(d.merge.as_ref().unwrap().rows[0], vec!["Müller".to_string(), "ja".to_string()]);
+        assert_eq!(write_to_record(&mut d, 5), 0);
+        let mut r = c(ControlKind::Rich, "r", "");
+        set_rich(&mut r, "ein [b]Text[/b]");
+        assert_eq!(r.value, "ein Text");
+        assert_eq!(rich_markup(&r), "ein [b]Text[/b]");
+        let l = rich_lines(&r);
+        assert_eq!(l.len(), 1);
+        assert!(l[0].iter().any(|s| s.bold && s.text == "Text"));
+        set_rich(&mut r, "a\n[b]b[/b]");
+        assert_eq!(rich_lines(&r).len(), 2);
+        set_rich(&mut r, "schlicht");
+        assert!(r.rich.is_empty());
     }
 }

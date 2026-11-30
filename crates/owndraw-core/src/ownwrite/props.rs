@@ -202,6 +202,16 @@ props! {
         rotate: u16 = 0,
         /// Gedrehten Text an die Zeilenhöhe anpassen (stauchen).
         rotate_fit: bool = false,
+        /// Asiatisches Layout „Zweizeilig“: der Text steht in halber Größe auf zwei Zeilen innerhalb einer Zeile
+        /// (höchstens 24 Zeichen am Stück); Klammern: 0 keine, 1 rund, 2 eckig, 3 spitz, 4 geschweift.
+        two_lines: bool = false,
+        two_brackets: u8 = 0,
+        /// Merkmale („Merkmale…“): Ligaturen (fi, fl), Brüche (1/2, 1/4, 3/4 → ½ ¼ ¾), Tabellenziffern (alle Ziffern gleich
+        /// breit). Der Satz erzeugt sie aus den vorhandenen Zeichen der Schrift (die mitgelieferten Schriften haben
+        /// keine OpenType-Merkmalstabellen).
+        feat_liga: bool = false,
+        feat_frac: bool = false,
+        feat_tabular: bool = false,
     }
 }
 
@@ -633,6 +643,13 @@ pub struct PageProps {
     pub category: String,
     /// Lage des Bundstegs: links (bei gespiegelten Seiten innen) oder oben.
     pub gutter_pos: GutterPos,
+    /// Papierschacht des Druckers für Seiten dieser Vorlage (leer = Einstellung des Druckers); ODT, DOCX.
+    pub tray: String,
+    /// Einzug in den Drucker (z. B. Briefumschlag): Drehung der Seite in Grad (0, 90, 180, 270) und Versatz nach rechts
+    /// bzw. unten in pt. Wirkt auf die Seitenlage im PDF und beim Drucken.
+    pub feed_rot: u16,
+    pub feed_dx: f32,
+    pub feed_dy: f32,
 }
 
 /// Art des Textgitters einer Seitenvorlage.
@@ -682,7 +699,7 @@ pub enum GutterPos {
 impl Default for PageProps {
     fn default() -> Self {
         // A4 hoch, 2 cm Rand
-        PageProps { w: 595.28, h: 841.89, ml: 56.7, mr: 56.7, mt: 56.7, mb: 56.7, gutter: 0.0, layout: PageLayout::Both, num: NumKind::Arabic, bg: 0, borders: Borders::default(), cols: Columns::default(), header: HeaderFooter::default(), footer: HeaderFooter::default(), footnote: FootnoteArea::default(), register: false, register_style: "Textkörper".into(), grid: TextGrid::default(), category: String::new(), gutter_pos: GutterPos::Left }
+        PageProps { w: 595.28, h: 841.89, ml: 56.7, mr: 56.7, mt: 56.7, mb: 56.7, gutter: 0.0, layout: PageLayout::Both, num: NumKind::Arabic, bg: 0, borders: Borders::default(), cols: Columns::default(), header: HeaderFooter::default(), footer: HeaderFooter::default(), footnote: FootnoteArea::default(), register: false, register_style: "Textkörper".into(), grid: TextGrid::default(), category: String::new(), gutter_pos: GutterPos::Left, tray: String::new(), feed_rot: 0, feed_dx: 0.0, feed_dy: 0.0 }
     }
 }
 

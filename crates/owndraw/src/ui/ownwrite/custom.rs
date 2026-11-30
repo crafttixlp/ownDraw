@@ -5,7 +5,7 @@
 //!
 //! Befehle werden über ihren eindeutigen Namen (`Info::name`) gespeichert, nie über die Reihenfolge in `CMDS`.
 
-use super::cmd::{self, Cmd, CMDS};
+use super::cmd::{self, Cmd, Icon, CMDS};
 use super::{exec, Bar, Writer};
 use crate::app::Shared;
 use serde::{Deserialize, Serialize};
@@ -48,6 +48,44 @@ pub struct BarCfg {
     /// Lage der schwebenden Leiste (Bildschirm).
     pub x: f32,
     pub y: f32,
+    /// Eigene Symbolbilder: (Schlüssel des Knopfes, Name des Symbols aus [`icon_name`]).
+    pub icons: Vec<(String, String)>,
+}
+
+impl BarCfg {
+    /// Gewähltes Symbolbild eines Knopfes.
+    pub fn icon_of(&self, key: &str) -> Option<Icon> {
+        self.icons.iter().find(|(k, _)| k == key).and_then(|(_, n)| icon_by_name(n))
+    }
+
+    /// Setzt das Symbolbild eines Knopfes (`None` = zurück zum Standardsymbol).
+    pub fn set_icon(&mut self, key: &str, icon: Option<Icon>) {
+        self.icons.retain(|(k, _)| k != key);
+        if let Some(i) = icon {
+            self.icons.push((key.to_string(), icon_name(i)));
+        }
+    }
+}
+
+/// Name eines Symbols (zum Speichern in den Einstellungen).
+pub fn icon_name(i: Icon) -> String {
+    format!("{i:?}")
+}
+
+/// Alle Symbole, die Befehle der Textverarbeitung tragen (ohne Duplikate, in Reihenfolge der Befehlsliste).
+pub fn all_icons() -> Vec<Icon> {
+    let mut v: Vec<Icon> = Vec::new();
+    for i in cmd::CMDS {
+        if i.icon != Icon::None && !v.contains(&i.icon) {
+            v.push(i.icon);
+        }
+    }
+    v
+}
+
+/// Symbol zu einem gespeicherten Namen; unbekannte Namen ergeben `None`.
+pub fn icon_by_name(n: &str) -> Option<Icon> {
+    all_icons().into_iter().find(|i| icon_name(*i) == n)
 }
 
 /// Anpassung von Menüs (Menüleiste oder Kontextmenü).
@@ -521,7 +559,7 @@ pub fn resolve(names: &[String]) -> Vec<Cmd> {
 /// Befehle, die das Dokument nicht ändern.
 pub fn passive(c: Cmd) -> bool {
     use Cmd::*;
-    matches!(c, BarFind | BarFontwork | BarFormDesign | BarRedact | MacroRecord | MacroPlay | MacroManage | NewWindow | CloseWindow | WindowDoc(_) | GotoNavigator | FocusStyle | FirstPage | LastPage | ResetOptions | DeckData | DataSwap | AddressImport)
+    matches!(c, BarFind | BarFontwork | BarFormDesign | BarRedact | MacroRecord | MacroPlay | MacroManage | NewWindow | CloseWindow | WindowDoc(_) | GotoNavigator | FocusStyle | FirstPage | LastPage | ResetOptions | DeckData | DataSwap | AddressImport | SafeMode | UserManual)
 }
 
 pub fn checked(w: &Writer, c: Cmd) -> Option<bool> {
@@ -532,6 +570,7 @@ pub fn checked(w: &Writer, c: Cmd) -> Option<bool> {
         BarFormDesign => w.view.bar(Bar::FormDesign),
         BarRedact => w.view.bar(Bar::Redact),
         MacroRecord => w.cu.rec.is_some(),
+        SafeMode => w.opts.safe.is_some(),
         WindowDoc(n) => n.max(0) as usize == w.cu.doc_at,
         DeckData => w.view.sidebar && w.view.deck == super::Deck::Data,
         _ => return None,
@@ -630,6 +669,14 @@ pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool
             w.goto_page = Some(n.saturating_sub(1));
             true
         }
+        SafeMode => {
+            w.dlg = Some(Box::new(super::dialogs::tools::options::SafeModeDlg));
+            true
+        }
+        UserManual => {
+            sh.reqs.push(crate::app::Req::OpenTutorialChapter("textdokument"));
+            true
+        }
         ResetOptions => {
             w.dlg = Some(Box::new(super::dialogs::tools::options::ResetOptionsDlg));
             true
@@ -656,6 +703,19 @@ mod tests {
 
     fn v(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn symbolbild_je_knopf_speichern_und_lesen() {
+        let mut b = BarCfg::default();
+        assert_eq!(b.icon_of("Speichern"), None);
+        let i = all_icons()[3];
+        b.set_icon("Speichern", Some(i));
+        assert_eq!(b.icon_of("Speichern"), Some(i));
+        b.set_icon("Speichern", None);
+        assert!(b.icons.is_empty());
+        assert_eq!(icon_by_name("gibtsnicht"), None);
+        assert!(all_icons().len() > 50);
     }
 
     #[test]

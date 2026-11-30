@@ -30,12 +30,22 @@ pub struct PrintDlg {
     hidden: bool,
     placeholders: bool,
     final_draft: bool,
+    /// Installierte Drucker (leer = keine Liste vom System) und Standarddrucker.
+    printers: Vec<String>,
+    default_printer: Option<String>,
     total: usize,
     has_comments: bool,
     err: String,
+    scanned: bool,
 }
 
 impl PrintDlg {
+    /// Druckerliste vom System lesen (beim Öffnen und auf Wunsch).
+    fn scan(&mut self, sh: &Shared) {
+        self.printers = sh.platform.printers();
+        self.default_printer = sh.platform.default_printer();
+    }
+
     pub fn new(w: &mut Writer) -> Self {
         let total = w.layout().pages.len().max(1);
         PrintDlg {
@@ -55,9 +65,12 @@ impl PrintDlg {
             hidden: false,
             placeholders: false,
             final_draft: w.opts.print_final,
+            printers: Vec::new(),
+            default_printer: None,
             total,
             has_comments: !w.d.comments.is_empty(),
             err: String::new(),
+            scanned: false,
         }
     }
 
@@ -102,6 +115,12 @@ impl Dialog for PrintDlg {
                 None
             }
         };
+        if !self.scanned {
+            self.scanned = true;
+            self.scan(sh);
+        }
+        let can_pick = sh.platform.can_pick_printer();
+        let mut rescan = false;
         let done = widgets::Dlg::new("w-print", "Drucken").width(540.0).ok("Drucken").enter_ok(false).ok_enabled(sheets.is_some()).show(ctx, |ui| {
             widgets::group(ui, "Seiten", |ui| {
                 widgets::radio(ui, &mut self.range, Range::All, &format!("Alle Seiten ({})", self.total));
@@ -116,6 +135,30 @@ impl Dialog for PrintDlg {
                     ui.label(RichText::new(&self.err).size(fs::SMALL).color(c(pal().danger_text)));
                 }
             });
+            if can_pick {
+                widgets::group(ui, "Drucker", |ui| {
+                    let mut items: Vec<String> = vec![String::new()];
+                    items.extend(self.printers.iter().cloned());
+                    if !items.contains(&w.opts.print_printer) {
+                        items.push(w.opts.print_printer.clone());
+                    }
+                    let std = self.default_printer.clone().map_or("Standarddrucker".to_string(), |d| format!("Standarddrucker ({d})"));
+                    let mut at = items.iter().position(|i| *i == w.opts.print_printer).unwrap_or(0);
+                    let labels: Vec<(usize, &str)> = items.iter().enumerate().map(|(n, i)| (n, if i.is_empty() { std.as_str() } else { i.as_str() })).collect();
+                    if widgets::row(ui, "Drucker", |ui| widgets::combo(ui, "print-printer", &mut at, &labels)) {
+                        w.opts.print_printer = items[at].clone();
+                    }
+                    if self.printers.is_empty() {
+                        widgets::hint(ui, "Das System meldet keine Drucker; gedruckt wird auf dem Standarddrucker.");
+                    }
+                    if ui.button("Druckerliste aktualisieren").clicked() {
+                        rescan = true;
+                    }
+                    widgets::row(ui, "Beidseitig", |ui| widgets::combo(ui, "print-duplex", &mut w.opts.print_duplex, &[(0u8, "Vorgabe des Druckers"), (1, "Einseitig"), (2, "Beidseitig, lange Kante wenden"), (3, "Beidseitig, kurze Kante wenden")]));
+                    widgets::row(ui, "Farbe", |ui| widgets::combo(ui, "print-color", &mut w.opts.print_color, &[(0u8, "Vorgabe des Druckers"), (1, "Farbe"), (2, "Graustufen")]));
+                    widgets::hint(ui, "Der Papierschacht kommt aus der Seitenvorlage (Format ▸ Seite ▸ Papierschacht).");
+                });
+            }
             widgets::group(ui, "Exemplare", |ui| {
                 widgets::row(ui, "Anzahl", |ui| widgets::int(ui, &mut self.copies, 1..=99));
                 widgets::check(ui, &mut self.reverse, "Umgekehrte Reihenfolge (letzte Seite zuerst)");
@@ -139,10 +182,30 @@ impl Dialog for PrintDlg {
                 dim(ui, &format!("{} {} werden gedruckt.", n, if n == 1 { "Blatt" } else { "Blätter" }));
             }
         });
+        if rescan {
+            self.scan(sh);
+        }
         match done {
             widgets::Done::Ok => {
                 if let Ok(plan) = self.plan(w) {
-                    let job = PrintJob { plan, comments: self.comments, hidden: self.hidden, placeholders: self.placeholders, final_draft: self.final_draft };
+                    use owndraw_core::ownwrite::printers::{ColorMode, Duplex, PrintProps};
+                    let props = PrintProps {
+                        printer: w.opts.print_printer.clone(),
+                        tray: String::new(),
+                        duplex: match w.opts.print_duplex {
+                            1 => Duplex::Off,
+                            2 => Duplex::LongEdge,
+                            3 => Duplex::ShortEdge,
+                            _ => Duplex::Default,
+                        },
+                        color: match w.opts.print_color {
+                            1 => ColorMode::Color,
+                            2 => ColorMode::Gray,
+                            _ => ColorMode::Default,
+                        },
+                    };
+                    w.opts.save(sh);
+                    let job = PrintJob { plan, comments: self.comments, hidden: self.hidden, placeholders: self.placeholders, final_draft: self.final_draft, props };
                     files::print_job(w, sh, &job);
                 }
                 false

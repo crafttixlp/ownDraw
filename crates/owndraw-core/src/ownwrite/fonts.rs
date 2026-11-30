@@ -11,7 +11,8 @@
 //!
 //! Im Dokument steht der Schriftname als Text ([`super::props::CharProps::font`]); unbekannte Namen (aus Word- oder
 //! ODT-Dateien) bleiben erhalten und werden über [`family_of`] auf die passende Familie abgebildet.
-//! Fehlende Zeichen (Emoji, andere Schriftsysteme) kommen aus der Ausweichschrift von [`crate::text`].
+//! Fehlende Zeichen kommen zuerst aus den vom Benutzer geladenen Schriften (Extras ▸ Optionen ▸ Schriftarten, z. B. für
+//! Hebräisch oder Arabisch), dann aus der Ausweichschrift von [`crate::text`] (Emoji u. a.).
 
 use tiny_skia::PathBuilder;
 use ttf_parser::{Face, GlyphId, OutlineBuilder};
@@ -165,6 +166,90 @@ thread_local! {
     static FACES: Vec<Option<Face<'static>>> = DATA.iter().map(|d| Face::parse(d, 0).ok()).collect();
 }
 
+// ---------------------------------------------------------------- Vom Benutzer geladene Schriften
+
+/// Eine geladene Schrift: Anzeigename und Dateiinhalt.
+struct UserFont {
+    name: String,
+    data: &'static [u8],
+}
+
+static USER: std::sync::RwLock<Vec<UserFont>> = std::sync::RwLock::new(Vec::new());
+static USER_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+thread_local! {
+    /// Je Faden zerlegte Benutzerschriften, zusammen mit der Fassung, für die sie gelten.
+    static USER_FACES: std::cell::RefCell<(u64, Vec<Face<'static>>)> = const { std::cell::RefCell::new((0, Vec::new())) };
+}
+
+/// Größtmögliche Schriftdatei (Byte).
+pub const MAX_USER_FONT: usize = 12 << 20;
+
+/// Zählt jede Änderung der Benutzerschriften (Oberfläche und Zwischenspeicher gleichen sich damit ab).
+pub fn user_generation() -> u64 {
+    USER_GEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Lädt eine Schrift (TrueType/OpenType). Fehler, wenn die Datei keine lesbare Schrift ist. Gibt den Namen zurück.
+pub fn add_user_font(file_name: &str, data: Vec<u8>) -> Result<String, String> {
+    if data.len() > MAX_USER_FONT {
+        return Err("Die Schriftdatei ist zu groß (höchstens 12 MB).".into());
+    }
+    let data: &'static [u8] = Box::leak(data.into_boxed_slice());
+    let face = Face::parse(data, 0).map_err(|_| "Das ist keine lesbare Schriftdatei (TrueType oder OpenType).".to_string())?;
+    let fam = face.names().into_iter().find(|n| n.name_id == ttf_parser::name_id::FULL_NAME || n.name_id == ttf_parser::name_id::FAMILY).and_then(|n| n.to_string());
+    let name = fam.unwrap_or_else(|| file_name.rsplit_once('.').map_or(file_name, |x| x.0).to_string());
+    let mut v = USER.write().unwrap_or_else(|e| e.into_inner());
+    if v.iter().any(|f| f.name == name) {
+        return Err(format!("Die Schrift „{name}“ ist schon geladen."));
+    }
+    v.push(UserFont { name: name.clone(), data });
+    drop(v);
+    USER_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Ok(name)
+}
+
+/// Entfernt eine geladene Schrift.
+pub fn remove_user_font(name: &str) -> bool {
+    let mut v = USER.write().unwrap_or_else(|e| e.into_inner());
+    let n = v.len();
+    v.retain(|f| f.name != name);
+    let gone = v.len() != n;
+    drop(v);
+    if gone {
+        USER_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    gone
+}
+
+/// Namen und Rohdaten der geladenen Schriften.
+pub fn user_fonts() -> Vec<(String, &'static [u8])> {
+    USER.read().unwrap_or_else(|e| e.into_inner()).iter().map(|f| (f.name.clone(), f.data)).collect()
+}
+
+fn with_user_faces<R>(f: impl FnOnce(&[Face<'static>]) -> R) -> R {
+    let gen = user_generation();
+    USER_FACES.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.0 != gen {
+            c.1 = USER.read().unwrap_or_else(|e| e.into_inner()).iter().filter_map(|u| Face::parse(u.data, 0).ok()).collect();
+            c.0 = gen;
+        }
+        f(&c.1)
+    })
+}
+
+/// Erste geladene Schrift, die `ch` enthält: Vorschub (pt) bei Größe `size`.
+fn user_advance(ch: char, size: f32) -> Option<f32> {
+    with_user_faces(|v| v.iter().find_map(|f| f.glyph_index(ch).map(|g| f.glyph_hor_advance(g).unwrap_or(0) as f32 * size / f.units_per_em() as f32)))
+}
+
+/// Gibt es für `ch` irgendwo eine Glyphe (eingebaute Schrift, geladene Schriften oder Ausweichschrift)? Sonst zeichnet
+/// der Satz nur einen Platzhalter.
+pub fn has_glyph(k: FontKey, ch: char) -> bool {
+    has(k, ch) || with_user_faces(|v| v.iter().any(|f| f.glyph_index(ch).is_some())) || crate::text::has_glyph(ch)
+}
+
 fn with_face<R>(k: FontKey, f: impl FnOnce(Option<&Face<'static>>) -> R) -> R {
     FACES.with(|v| f(v.get(k.idx()).and_then(Option::as_ref)))
 }
@@ -184,6 +269,8 @@ pub fn advance(k: FontKey, ch: char, size: f32) -> f32 {
         }
         if ch.is_control() {
             0.0
+        } else if let Some(a) = user_advance(ch, size) {
+            a
         } else {
             crate::text::measure(&ch.to_string(), size)
         }
@@ -341,7 +428,16 @@ pub fn outline(pb: &mut PathBuilder, k: FontKey, ch: char, x: f32, y: f32, size:
         let _ = f.outline_glyph(GlyphId(g.0), &mut sink);
         true
     });
-    if !done && !ch.is_whitespace() && !ch.is_control() {
+    if done || ch.is_whitespace() || ch.is_control() {
+        return;
+    }
+    let user = with_user_faces(|v| {
+        let Some((f, g)) = v.iter().find_map(|f| f.glyph_index(ch).map(|g| (f, g))) else { return false };
+        let mut sink = Sink { pb, k: size / f.units_per_em() as f32, ox: x, oy: y };
+        let _ = f.outline_glyph(GlyphId(g.0), &mut sink);
+        true
+    });
+    if !user {
         crate::text::append_text(pb, &ch.to_string(), x, y, size);
     }
 }
@@ -364,6 +460,27 @@ mod tests {
         assert_eq!(family_of("OwnDraw Mono"), Family::Mono);
         let m = FontKey { fam: Family::Mono, bold: false, italic: false };
         assert_eq!(advance(m, 'i', 10.0), advance(m, 'W', 10.0));
+    }
+
+    #[test]
+    fn benutzerschrift_laden_und_fuer_fehlende_zeichen_nutzen() {
+        assert!(add_user_font("kaputt.ttf", vec![1, 2, 3]).is_err());
+        // eine Schrift mit Zeichen, die die eingebauten nicht haben (Emoji)
+        let emoji = epaint_default_fonts::NOTO_EMOJI_REGULAR.to_vec();
+        let name = add_user_font("emoji.ttf", emoji.clone()).expect("lesbar");
+        assert!(add_user_font("emoji.ttf", emoji).is_err(), "doppelt");
+        assert!(user_fonts().iter().any(|f| f.0 == name));
+        let k = FontKey::default();
+        assert!(!has(k, '😀'));
+        assert!(user_advance('😀', 10.0).is_some_and(|a| a > 1.0));
+        assert!(has_glyph(k, '😀'));
+        let mut pb = PathBuilder::new();
+        outline(&mut pb, k, '😀', 0.0, 10.0, 10.0);
+        assert!(pb.finish().is_some());
+        assert!(remove_user_font(&name));
+        assert!(!remove_user_font(&name));
+        // ein Zeichen ohne jede Glyphe (Privatbereich)
+        assert!(!has_glyph(k, '\u{F8FF}'));
     }
 
     #[test]

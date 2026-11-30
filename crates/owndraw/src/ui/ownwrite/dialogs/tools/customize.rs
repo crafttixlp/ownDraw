@@ -4,6 +4,7 @@
 //! vor dem Speichern mit Änderungen.
 
 use super::*;
+use crate::ui::ownwrite::cmd::Icon;
 use crate::ui::ownwrite::custom::{self, Dock, Event, SubCfg, MACRO_PREFIX};
 use crate::ui::ownwrite::menubar;
 use crate::ui::ownwrite::toolbar;
@@ -234,6 +235,29 @@ impl CustomizeDlg {
                     }
                 }
             });
+            // Symbolbild des gewählten Knopfes
+            if let Some(k) = keys.get(sel).filter(|k| matches!(toolbar::resolve_key(k), Some(toolbar::It::C(_) | toolbar::It::I(..)))).cloned() {
+                ui.add_space(sp::XS);
+                ui.label(egui::RichText::new(format!("Symbolbild von „{}“", toolbar::key_label(&k))).size(fs::SMALL).color(c(pal().dim)));
+                let cur = w.opts.custom.cfg(&id).and_then(|b| b.icon_of(&k));
+                let mut pick: Option<Option<Icon>> = None;
+                if ui.add_enabled(cur.is_some(), egui::Button::new("Standardsymbol")).clicked() {
+                    pick = Some(None);
+                }
+                egui::ScrollArea::vertical().id_salt("w-customize-icons").max_height(110.0).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for i in custom::all_icons() {
+                            if widgets::icon_btn(ui, i, &custom::icon_name(i), cur == Some(i), true).clicked() {
+                                pick = Some(Some(i));
+                            }
+                        }
+                    });
+                });
+                if let Some(p) = pick {
+                    w.opts.custom.cfg_mut(&id).set_icon(&k, p);
+                    ch = true;
+                }
+            }
             ui.add_space(sp::XS);
             ui.label(egui::RichText::new("Knopf hinzufügen").size(fs::SMALL).color(c(pal().dim)));
             let addable = toolbar::addable_keys();
@@ -253,10 +277,13 @@ impl CustomizeDlg {
         ui.horizontal(|ui| {
             if style::outline_btn(ui, "Diese Leiste zurücksetzen", 28.0).clicked() {
                 if own {
-                    w.opts.custom.cfg_mut(&id).items.clear();
+                    let c = w.opts.custom.cfg_mut(&id);
+                    c.items.clear();
+                    c.icons.clear();
                 } else {
                     let c = w.opts.custom.cfg_mut(&id);
                     c.items.clear();
+                    c.icons.clear();
                     c.dock = Dock::Top;
                     w.opts.hidden_btns.retain(|h| !h.starts_with(&format!("{id}/")));
                 }

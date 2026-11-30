@@ -294,6 +294,7 @@ impl<'a> Rd<'a> {
             s.dir = match ch.g("writing-mode") {
                 Some("rl-tb" | "rl") => TextDir::Rtl,
                 Some("lr-tb" | "lr") => TextDir::Ltr,
+                Some("tb-rl" | "tb-lr" | "tb") => TextDir::Ttb,
                 _ => TextDir::Inherit,
             };
         }

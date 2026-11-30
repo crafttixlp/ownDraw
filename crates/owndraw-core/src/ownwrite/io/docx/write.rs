@@ -655,6 +655,9 @@ impl<'a> W<'a> {
         if title_pg {
             o.push_str("<w:titlePg/>");
         }
+        if p.dir == TextDir::Ttb {
+            o.push_str(r#"<w:textDirection w:val="tbRl"/>"#);
+        }
         if p.grid.mode != GridMode::None {
             let body_h = (p.h - p.mt - p.mb).max(20.0);
             let pitch = body_h / p.grid.lines.max(1) as f32;

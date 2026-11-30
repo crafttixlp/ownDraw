@@ -384,6 +384,7 @@ pub fn checked(w: &Writer, c: Cmd) -> bool {
         WrapOutside => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.contour && f.contour_outside),
         ParaLtr => w.fmt().pa.dir == Some(TextDir::Ltr),
         ParaRtl => w.fmt().pa.dir == Some(TextDir::Rtl),
+        ParaTtb => w.fmt().pa.dir == Some(TextDir::Ttb),
         RepeatHeader => w.table_ctx().and_then(|t| w.d.table(t.0, t.1)).is_some_and(|t| t.p.header_rows > 0),
         RowSplit => w.table_ctx().and_then(|t| w.d.table(t.0, t.1)).is_some_and(|t| t.p.row_split),
         CellVAlign(n) => w.table_ctx().and_then(|t| w.d.table(t.0, t.1).and_then(|tb| tb.cell(t.2, t.3))).is_some_and(|cl| cl.p.valign == valign(n)),
@@ -1497,6 +1498,7 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
         WrapOutside => w.edit_frame(now, |f| f.contour_outside = !f.contour_outside),
         ParaLtr => w.set_para(&ParaProps { dir: Some(TextDir::Ltr), ..ParaProps::default() }, now),
         ParaRtl => w.set_para(&ParaProps { dir: Some(TextDir::Rtl), ..ParaProps::default() }, now),
+        ParaTtb => w.set_para(&ParaProps { dir: Some(TextDir::Ttb), ..ParaProps::default() }, now),
         _ => return false,
     }
     let _ = (ctx, Break::None);

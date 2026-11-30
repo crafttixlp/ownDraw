@@ -7,7 +7,7 @@ use crate::ui::ownwrite::opts::{Opts, BASE_FONTS};
 /// Karte „Benutzerdaten“.
 pub const USER_PAGE: usize = 8;
 
-const PAGES: [&str; 16] = ["Ansicht", "Formatierungshilfen", "Grundschriften", "Drucken", "Tabelle", "Änderungen", "Vergleichen", "AutoKorrektur", "Benutzerdaten", "Laden und Speichern", "Raster", "Farben", "Kompatibilität", "Sicherheit", "Barrierefreiheit", "Sprache"];
+const PAGES: [&str; 17] = ["Ansicht", "Formatierungshilfen", "Grundschriften", "Drucken", "Tabelle", "Änderungen", "Vergleichen", "AutoKorrektur", "Benutzerdaten", "Laden und Speichern", "Raster", "Farben", "Kompatibilität", "Sicherheit", "Barrierefreiheit", "Sprache", "Schriftarten"];
 
 /// Sprachen für Dokumente und Gebietsschemas.
 const LANGS: [(&str, &str); 8] = [("de-DE", "Deutsch (Deutschland)"), ("de-AT", "Deutsch (Österreich)"), ("de-CH", "Deutsch (Schweiz)"), ("en-GB", "Englisch (Vereinigtes Königreich)"), ("en-US", "Englisch (USA)"), ("fr-FR", "Französisch"), ("es-ES", "Spanisch"), ("it-IT", "Italienisch")];
@@ -210,6 +210,7 @@ impl Dialog for OptionsDlg {
                         widgets::hint(ui, "Gilt für Zahlen und Datum in Statistik, Eigenschaften, Versionen und anderen Anzeigen.");
                     });
                 }
+                16 => super::dicts::fonts_page(ui, w, sh),
                 _ => {
                     widgets::group(ui, "Speichern unter", |ui| {
                         widgets::radio(ui, &mut o.save_fmt, 0, "OwnDraw-Dokument (.owndraw)");
@@ -286,6 +287,58 @@ impl Dialog for ResetOptionsDlg {
                 w.opts.save(sh);
                 w.apply_opts(sh, ctx);
                 sh.toast("Optionen zurückgesetzt.");
+                false
+            }
+            widgets::Done::Cancel => false,
+            _ => true,
+        }
+    }
+}
+
+/// Hilfe ▸ Im abgesicherten Modus neu starten: Die Einstellungen der Textverarbeitung (Optionen, Leisten, Menüs,
+/// Tastenkürzel) gelten vorübergehend als Vorgabe; gespeichert wird dabei nichts. Beim Wiederherstellen kehren die
+/// bisherigen Einstellungen zurück, „Dauerhaft zurücksetzen“ verwirft sie.
+pub struct SafeModeDlg;
+
+impl Dialog for SafeModeDlg {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        let active = w.opts.safe.is_some();
+        let dlg = widgets::Dlg::new("w-opt-safe", "Abgesicherter Modus").width(dw(ctx, 460.0));
+        let r = if active {
+            dlg.ok("Wiederherstellen").cancel("Im abgesicherten Modus bleiben").extra(&["Dauerhaft zurücksetzen"]).show(ctx, |ui| {
+                ui.label("OwnWrite läuft gerade im abgesicherten Modus: Optionen, Leisten, Menüs und Tastenkürzel zeigen die Vorgaben. Änderungen daran werden nicht gespeichert.");
+                ui.label("„Wiederherstellen“ bringt Ihre bisherigen Einstellungen zurück. „Dauerhaft zurücksetzen“ ersetzt sie endgültig durch die Vorgaben; Benutzerdaten bleiben erhalten.");
+            })
+        } else {
+            dlg.ok("Neu starten").show(ctx, |ui| {
+                ui.label("Die Einstellungen der Textverarbeitung werden vorübergehend auf die Vorgaben gesetzt, ohne Ihre gespeicherten Einstellungen zu ändern. So lässt sich prüfen, ob ein Problem an Ihren Anpassungen liegt.");
+                ui.label("Über Hilfe ▸ Im abgesicherten Modus neu starten stellen Sie die bisherigen Einstellungen wieder her oder setzen sie dauerhaft zurück.");
+            })
+        };
+        match r {
+            widgets::Done::Ok if !active => {
+                let real = w.opts.clone();
+                let mut safe = Opts { user: real.user.clone(), ..Opts::default() };
+                safe.safe = Some(Box::new(real));
+                w.opts = safe;
+                w.apply_opts(sh, ctx);
+                sh.toast("Abgesicherter Modus: Standardeinstellungen aktiv.");
+                false
+            }
+            widgets::Done::Ok => {
+                if let Some(real) = w.opts.safe.take() {
+                    w.opts = *real;
+                }
+                w.apply_opts(sh, ctx);
+                sh.toast("Einstellungen wiederhergestellt.");
+                false
+            }
+            widgets::Done::Extra(_) => {
+                let user = w.opts.user.clone();
+                w.opts = Opts { user, ..Opts::default() };
+                w.opts.save(sh);
+                w.apply_opts(sh, ctx);
+                sh.toast("Einstellungen zurückgesetzt.");
                 false
             }
             widgets::Done::Cancel => false,

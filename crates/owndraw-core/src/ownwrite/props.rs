@@ -248,15 +248,24 @@ pub enum TextDir {
     Ltr,
     /// Rechts nach links (Arabisch, Hebräisch).
     Rtl,
+    /// Senkrecht, oben nach unten; die Spalten laufen von rechts nach links (ODT `tb-rl`, DOCX `tbRl`). Wirkt im Satz
+    /// des Haupttextes: die Zeilen stehen um 90° gedreht.
+    Ttb,
 }
 
 impl TextDir {
+    /// Ist der Text senkrecht (oben nach unten)?
+    pub fn vertical(self) -> bool {
+        self == TextDir::Ttb
+    }
+
     /// Aufgelöste Richtung: `true` = rechts nach links; `env` = Richtung der Umgebung.
     pub fn rtl(self, env: bool) -> bool {
         match self {
             TextDir::Inherit => env,
             TextDir::Ltr => false,
             TextDir::Rtl => true,
+            TextDir::Ttb => false,
         }
     }
 }

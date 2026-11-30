@@ -130,6 +130,10 @@ pub struct Opts {
     pub print_pages: u8,
     /// Änderungen als Endfassung drucken.
     pub print_final: bool,
+    /// Gewählter Drucker (leer = Standarddrucker), beidseitig (0 Vorgabe des Druckers, 1 aus, 2 lange, 3 kurze Kante), Farbe (0 Vorgabe, 1 Farbe, 2 Graustufen).
+    pub print_printer: String,
+    pub print_duplex: u8,
+    pub print_color: u8,
     // ---- Tabelle ----
     pub tbl_header: bool,
     pub tbl_borders: bool,
@@ -148,6 +152,9 @@ pub struct Opts {
     // ---- Hilfe ----
     pub tip_start: bool,
     pub tip_index: u32,
+    /// Abgesicherter Modus: die eigentlichen Einstellungen, solange vorübergehend die Vorgaben gelten (nie gespeichert).
+    #[serde(skip)]
+    pub safe: Option<Box<Opts>>,
     // ---- Benutzeroberfläche: 0 Standard, 1 Registerleiste, 2 Kompakt, 3 nur Seitenleiste ----
     pub ui_mode: u8,
     /// Ausgeblendete Knöpfe: „Leiste/Befehlsname“.
@@ -222,6 +229,9 @@ impl Default for Opts {
             fonts: vec![BaseFont::default(); 5],
             print_pages: 0,
             print_final: false,
+            print_printer: String::new(),
+            print_duplex: 0,
+            print_color: 0,
             tbl_header: true,
             tbl_borders: true,
             tbl_numbers: false,
@@ -250,6 +260,7 @@ impl Default for Opts {
             a11y_hints: true,
             doc_lang: String::new(),
             locale: 0,
+            safe: None,
         }
     }
 }
@@ -279,7 +290,8 @@ impl Opts {
 
     /// Speichert die Optionen dauerhaft.
     pub fn save(&self, sh: &mut Shared) {
-        if let Ok(v) = serde_json::to_value(self) {
+        // im abgesicherten Modus bleiben die eigentlichen Einstellungen unverändert gespeichert
+        if let Ok(v) = serde_json::to_value(self.safe.as_deref().unwrap_or(self)) {
             sh.settings.extra.insert(KEY.into(), v);
             let _ = sh.settings.save(&*sh.platform);
         }

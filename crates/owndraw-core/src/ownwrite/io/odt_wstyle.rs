@@ -415,6 +415,7 @@ pub fn para_props_xml(p: &ParaProps) -> String {
     match p.dir {
         Some(TextDir::Rtl) => o.push_str(&a("style:writing-mode", "rl-tb")),
         Some(TextDir::Ltr) => o.push_str(&a("style:writing-mode", "lr-tb")),
+        Some(TextDir::Ttb) => o.push_str(&a("style:writing-mode", "tb-rl")),
         Some(TextDir::Inherit) => o.push_str(&a("style:writing-mode", "page")),
         None => {}
     }
@@ -663,7 +664,7 @@ pub fn page_layout_xml(name: &str, p: &PageProps) -> String {
         at.push_str(&fill_attr(&p.fill));
     }
     at.push_str(&border_attrs(&p.borders, true));
-    at.push_str(&a("style:writing-mode", if p.dir == TextDir::Rtl { "rl-tb" } else { "lr-tb" }));
+    at.push_str(&a("style:writing-mode", match p.dir { TextDir::Rtl => "rl-tb", TextDir::Ttb => "tb-rl", _ => "lr-tb" }));
     at.push_str(&a("style:footnote-max-height", &cm(p.footnote.max_h)));
     if p.register && !p.register_style.is_empty() {
         at.push_str(&a("style:register-truth-ref-style-name", &odf_name(Fam::Para, &p.register_style)));

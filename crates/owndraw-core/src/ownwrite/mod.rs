@@ -38,6 +38,8 @@ pub mod numfmt;
 pub mod numbering;
 pub mod objects;
 pub mod pdfout;
+pub mod printers;
+pub mod userdict;
 pub mod printing;
 pub mod props;
 pub mod redact;

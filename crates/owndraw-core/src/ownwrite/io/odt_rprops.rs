@@ -400,6 +400,7 @@ pub fn para_props(n: N, text_n: Option<N>) -> ParaProps {
         p.dir = match wm {
             "rl-tb" | "rl" => Some(TextDir::Rtl),
             "lr-tb" | "lr" => Some(TextDir::Ltr),
+            "tb-rl" | "tb-lr" | "tb" => Some(TextDir::Ttb),
             "page" => Some(TextDir::Inherit),
             _ => None,
         };

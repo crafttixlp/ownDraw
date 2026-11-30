@@ -2691,6 +2691,53 @@ mod tests {
     }
 
     #[test]
+    fn senkrechter_absatz_wird_gedreht_gesetzt() {
+        let mut d = doc_with(vec![Para::with_text("Standard", "vor"), Para::with_text("Standard", &text(30)), Para::with_text("Standard", "nach")]);
+        d.story_mut(BODY).para_mut(1).unwrap().p.dir = Some(TextDir::Ttb);
+        let l = layout(&d, &cx());
+        // der senkrechte Absatz steht auf einer eigenen Seite
+        let pi = l.pages.iter().position(|p| p.rots.iter().any(|z| z.story == BODY)).expect("gedrehte Gruppe");
+        assert!(pi >= 1);
+        let pg = &l.pages[pi];
+        let z = pg.rots.iter().find(|z| z.story == BODY).unwrap();
+        assert!((z.deg - 90.0).abs() < 0.01);
+        // die Spalte ist so hoch wie der Textbereich, nicht breiter als die Seite
+        assert!(z.r.h > z.r.w, "hochkant: {:?}", z.r);
+        assert!(z.r.right() <= pg.body.right() + 1.0, "{:?} {:?}", z.r, pg.body);
+        // der Text davor und danach bleibt waagerecht und erscheint nicht in der Gruppe
+        let (_, vor) = l.lines_of(BODY, 0)[0];
+        assert!(vor.w > 5.0);
+        assert!(l.caret_zone(Pos::new(BODY, 1, 3)).is_some());
+        assert!(l.caret_zone(Pos::new(BODY, 0, 1)).is_none());
+        let (cx0, cy0) = (z.r.x + z.r.w / 2.0, z.r.y + z.r.h / 2.0);
+        assert_eq!(l.hit(pi, cx0, cy0).unwrap().pos.b, 1);
+    }
+
+    #[test]
+    fn senkrechte_seitenvorlage_und_bereich() {
+        // Seitenvorlage: alle Absätze senkrecht, viel Text läuft auf weitere Seiten
+        let mut d = doc_with((0..40).map(|_| Para::with_text("Standard", &text(60))).collect());
+        if let Some(x) = d.styles.page_style_mut("Standard") {
+            x.p.dir = TextDir::Ttb;
+        }
+        let l = layout(&d, &cx());
+        assert!(l.pages.len() >= 2, "{}", l.pages.len());
+        assert!(l.pages.iter().all(|p| p.rots.iter().any(|z| z.story == BODY)));
+        // Bereich: nur sein Inhalt ist senkrecht
+        let mut d = doc_with(vec![Para::with_text("Standard", "waagerecht"), Para::with_text("Standard", "senkrecht")]);
+        let id = d.id();
+        d.sections.insert(id, Section { name: "S".into(), dir: TextDir::Ttb, ..Default::default() });
+        d.story_mut(BODY).para_mut(1).unwrap().sec = id;
+        let l = layout(&d, &cx());
+        assert_eq!(l.pages.iter().map(|p| p.rots.len()).sum::<usize>(), 1);
+        assert!(l.caret_zone(Pos::new(BODY, 0, 2)).is_none());
+        assert!(l.caret_zone(Pos::new(BODY, 1, 2)).is_some());
+        // ausdrücklich waagerecht im senkrechten Bereich bleibt waagerecht
+        d.story_mut(BODY).para_mut(1).unwrap().p.dir = Some(TextDir::Ltr);
+        assert!(layout(&d, &cx()).pages.iter().all(|p| p.rots.is_empty()));
+    }
+
+    #[test]
     fn verkettete_rahmen_fliessen_weiter() {
         let mut d = doc_with(vec![Para::with_text("Standard", "Text"), Para::with_text("Standard", "mehr")]);
         let sa = d.new_story("Rahmeninhalt");

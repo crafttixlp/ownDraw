@@ -479,6 +479,10 @@ pub(super) struct Flow {
     pub sec_rtl: Option<bool>,
     /// Fortsetzung (verkettete Rahmen): Block und Zeichen, ab dem gesetzt wird.
     pub cont: Option<(usize, usize)>,
+    /// Senkrechte Schreibrichtung des aktuellen Bereichs (`Section::dir`), gilt für Absätze „aus der Umgebung“.
+    pub vert_env: bool,
+    /// In einer senkrechten Gruppe (schon gedreht): Absätze normal setzen.
+    pub no_vert: bool,
 }
 
 impl Flow {
@@ -520,6 +524,8 @@ impl Flow {
             rtl: false,
             sec_rtl: None,
             cont: None,
+            vert_env: false,
+            no_vert: false,
         }
     }
     /// Haupttextfluss über Seiten.
@@ -862,6 +868,18 @@ impl<'a> Pass<'a> {
                 b += 1;
                 continue;
             }
+            if let Block::Para(p) = &st.blocks[b] {
+                if self.is_vertical(fl, p) {
+                    let sec0 = st.blocks[b].sec();
+                    let mut e = b + 1;
+                    while e < r1 && st.blocks[e].sec() == sec0 && matches!(&st.blocks[e], Block::Para(q) if self.is_vertical(fl, q)) {
+                        e += 1;
+                    }
+                    self.place_vertical(fl, s, b, e);
+                    b = e;
+                    continue;
+                }
+            }
             let keep = match &st.blocks[b] {
                 Block::Para(p) => self.place_para(fl, s, b, p),
                 Block::Table(t) => {
@@ -877,14 +895,101 @@ impl<'a> Pass<'a> {
         }
     }
 
+    /// Ist der Absatz senkrecht zu setzen (oben nach unten)? Nur im Haupttext über Seiten; Absatz, Bereich oder
+    /// Seitenvorlage können die Richtung vorgeben.
+    fn is_vertical(&self, fl: &Flow, p: &Para) -> bool {
+        if fl.no_vert || !fl.paged || self.cx.web.is_some() {
+            return false;
+        }
+        let page_vert = self.pages.get(fl.page).is_some_and(|pb| pb.props.dir.vertical());
+        match self.doc.styles.para_fmt(p).dir {
+            TextDir::Ttb => true,
+            TextDir::Inherit => fl.vert_env || page_vert,
+            _ => false,
+        }
+    }
+
+    /// Senkrechte Schreibrichtung: die Absätze `b..e` werden ungedreht in Spaltenlänge der Seite gesetzt (Zeilen =
+    /// Spalten), auf Seitenbreite verteilt und als um 90° gedrehte Gruppe auf die Seite gestellt. Die erste Zeile steht
+    /// ganz rechts, die folgenden links davon. Was nicht auf eine Seite passt, geht auf die nächste Seite.
+    fn place_vertical(&mut self, fl: &mut Flow, s: u32, b: usize, e: usize) {
+        if !fl.fresh {
+            self.advance(fl, Break::Page, "", 0);
+        }
+        let hb = (fl.bottom - fl.y).clamp(40.0, 20000.0);
+        let mut sub = Flow::unpaged(fl.root, fl.depth, hb, fl.dark, fl.page_no, &fl.page_label);
+        sub.no_vert = true;
+        sub.sec = fl.sec;
+        sub.rtl = false;
+        sub.doc_start = true;
+        self.place_blocks(&mut sub, s, b, e);
+        self.end_deco(&mut sub);
+        fl.prev_after = 0.0;
+        fl.prev_style = None;
+        fl.prev_nss = false;
+        let th = sub.y.max(sub.max_y);
+        let mut sink = std::mem::take(&mut sub.sink);
+        let cands = cands_of(&sink, th);
+        let mut start = 0.0f32;
+        let mut guard = 0;
+        while start < th - 0.01 && guard < 10_000 {
+            guard += 1;
+            let avail = fl.w.max(20.0);
+            let cut = if th - start <= avail + 0.01 {
+                th
+            } else {
+                cands.iter().copied().filter(|c| *c > start + 0.001 && *c <= start + avail + 0.01).last().or_else(|| cands.iter().copied().find(|c| *c > start + 0.001)).unwrap_or(th)
+            };
+            let (mut part, rest) = std::mem::take(&mut sink).split(cut);
+            sink = rest;
+            let used = (cut - start).max(1.0);
+            part.translate(0.0, -start);
+            // gedrehte Fläche: rechtsbündig im Textbereich, Spaltenlänge = Höhe des Textbereichs
+            let x0 = fl.x + fl.w - used;
+            let (cx, cy) = (x0 + used / 2.0, fl.y + hb / 2.0);
+            part.translate(cx - hb / 2.0, cy - used / 2.0);
+            part.regions.clear();
+            part.grids.clear();
+            let notes = std::mem::take(&mut part.notes);
+            part.breaks.clear();
+            fl.sink.main.push(Item::RotStart { deg: 90.0, cx, cy, story: s });
+            fl.sink.main.push(Item::ClipStart(Rect::new(cx - hb / 2.0, cy - used / 2.0, hb, used)));
+            fl.sink.main.append(&mut part.back);
+            fl.sink.main.append(&mut part.main);
+            fl.sink.main.append(&mut part.front);
+            fl.sink.main.push(Item::ClipEnd);
+            fl.sink.main.push(Item::RotEnd);
+            if let Some(pb) = self.pages.get_mut(fl.page) {
+                pb.has_body = true;
+            }
+            fl.fresh = false;
+            fl.doc_start = false;
+            fl.y += hb;
+            self.line_bot = fl.y;
+            for (_, id) in notes {
+                self.add_note(fl, id);
+            }
+            start = cut;
+            if start < th - 0.01 {
+                self.advance(fl, Break::Page, "", 0);
+                if (fl.bottom - fl.y) < hb - 0.5 {
+                    // Seite mit anderer Höhe: Rest trotzdem in der alten Spaltenlänge setzen
+                    fl.bottom = fl.y + hb;
+                }
+            }
+        }
+    }
+
     /// Bereich (Section): Einzüge, Hintergrund, ggf. ausgeglichene Spalten.
     fn place_section(&mut self, fl: &mut Flow, s: u32, b: usize, e: usize, sec: u32, sd: &Section) {
         self.end_deco(fl);
         let old = (fl.sec, fl.sec_ind, fl.sec_bg.clone());
         let old_dir = (fl.rtl, fl.sec_rtl);
+        let old_vert = fl.vert_env;
         if sd.dir != TextDir::Inherit {
             fl.rtl = sd.dir.rtl(fl.rtl);
             fl.sec_rtl = Some(fl.rtl);
+            fl.vert_env = sd.dir.vertical();
         }
         fl.sec = sec;
         fl.sec_ind = (old.1 .0 + fin(sd.indent_l, 0.0).clamp(-1000.0, 1000.0), old.1 .1 + fin(sd.indent_r, 0.0).clamp(-1000.0, 1000.0));
@@ -925,6 +1030,7 @@ impl<'a> Pass<'a> {
         fl.sec = old.0;
         fl.sec_ind = old.1;
         (fl.rtl, fl.sec_rtl) = old_dir;
+        fl.vert_env = old_vert;
         fl.sec_bg = old.2.map(|(c, _, _)| (c, fl.y, fl.sink.back.len()));
         fl.x = fl.base_x + fl.sec_ind.0;
         fl.w = (fl.base_w - fl.sec_ind.0 - fl.sec_ind.1).max(20.0);

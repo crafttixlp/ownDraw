@@ -352,6 +352,7 @@ impl<'a> W<'a> {
         match s.dir {
             TextDir::Rtl => props.push_str(&a("style:writing-mode", "rl-tb")),
             TextDir::Ltr => props.push_str(&a("style:writing-mode", "lr-tb")),
+            TextDir::Ttb => props.push_str(&a("style:writing-mode", "tb-rl")),
             TextDir::Inherit => {}
         }
         let cols = columns_xml(&s.cols);
@@ -1496,6 +1497,7 @@ impl<'a> W<'a> {
                 match c.p.dir {
                     TextDir::Rtl => cp.push_str(&a("style:writing-mode", "rl-tb")),
                     TextDir::Ltr => cp.push_str(&a("style:writing-mode", "lr-tb")),
+                    TextDir::Ttb => cp.push_str(&a("style:writing-mode", "tb-rl")),
                     TextDir::Inherit => {}
                 }
                 let cs = self.auto.get("TCell", "table-cell", "", "", &format!("<style:table-cell-properties{cp}/>"));

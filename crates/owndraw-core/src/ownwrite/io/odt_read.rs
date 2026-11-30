@@ -727,8 +727,10 @@ impl<'a> Rd<'a> {
                 if let Some(h) = at_len(pl, "footnote-max-height") {
                     p.footnote.max_h = h;
                 }
-                if matches!(at(pl, "writing-mode"), Some("rl-tb" | "rl")) {
-                    p.dir = TextDir::Rtl;
+                match at(pl, "writing-mode") {
+                    Some("rl-tb" | "rl") => p.dir = TextDir::Rtl,
+                    Some("tb-rl" | "tb-lr" | "tb") => p.dir = TextDir::Ttb,
+                    _ => {}
                 }
                 if let Some(r) = at(pl, "register-truth-ref-style-name") {
                     p.register = true;

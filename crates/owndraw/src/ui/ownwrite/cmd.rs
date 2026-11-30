@@ -475,6 +475,15 @@ pub enum Cmd {
     DeckXForms,
     XFormSubmit,
     FloatingFrame,
+    // ---- Paket R5: Satz und Bedienung ----
+    /// Hilfe ▸ Im abgesicherten Modus neu starten.
+    SafeMode,
+    /// Hilfe ▸ Benutzerhandbuch.
+    UserManual,
+    /// Extras ▸ Sprache ▸ Wörterbücher verwalten.
+    Dictionaries,
+    /// Absatz: Textrichtung oben nach unten (senkrecht).
+    ParaTtb,
 }
 
 /// Art der Elemente für „Vorherige/Nächste …“ (Navigationsleiste).
@@ -488,6 +497,12 @@ pub enum NavKind {
     Comment,
     Field,
     Footnote,
+    Section,
+    Link,
+    Index,
+    Endnote,
+    Drawing,
+    CrossRef,
 }
 
 /// Icon eines Befehls (gezeichnet in `icons.rs`).
@@ -771,7 +786,7 @@ pub const CMDS: &[Info] = &[
     c(Cmd::Zoom(150), "150 %", "150 %", "", Icon::None, "", ""),
     c(Cmd::Zoom(200), "200 %", "200 %", "", Icon::None, "", ""),
     c(Cmd::ZoomIn, "Vergrößern", "Ansicht vergrößern", "Strg++", Icon::ZoomIn, "", ""),
-    c(Cmd::ZoomOut, "Verkleinern", "Ansicht verkleinern", "Strg+-", Icon::ZoomOut, "", ""),
+    c(Cmd::ZoomOut, "Verkleinern", "Ansicht verkleinern", "Strg+Alt+-", Icon::ZoomOut, "", ""),
     c(Cmd::ZoomDialog, "Maßstab…", "Maßstab", "", Icon::None, "", "zoom ansichtslayout"),
     c(Cmd::PageView(0), "Einzelseite", "Einzelseite", "", Icon::ViewSingle, "", ""),
     c(Cmd::PageView(1), "Mehrere Seiten", "Mehrere Seiten", "", Icon::ViewMulti, "", "nebeneinander"),
@@ -831,7 +846,7 @@ pub const CMDS: &[Info] = &[
     c(Cmd::Special, "Sonderzeichen…", "Sonderzeichen", "", Icon::Special, "", "symbol zeichen omega"),
     c(Cmd::Nbsp, "Geschütztes Leerzeichen", "Geschütztes Leerzeichen", "Strg+Umschalt+Leertaste", Icon::None, "", ""),
     c(Cmd::Nbhyphen, "Geschützter Bindestrich", "Geschützter Bindestrich", "Strg+Umschalt+-", Icon::None, "", ""),
-    c(Cmd::SoftHyphen, "Weiches Trennzeichen", "Weiches Trennzeichen", "Strg+Alt+-", Icon::None, "", "bedingter trennstrich"),
+    c(Cmd::SoftHyphen, "Weiches Trennzeichen", "Weiches Trennzeichen", "Strg+-", Icon::None, "", "bedingter trennstrich"),
     c(Cmd::NarrowNbsp, "Schmales geschütztes Leerzeichen", "Schmales geschütztes Leerzeichen", "", Icon::None, "", ""),
     c(Cmd::InsertTab, "Tabulator", "Tabulator", "Strg+Tab", Icon::None, "", ""),
     c(Cmd::HRule, "Horizontale Linie", "Horizontale Linie", "", Icon::HRule, "", "trennlinie"),
@@ -1146,6 +1161,18 @@ pub const CMDS: &[Info] = &[
     c(Cmd::Nav(NavKind::Field, -1), "Vorheriges Feld", "Vorheriges Feld", "", Icon::None, "", "springen navigation"),
     c(Cmd::Nav(NavKind::Footnote, 1), "Nächste Fußnote", "Nächste Fußnote", "", Icon::None, f::OFFICE_REFS, "springen navigation endnote"),
     c(Cmd::Nav(NavKind::Footnote, -1), "Vorherige Fußnote", "Vorherige Fußnote", "", Icon::None, f::OFFICE_REFS, "springen navigation endnote"),
+    c(Cmd::Nav(NavKind::Section, 1), "Nächster Bereich", "Nächster Bereich", "", Icon::None, "", "springen navigation"),
+    c(Cmd::Nav(NavKind::Section, -1), "Vorheriger Bereich", "Vorheriger Bereich", "", Icon::None, "", "springen navigation"),
+    c(Cmd::Nav(NavKind::Link, 1), "Nächster Hyperlink", "Nächster Hyperlink", "", Icon::None, "", "springen navigation"),
+    c(Cmd::Nav(NavKind::Link, -1), "Vorheriger Hyperlink", "Vorheriger Hyperlink", "", Icon::None, "", "springen navigation"),
+    c(Cmd::Nav(NavKind::Index, 1), "Nächstes Verzeichnis", "Nächstes Verzeichnis", "", Icon::None, "", "springen navigation"),
+    c(Cmd::Nav(NavKind::Index, -1), "Vorheriges Verzeichnis", "Vorheriges Verzeichnis", "", Icon::None, "", "springen navigation"),
+    c(Cmd::Nav(NavKind::Endnote, 1), "Nächste Endnote", "Nächste Endnote", "", Icon::None, "", "springen navigation"),
+    c(Cmd::Nav(NavKind::Endnote, -1), "Vorherige Endnote", "Vorherige Endnote", "", Icon::None, "", "springen navigation"),
+    c(Cmd::Nav(NavKind::Drawing, 1), "Nächste Zeichnung", "Nächste Zeichnung", "", Icon::None, "", "springen navigation"),
+    c(Cmd::Nav(NavKind::Drawing, -1), "Vorherige Zeichnung", "Vorherige Zeichnung", "", Icon::None, "", "springen navigation"),
+    c(Cmd::Nav(NavKind::CrossRef, 1), "Nächster Querverweis", "Nächster Querverweis", "", Icon::None, "", "springen navigation"),
+    c(Cmd::Nav(NavKind::CrossRef, -1), "Vorheriger Querverweis", "Vorheriger Querverweis", "", Icon::None, "", "springen navigation"),
     c(Cmd::TipOfDay, "Tipp des Tages…", "Tipp des Tages", "", Icon::None, "", "hilfe start"),
     c(Cmd::License, "Lizenzinformationen…", "Lizenzinformationen", "", Icon::None, "", "lizenz rechtliches"),
     c(Cmd::Feedback, "Feedback senden…", "Feedback senden", "", Icon::None, "", "fehler melden rückmeldung"),
@@ -1257,6 +1284,10 @@ pub const CMDS: &[Info] = &[
     c(Cmd::DeckXForms, "Datennavigator", "Datennavigator", "", Icon::Table, f::OFFICE_MAIL, "xforms modell instanz bindung übermittlung xml"),
     c(Cmd::XFormSubmit, "XML-Formular übermitteln…", "XML-Formular übermitteln", "", Icon::None, f::OFFICE_MAIL, "xforms senden absenden post speichern instanz"),
     c(Cmd::FloatingFrame, "Schwebender Rahmen…", "Schwebender Rahmen", "", Icon::Frame, "", "iframe webseite einbetten rahmen html"),
+    c(Cmd::SafeMode, "Im abgesicherten Modus neu starten…", "Im abgesicherten Modus neu starten", "", Icon::None, "", "einstellungen standard fehler wiederherstellen zurücksetzen"),
+    c(Cmd::UserManual, "Benutzerhandbuch", "Benutzerhandbuch", "", Icon::None, "", "handbuch anleitung hilfe textdokument"),
+    c(Cmd::Dictionaries, "Wörterbücher verwalten…", "Wörterbücher verwalten", "", Icon::None, "", "hunspell thesaurus importieren sprache wörterbuch aff dic dat"),
+    c(Cmd::ParaTtb, "Oben nach unten", "Textrichtung oben nach unten", "", Icon::None, "", "schreibrichtung senkrecht vertikal chinesisch japanisch absatz"),
 ];
 
 /// Eintrag im Menübaum.
@@ -1436,6 +1467,7 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::NewFax),
             M::C(Cmd::NewAgenda),
             M::C(Cmd::BusinessCards),
+            M::C(Cmd::Labels),
             M::C(Cmd::NewHtml),
             M::C(Cmd::NewMaster),
             M::C(Cmd::NewXForms),
@@ -1543,6 +1575,18 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::Nav(NavKind::Field, -1)),
             M::C(Cmd::Nav(NavKind::Footnote, 1)),
             M::C(Cmd::Nav(NavKind::Footnote, -1)),
+            M::C(Cmd::Nav(NavKind::Section, 1)),
+            M::C(Cmd::Nav(NavKind::Section, -1)),
+            M::C(Cmd::Nav(NavKind::Link, 1)),
+            M::C(Cmd::Nav(NavKind::Link, -1)),
+            M::C(Cmd::Nav(NavKind::Index, 1)),
+            M::C(Cmd::Nav(NavKind::Index, -1)),
+            M::C(Cmd::Nav(NavKind::Endnote, 1)),
+            M::C(Cmd::Nav(NavKind::Endnote, -1)),
+            M::C(Cmd::Nav(NavKind::Drawing, 1)),
+            M::C(Cmd::Nav(NavKind::Drawing, -1)),
+            M::C(Cmd::Nav(NavKind::CrossRef, 1)),
+            M::C(Cmd::Nav(NavKind::CrossRef, -1)),
         ]),
         M::Sep,
         M::Sub("Änderungen", &[
@@ -1831,6 +1875,7 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::AlignJustify),
             M::C(Cmd::ParaLtr),
             M::C(Cmd::ParaRtl),
+            M::C(Cmd::ParaTtb),
         ]),
         M::Sub("Listen", &[
             M::C(Cmd::Bullets),
@@ -2080,6 +2125,7 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::Hyphenation),
             M::Sep,
             M::C(Cmd::Thesaurus),
+            M::C(Cmd::Dictionaries),
         ]),
         M::Sep,
         M::C(Cmd::WordCount),
@@ -2159,11 +2205,13 @@ pub const MENUS: &[(&str, &[M])] = &[
     ]),
     ("Hilfe", &[
         M::C(Cmd::Help),
+        M::C(Cmd::UserManual),
         M::C(Cmd::WhatsThis),
         M::C(Cmd::TipOfDay),
         M::Sep,
         M::C(Cmd::Feedback),
         M::C(Cmd::CheckUpdate),
+        M::C(Cmd::SafeMode),
         M::C(Cmd::License),
         M::C(Cmd::About),
     ]),

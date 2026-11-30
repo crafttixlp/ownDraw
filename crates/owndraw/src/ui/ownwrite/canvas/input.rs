@@ -272,6 +272,11 @@ pub(super) fn run(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Sh
     }
     paint::comments(w, ui, &mut out, gap);
     st.cards = std::mem::take(&mut out.cards);
+    if let Some((cid, text)) = out.comment_edit.take() {
+        if !w.read_only() || w.protect_mode() == Some(1) {
+            w.apply(now, |d| notes::edit_comment(d, cid, &text));
+        }
+    }
     if out.comment.is_none() {
         out.comment = card_click.map(|c| (c, None));
     }
@@ -591,8 +596,9 @@ fn press(w: &mut Writer, st: &mut State, sh: &mut Shared, ctx: &egui::Context, p
             return;
         }
     }
-    // Ergänzen: die bisherige Auswahl bleibt, eine neue beginnt; sonst fällt jede Mehrfachauswahl weg
-    if w.sel_mode == 2 {
+    // Ergänzen (Auswahlmodus oder Strg gedrückt): die bisherige Auswahl bleibt, eine neue beginnt;
+    // sonst fällt jede Mehrfachauswahl weg
+    if w.sel_mode == 2 || (mods.command && !mods.shift && !ro) {
         w.add_range_start();
     } else {
         w.clear_multi();
@@ -691,9 +697,15 @@ fn drag_step(w: &mut Writer, st: &mut State, ui: &egui::Ui, sh: &mut Shared, d: 
             if let (false, Some((bx, by))) = (as_char, base) {
                 let dv = (p - start) / k;
                 let alt = w.d.frames.get(&id).map(|f| [f.x, f.y, f.w, f.h]);
+                let (snap, g) = (w.opts.grid_snap && !mods.alt, w.opts.grid_size.max(2.0));
                 if let Some(f) = w.d.frames.get_mut(&id) {
                     f.x = bx + dv.x;
                     f.y = by + dv.y;
+                    // am Raster einrasten (Alt hält es zurück)
+                    if snap {
+                        f.x = (f.x / g).round() * g;
+                        f.y = (f.y / g).round() * g;
+                    }
                 }
                 if let (Some(alt), Some(f)) = (alt, w.d.frames.get(&id)) {
                     let neu = [f.x, f.y, f.w, f.h];

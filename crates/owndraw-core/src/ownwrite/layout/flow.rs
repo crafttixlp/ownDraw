@@ -1157,7 +1157,8 @@ impl<'a> Pass<'a> {
         }
         let same_box = ps.boxed && fl.deco.as_ref().is_some_and(|d| d.merge && d.bg == fmt.bg && d.bd == fmt.borders && d.il == fmt.indent_left && d.ir == fmt.indent_right);
         let same = fl.prev_style.as_deref() == Some(p.style.as_str());
-        let gap = (if fmt.no_space_same && same { 0.0 } else { fin(fmt.space_before, 0.0).max(0.0) }) + if fl.prev_nss && same { 0.0 } else { fl.prev_after };
+        let (before, after) = (if fmt.no_space_same && same { 0.0 } else { fin(fmt.space_before, 0.0).max(0.0) }, if fl.prev_nss && same { 0.0 } else { fl.prev_after });
+        let gap = if self.cx.collapse_spacing { before.max(after) } else { before + after };
         // Zusammenhalten / mit dem nächsten zusammenhalten
         if fl.paged && !fl.fresh && (fmt.keep_together || fmt.keep_next) {
             let avail = fl.bottom - fl.y;
@@ -1185,7 +1186,7 @@ impl<'a> Pass<'a> {
             }
             _ => None,
         };
-        let gap = if (fl.paged && fl.fresh && !fl.doc_start) || cont_o.is_some() { 0.0 } else { gap };
+        let gap = if (fl.paged && fl.fresh && !fl.doc_start && !self.cx.keep_top_space) || cont_o.is_some() { 0.0 } else { gap };
         fl.y += gap;
         if ps.boxed && !same_box {
             fl.deco = Some(Deco { bg: fmt.bg, bd: fmt.borders, il: fmt.indent_left, ir: fmt.indent_right, x0: fl.x + fin(fmt.indent_left, 0.0), x1: fl.x + fl.w - fin(fmt.indent_right, 0.0), y0: fl.y, top: true, used: false, idx: fl.sink.back.len(), merge: fmt.border_merge });

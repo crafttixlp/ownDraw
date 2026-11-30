@@ -177,6 +177,50 @@ pub fn show_design(w: &mut Writer, ui: &mut Ui, sh: &mut Shared) {
         w.relayout();
         sh.toast("Design angewendet.");
     }
+    // Gespeicherte Designs
+    ui.add_space(sp::S);
+    dim(ui, "Gespeicherte Designs");
+    let nid = id.with("name");
+    let mut name: String = ui.data(|d| d.get_temp(nid)).unwrap_or_default();
+    ui.horizontal(|ui| {
+        widgets::text(ui, &mut name, "Name des Designs");
+        if style::outline_btn(ui, "Speichern", 28.0).clicked() {
+            let d = super::super::custom::SavedDesign { name: name.clone(), palette: sel, heading_font: hf.clone(), text_font: tf.clone() };
+            if w.opts.custom.save_design(d) {
+                w.opts.save(sh);
+                sh.toast("Design gespeichert.");
+            } else {
+                sh.toast("Gib dem Design einen Namen.");
+            }
+        }
+    });
+    let mut load: Option<usize> = None;
+    let mut del: Option<String> = None;
+    for (i, d) in w.opts.custom.designs.iter().enumerate() {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&d.name).size(fs::BODY));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Löschen").clicked() {
+                    del = Some(d.name.clone());
+                }
+                if ui.small_button("Laden").clicked() {
+                    load = Some(i);
+                }
+            });
+        });
+    }
+    if let Some(i) = load {
+        let d = w.opts.custom.designs[i].clone();
+        sel = d.palette.min(PALETTES.len() - 1);
+        hf = d.heading_font;
+        tf = d.text_font;
+        name = d.name;
+    }
+    if let Some(n) = del {
+        w.opts.custom.delete_design(&n);
+        w.opts.save(sh);
+    }
+    ui.data_mut(|d| d.insert_temp(nid, name));
     ui.data_mut(|d| d.insert_temp(id, (sel, hf, tf)));
 }
 

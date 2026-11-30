@@ -6,13 +6,14 @@
 //! Tastenkürzel, Über), `templates` (Neu aus Vorlage, Als Vorlage speichern), `mail` (Seriendruck, Umschlag, Etiketten).
 
 mod access;
-mod customize;
+pub mod customize;
+pub mod dataswap;
 mod druck;
 mod export;
 mod find;
 mod help;
 mod mail;
-mod options;
+pub mod options;
 mod redact;
 mod review;
 mod shortcuts;
@@ -47,6 +48,8 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
         Cmd::ManageTemplates => Box::new(wizard::ManageTemplatesDlg::new()),
         Cmd::LetterWizard => Box::new(wizard::LetterWizardDlg::new(w)),
         Cmd::BusinessCards => Box::new(wizard::CardsDlg::new(w)),
+        Cmd::NewFax => Box::new(wizard::FaxWizardDlg::new(w)),
+        Cmd::NewAgenda => Box::new(wizard::AgendaWizardDlg::new(w)),
         Cmd::TipOfDay => {
             // die Karte vom Start weicht dem Dialog
             w.tip = None;
@@ -143,22 +146,14 @@ pub(super) fn fmt_time(s: &str) -> String {
         return if s.is_empty() { "–".into() } else { s.to_string() };
     }
     match t.get(..5) {
-        Some(h) => format!("{}.{}.{} {}", p[2], p[1], p[0], h),
-        None => format!("{}.{}.{}", p[2], p[1], p[0]),
+        Some(h) => format!("{} {}", super::super::custom::fmt_date(p[0], p[1], p[2], super::super::custom::locale()), h),
+        None => super::super::custom::fmt_date(p[0], p[1], p[2], super::super::custom::locale()),
     }
 }
 
 /// Ganze Zahl mit Punkt als Tausendertrenner.
 pub(super) fn thousands(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push('.');
-        }
-        out.push(ch);
-    }
-    out
+    super::super::custom::group_digits(n, super::super::custom::locale())
 }
 
 /// Einzeiliges Feld „Beschriftung – Text“.
@@ -187,7 +182,7 @@ mod tests {
         let base = tempfile::tempdir().unwrap();
         let mut app = App::new(Box::new(crate::platform::stub::StubPlatform::with_base(base.path().to_path_buf())), Settings::default(), None);
         let cmds = [
-            Cmd::Replace, Cmd::WordCount, Cmd::DocProps, Cmd::Spelling, Cmd::Thesaurus, Cmd::Protect, Cmd::SaveVersion, Cmd::Versions, Cmd::TrackManage, Cmd::Shortcuts, Cmd::ManageTemplates, Cmd::LetterWizard, Cmd::BusinessCards, Cmd::CustomizeBars, Cmd::AccessCheck, Cmd::Redact, Cmd::RedactAuto, Cmd::TipOfDay, Cmd::License, Cmd::Feedback, Cmd::CheckUpdate, Cmd::Options, Cmd::About, Cmd::SaveAs, Cmd::Export, Cmd::PasteSpecial, Cmd::NewFromTemplate,
+            Cmd::Replace, Cmd::WordCount, Cmd::DocProps, Cmd::Spelling, Cmd::Thesaurus, Cmd::Protect, Cmd::SaveVersion, Cmd::Versions, Cmd::TrackManage, Cmd::Shortcuts, Cmd::ManageTemplates, Cmd::LetterWizard, Cmd::BusinessCards, Cmd::NewFax, Cmd::NewAgenda, Cmd::CustomizeBars, Cmd::AccessCheck, Cmd::Redact, Cmd::RedactAuto, Cmd::TipOfDay, Cmd::License, Cmd::Feedback, Cmd::CheckUpdate, Cmd::Options, Cmd::About, Cmd::SaveAs, Cmd::Export, Cmd::PasteSpecial, Cmd::NewFromTemplate,
             Cmd::SaveAsTemplate, Cmd::MergeData, Cmd::MergeRun, Cmd::Envelope, Cmd::Labels, Cmd::Print, Cmd::ExportPdf, Cmd::SendMail, Cmd::AutoAbstract, Cmd::HtmlDocs, Cmd::CommentsDeleteBy,
         ];
         for narrow_screen in [false, true] {

@@ -90,11 +90,17 @@ pub struct Cx {
     pub print: bool,
     /// Benutzerdaten der App für das Absender-Feld: (Schlüssel wie „name“, „email“, „firma“ …, Wert).
     pub user: Vec<(String, String)>,
+    /// Kompatibilität: Abstand zwischen Absätzen = der größere von „darunter“ und „darüber“ statt ihrer Summe.
+    pub collapse_spacing: bool,
+    /// Kompatibilität: Abstand über dem ersten Absatz einer Seite (nicht am Dokumentanfang) behalten.
+    pub keep_top_space: bool,
+    /// Kompatibilität: Tabulatoren vom Seitenrand statt vom linken Absatzeinzug aus messen.
+    pub tabs_from_margin: bool,
 }
 
 impl Default for Cx {
     fn default() -> Self {
-        Cx { today: "2026-01-01".into(), now: "12:00:00".into(), file_name: String::new(), show_changes: true, show_hidden: false, field_names: false, merge_row: None, web: None, print: false, user: Vec::new() }
+        Cx { today: "2026-01-01".into(), now: "12:00:00".into(), file_name: String::new(), show_changes: true, show_hidden: false, field_names: false, merge_row: None, web: None, print: false, user: Vec::new(), collapse_spacing: false, keep_top_space: false, tabs_from_margin: false }
     }
 }
 

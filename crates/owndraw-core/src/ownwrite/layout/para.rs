@@ -791,7 +791,7 @@ pub(super) fn geo(doc: &Doc, cx: &Cx, p: &Para, fmt: &ParaFmt, w: f32, list: Opt
         left: il,
         first: lim(first),
         right: ir,
-        tab0: il,
+        tab0: if cx.tabs_from_margin { 0.0 } else { il },
         tabs: fmt.tabs.iter().filter(|t| t.pos.is_finite()).cloned().collect(),
         deftab,
         align: fmt.align,

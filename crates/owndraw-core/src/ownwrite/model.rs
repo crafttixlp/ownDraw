@@ -1841,6 +1841,9 @@ pub struct Doc {
     pub versions: Vec<Version>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub merge: Option<MergeData>,
+    /// Weitere eingebettete Datenquellen neben der aktiven [`Doc::merge`] (Seitenleiste „Datenquellen“).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub data_sources: Vec<MergeData>,
     pub meta: Meta,
     pub set: Settings,
     /// Benutzerfelder.
@@ -1857,7 +1860,7 @@ impl Default for Doc {
     fn default() -> Self {
         let mut stories = BTreeMap::new();
         stories.insert(BODY, Story::default());
-        Doc { v: DOC_VERSION, styles: StyleSheet::default(), stories, frames: BTreeMap::new(), notes: BTreeMap::new(), sections: BTreeMap::new(), comments: Vec::new(), revs: Vec::new(), sources: Vec::new(), versions: Vec::new(), merge: None, meta: Meta::default(), set: Settings::default(), user_fields: Vec::new(), bookmark_props: BTreeMap::new(), next_id: 0 }
+        Doc { v: DOC_VERSION, styles: StyleSheet::default(), stories, frames: BTreeMap::new(), notes: BTreeMap::new(), sections: BTreeMap::new(), comments: Vec::new(), revs: Vec::new(), sources: Vec::new(), versions: Vec::new(), merge: None, data_sources: Vec::new(), meta: Meta::default(), set: Settings::default(), user_fields: Vec::new(), bookmark_props: BTreeMap::new(), next_id: 0 }
     }
 }
 

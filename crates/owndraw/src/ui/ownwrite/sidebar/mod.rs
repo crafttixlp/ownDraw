@@ -2,6 +2,7 @@
 //! Rechts eine schmale Reiterspalte mit Icons, links daneben der Inhalt; am Handy ein Blatt von unten.
 
 pub mod a11y;
+pub mod data;
 pub mod gallery;
 pub mod inspector;
 pub mod navigator;
@@ -25,7 +26,7 @@ pub struct State {
 }
 
 /// Bereiche in der Reihenfolge der Reiter: Bereich, Icon, Titel, Befehl.
-pub const DECKS: [(Deck, Icon, &str, Cmd); 9] = [
+pub const DECKS: [(Deck, Icon, &str, Cmd); 10] = [
     (Deck::Props, Icon::Props, "Eigenschaften", Cmd::DeckProps),
     (Deck::Styles, Icon::Styles, "Formatvorlagen", Cmd::DeckStyles),
     (Deck::Gallery, Icon::Gallery, "Galerie", Cmd::DeckGallery),
@@ -35,6 +36,7 @@ pub const DECKS: [(Deck, Icon, &str, Cmd); 9] = [
     (Deck::Access, Icon::Info, "Barrierefreiheit", Cmd::DeckAccess),
     (Deck::Changes, Icon::TrackShow, "Änderungen", Cmd::DeckChanges),
     (Deck::Design, Icon::TableStyle, "Design", Cmd::DeckDesign),
+    (Deck::Data, Icon::Table, "Datenquellen", Cmd::DeckData),
 ];
 
 /// Breite des Inhalts (ohne Reiterspalte).
@@ -71,6 +73,7 @@ fn deck(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
             Deck::Access => a11y::show_access(w, ui, sh),
             Deck::Changes => a11y::show_changes(w, ui, sh),
             Deck::Design => a11y::show_design(w, ui, sh),
+            Deck::Data => data::show(w, ui, sh),
         }
         ui.add_space(sp::L);
     });

@@ -736,6 +736,24 @@ pub fn find_all(doc: &Doc, q: &str, o: &FindOpts) -> Vec<(Pos, Pos)> {
     find_caps(doc, q, o).into_iter().map(|(a, b, _, _)| (a, b)).collect()
 }
 
+/// Kommentare, deren Text (oder Antworten, ohne Auszeichnung) `q` enthält; in der Reihenfolge der Liste.
+/// Beachtet Groß-/Kleinschreibung und „nur ganze Wörter“; Ausdrücke und Platzhalter gelten hier nicht.
+pub fn find_comments(doc: &Doc, q: &str, o: &FindOpts) -> Vec<u32> {
+    let q: Vec<char> = if o.case { q.chars().collect() } else { q.to_lowercase().chars().collect() };
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let hit = |text: &str| -> bool {
+        let plain = super::richtext::plain(text);
+        let t: Vec<char> = if o.case { plain.chars().collect() } else { plain.to_lowercase().chars().collect() };
+        if t.len() < q.len() {
+            return false;
+        }
+        (0..=t.len() - q.len()).any(|i| t[i..i + q.len()] == q[..] && (!o.whole_word || ((i == 0 || !is_word(t[i - 1])) && (i + q.len() == t.len() || !is_word(t[i + q.len()])))))
+    };
+    doc.comments.iter().filter(|c| hit(&c.text) || c.replies.iter().any(|r| hit(&r.text))).map(|c| c.id).collect()
+}
+
 /// Ersatztext mit `$0`…`$9` und `&` (ganzer Treffer); `\&`, `\$`, `\\`, `\n` (neuer Absatz), `\t`.
 fn expand(with: &str, text: &[char], caps: &Caps, whole: &str) -> String {
     let mut out = String::new();
@@ -852,6 +870,18 @@ pub fn replace_all(doc: &mut Doc, q: &str, with: &str, o: &FindOpts, rev: u32) -
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn kommentare_durchsuchen() {
+        let mut d = Doc::new();
+        d.comments.push(Comment { id: 7, text: "Bitte [b]Quelle[/b] prüfen".into(), ..Default::default() });
+        d.comments.push(Comment { id: 8, text: "ok".into(), replies: vec![Reply { text: "Quellenangabe fehlt".into(), ..Default::default() }], ..Default::default() });
+        let o = FindOpts::default();
+        assert_eq!(find_comments(&d, "quelle", &o), vec![7, 8]);
+        assert_eq!(find_comments(&d, "quelle", &FindOpts { whole_word: true, ..Default::default() }), vec![7]);
+        assert_eq!(find_comments(&d, "quelle", &FindOpts { case: true, ..Default::default() }), Vec::<u32>::new());
+        assert!(find_comments(&d, "", &o).is_empty());
+    }
+
     use super::*;
     use crate::ownwrite::edit::tests::{check, doc_of, frame_at, table_at};
 

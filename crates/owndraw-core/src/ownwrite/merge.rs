@@ -654,3 +654,186 @@ mod tests {
         assert_eq!(Doc::from_json(&d.to_json()).body().len(), 2);
     }
 }
+
+// ---------------------------------------------------------------- Datenquellen verwalten (Seitenleiste, „Datenbank austauschen“)
+
+/// Ordnet die Seriendruckfelder des Dokuments einer neuen Datenquelle zu: `map` = (altes Feld, neues Feld).
+/// Felder ohne Eintrag bleiben unverändert. Liefert die Zahl der umbenannten Felder.
+pub fn remap_fields(doc: &mut Doc, map: &[(String, String)]) -> usize {
+    let mut n = 0;
+    for (pos, f) in fields_in_order(doc) {
+        if let Field::Merge { name } = &f {
+            if let Some((_, new)) = map.iter().find(|(o, _)| o.eq_ignore_ascii_case(name)) {
+                if !new.is_empty() && new != name && set_field(doc, pos, Field::Merge { name: new.clone() }) {
+                    n += 1;
+                }
+            }
+        }
+    }
+    n
+}
+
+/// Felder des Dokuments, die in der Datenquelle keine Spalte haben.
+pub fn unmatched_fields(doc: &Doc, data: &MergeData) -> Vec<String> {
+    merge_fields(doc).into_iter().filter(|f| !data.head.iter().any(|h| h.eq_ignore_ascii_case(f.trim()))).collect()
+}
+
+/// Spalte der Datenquelle, die zum Feldnamen am besten passt (gleicher Name, sonst Namensteil), sonst leer.
+pub fn guess_column(head: &[String], field: &str) -> String {
+    let f = field.trim().to_lowercase();
+    if let Some(h) = head.iter().find(|h| h.trim().to_lowercase() == f) {
+        return h.clone();
+    }
+    if f.is_empty() {
+        return String::new();
+    }
+    head.iter().find(|h| {
+        let h = h.trim().to_lowercase();
+        !h.is_empty() && (h.contains(&f) || f.contains(&h))
+    }).cloned().unwrap_or_default()
+}
+
+/// Macht `idx` aus `data_sources` zur aktiven Datenquelle; die bisherige aktive wandert in die Liste.
+/// Liefert, ob gewechselt wurde.
+pub fn activate_source(doc: &mut Doc, idx: usize) -> bool {
+    if idx >= doc.data_sources.len() {
+        return false;
+    }
+    let new = doc.data_sources.remove(idx);
+    if let Some(old) = doc.merge.replace(new) {
+        if !old.head.is_empty() {
+            doc.data_sources.insert(idx.min(doc.data_sources.len()), old);
+        }
+    }
+    true
+}
+
+/// Datenquelle aus einer vCard-Datei (.vcf): eine Zeile je Kontakt mit Name, Vorname, Nachname, Firma, Straße, PLZ, Ort,
+/// Land, Telefon, E-Mail. Mehrere Karten hintereinander sind erlaubt; Zeilenfortsetzungen werden gelesen.
+pub fn from_vcard(s: &str) -> MergeData {
+    let head: Vec<String> = ["Name", "Vorname", "Nachname", "Firma", "Straße", "PLZ", "Ort", "Land", "Telefon", "E-Mail"].iter().map(|s| s.to_string()).collect();
+    // Zeilenfortsetzungen (Zeile beginnt mit Leerzeichen oder Tab) zusammenfügen
+    let mut lines: Vec<String> = Vec::new();
+    for l in s.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
+        if (l.starts_with(' ') || l.starts_with('\t')) && !lines.is_empty() {
+            if let Some(last) = lines.last_mut() {
+                last.push_str(&l[1..]);
+            }
+        } else {
+            lines.push(l.to_string());
+        }
+    }
+    let unesc = |v: &str| v.replace("\\n", " ").replace("\\N", " ").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\").trim().to_string();
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut cur: Option<Vec<String>> = None;
+    for l in lines {
+        let up = l.to_uppercase();
+        if up.starts_with("BEGIN:VCARD") {
+            cur = Some(vec![String::new(); head.len()]);
+            continue;
+        }
+        if up.starts_with("END:VCARD") {
+            if let Some(mut r) = cur.take() {
+                if r[0].is_empty() {
+                    r[0] = [r[1].as_str(), r[2].as_str()].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join(" ");
+                }
+                if r.iter().any(|x| !x.is_empty()) {
+                    rows.push(r);
+                }
+            }
+            continue;
+        }
+        let Some(r) = cur.as_mut() else { continue };
+        let Some((key, val)) = l.split_once(':') else { continue };
+        let key_main = key.split(';').next().unwrap_or("").to_uppercase();
+        let key_main = key_main.rsplit('.').next().unwrap_or("").to_string();
+        let set = |r: &mut Vec<String>, i: usize, v: String| {
+            if r[i].is_empty() {
+                r[i] = v;
+            }
+        };
+        match key_main.as_str() {
+            "FN" => set(r, 0, unesc(val)),
+            "N" => {
+                let p: Vec<&str> = val.split(';').collect();
+                set(r, 2, unesc(p.first().copied().unwrap_or("")));
+                set(r, 1, unesc(p.get(1).copied().unwrap_or("")));
+            }
+            "ORG" => set(r, 3, unesc(val.split(';').next().unwrap_or(""))),
+            "ADR" => {
+                let p: Vec<&str> = val.split(';').collect();
+                set(r, 4, unesc(p.get(2).copied().unwrap_or("")));
+                set(r, 6, unesc(p.get(3).copied().unwrap_or("")));
+                set(r, 5, unesc(p.get(5).copied().unwrap_or("")));
+                set(r, 7, unesc(p.get(6).copied().unwrap_or("")));
+            }
+            "TEL" => set(r, 8, unesc(val)),
+            "EMAIL" => set(r, 9, unesc(val)),
+            _ => {}
+        }
+    }
+    if rows.is_empty() {
+        return MergeData::default();
+    }
+    MergeData { name: String::new(), head, rows }
+}
+
+#[cfg(test)]
+mod q5_tests {
+    use super::*;
+
+    fn doc_with(fields: &[&str]) -> Doc {
+        let mut d = Doc::new();
+        for f in fields {
+            let p = Pos::body(0, d.body().para(0).map_or(0, |p| p.len()));
+            super::super::edit::insert_inline(&mut d, p, Inline::Field(Field::Merge { name: f.to_string() }), &Attr::default());
+        }
+        d
+    }
+
+    #[test]
+    fn felder_neu_zuordnen() {
+        let mut d = doc_with(&["Vorname", "Nachname", "Ort"]);
+        let data = MergeData { head: vec!["Name".into(), "Nachname".into(), "Stadt".into()], rows: vec![], name: String::new() };
+        assert_eq!(unmatched_fields(&d, &data), vec!["Vorname".to_string(), "Ort".to_string()]);
+        let n = remap_fields(&mut d, &[("vorname".into(), "Name".into()), ("Ort".into(), "Stadt".into()), ("Nachname".into(), "".into())]);
+        assert_eq!(n, 2);
+        assert!(unmatched_fields(&d, &data).is_empty());
+        // ohne Zuordnung ändert sich nichts
+        assert_eq!(remap_fields(&mut d, &[]), 0);
+    }
+
+    #[test]
+    fn spalte_raten() {
+        let head: Vec<String> = vec!["Vorname".into(), "Nachname".into(), "E-Mail-Adresse".into()];
+        assert_eq!(guess_column(&head, "nachname"), "Nachname");
+        assert_eq!(guess_column(&head, "E-Mail"), "E-Mail-Adresse");
+        assert_eq!(guess_column(&head, "Telefon"), "");
+        assert_eq!(guess_column(&head, ""), "");
+    }
+
+    #[test]
+    fn datenquelle_wechseln() {
+        let mut d = Doc::new();
+        let a = MergeData { name: "A".into(), head: vec!["x".into()], rows: vec![] };
+        let b = MergeData { name: "B".into(), head: vec!["y".into()], rows: vec![] };
+        d.merge = Some(a);
+        d.data_sources = vec![b];
+        assert!(!activate_source(&mut d, 5));
+        assert!(activate_source(&mut d, 0));
+        assert_eq!(d.merge.as_ref().unwrap().name, "B");
+        assert_eq!(d.data_sources[0].name, "A");
+    }
+
+    #[test]
+    fn vcard_lesen() {
+        let v = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Erika Muster\r\nN:Muster;Erika;;;\r\nORG:Firma\\, GmbH;Abt\r\nADR;TYPE=home:;;Hauptstr. 1;Berlin;;10115;Deutschland\r\nTEL;TYPE=cell:+49 30 1234\r\nitem1.EMAIL;TYPE=INTERNET:erika@example.org\r\nEND:VCARD\r\nBEGIN:VCARD\r\nN:Beispiel;Max\r\nEND:VCARD\r\nBEGIN:VCARD\r\nEND:VCARD\r\n";
+        let m = from_vcard(v);
+        assert_eq!(m.rows.len(), 2);
+        assert_eq!(m.head.len(), 10);
+        assert_eq!(m.rows[0], vec!["Erika Muster", "Erika", "Muster", "Firma, GmbH", "Hauptstr. 1", "10115", "Berlin", "Deutschland", "+49 30 1234", "erika@example.org"]);
+        assert_eq!(m.rows[1][0], "Max Beispiel");
+        assert!(from_vcard("kein vcard").head.is_empty());
+        assert!(from_vcard("").rows.is_empty());
+    }
+}

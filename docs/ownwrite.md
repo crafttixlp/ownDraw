@@ -32,6 +32,8 @@ Dialoge, Formatvorlagen). Dieses Dokument ist die verbindliche Landkarte für al
 | `qr.rs`, `barcode.rs` | QR-Encoder (Version 1–40, Byte-Modus, Reed-Solomon, Masken) und Strichcodes (EAN-13/8, UPC-A, Code 128/39) |
 | `gfx.rs`, `clipart.rs` | Pfadknoten (Polygon/Kurve), ImageMap-Bereiche, Bildverknüpfungen; mitgelieferte Vektor-Clipart-Themen |
 | `io/` | `legacy.rs` (alte Dokumente), `odt.rs`, `docx.rs`, `html.rs`, `rtf.rs`, `text.rs` |
+| `io/` (weitere) | `encrypt.rs` (Kennwortschutz ODF/OOXML, Schreibschutz), `package.rs` (Schriften einbetten, Schreibschutz in ODT/DOCX), `cfb.rs` (Verbunddateien), `doc97.rs` (Word 97–2003), `word2003.rs` (Word-2003-XML), `ebook.rs` (EPUB/DocBook lesen), `pdfin.rs` (PDF-Textebene lesen), `wiki.rs` (MediaWiki), `pptx.rs` (Gliederung an Präsentation) |
+| `crypt.rs`, `pdfout.rs` | Eigene Kryptografie (SHA-1/2, MD5, HMAC, PBKDF2, AES, Blowfish, RC4); PDF-Ausgabe mit PDF/A, Tags, eingebetteten Schriften und Kennwort |
 
 ## Oberfläche: Module
 

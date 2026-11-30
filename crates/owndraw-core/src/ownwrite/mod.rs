@@ -15,6 +15,7 @@ pub mod gfx;
 
 pub mod qr;
 pub mod cond;
+pub mod crypt;
 pub mod edit;
 pub mod fields;
 pub mod fill;

@@ -64,7 +64,9 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
         Cmd::About => Box::new(export::AboutDlg),
         Cmd::SaveAs => Box::new(export::ExportDlg::new(w, true)),
         Cmd::Export => Box::new(export::ExportDlg::new(w, false)),
-        Cmd::PasteSpecial => Box::new(export::PasteSpecialDlg::new(w)),
+        Cmd::PasteSpecial => Box::new(export::PasteSpecialDlg::new(w, sh)),
+        Cmd::DocConverter => Box::new(export::ConvertDlg::default()),
+        Cmd::EditLinks => Box::new(export::LinksDlg),
         Cmd::NewFromTemplate => Box::new(templates::NewFromTemplateDlg::default()),
         Cmd::SaveAsTemplate => Box::new(templates::SaveAsTemplateDlg::new(sh)),
         Cmd::MergeData => Box::new(mail::MergeDataDlg::new(w)),
@@ -92,6 +94,12 @@ pub use access::{issue_row, jump};
 pub use help::{explain, tip_card};
 pub use spell::{load_settings as load_spell_settings, save_settings as save_spell_settings, synonyms_at, GrammarInfoDlg};
 pub use wizard::LoadStylesDlg;
+pub use export::ConvertDlg;
+
+/// „Eigenschaften“ auf der Karte „Sicherheit“ (Schreibschutz aufheben).
+pub fn security_dlg(w: &mut Writer) -> impl Dialog {
+    stats::DocPropsDlg::security(w)
+}
 
 /// Nicht abdunkelndes, verschiebbares Fenster für Dialoge, die offen bleiben (Suchen, Zählen, Rechtschreibung …).
 /// Unten steht „Schließen“. Liefert `true`, wenn es geschlossen werden soll (Knopf, Kreuz oder Esc).
@@ -156,6 +164,11 @@ pub(super) fn thousands(n: usize) -> String {
     super::super::custom::group_digits(n, super::super::custom::locale())
 }
 
+/// Kennwortfeld „Beschriftung – ••••“.
+pub(super) fn pw_field(ui: &mut egui::Ui, label: &str, v: &mut String, hint: &str) -> egui::Response {
+    widgets::row(ui, label, |ui| ui.add(egui::TextEdit::singleline(v).password(true).desired_width(f32::INFINITY).hint_text(hint)))
+}
+
 /// Einzeiliges Feld „Beschriftung – Text“.
 pub(super) fn field(ui: &mut egui::Ui, label: &str, v: &mut String, hint: &str) -> egui::Response {
     widgets::row(ui, label, |ui| widgets::text(ui, v, hint))
@@ -184,6 +197,7 @@ mod tests {
         let cmds = [
             Cmd::Replace, Cmd::WordCount, Cmd::DocProps, Cmd::Spelling, Cmd::Thesaurus, Cmd::Protect, Cmd::SaveVersion, Cmd::Versions, Cmd::TrackManage, Cmd::Shortcuts, Cmd::ManageTemplates, Cmd::LetterWizard, Cmd::BusinessCards, Cmd::NewFax, Cmd::NewAgenda, Cmd::CustomizeBars, Cmd::AccessCheck, Cmd::Redact, Cmd::RedactAuto, Cmd::TipOfDay, Cmd::License, Cmd::Feedback, Cmd::CheckUpdate, Cmd::Options, Cmd::About, Cmd::SaveAs, Cmd::Export, Cmd::PasteSpecial, Cmd::NewFromTemplate,
             Cmd::SaveAsTemplate, Cmd::MergeData, Cmd::MergeRun, Cmd::Envelope, Cmd::Labels, Cmd::Print, Cmd::ExportPdf, Cmd::SendMail, Cmd::AutoAbstract, Cmd::HtmlDocs, Cmd::CommentsDeleteBy,
+            Cmd::DocConverter, Cmd::EditLinks,
         ];
         for narrow_screen in [false, true] {
             for cm in cmds {

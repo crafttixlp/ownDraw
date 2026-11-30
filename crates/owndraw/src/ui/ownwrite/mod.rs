@@ -610,6 +610,11 @@ impl Writer {
         let mut d = self.doc.clone();
         let td = self.d.clone();
         let cx = self.cx();
+        // Nach „Speichern unter“ bzw. bei verschlüsselt geöffneten Dateien: im fremden Format weiterspeichern
+        if let Some(f) = self.zu.sec.save_fmt {
+            let (xo, pw, name) = (self.zu.xo.clone(), self.zu.sec.open_pw.clone(), self.doc.meta.name.clone());
+            return crate::autosave::Job(Box::new(move || files::encode_doc(&td, &d.images.files, f, &name, &xo, &pw).unwrap_or_default()));
+        }
         // Vorschaubild und JSON entstehen im Hintergrund
         crate::autosave::Job(Box::new(move || {
             let lay = owndraw_core::ownwrite::layout::layout(&td, &cx);

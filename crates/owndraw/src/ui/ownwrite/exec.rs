@@ -31,7 +31,7 @@ fn passive(c: Cmd) -> bool {
     use Cmd::*;
     super::extra::passive(c) || super::custom::passive(c) || matches!(
         c,
-        NewDoc | NewFromTemplate | Open | Close | Save | SaveAs | SaveCopy | SaveAsTemplate | Export | ExportPdf | ExportDocx | ExportOdt | Share | PrintPreview | Print | DocProps | Copy | SelectAll | SelMode(_) | Find | GotoPage | TrackShow | TrackNext | TrackPrev | TrackManage | EditMode | ViewNormal | ViewWeb | BarStandard | BarFormat | BarTable | BarFrame | BarDraw | BarTrack | BarForm | StatusBar | Rulers | RulerV | TextBounds | TableBounds | ShowImages | ShowComments | Marks | FieldShading | FieldNames | HiddenParas | Sidebar | DeckProps | DeckStyles | DeckGallery | DeckNavigator | DeckPage | DeckInspector | FullScreen | ZoomPage | ZoomWidth | ZoomOptimal | Zoom(_) | ZoomIn | ZoomOut | ZoomDialog | PageView(_) | SaveImage | SelCell | SelRow | SelCol | SelTable | AutoSpell | WordCount | AutoCorrect | MergePreview | Protect | Shortcuts | Palette | Help | WhatsThis | About | Back | NextPage | PrevPage | GotoHeader | GotoFooter | GotoNoteAnchor | FindNext | FindPrev | ManageStyles | Versions | Rename | Spelling | Reload | OpenRecent(_) | PreviewBrowser | SendMail | OutlineClip | AutoAbstract | HtmlDocs | ViewHideWhitespace | CalcSel | ViewBookmarks | UserData | Thesaurus | AutoGrammar
+        NewDoc | NewFromTemplate | Open | Close | Save | SaveAs | SaveCopy | SaveAsTemplate | Export | ExportPdf | ExportDocx | ExportOdt | Share | PrintPreview | Print | DocProps | Copy | SelectAll | SelMode(_) | Find | GotoPage | TrackShow | TrackNext | TrackPrev | TrackManage | EditMode | ViewNormal | ViewWeb | BarStandard | BarFormat | BarTable | BarFrame | BarDraw | BarTrack | BarForm | StatusBar | Rulers | RulerV | TextBounds | TableBounds | ShowImages | ShowComments | Marks | FieldShading | FieldNames | HiddenParas | Sidebar | DeckProps | DeckStyles | DeckGallery | DeckNavigator | DeckPage | DeckInspector | FullScreen | ZoomPage | ZoomWidth | ZoomOptimal | Zoom(_) | ZoomIn | ZoomOut | ZoomDialog | PageView(_) | SaveImage | SelCell | SelRow | SelCol | SelTable | AutoSpell | WordCount | AutoCorrect | MergePreview | Protect | Shortcuts | Palette | Help | WhatsThis | About | Back | NextPage | PrevPage | GotoHeader | GotoFooter | GotoNoteAnchor | FindNext | FindPrev | ManageStyles | Versions | Rename | Spelling | Reload | OpenRecent(_) | PreviewBrowser | SendMail | OutlineClip | AutoAbstract | HtmlDocs | ViewHideWhitespace | CalcSel | ViewBookmarks | UserData | Thesaurus | AutoGrammar | DocConverter | NewHtml | OutlinePptx | PdfDirect
     )
 }
 
@@ -268,7 +268,7 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
         RevComment => !w.d.revs.is_empty(),
         Reload => w.file().is_some(),
         OpenRecent(n) => (n.max(0) as usize) < w.recent_docs.len(),
-        OutlineClip | AutoAbstract => !lists::headings(&w.d).is_empty(),
+        OutlineClip | AutoAbstract | OutlinePptx => !lists::headings(&w.d).is_empty(),
         TrackNext | TrackPrev => !w.d.revs.is_empty(),
         NoList | ListRestart | ListNoNumber | ListItemUp | ListItemDown | ListContinue => w.fmt().list.is_some(),
         ListAddTo => true,
@@ -563,8 +563,8 @@ fn view(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool {
     match c {
         Undo => w.undo(now),
         Redo => w.redo(now),
-        Cut => w.cut(ctx, now),
-        Copy => w.copy(ctx),
+        Cut => w.cut_rich(ctx, sh, now),
+        Copy => w.copy_rich(ctx, sh),
         Paste | PastePlain => {
             w.paste_plain = c == PastePlain;
             if crate::platform::WEB || cfg!(target_os = "android") {
@@ -631,7 +631,15 @@ fn view(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool {
                 None => sh.toast("Keine Änderungen"),
             }
         }
-        EditMode => tog(&mut w.view.read_only),
+        EditMode => {
+            if w.view.read_only && !w.d.set.modify_pw.is_empty() && !w.zu.sec.modify_ok {
+                // Schreibschutz-Kennwort: erst das Kennwort, dann bearbeiten
+                sh.toast("Schreibgeschützt mit Kennwort – bitte das Kennwort eingeben.");
+                w.dlg = Some(Box::new(dialogs::tools::security_dlg(w)));
+            } else {
+                tog(&mut w.view.read_only)
+            }
+        }
         ViewNormal => {
             w.view.web = false;
             w.relayout();
@@ -1443,6 +1451,13 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
 
         // ---- Extras ----
         UpdateFields | UpdateIndexes | UpdateIndex | UpdateAll => {
+            if c == UpdateAll {
+                // verknüpfte Bereiche und Bilder neu aus ihren Dateien lesen
+                let (_, errs) = files::update_all_links(w, sh);
+                if let Some(e) = errs.first() {
+                    sh.toast_for(&format!("Verknüpfung nicht aktualisiert: {e}"), 4.0);
+                }
+            }
             w.relayout();
             if c != UpdateFields {
                 let lay = w.layout().clone();

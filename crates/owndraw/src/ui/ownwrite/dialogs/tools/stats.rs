@@ -1,4 +1,5 @@
-//! „Wörter zählen“ und „Eigenschaften“ (mit Zählwerten, benutzerdefinierten Feldern und verwendeten Schriften).
+//! „Wörter zählen“ und „Eigenschaften“ (mit Zählwerten, benutzerdefinierten Feldern, verwendeten und eingebetteten
+//! Schriften und der Karte „Sicherheit“: Kennwort zum Öffnen, Schreibschutz-Kennwort).
 
 use super::*;
 use owndraw_core::ownwrite::layout::Item;
@@ -120,6 +121,14 @@ pub struct DocPropsDlg {
     size: usize,
     counts: Counts,
     fonts: Vec<(String, usize)>,
+    /// Schriften einbetten (Dokumenteinstellung).
+    embed: bool,
+    /// Sicherheit: Kennwort zum Öffnen (zweimal), Schreibschutz-Kennwort (zweimal), Kennwort zum Aufheben, Fehler.
+    open_pw: [String; 2],
+    modify_pw: [String; 2],
+    lift_pw: String,
+    remove_modify: bool,
+    err: String,
 }
 
 impl DocPropsDlg {
@@ -143,7 +152,24 @@ impl DocPropsDlg {
         fonts.sort_by(|a, b| b.1.cmp(&a.1));
         let meta = w.d.meta.clone();
         let name = w.name().to_string();
-        DocPropsDlg { tab: 0, orig: meta.clone(), meta, orig_name: name.clone(), name, size, counts: counts(w), fonts }
+        let pw = w.zu.sec.open_pw.clone();
+        DocPropsDlg { tab: 0, orig: meta.clone(), meta, orig_name: name.clone(), name, size, counts: counts(w), fonts, embed: w.d.set.embed_fonts, open_pw: [pw.clone(), pw], modify_pw: [String::new(), String::new()], lift_pw: String::new(), remove_modify: false, err: String::new() }
+    }
+
+    /// Öffnet gleich die Karte „Sicherheit“.
+    pub fn security(w: &mut Writer) -> Self {
+        DocPropsDlg { tab: 5, ..Self::new(w) }
+    }
+
+    /// Prüft die Kennwortfelder; Fehlertext oder leer.
+    fn check_pw(&self) -> String {
+        if self.open_pw[0] != self.open_pw[1] {
+            return "Die beiden Kennwörter zum Öffnen stimmen nicht überein.".into();
+        }
+        if self.modify_pw[0] != self.modify_pw[1] {
+            return "Die beiden Schreibschutz-Kennwörter stimmen nicht überein.".into();
+        }
+        String::new()
     }
 }
 
@@ -151,7 +177,7 @@ impl Dialog for DocPropsDlg {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
         let modified = if w.doc.meta.modified.is_empty() { self.meta.modified.clone() } else { w.doc.meta.modified.clone() };
         let done = widgets::Dlg::new("w-props", "Eigenschaften").width(560.0).extra(&["Zurücksetzen"]).show(ctx, |ui| {
-            widgets::tabs(ui, &mut self.tab, &["Allgemein", "Beschreibung", "Benutzerdefiniert", "Statistik", "Schrift"]);
+            widgets::tabs(ui, &mut self.tab, &["Allgemein", "Beschreibung", "Benutzerdefiniert", "Statistik", "Schrift", "Sicherheit"]);
             match self.tab {
                 0 => {
                     widgets::group(ui, "Datei", |ui| {
@@ -198,7 +224,40 @@ impl Dialog for DocPropsDlg {
                 3 => {
                     widgets::group(ui, "Zählwerte", |ui| table(ui, "dp-grid", &self.counts));
                 }
+                5 => {
+                    let locked = !w.d.set.modify_pw.is_empty() && !w.zu.sec.modify_ok;
+                    widgets::group(ui, "Kennwort zum Öffnen", |ui| {
+                        super::pw_field(ui, "Kennwort", &mut self.open_pw[0], "leer = ohne Kennwort");
+                        super::pw_field(ui, "Wiederholen", &mut self.open_pw[1], "");
+                        widgets::hint(ui, "Gilt beim Speichern als ODT oder Word (.docx): die Datei wird verschlüsselt (ODT: AES-256, Word: AES-256 nach ECMA-376). Ohne Kennwort lässt sie sich nicht mehr öffnen – es gibt keinen Weg zurück. Das Kennwort bleibt nur bis zum Schließen im Speicher.");
+                    });
+                    widgets::group(ui, "Schreibschutz", |ui| {
+                        if locked {
+                            widgets::hint(ui, "Das Dokument ist schreibgeschützt. Gib das Kennwort ein, um es zu bearbeiten.");
+                            super::pw_field(ui, "Kennwort", &mut self.lift_pw, "Schreibschutz-Kennwort");
+                        } else {
+                            if !w.d.set.modify_pw.is_empty() {
+                                widgets::check(ui, &mut self.remove_modify, "Schreibschutz-Kennwort entfernen");
+                            }
+                            if !self.remove_modify {
+                                super::pw_field(ui, if w.d.set.modify_pw.is_empty() { "Kennwort" } else { "Neues Kennwort" }, &mut self.modify_pw[0], "leer = unverändert");
+                                super::pw_field(ui, "Wiederholen", &mut self.modify_pw[1], "");
+                            }
+                            widgets::hint(ui, "Mit Schreibschutz-Kennwort öffnet das Dokument nur zum Lesen (auch in ODT und Word). Bearbeiten erst nach Eingabe des Kennworts.");
+                        }
+                    });
+                    if !self.err.is_empty() {
+                        ui.label(RichText::new(&self.err).size(fs::SMALL).color(c(pal().danger_text)));
+                    }
+                }
                 _ => {
+                    widgets::group(ui, "Einbetten", |ui| {
+                        widgets::check(ui, &mut self.embed, "Schriften beim Speichern als ODT oder Word einbetten");
+                        widgets::hint(ui, "Die Datei wird größer (etwa 250 KB je Schriftfamilie), sieht dafür auf jedem Rechner gleich aus. Eingebettet werden die OwnDraw-Schriften (SIL Open Font License).");
+                        if !w.d.set.embedded_fonts.is_empty() {
+                            dim(ui, &format!("In der geöffneten Datei eingebettet: {}", w.d.set.embedded_fonts.join(", ")));
+                        }
+                    });
                     widgets::group(ui, "Verwendete Schriften", |ui| {
                         if self.fonts.is_empty() {
                             widgets::hint(ui, "Das Dokument enthält noch keinen Text.");
@@ -216,6 +275,43 @@ impl Dialog for DocPropsDlg {
         });
         match done {
             widgets::Done::Ok => {
+                self.err = self.check_pw();
+                if !self.err.is_empty() {
+                    self.tab = 5;
+                    return true;
+                }
+                let locked = !w.d.set.modify_pw.is_empty() && !w.zu.sec.modify_ok;
+                if locked && !self.lift_pw.is_empty() {
+                    if owndraw_core::ownwrite::io::encrypt::modify_check(&w.d.set.modify_pw, &self.lift_pw) {
+                        w.zu.sec.modify_ok = true;
+                        w.view.read_only = false;
+                        sh.toast("Schreibschutz für diese Sitzung aufgehoben.");
+                    } else {
+                        self.err = owndraw_core::ownwrite::io::encrypt::WRONG_PASSWORD.into();
+                        self.tab = 5;
+                        return true;
+                    }
+                }
+                w.zu.sec.open_pw = self.open_pw[0].clone();
+                let new_modify = if self.remove_modify {
+                    Some(String::new())
+                } else if !self.modify_pw[0].is_empty() && !locked {
+                    Some(owndraw_core::ownwrite::io::encrypt::modify_hash(&self.modify_pw[0]))
+                } else {
+                    None
+                };
+                if w.read_only() && (new_modify.is_some() || self.embed != w.d.set.embed_fonts) {
+                    sh.toast("Das Dokument ist schreibgeschützt – Schrift- und Schutzeinstellungen bleiben unverändert.");
+                } else {
+                    if let Some(h) = new_modify {
+                        w.zu.sec.modify_ok = true;
+                        w.apply(sh.now, |d| d.set.modify_pw = h);
+                    }
+                    if self.embed != w.d.set.embed_fonts {
+                        let e = self.embed;
+                        w.apply(sh.now, |d| d.set.embed_fonts = e);
+                    }
+                }
                 if self.meta != self.orig {
                     let m = self.meta.clone();
                     w.apply(sh.now, |d| d.meta = m);

@@ -27,17 +27,19 @@ mod wstyle;
 
 /// Liest ODT/OTT (ZIP-Paket) oder FODT (flaches XML).
 pub fn import(bytes: &[u8]) -> Result<(Doc, Images), String> {
-    read::run(bytes)
+    let (mut d, imgs) = read::run(bytes)?;
+    super::package::read_extras(bytes, &mut d);
+    Ok((d, imgs))
 }
 
 /// Schreibt das Dokument als ODT (ODF 1.3).
 pub fn export(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
-    write::run(doc, imgs)
+    super::package::odt_finish(write::run(doc, imgs)?, doc)
 }
 
 /// Schreibt das Dokument als ODT-Dokumentvorlage (.ott).
 pub fn export_template(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
-    write::run_as(doc, imgs, write::MIME_TEMPLATE)
+    super::package::odt_finish(write::run_as(doc, imgs, write::MIME_TEMPLATE)?, doc)
 }
 
 /// Schreibt das Dokument als flaches OpenDocument-XML (.fodt, eine Datei, Bilder eingebettet).

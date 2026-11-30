@@ -212,6 +212,9 @@ fn seg_ops(ops: &mut Vec<VOp>, l: &Line, s: &Seg) {
             if s.outline {
                 ops.push(VOp::Stroke { path: q, color, width: (size * 0.03).max(0.3), round_cap: false, dash: None });
             } else {
+                if rot == 0 {
+                    rec_run(ops.len(), l, font, size, sx, color, base, &pos);
+                }
                 ops.push(VOp::Fill(q, color));
             }
         }
@@ -581,6 +584,64 @@ pub fn bullet_img_ops(ops: &mut Vec<VOp>, l: &Line, m: &Seg, file: &str, imgs: &
     ops.push(VOp::Image(pm, t));
 }
 
+// ---------------------------------------------------------------- Aufzeichnung für den PDF-Export
+
+/// Ein als Umriss gezeichnetes Textstück: Index des `VOp::Fill` und alles, um es als echten Text zu schreiben.
+#[derive(Clone, Debug)]
+pub struct GlyphRun {
+    pub op: usize,
+    pub story: u32,
+    pub b: usize,
+    pub font: FontKey,
+    pub size: f32,
+    /// Horizontale Skalierung.
+    pub sx: f32,
+    pub color: u32,
+    pub base: f32,
+    /// Zeichen und ihre x-Position.
+    pub chars: Vec<(char, f32)>,
+}
+
+/// Welche Befehle einer Seite zu welchem Absatz, Rahmen und Textstück gehören (Tagged PDF, eingebettete Schriften).
+#[derive(Clone, Debug, Default)]
+pub struct OpRec {
+    pub runs: Vec<GlyphRun>,
+    /// (Story, Absatz, erster Befehl, Ende) je gesetzter Zeile.
+    pub lines: Vec<(u32, usize, usize, usize)>,
+    /// (Rahmen, erster Befehl, Ende).
+    pub frames: Vec<(u32, usize, usize)>,
+}
+
+thread_local! {
+    static REC: std::cell::RefCell<Option<OpRec>> = const { std::cell::RefCell::new(None) };
+    /// > 0 während Befehle in einen eigenen Puffer gehen (Rahmeninhalt): dann wird nichts aufgezeichnet.
+    static REC_PAUSE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+fn rec_with(f: impl FnOnce(&mut OpRec)) {
+    if REC_PAUSE.with(|p| p.get()) > 0 {
+        return;
+    }
+    REC.with(|r| {
+        if let Some(r) = r.borrow_mut().as_mut() {
+            f(r);
+        }
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rec_run(op: usize, l: &Line, font: FontKey, size: f32, sx: f32, color: u32, base: f32, pos: &[(char, f32)]) {
+    rec_with(|r| r.runs.push(GlyphRun { op, story: l.story, b: l.b, font, size, sx, color, base, chars: pos.to_vec() }));
+}
+
+/// Wie [`page_ops`], dazu die Aufzeichnung, welche Befehle zu welchem Text gehören.
+pub fn page_ops_rec(doc: &Doc, lay: &Layout, page: usize, imgs: &Images) -> (Vec<VOp>, OpRec) {
+    let outer = REC.with(|r| r.borrow_mut().replace(OpRec::default()));
+    let ops = page_ops(doc, lay, page, imgs);
+    let rec = REC.with(|r| std::mem::replace(&mut *r.borrow_mut(), outer)).unwrap_or_default();
+    (ops, rec)
+}
+
 /// Vektor-Befehle einer Folge von Satzelementen (Seitenkoordinaten).
 fn items_ops(doc: &Doc, items: &[Item], imgs: &Images) -> Vec<VOp> {
     let mut ops = Vec::new();
@@ -616,6 +677,7 @@ fn items_ops(doc: &Doc, items: &[Item], imgs: &Images) -> Vec<VOp> {
                 }
             }
             Item::Line(l) => {
+                let a = ops.len();
                 for s in &l.segs {
                     seg_ops(&mut ops, l, s);
                 }
@@ -625,10 +687,14 @@ fn items_ops(doc: &Doc, items: &[Item], imgs: &Images) -> Vec<VOp> {
                         None => seg_ops(&mut ops, l, m),
                     }
                 }
+                rec_with(|r| r.lines.push((l.story, l.b, a, ops.len())));
             }
             Item::Frame(fb) => {
                 let Some(f) = doc.frames.get(&fb.id) else { continue };
+                let a = ops.len();
+                REC_PAUSE.with(|p| p.set(p.get() + 1));
                 let inner = objects::frame_ops(doc, f, fb.r.w, fb.r.h, imgs);
+                REC_PAUSE.with(|p| p.set(p.get().saturating_sub(1)));
                 if inner.is_empty() {
                     continue;
                 }
@@ -645,6 +711,7 @@ fn items_ops(doc: &Doc, items: &[Item], imgs: &Images) -> Vec<VOp> {
                 } else {
                     ops.extend(inner);
                 }
+                rec_with(|r| r.frames.push((fb.id, a, ops.len())));
             }
             Item::Inline(ib) => {
                 if let Some(Inline::Control(c)) = doc.para(doc.clamp(ib.pos)).and_then(|p| p.inline_at(ib.pos.o)) {

@@ -1122,6 +1122,38 @@ impl Writer {
         }
     }
 
+    /// Die Auswahl als HTML (für andere Programme beim Kopieren).
+    pub fn sel_html(&self, f: &Fragment) -> String {
+        let mut d = owndraw_core::ownwrite::io::text::import_text("");
+        d.styles = self.d.styles.clone();
+        let p = owndraw_core::ownwrite::Pos::new(owndraw_core::ownwrite::BODY, 0, 0);
+        edit::insert_fragment(&mut d, p, f);
+        owndraw_core::ownwrite::io::html::export(&d, &self.doc.images.files, "")
+    }
+
+    /// Kopieren in die System-Zwischenablage: Text und, wo die Plattform es kann, zusätzlich HTML mit Formaten.
+    pub fn copy_rich(&mut self, ctx: &egui::Context, sh: &Shared) {
+        if let Some((t, f)) = self.sel_fragment() {
+            let t = if t.is_empty() { "\u{FFFC}".to_string() } else { t };
+            let html = self.sel_html(&f);
+            if !sh.platform.clipboard_set_html(&html, &t) {
+                ctx.copy_text(t.clone());
+            }
+            self.clip = Some((t, f));
+        }
+    }
+
+    /// Ausschneiden mit [`Self::copy_rich`].
+    pub fn cut_rich(&mut self, ctx: &egui::Context, sh: &Shared, now: f64) {
+        if self.read_only() || self.cell_locked() || !self.has_sel() {
+            return;
+        }
+        self.copy_rich(ctx, sh);
+        self.begin(Edit::Other, now);
+        self.delete_sel();
+        self.changed(now);
+    }
+
     pub fn cut(&mut self, ctx: &egui::Context, now: f64) {
         if self.read_only() || self.cell_locked() || !self.has_sel() {
             return;

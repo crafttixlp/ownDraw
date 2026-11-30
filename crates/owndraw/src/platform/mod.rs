@@ -233,7 +233,7 @@ impl FileKind {
             FileKind::Pdf => &["pdf"],
             FileKind::Zip => &["zip"],
             FileKind::Export(f) => fmt_exts(f),
-            FileKind::TextDoc => &["odt", "docx", "rtf", "html", "htm", "md", "txt"],
+            FileKind::TextDoc => &["odt", "ott", "fodt", "docx", "dotx", "docm", "dotm", "doc", "dot", "rtf", "html", "htm", "xhtml", "md", "markdown", "txt", "epub", "xml"],
             FileKind::Any => &[],
         }
     }
@@ -323,6 +323,14 @@ pub trait Platform {
 
     fn clipboard_get(&self) -> Option<ClipData>;
     fn clipboard_set(&self, d: ClipData);
+    /// HTML aus der System-Zwischenablage (falls die Plattform es liefert).
+    fn clipboard_html(&self) -> Option<String> {
+        None
+    }
+    /// HTML samt Text als Ersatz in die Zwischenablage; `false` = geht hier nicht (dann nur Text).
+    fn clipboard_set_html(&self, _html: &str, _text: &str) -> bool {
+        false
+    }
     /// Dateien/Daten, die seit dem letzten Aufruf fallen gelassen wurden.
     fn take_drops(&self, ctx: &egui::Context) -> Vec<Drop>;
     /// Dateien werden gerade über das Fenster gezogen (für Ablage-Hinweis).

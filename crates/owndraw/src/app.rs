@@ -234,6 +234,14 @@ impl App {
             w.autosave.set_read_only(true);
             self.sh.toast_for(session::READ_ONLY_HINT, 7.0);
         }
+        // HTML-Dokument: Weblayout; Schreibschutz-Kennwort: nur lesen, bis das Kennwort eingegeben ist
+        if w.d.set.web_doc {
+            w.view.web = true;
+        }
+        if !w.d.set.modify_pw.is_empty() {
+            w.view.read_only = true;
+            self.sh.toast_for("Schreibgeschützt mit Kennwort. Zum Bearbeiten: Datei ▸ Eigenschaften ▸ Sicherheit.", 5.0);
+        }
         if save_now {
             w.autosave.mark_changed(self.sh.now);
             w.flush(&mut self.sh);
@@ -375,6 +383,11 @@ impl App {
 
     /// Öffnet `.owndraw` oder importiert `.xopp`.
     pub fn open_ref(&mut self, ctx: &egui::Context, f: FileRef) {
+        self.open_ref_pw(ctx, f, String::new());
+    }
+
+    /// Wie [`Self::open_ref`], mit Kennwort für verschlüsselte Textdokumente (leer = keins).
+    fn open_ref_pw(&mut self, ctx: &egui::Context, f: FileRef, pw: String) {
         if self.editor.as_ref().and_then(|e| e.file()) == Some(&f) {
             self.screen = Screen::Editor;
             return;
@@ -395,15 +408,28 @@ impl App {
             return;
         }
         let docx = docx.is_some();
+        // Verschlüsselte Datei: wird an Ort und Stelle (wieder verschlüsselt) weitergespeichert, keine Klartext-Kopie
+        let mut in_place: Option<crate::ui::ownwrite::files::TextFmt> = None;
         let opened = if docx {
             let name = f.display_name();
             let name = name[..name.len() - ext.len() - 1].to_string();
-            self.sh.platform.read(&f).map_err(|e| format!("Datei konnte nicht gelesen werden: {e}")).and_then(|b| crate::ui::ownwrite::files::doc_from_bytes(&b, &name, &ext).map_err(|e| format!("Die Datei konnte nicht geöffnet werden: {e}")))
+            self.sh.platform.read(&f).map_err(|e| format!("Datei konnte nicht gelesen werden: {e}")).and_then(|b| {
+                let r = crate::ui::ownwrite::files::doc_from_bytes_pw(&b, &name, &ext, &pw).map_err(|e| format!("Die Datei konnte nicht geöffnet werden: {e}"));
+                if r.is_ok() {
+                    in_place = crate::ui::ownwrite::files::native_fmt(&b, &ext);
+                }
+                r
+            })
         } else {
             session::open_document(&*self.sh.platform, &f)
         };
         let doc = match opened {
             Ok(d) => d,
+            Err(e) if docx && (e.contains(owndraw_core::ownwrite::io::encrypt::NEED_PASSWORD) || e.contains(owndraw_core::ownwrite::io::encrypt::WRONG_PASSWORD)) && !e.contains("nicht öffnen") => {
+                let error = if pw.is_empty() { String::new() } else { owndraw_core::ownwrite::io::encrypt::WRONG_PASSWORD.to_string() };
+                self.sh.dialog = Some(crate::ui::dialogs::Dialog::Password { file: f, text: String::new(), error, focus: true });
+                return;
+            }
             Err(e) => {
                 self.sh.toast_for(&e, 4.0);
                 if !self.sh.platform.exists(&f) {
@@ -413,6 +439,15 @@ impl App {
             }
         };
         let mut doc = doc;
+        if let Some(fmt) = in_place {
+            self.open_writer(ctx, doc, Some(f), false);
+            if let Some(w) = self.writer.as_mut() {
+                w.zu.sec.save_fmt = Some(fmt);
+                w.zu.sec.open_pw = pw;
+                self.sh.toast_for("Verschlüsselte Datei geöffnet. Änderungen werden wieder verschlüsselt in derselben Datei gespeichert.", 5.0);
+            }
+            return;
+        }
         if docx || FileKind::of_name(&f.display_name()) == FileKind::Xopp {
             // Xournal++-Import: Original bleibt unverändert; Autosave schreibt `<name>.owndraw` daneben
             // (oder direkt ins .xopp, wenn eingestellt).
@@ -691,6 +726,7 @@ impl App {
                     e.apply_anim(a);
                 }
             }
+            Outcome::Password(f, pw) => self.open_ref_pw(ctx, f, pw),
         }
     }
 

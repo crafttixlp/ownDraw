@@ -1366,6 +1366,48 @@
           "text": "Ein verknüpftes Bild verweist auf eine Datei und wird beim Öffnen sowie mit „Verknüpfte Bilder aktualisieren“ neu geladen. Eine Kopie des Bildes bleibt im Dokument, falls die Datei fehlt.",
           "how": ["Bild wählen, Format ▸ Bild ▸ Bild verknüpfen und die Datei wählen; Verknüpfung lösen bettet das Bild nur noch im Dokument ein.", "Bearbeiten ▸ Inhalte einfügen ▸ Bild fügt ein kopiertes Bild (z. B. Bildschirmfoto) aus der Zwischenablage ein.", "Die Galerie (Seitenleiste) bietet Clipart-Themen und eigene Themen mit Bildern; Einfügen als Kopie, Verknüpfung, Seitenhintergrund oder Absatzhintergrund."],
           "covers": ["ownwrite:Bild verknüpfen", "ownwrite:Verknüpfung lösen", "ownwrite:Verknüpfte Bilder aktualisieren", "extra:galerie-themen"]
+        },
+        {
+          "id": "tx-pdf-mehr",
+          "title": "PDF: Archiv, Tags, Schriften und Kennwort",
+          "text": "Beim PDF-Export (Datei ▸ Als PDF exportieren) wählst du zusätzlich PDF/A-2b für die Langzeitarchivierung, Tagged PDF mit Struktur für Vorlesehilfen (Überschriften, Absätze, Tabellen, Bilder mit Alternativtext, Lesereihenfolge) und eingebettete Schriften, damit Text im PDF markier- und durchsuchbar bleibt. Ein Kennwort zum Öffnen und ein Rechte-Kennwort verschlüsseln das PDF mit AES-128.",
+          "how": ["Datei ▸ PDF direkt exportieren nimmt die zuletzt gewählten Einstellungen und fragt nur nach dem Speicherort.", "Rechte: Drucken, Kopieren, Ändern und Kommentieren einzeln erlauben.", "PDF/A und Kennwortschutz schließen sich aus."],
+          "covers": ["ownwrite:PDF direkt exportieren"]
+        },
+        {
+          "id": "tx-sicherheit",
+          "title": "Dateien mit Kennwort schützen",
+          "text": "Unter Datei ▸ Eigenschaften ▸ Sicherheit setzt du ein Kennwort zum Öffnen: Beim Speichern als ODT oder Word wird die Datei verschlüsselt (ODT nach ODF 1.2 mit AES-256, Word nach ECMA-376 Agile). Verschlüsselte ODT- und Word-Dateien öffnet OwnWrite nach Eingabe des Kennworts und speichert sie wieder verschlüsselt in dieselbe Datei. Ein Schreibschutz-Kennwort öffnet das Dokument nur zum Lesen.",
+          "how": ["Kennwort zweimal eingeben; es bleibt nur bis zum Schließen im Speicher.", "Schreibschutz aufheben: Kennwort auf der Karte „Sicherheit“ eingeben (oder den Bearbeitungsmodus einschalten).", "Eigenschaften ▸ Schrift: Schriften beim Speichern als ODT/Word einbetten; eingebettete Schriften einer geöffneten Datei werden angezeigt."],
+          "covers": ["extra:kennwort-sicherheit"]
+        },
+        {
+          "id": "tx-formate-mehr",
+          "title": "Weitere Dateiformate",
+          "text": "OwnWrite öffnet zusätzlich ältere Word-Dateien (.doc), Word-2003-XML, DocBook, E-Books (EPUB) und – über Einfügen ▸ Text aus Datei oder den Dokumentkonverter – die Textebene von PDF-Dateien. Speichern unter und Exportieren bieten außerdem Word-2003-XML und MediaWiki-Quelltext. Nach „Speichern unter“ in ODT, Word, RTF, HTML, Markdown oder Text speichert OwnWrite weitere Änderungen in diese Datei.",
+          "how": ["Datei ▸ Neu ▸ HTML-Dokument: neues Dokument im Weblayout, „Speichern unter“ schlägt HTML vor.", "Kopieren legt zusätzlich HTML mit Formaten in die Zwischenablage; Inhalte einfügen übernimmt HTML, RTF oder ein Bild aus der Zwischenablage anderer Programme.", "Eigene Dokumentvorlagen behalten ihre Bilder."],
+          "covers": ["ownwrite:Neues HTML-Dokument"]
+        },
+        {
+          "id": "tx-konverter",
+          "title": "Dokumentkonverter",
+          "text": "Datei ▸ Assistenten ▸ Dokumentkonverter wandelt mehrere Dateien auf einmal in ein Zielformat (ODT, Word, PDF, RTF, HTML, Markdown, Text, EPUB, DocBook, Word-2003-XML, MediaWiki) und legt die Ergebnisse in ein ZIP-Archiv.",
+          "how": ["„Datei hinzufügen …“ mehrmals für mehrere Dateien.", "Zielformat wählen, „Umwandeln …“ und den Speicherort des ZIP-Archivs angeben."],
+          "covers": ["ownwrite:Dokumentkonverter"]
+        },
+        {
+          "id": "tx-gliederung-praesentation",
+          "title": "Gliederung an Präsentation",
+          "text": "Datei ▸ Senden ▸ Gliederung an Präsentation erzeugt eine PowerPoint-Datei (.pptx): Jede Überschrift 1 wird zum Folientitel, tiefere Überschriften werden eingerückte Aufzählungspunkte. Hat ein Kapitel keine Unterüberschriften, kommen die ersten Absätze als Punkte auf die Folie.",
+          "how": ["Die Folien enthalten echten Text und lassen sich in jedem Präsentationsprogramm weiterbearbeiten."],
+          "covers": ["ownwrite:Gliederung an Präsentation"]
+        },
+        {
+          "id": "tx-verknuepfungen",
+          "title": "Verknüpfungen verwalten",
+          "text": "Bearbeiten ▸ Verknüpfungen listet alle Bereiche und Bilder, deren Inhalt aus einer Datei kommt. Je Eintrag: Aktualisieren (neu aus der Datei lesen), Ändern (andere Datei wählen) und Lösen (Inhalt bleibt, Verknüpfung entfällt). Ein ausgewähltes Bild lässt sich hier mit einer Bilddatei verknüpfen.",
+          "how": ["Extras ▸ Aktualisieren ▸ Verknüpfungen bzw. Alles aktualisieren liest alle verknüpften Dateien neu ein."],
+          "covers": ["ownwrite:Verknüpfungen bearbeiten"]
         }
       ]
     },

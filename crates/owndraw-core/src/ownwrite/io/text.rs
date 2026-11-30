@@ -19,7 +19,7 @@ pub(crate) const CM: f32 = 28.3465;
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// Base64 kodieren.
-pub(crate) fn b64_enc(d: &[u8]) -> String {
+pub fn b64_enc(d: &[u8]) -> String {
     let mut o = String::with_capacity(d.len() / 3 * 4 + 4);
     for c in d.chunks(3) {
         let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
@@ -32,7 +32,7 @@ pub(crate) fn b64_enc(d: &[u8]) -> String {
 }
 
 /// Base64 dekodieren (tolerant: Leerraum wird übersprungen, URL-Alphabet erlaubt).
-pub(crate) fn b64_dec(s: &str) -> Option<Vec<u8>> {
+pub fn b64_dec(s: &str) -> Option<Vec<u8>> {
     let mut o = Vec::with_capacity(s.len() / 4 * 3);
     let (mut acc, mut bits) = (0u32, 0);
     for c in s.bytes() {

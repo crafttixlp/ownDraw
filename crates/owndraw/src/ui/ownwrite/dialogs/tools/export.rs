@@ -1,4 +1,4 @@
-//! „Speichern unter“, „Exportieren“, „Inhalte einfügen“, „Tastenkürzel“ und „Über“.
+//! „Speichern unter“, „Exportieren“, „Inhalte einfügen“, „Dokumentkonverter“, „Verknüpfungen“ und „Über“.
 
 use super::*;
 use super::files::TextFmt;
@@ -24,7 +24,20 @@ impl ExportDlg {
     pub fn new(w: &mut Writer, save_as: bool) -> Self {
         let pages = w.layout().pages.len().max(1);
         let page = (w.cur_page() + 1).min(pages) as i32;
-        ExportDlg { save_as, fmt: if save_as { match w.opts.save_fmt { 0 => None, 2 => Some(TextFmt::Docx), _ => Some(TextFmt::Odt) } } else { Some(TextFmt::Pdf) }, pages, page, has_comments: !w.d.comments.is_empty(), has_forms: super::druck::has_forms(w) }
+        let fmt = if !save_as {
+            Some(TextFmt::Pdf)
+        } else if let Some(f) = w.zu.sec.save_fmt {
+            Some(f)
+        } else if w.d.set.web_doc {
+            Some(TextFmt::Html)
+        } else {
+            match w.opts.save_fmt {
+                0 => None,
+                2 => Some(TextFmt::Docx),
+                _ => Some(TextFmt::Odt),
+            }
+        };
+        ExportDlg { save_as, fmt, pages, page, has_comments: !w.d.comments.is_empty(), has_forms: super::druck::has_forms(w) }
     }
 }
 
@@ -65,7 +78,13 @@ impl Dialog for ExportDlg {
                     });
                     widgets::hint(ui, "Zeichen, die die Kodierung nicht kennt, werden durch ein Fragezeichen ersetzt.");
                 }),
+                Some(f) if self.save_as && f.editable() && !crate::platform::WEB => {
+                    widgets::hint(ui, "Danach speichert OwnWrite Änderungen in diese Datei in diesem Format.");
+                }
                 _ => {}
+            }
+            if matches!(self.fmt, Some(TextFmt::Odt | TextFmt::Ott | TextFmt::Docx | TextFmt::Dotx)) && !w.zu.sec.open_pw.is_empty() {
+                widgets::hint(ui, "Die Datei wird mit dem Kennwort aus „Eigenschaften ▸ Sicherheit“ verschlüsselt.");
             }
         });
         w.zu.xo = xo;
@@ -81,7 +100,11 @@ impl Dialog for ExportDlg {
                                 w.goto(p);
                             }
                         }
-                        files::pick_export(w, sh, f);
+                        if self.save_as {
+                            files::pick_save_as(w, sh, f);
+                        } else {
+                            files::pick_export(w, sh, f);
+                        }
                     }
                 }
                 false
@@ -99,25 +122,46 @@ enum PasteKind {
     Formatted,
     Plain,
     Html,
+    Rtf,
     Image,
 }
 
-/// Dialog „Inhalte einfügen“.
+/// Dialog „Inhalte einfügen“: liest beim Öffnen, was die System-Zwischenablage anbietet (HTML, RTF, Bild, Text).
 pub struct PasteSpecialDlg {
     kind: PasteKind,
     has_clip: bool,
-    has_html: bool,
-    /// Bild aus der System-Zwischenablage (Breite, Höhe, RGBA); `loaded` = schon abgefragt.
-    img: Option<(u32, u32, Vec<u8>)>,
-    loaded: bool,
+    /// HTML aus der System-Zwischenablage oder aus dem zuletzt hier kopierten Text.
+    html: Option<String>,
+    rtf: Option<String>,
+    image: Option<(u32, u32, Vec<u8>)>,
 }
 
 impl PasteSpecialDlg {
-    /// Prüft, was zuletzt im Writer kopiert wurde.
-    pub fn new(w: &Writer) -> Self {
+    /// Prüft die System-Zwischenablage und was zuletzt im Writer kopiert wurde.
+    pub fn new(w: &Writer, sh: &Shared) -> Self {
         let has_clip = w.clip.is_some();
-        let has_html = w.clip.as_ref().is_some_and(|(t, _)| t.contains('<') && t.contains('>'));
-        PasteSpecialDlg { kind: if has_clip { PasteKind::Formatted } else { PasteKind::Plain }, has_clip, has_html, img: None, loaded: false }
+        let (mut text, mut image) = (None, None);
+        match sh.platform.clipboard_get() {
+            Some(crate::platform::ClipData::Image { w, h, rgba }) => image = Some((w, h, rgba)),
+            Some(crate::platform::ClipData::Items { image: Some(i), .. }) => image = Some(i),
+            Some(crate::platform::ClipData::Text(t)) => text = Some(t),
+            _ => {}
+        }
+        let rtf = text.clone().filter(|t| t.trim_start().starts_with("{\\rtf"));
+        let looks_html = |t: &str| t.contains('<') && t.contains('>') && (t.contains("</") || t.contains("/>"));
+        let html = sh.platform.clipboard_html().or_else(|| text.clone().filter(|t| looks_html(t))).or_else(|| w.clip.as_ref().map(|(t, _)| t.clone()).filter(|t| looks_html(t)));
+        let kind = if has_clip {
+            PasteKind::Formatted
+        } else if html.is_some() {
+            PasteKind::Html
+        } else if rtf.is_some() {
+            PasteKind::Rtf
+        } else if image.is_some() {
+            PasteKind::Image
+        } else {
+            PasteKind::Plain
+        };
+        PasteSpecialDlg { kind, has_clip, html, rtf, image }
     }
 }
 
@@ -133,35 +177,36 @@ fn request_paste(w: &mut Writer, sh: &mut Shared, ctx: &egui::Context, plain: bo
     }
 }
 
+/// RGBA-Bild als PNG.
+fn rgba_png(w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    let img = image::RgbaImage::from_raw(w, h, rgba.to_vec())?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
 impl Dialog for PasteSpecialDlg {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
-        if !self.loaded {
-            self.loaded = true;
-            self.img = match sh.platform.clipboard_get() {
-                Some(crate::platform::ClipData::Image { w, h, rgba }) if w > 0 && h > 0 => Some((w, h, rgba)),
-                Some(crate::platform::ClipData::Items { image: Some((w, h, rgba)), .. }) if w > 0 && h > 0 && !self.has_clip => Some((w, h, rgba)),
-                _ => None,
-            };
-            if self.img.is_some() && !self.has_clip {
-                self.kind = PasteKind::Image;
-            }
-        }
-        let has_img = self.img.is_some();
         let done = widgets::Dlg::new("w-pastespecial", "Inhalte einfügen").width(480.0).ok("Einfügen").show(ctx, |ui| {
             widgets::group(ui, "Als was einfügen?", |ui| {
+                let img_hint = match &self.image {
+                    Some((iw, ih, _)) => format!("Das Bild aus der Zwischenablage ({iw} × {ih} Pixel)."),
+                    None => "Die Zwischenablage enthält kein Bild.".to_string(),
+                };
                 let items = [
-                    (PasteKind::Formatted, "Formatierter Text", "Mit Schrift, Farben, Tabellen und Bildern, wenn es von hier kommt.", true),
-                    (PasteKind::Plain, "Unformatierter Text", "Nur die Buchstaben, im Format der Einfügestelle.", true),
-                    (PasteKind::Html, "HTML", "Den kopierten Text als Webseite lesen und mit Formaten einfügen.", self.has_html),
-                    (PasteKind::Image, "Bild", "Ein kopiertes Bild aus der Zwischenablage des Geräts einfügen.", has_img),
+                    (PasteKind::Formatted, "Formatierter Text", "Mit Schrift, Farben, Tabellen und Bildern, wenn es von hier kommt.".to_string(), true),
+                    (PasteKind::Plain, "Unformatierter Text", "Nur die Buchstaben, im Format der Einfügestelle.".to_string(), true),
+                    (PasteKind::Html, "HTML", if self.html.is_some() { "Die Formate der kopierten Webseite bzw. des anderen Programms übernehmen.".to_string() } else { "Die Zwischenablage enthält kein HTML.".to_string() }, self.html.is_some()),
+                    (PasteKind::Rtf, "RTF", if self.rtf.is_some() { "Den kopierten Rich-Text mit Formaten einfügen.".to_string() } else { "Die Zwischenablage enthält kein RTF.".to_string() }, self.rtf.is_some()),
+                    (PasteKind::Image, "Bild", img_hint, self.image.is_some()),
                 ];
                 for (k, l, h, on) in items {
                     ui.add_enabled_ui(on, |ui| widgets::radio(ui, &mut self.kind, k, l));
-                    widgets::hint(ui, h);
+                    widgets::hint(ui, &h);
                 }
             });
             if !self.has_clip {
-                widgets::hint(ui, "Aus diesem Dokument ist nichts kopiert. Der Text kommt aus der Zwischenablage des Geräts.");
+                widgets::hint(ui, "Aus diesem Dokument ist nichts kopiert. Der Inhalt kommt aus der Zwischenablage des Geräts.");
             }
         });
         match done {
@@ -177,30 +222,186 @@ impl Dialog for PasteSpecialDlg {
                         None => request_paste(w, sh, ctx, true),
                     },
                     PasteKind::Html => {
-                        if let Some((t, _)) = w.clip.clone() {
+                        if let Some(t) = self.html.clone() {
                             let (d, imgs) = io::html::import(&t);
                             files::insert_doc(w, d, imgs, now);
                         }
                     }
-                    PasteKind::Image => match self.img.take() {
-                        Some((iw, ih, rgba)) => {
-                            let mut png = Vec::new();
-                            let ok = image::RgbaImage::from_raw(iw, ih, rgba).is_some_and(|im| image::DynamicImage::ImageRgba8(im).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).is_ok());
-                            match ok {
-                                true => {
-                                    if let Err(e) = w.insert_image_bytes(&png, now) {
-                                        sh.toast(&e);
-                                    }
-                                }
-                                false => sh.toast("Das Bild aus der Zwischenablage ist nicht lesbar."),
+                    PasteKind::Rtf => {
+                        if let Some(t) = self.rtf.clone() {
+                            match io::rtf::import(t.as_bytes()) {
+                                Ok((d, imgs)) => files::insert_doc(w, d, imgs, now),
+                                Err(e) => sh.toast_for(&format!("RTF konnte nicht gelesen werden: {e}"), 4.0),
                             }
                         }
-                        None => sh.toast("In der Zwischenablage ist kein Bild."),
-                    },
+                    }
+                    PasteKind::Image => {
+                        if let Some((iw, ih, rgba)) = self.image.take() {
+                            match rgba_png(iw, ih, &rgba).ok_or_else(|| "Bild konnte nicht umgewandelt werden".to_string()).and_then(|png| w.insert_image_bytes(&png, now)) {
+                                Ok(()) => sh.toast("Bild eingefügt"),
+                                Err(e) => sh.toast_for(&e, 4.0),
+                            }
+                        }
+                    }
                 }
                 false
             }
             widgets::Done::Cancel => false,
+            _ => true,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Dokumentkonverter
+
+/// Dialog „Dokumentkonverter“: mehrere Dateien wählen, Zielformat, Ergebnis als ZIP.
+#[derive(Default)]
+pub struct ConvertDlg;
+
+impl Dialog for ConvertDlg {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        let mut to = w.zu.sec.convert_to.unwrap_or(TextFmt::Odt);
+        let mut remove = None;
+        let n = w.zu.sec.convert.len();
+        let done = widgets::Dlg::new("w-convert", "Dokumentkonverter").width(560.0).ok("Umwandeln …").ok_enabled(n > 0).extra(&["Datei hinzufügen …"]).show(ctx, |ui| {
+            widgets::group(ui, "Dateien", |ui| {
+                if n == 0 {
+                    widgets::hint(ui, "Noch keine Dateien. „Datei hinzufügen …“ wählt eine Datei; mehrmals für mehrere. Geht mit ODT, Word (.docx und .doc), RTF, HTML, Markdown, Text, EPUB, DocBook, Word-2003-XML und PDF.");
+                }
+                for (i, f) in w.zu.sec.convert.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(f.display_name()).size(fs::BODY).color(c(pal().text)));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if widgets::icon_btn(ui, cmd::Icon::Close, "Aus der Liste nehmen", false, true).clicked() {
+                                remove = Some(i);
+                            }
+                        });
+                    });
+                }
+            });
+            widgets::group(ui, "Zielformat", |ui| {
+                let items: Vec<(TextFmt, &str)> = TextFmt::CONVERT.iter().copied().filter(|f| !f.locked()).map(|f| (f, f.label())).collect();
+                widgets::row(ui, "Umwandeln in", |ui| widgets::combo(ui, "conv-to", &mut to, &items));
+                widgets::hint(ui, "Die umgewandelten Dateien kommen zusammen in ein ZIP-Archiv. PDF verwendet die Einstellungen des PDF-Exports.");
+            });
+        });
+        if let Some(i) = remove {
+            w.zu.sec.convert.remove(i);
+        }
+        w.zu.sec.convert_to = Some(to);
+        match done {
+            widgets::Done::Extra(_) => {
+                sh.reqs.push(crate::app::Req::PickOpen { purpose: crate::app::PickPurpose::Writer(files::Pick::ConvertAdd), kinds: vec![crate::platform::FileKind::TextDoc, crate::platform::FileKind::Pdf, crate::platform::FileKind::Any] });
+                true
+            }
+            widgets::Done::Ok => {
+                sh.reqs.push(crate::app::Req::PickSave { purpose: crate::app::PickPurpose::Writer(files::Pick::ConvertZip), name: format!("Umgewandelt ({}).zip", to.ext()), kind: crate::platform::FileKind::Zip });
+                false
+            }
+            widgets::Done::Cancel => false,
+            _ => true,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Verknüpfungen
+
+/// Dialog „Verknüpfungen“: Bereiche und Bilder, deren Inhalt aus einer Datei kommt – aktualisieren, ändern, lösen.
+pub struct LinksDlg;
+
+/// Eine Verknüpfung: Bereich (`true`) oder Bild, Kennung, Name, Datei.
+fn links(w: &Writer) -> Vec<(bool, u32, String, String)> {
+    let mut v: Vec<(bool, u32, String, String)> = w.d.sections.iter().filter(|(_, s)| !s.link.trim().is_empty()).map(|(id, s)| (true, *id, if s.name.is_empty() { format!("Bereich {id}") } else { s.name.clone() }, s.link.clone())).collect();
+    for (id, f) in &w.d.frames {
+        if let owndraw_core::ownwrite::FrameKind::Image(im) = &f.kind {
+            if !im.src.trim().is_empty() {
+                v.push((false, *id, if f.name.is_empty() { format!("Bild {id}") } else { f.name.clone() }, im.src.clone()));
+            }
+        }
+    }
+    v
+}
+
+impl Dialog for LinksDlg {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        let list = links(w);
+        let mut act: Option<(u8, bool, u32)> = None;
+        let done = widgets::Dlg::new("w-links", "Verknüpfungen").width(620.0).ok("").cancel("Schließen").extra(&["Alle aktualisieren"]).show(ctx, |ui| {
+            widgets::group(ui, "Verknüpfte Inhalte", |ui| {
+                if list.is_empty() {
+                    widgets::hint(ui, "Das Dokument hat keine Verknüpfungen. Einen Bereich verknüpfst du unter „Format ▸ Bereiche“, ein Bild hier über „Bild verknüpfen …“, wenn es ausgewählt ist.");
+                }
+                for (sec, id, name, link) in &list {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(format!("{} – {name}", if *sec { "Bereich" } else { "Bild" })).size(fs::BODY).color(c(pal().text)));
+                            dim(ui, link);
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if btn(ui, "Lösen", false, true) {
+                                act = Some((2, *sec, *id));
+                            }
+                            if btn(ui, "Ändern …", false, true) {
+                                act = Some((1, *sec, *id));
+                            }
+                            if btn(ui, "Aktualisieren", true, true) {
+                                act = Some((0, *sec, *id));
+                            }
+                        });
+                    });
+                }
+            });
+            if let Some(id) = w.sel_image().filter(|id| !list.iter().any(|l| !l.0 && l.1 == *id)) {
+                widgets::group(ui, "Ausgewähltes Bild", |ui| {
+                    widgets::hint(ui, "Mit einer Bilddatei verknüpfen: „Aktualisieren“ liest das Bild später neu aus der Datei.");
+                    if btn(ui, "Bild verknüpfen …", false, true) {
+                        act = Some((1, false, id));
+                    }
+                });
+            }
+        });
+        let now = sh.now;
+        if let Some((a, sec, id)) = act {
+            match (a, sec) {
+                (0, true) => match files::update_section_link(w, sh, id) {
+                    Ok(()) => sh.toast("Bereich aktualisiert"),
+                    Err(e) => sh.toast_for(&e, 4.5),
+                },
+                (0, false) => match files::update_image_link(w, sh, id) {
+                    Ok(()) => sh.toast("Bild aktualisiert"),
+                    Err(e) => sh.toast_for(&e, 4.5),
+                },
+                (1, true) => sh.reqs.push(crate::app::Req::PickOpen { purpose: crate::app::PickPurpose::Writer(files::Pick::SectionLink(id)), kinds: vec![crate::platform::FileKind::TextDoc, crate::platform::FileKind::Any] }),
+                (1, false) => sh.reqs.push(crate::app::Req::PickOpen { purpose: crate::app::PickPurpose::Writer(files::Pick::ImageLink(id)), kinds: vec![crate::platform::FileKind::Image] }),
+                (_, true) => {
+                    w.apply(now, |d| {
+                        if let Some(s) = d.sections.get_mut(&id) {
+                            s.link.clear();
+                        }
+                    });
+                    sh.toast("Verknüpfung gelöst – der Inhalt bleibt im Dokument.");
+                }
+                (_, false) => {
+                    w.apply(now, |d| {
+                        if let Some(owndraw_core::ownwrite::FrameKind::Image(im)) = d.frames.get_mut(&id).map(|f| &mut f.kind) {
+                            im.src.clear();
+                        }
+                    });
+                    sh.toast("Verknüpfung gelöst – das Bild bleibt im Dokument.");
+                }
+            }
+        }
+        match done {
+            widgets::Done::Extra(_) => {
+                let (n, errs) = files::update_all_links(w, sh);
+                if errs.is_empty() {
+                    sh.toast(&format!("{n} Verknüpfungen aktualisiert"));
+                } else {
+                    sh.toast_for(&format!("{n} aktualisiert, {} fehlgeschlagen: {}", errs.len(), errs[0]), 5.0);
+                }
+                true
+            }
+            widgets::Done::Cancel | widgets::Done::Ok => false,
             _ => true,
         }
     }

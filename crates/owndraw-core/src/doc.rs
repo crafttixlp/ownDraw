@@ -42,13 +42,11 @@ impl From<std::io::Error> for DocError {
 
 /// Aktuelle Formatversion.
 pub const FORMAT_VERSION: i64 = 2;
-/// Formatversion von Textdokumenten im neuen Writer-Modell (`"kind": "text"`, `text.json` mit „stories“, siehe
-/// `ownwrite::Doc`). Programme vor OwnWrite kennen höchstens [`TEXT_VERSION_OLD_MODEL`] und öffnen diese
-/// Dokumente deshalb nur lesend, ohne den Text zu überschreiben.
+/// Formatversion von Textdokumenten im Writer-Modell (`"kind": "text"`, `text.json` mit „stories“). Textdokumente
+/// gehören jetzt zu OwnWrite: ownDraw öffnet sie nicht mehr, reicht `text.json` und die Bilder aber unverändert durch
+/// (kein stilles Löschen beim Zusammenführen oder Speichern).
 pub const TEXT_VERSION_WRITER: i64 = 6;
-/// Höchste Formatversion von Textdokumenten, die dieses Programm schreibbar öffnet. Alle älteren Textdokumente
-/// (Versionen 3–5, `text.json` mit „paras“) bleiben schreibbar: der Editor wandelt sie beim Öffnen in das neue Modell
-/// um und speichert sie danach als [`TEXT_VERSION_WRITER`]. Höhere Versionen stammen aus der Zukunft: nur lesen.
+/// Höchste bekannte Formatversion von Textdokumenten; höhere stammen aus der Zukunft: nur lesen.
 pub const TEXT_FORMAT_VERSION: i64 = TEXT_VERSION_WRITER;
 /// Altes Textmodell mit Tabellen/Objekten/Feldern (Textformat "v":2, Editor 4.52/4.53): Version 5.
 const TEXT_VERSION_OLD_MODEL: i64 = 5;
@@ -194,19 +192,7 @@ impl Document {
         }
     }
 
-    /// Neues leeres Textdokument.
-    pub fn new_text(name: &str) -> Document {
-        let mut d = Document::new(name, BoardMode::Infinite);
-        // Neues Textdokument im Writer-Modell; der erste Absatz hat die Vorlage „Textkörper“
-        let mut t = crate::ownwrite::Doc::new();
-        if let Some(p) = t.story_mut(crate::ownwrite::BODY).para_mut(0) {
-            p.style = "Textkörper".into();
-        }
-        d.text = Some(t.to_json());
-        d
-    }
-
-    /// Ist das ein Textdokument?
+    /// Ist das ein Textdokument (aus OwnWrite)? ownDraw öffnet es nicht mehr, reicht den rohen Inhalt aber unverändert durch.
     pub fn is_text(&self) -> bool {
         self.text.is_some()
     }
@@ -609,20 +595,26 @@ mod tests {
     }
 
     #[test]
-    fn textdokument_rundreise_und_alte_versionen() {
-        use crate::ownwrite::{Attr, Doc as WDoc, BODY};
-        let mut d = Document::new_text("Brief");
-        let mut t = WDoc::from_json(d.text.as_ref().unwrap());
-        assert_eq!(t.body().para(0).unwrap().style, "Textkörper");
-        t.story_mut(BODY).para_mut(0).unwrap().insert(0, "Hallo", &Attr::default());
-        d.text = Some(t.to_json());
+    fn textdokument_wird_roh_durchgereicht() {
+        let t = json!({"stories": {"body": {"paras": [{"text": "Hallo"}]}}, "frames": {"7": {"kind": {"image": {"file": "a.png"}}}}, "extra": [1, 2, 3]});
+        let mut d = Document::new("Brief", BoardMode::Infinite);
+        d.images.files.insert("a.png".into(), png(10));
+        d.images.files.insert("unused.png".into(), png(99));
+        d.text = Some(t.clone());
         let bytes = write_owndraw(&d).unwrap();
         assert_eq!(manifest_version(&bytes), TEXT_VERSION_WRITER);
-        assert_eq!(TEXT_VERSION_WRITER, TEXT_VERSION_OLD_MODEL + 1);
         let r = read_owndraw(&bytes).unwrap();
         assert!(r.is_text() && !r.meta.read_only);
-        assert_eq!(WDoc::from_json(r.text.as_ref().unwrap()), t);
         assert!(!r.meta.extra.contains_key("kind"));
+        let back = r.text.clone().unwrap();
+        assert_eq!(back["stories"], t["stories"]);
+        assert_eq!(back["extra"], t["extra"]);
+        let file = back["frames"]["7"]["kind"]["image"]["file"].as_str().unwrap().to_string();
+        assert_eq!(r.images.files[&file], png(10));
+        assert_eq!(r.images.files.len(), 1, "unbenutztes Bild fällt weg");
+        // zweites Speichern ändert nichts
+        let again = read_owndraw(&write_owndraw(&r).unwrap()).unwrap();
+        assert_eq!(again.text, r.text);
         // Version aus der Zukunft: nur lesen
         assert!(read_owndraw(&mit_version(&bytes, TEXT_FORMAT_VERSION + 1)).unwrap().meta.read_only);
         // Board bleibt Version 2 ohne text.json
@@ -638,78 +630,24 @@ mod tests {
     }
 
     #[test]
-    fn altes_textdokument_bleibt_schreibbar_und_wird_umgewandelt() {
-        use crate::office::{Kind, Para as OPara, TextDoc};
+    fn altes_textmodell_bleibt_unveraendert() {
         for (img, v2, version) in [(false, false, 3), (true, false, 4), (true, true, 5)] {
-            let mut old = TextDoc::new();
-            old.paras = vec![OPara::with_text(Kind::H1, "Alt")];
+            let mut old = json!({"paras": [{"kind": "h1", "text": "Alt"}]});
             if img {
-                old.paras.push(OPara::image("a.png", 40.0, 20.0));
+                old["paras"].as_array_mut().unwrap().push(json!({"img": {"f": "a.png", "w": 40.0, "h": 20.0}}));
             }
             if v2 {
-                old.ex.watermark = "X".into();
+                old["v"] = json!(2);
             }
             let mut d = Document::new("Alt", BoardMode::Infinite);
             d.images.files.insert("a.png".into(), png(3));
-            d.text = Some(old.to_json());
+            d.text = Some(old.clone());
             let bytes = write_owndraw(&d).unwrap();
             assert_eq!(manifest_version(&bytes), version);
             let r = read_owndraw(&bytes).unwrap();
-            assert!(r.is_text() && !r.meta.read_only, "Version {version} muss schreibbar sein");
-            // Öffnen: umwandeln, speichern als neues Modell
-            let w = crate::ownwrite::Doc::from_json(r.text.as_ref().unwrap());
-            assert_eq!(w.body().para(0).unwrap().style, "Überschrift 1");
-            let mut n = r.clone();
-            n.text = Some(w.to_json());
-            let again = write_owndraw(&n).unwrap();
-            assert_eq!(manifest_version(&again), TEXT_VERSION_WRITER);
-            let r2 = read_owndraw(&again).unwrap();
-            assert!(!r2.meta.read_only);
-            assert_eq!(crate::ownwrite::Doc::from_json(r2.text.as_ref().unwrap()), w);
-            assert_eq!(r2.images.files.len(), usize::from(img));
+            assert!(r.is_text() && !r.meta.read_only, "Version {version} muss lesbar bleiben");
+            assert_eq!(r.text.as_ref().unwrap()["paras"][0], old["paras"][0]);
+            assert_eq!(r.images.files.len(), usize::from(img));
         }
-    }
-
-    #[test]
-    fn textdokument_mit_bild_neues_format() {
-        use crate::ownwrite::{Anchor, Attr, Doc as WDoc, Frame, FrameKind, Image, Inline, BODY};
-        let mut d = Document::new_text("Bild");
-        let mut t = WDoc::from_json(d.text.as_ref().unwrap());
-        let mut frames = Vec::new();
-        for (name, c) in [("a.png", 10u8), ("b.png", 200), ("c.png", 10)] {
-            let id = t.id();
-            t.frames.insert(id, Frame { kind: FrameKind::Image(Image { file: name.into(), nat_w: 2.0, nat_h: 2.0, ..Image::default() }), anchor: Anchor::AsChar, w: 20.0, h: 20.0, ..Frame::default() });
-            let p = t.story_mut(BODY).para_mut(0).unwrap();
-            p.insert_inline(p.len(), Inline::Frame(id), &Attr::default());
-            d.images.files.insert(name.into(), png(c));
-            frames.push(id);
-        }
-        d.images.files.insert("unused.png".into(), png(99));
-        // Das von serde erzeugte JSON: frames.<id>.kind.image.file
-        let j = t.to_json();
-        assert_eq!(j["frames"][frames[0].to_string()]["kind"]["image"]["file"], "a.png");
-        // gespeicherte Version enthält dasselbe Bild
-        t.versions.push(crate::ownwrite::Version { name: "V".into(), time: String::new(), author: String::new(), data: j.clone() });
-        d.text = Some(t.to_json());
-        let bytes = write_owndraw(&d).unwrap();
-        let z = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
-        assert_eq!(z.file_names().filter(|n| n.as_ref().is_ok_and(|n| n.starts_with("img/"))).count(), 2, "zwei verschiedene Inhalte, unbenutztes Bild fällt weg");
-        let r = read_owndraw(&bytes).unwrap();
-        assert!(!r.meta.read_only);
-        let back = WDoc::from_json(r.text.as_ref().unwrap());
-        let file = |id: u32| match &back.frames[&id].kind {
-            FrameKind::Image(i) => i.file.clone(),
-            _ => panic!("kein Bild"),
-        };
-        let (fa, fb, fc) = (file(frames[0]), file(frames[1]), file(frames[2]));
-        assert_eq!(fa, fc);
-        assert_ne!(fa, fb);
-        assert_eq!(r.images.files[&fa], png(10));
-        assert_eq!(r.images.files[&fb], png(200));
-        // Bild in der Version ist ebenfalls umbenannt
-        assert_eq!(back.versions[0].data["frames"][frames[1].to_string()]["kind"]["image"]["file"], json!(fb));
-        // zweites Speichern ändert nichts (Namen bleiben)
-        let again = read_owndraw(&write_owndraw(&r).unwrap()).unwrap();
-        assert_eq!(again.text, r.text);
     }
 }

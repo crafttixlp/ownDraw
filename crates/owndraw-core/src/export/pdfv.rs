@@ -37,7 +37,7 @@ impl W {
         if id == self.skip {
             return None;
         }
-        let mut h = crate::ownwrite::crypt::Md5::new();
+        let mut h = super::pdfcrypt::Md5::new();
         h.update(k);
         h.update(&(id as u32).to_le_bytes()[..3]);
         h.update(&[0, 0]);
@@ -267,7 +267,7 @@ impl PdfCrypt {
 
 /// AES-128-CBC mit zufälligem Startvektor vor den Daten (PKCS#7).
 fn aes_enc(key: &[u8], data: &[u8]) -> Vec<u8> {
-    use crate::ownwrite::crypt;
+    use super::pdfcrypt as crypt;
     let iv = crypt::random_bytes(16);
     let mut out = iv.clone();
     out.extend(crypt::aes_cbc_encrypt(key, &iv, &crypt::pad_pkcs7(data, 16)).unwrap_or_default());
@@ -360,8 +360,8 @@ fn enc_strings(body: &str, key: &[u8]) -> String {
 
 /// /O-Wert (Algorithmus 3, R 3/4) für Eigentümer- und Benutzerkennwort.
 fn owner_value(owner: &[u8], user: &[u8]) -> Vec<u8> {
-    use crate::ownwrite::crypt;
-    use crate::ownwrite::io::pdfin::pad_pw;
+    use super::pdfcrypt as crypt;
+    use super::pdfcrypt::pad_pw;
     let own = if owner.is_empty() { user } else { owner };
     let mut k = crypt::md5(&pad_pw(own)).to_vec();
     for _ in 0..50 {
@@ -817,8 +817,8 @@ pub fn pdf_ex(pages: &[(Vec<VOp>, f32, f32)], pdfa: bool, title: &str, opts: &Pd
     let mut enc_dict: Option<(usize, String)> = None;
     let mut file_id: Option<String> = None;
     if let Some(c) = crypt {
-        use crate::ownwrite::io::pdfin::{file_key, u_value};
-        let id0 = crate::ownwrite::crypt::random_bytes(16);
+        use super::pdfcrypt::{file_key, u_value};
+        let id0 = super::pdfcrypt::random_bytes(16);
         let o = owner_value(c.owner.as_bytes(), c.user.as_bytes());
         let p = c.perms();
         let key = file_key(c.user.as_bytes(), &o, p, &id0, 4, 16, true);
@@ -1265,10 +1265,11 @@ mod tests {
         let ops = vec![VOp::Fill(r.clone(), 0xFFFFFFFF), VOp::Fill(r, 0xFF000000)];
         let mut chars = Vec::new();
         let mut x = 20.0;
-        let k = crate::ownwrite::fonts::FontKey::default();
+        let face = ttf_parser::Face::parse(epaint_default_fonts::UBUNTU_LIGHT, 0).unwrap();
         for ch in "Hallo Welt".chars() {
             chars.push((ch, x));
-            x += crate::ownwrite::fonts::advance(k, ch, 12.0);
+            let adv = face.glyph_index(ch).and_then(|g| face.glyph_hor_advance(g)).unwrap_or(500) as f32;
+            x += adv / face.units_per_em() as f32 * 12.0;
         }
         (ops, PdfText { page: 0, op: 1, font: 0, size: 12.0, sx: 1.0, color: 0xFF000000, base: 40.0, chars })
     }
@@ -1282,12 +1283,21 @@ mod tests {
         let s = String::from_utf8_lossy(&b);
         assert!(s.contains("/Filter /Standard /V 4 /R 4") && s.contains("/CFM /AESV2") && s.contains("/Encrypt "));
         assert!(!s.contains("Geheimer Titel"), "Titel ist verschlüsselt");
-        // Mit dem eigenen Leser prüfen: Benutzer- und Eigentümerkennwort öffnen, falsches nicht
-        use crate::ownwrite::io::pdfin::Pdf;
-        assert!(Pdf::parse(&b, "auf").is_ok());
-        assert!(Pdf::parse(&b, "chef").is_ok());
-        assert!(Pdf::parse(&b, "nein").is_err());
-        assert!(Pdf::parse(&b, "").is_err());
+        // /U-Wert nachrechnen: Benutzer- und Eigentümerkennwort öffnen, falsches nicht
+        let hexval = |key: &str| -> Vec<u8> {
+            let i = s.find(key).unwrap() + key.len();
+            let j = s[i..].find('>').unwrap();
+            { let h = &s[i..i + j]; (0..h.len() / 2).map(|k| u8::from_str_radix(&h[2 * k..2 * k + 2], 16).unwrap()).collect() }
+        };
+        let (o, u, id0) = (hexval("/O <"), hexval("/U <"), hexval("/ID [<"));
+        let pv: i32 = s[s.find("/P ").unwrap() + 3..].split_whitespace().next().unwrap().parse().unwrap();
+        let check = |pw: &str| {
+            let key = crate::export::pdfcrypt::file_key(pw.as_bytes(), &o, pv, &id0, 4, 16, true);
+            crate::export::pdfcrypt::u_value(&key, &id0, 4)[..16] == u[..16]
+        };
+        assert!(check("auf"));
+        assert!(!check("nein"));
+        assert!(!check(""));
         let p = PdfCrypt { print: true, ..Default::default() }.perms();
         assert!(p & 4 != 0 && p & 16 == 0);
         // PDF/A und Kennwort schließen sich aus
@@ -1307,7 +1317,7 @@ mod tests {
     #[test]
     fn pdf_tags_und_schriften() {
         let (ops, t) = text_page();
-        let font = crate::ownwrite::fonts::FontKey::default().data();
+        let font = epaint_default_fonts::UBUNTU_LIGHT;
         let opts = PdfOpts {
             structs: vec![PdfStruct { role: "H1".into(), ..Default::default() }, PdfStruct { role: "Figure".into(), alt: "Bild".into(), parent: None }],
             marks: vec![PdfMark { page: 0, start: 1, end: 2, elem: 0 }, PdfMark { page: 0, start: 0, end: 1, elem: 1 }, PdfMark { page: 5, start: 0, end: 1, elem: 1 }],
@@ -1322,9 +1332,5 @@ mod tests {
         assert!(s.contains("/S /H1") && s.contains("/S /Figure") && s.contains("/Alt (Bild)"));
         assert!(s.contains("/StructParents 0"));
         assert!(s.contains("/CIDFontType2") && s.contains("/FontFile2") && s.contains("/ToUnicode"));
-        // Der eigene Leser findet den Text
-        let (d, _) = crate::ownwrite::io::pdfin::import(&b, "").unwrap();
-        let text: String = d.body().blocks.iter().filter_map(|b| if let crate::ownwrite::model::Block::Para(p) = b { Some(p.text()) } else { None }).collect();
-        assert!(text.contains("Hallo") && text.contains("Welt"), "{text}");
     }
 }

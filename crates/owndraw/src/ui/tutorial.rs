@@ -526,10 +526,6 @@ mod tests {
         for l in literals_after(&rows, "menu_row(ui, ") {
             f.insert(format!("menu:{l}"));
         }
-        // Befehle von OwnWrite (Leiste, Menüs, Befehlssuche)
-        for i in crate::ui::ownwrite::cmd::CMDS {
-            f.insert(format!("ownwrite:{}", i.name));
-        }
         // Einträge des Export-Fensters
         for e in crate::ui::editor::export::all_entries() {
             f.insert(format!("export:{}", e.label()));

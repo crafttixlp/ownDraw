@@ -610,7 +610,7 @@ impl Live {
     }
 }
 
-/// Teilen-Dialog (Mitglieder, Einladung per E-Mail und per Link) für ein Server-Board oder -Textdokument.
+/// Teilen-Dialog (Mitglieder, Einladung per E-Mail und per Link).
 pub(crate) fn share_dialog(share: &mut Option<ShareDlg>, board_id: &str, title: &str, ctx: &egui::Context, sh: &mut Shared) {
     {
         let Some(d) = share.as_mut() else { return };

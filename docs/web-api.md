@@ -149,40 +149,12 @@ Vorgänger von `after`, bleibt ein vorhandenes Objekt an seinem Platz bzw. kommt
 speichert geänderte Räume höchstens alle 5 s, wenn der letzte Teilnehmer geht und beim Beenden/Update (neue
 `version`, Vorschaubild). Während eine Sitzung läuft, antwortet `PUT /api/boards/{id}` mit 409 `live:true`.
 
-## Kollaboration im Textdokument (gleicher WebSocket, Dokumente mit `kind: "text"`)
+## Textdokumente (`kind: "text"`)
 
-Ist das Board ein Textdokument (OwnWrite, `text.json` im Archiv), legt der Server einen **Text-Raum** an: Stand als
-OwnWrite-Modell, die zuletzt angewendeten Operationsgruppen (höchstens 2000) und je Teilnehmer ein eigener
-Kennungsblock. Anmeldung, Rollen, Lizenzprüfung, Einladungslinks, Gäste, Speichern (alle 5 s, beim Verlassen; mit
-Vorschaubild der ersten Seite) und `409 live:true` für PUT gelten wie bei Boards. Der Admin kann die Funktion
-`office_live` sperren (Nicht-Admins bekommen dann `error` `feature_off` und Close 4000).
-
-Unterschiede zum Board-Protokoll:
-
-| Richtung | `t` | Felder |
-|---|---|---|
-| S → C | `hello` | zusätzlich `kind:"text"`, `text` (ganzes Dokument wie `text.json`), `seq`, `cids` (Schlüssel der letzten 64 Gruppen), `id_base` (erste Kennung des eigenen Blocks von 16384 für Stories, Rahmen, Noten …); kein `board`/`mode` |
-| C → S | `tops` | `cid` (Zahl), `base` (zuletzt gesehene `seq`), `key` (beliebiger Schlüssel, z. B. `<sitzung>-<cid>`), `ops: [TOp]` |
-| S → C | `tops` | `seq`, `peer`, `cid`, `ops` – so, wie der Server sie (transformiert) angewendet hat; an alle, auch an den Absender als Bestätigung |
-| S → C | `nack` | zusätzlich Code `resync`: `base` zu alt oder unbekannt → neu verbinden |
-| C ↔ S | `tcursor` | `cur`, `anchor` als `{s,b,o}` (Story, Block, Zeichen) bzw. `null`; wird an die anderen mit `peer` weitergereicht |
-
-```json
-TOp = {"o":"text","s":0,"b":3,"t":[{"R":5},{"D":2},{"I":[Run…]}]}  // Absatztext: behalten/löschen/einfügen (Zeichen)
-    | {"o":"head","s":0,"b":3,"p":{Absatz ohne runs}}               // Absatzeigenschaften (zuletzt gewinnt)
-    | {"o":"blocks","s":0,"t":[{"R":2},{"I":[Block…]}]}             // Blöcke einfügen/löschen
-    | {"o":"block","s":0,"b":4,"v":{"table":{…}}}                   // Block ersetzen (Tabelle, Rückfall)
-    | {"o":"story","s":17,"v":{Story}|null}                         // Story anlegen/ersetzen/entfernen
-    | {"o":"part","k":"styles"|"set"|"frame:12"|"note:5"|"next_id"|…,"v":…}  // übrige Teile (zuletzt gewinnt; next_id: Maximum)
-```
-
-Regeln (einfaches OT): Ein Client hat höchstens eine Gruppe unterwegs. Der Server transformiert eine Gruppe gegen alle
-nach `base` angewendeten und vergibt die nächste `seq`; der Client transformiert fremde Gruppen gegen seine
-unbestätigten. Einfügungen an gleicher Stelle: die früher eingeordnete steht links. Änderungen in einem gelöschten
-Absatz bzw. einer ersetzten Story entfallen. Nach einer Trennung gleicht der Client über das Hello ab (Drei-Wege:
-letzter bestätigter Stand, eigener Stand, Serverstand; `cids` zeigt, ob die letzte Gruppe angekommen ist). Bilder lädt
-der Client wie bei Boards vor der Gruppe hoch (`PUT …/images/…`) und holt fremde nach. Umsetzung:
-`owndraw_core::ownwrite::collab`.
+Textdokumente (früher OwnWrite in ownDraw, `text.json` im Archiv) bleiben unverändert gespeichert und werden mit
+`GET`/`PUT /api/boards/{id}` wie Boards übertragen. Der WebSocket `GET /api/collab/{board_id}` lehnt sie ab: der Server
+sendet `error` (Meldung „Textdokumente öffnest du jetzt in OwnWrite.“) und schließt mit Close 4000. Die früheren Nachrichten
+`tops`/`tcursor` und die Funktion `office_live` gibt es nicht mehr.
 
 ## Admin (`admin:true`)
 

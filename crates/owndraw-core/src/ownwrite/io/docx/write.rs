@@ -629,6 +629,10 @@ impl<'a> W<'a> {
         let bottom = p.mb + if p.footer.on { p.footer.height + p.footer.spacing } else { 0.0 };
         o.push_str(&format!(r#"<w:pgSz w:w="{}" w:h="{}"{}/>"#, tw(p.w), tw(p.h), if p.w > p.h { r#" w:orient="landscape""# } else { "" }));
         o.push_str(&format!(r#"<w:pgMar w:top="{}" w:right="{}" w:bottom="{}" w:left="{}" w:header="{}" w:footer="{}" w:gutter="{}"/>"#, tw(top), tw(p.mr), tw(bottom), tw(p.ml), tw(p.mt), tw(p.mb), tw(p.gutter)));
+        let tray_no: String = p.tray.chars().filter(|c| c.is_ascii_digit()).take(6).collect();
+        if !tray_no.is_empty() {
+            o.push_str(&format!(r#"<w:paperSrc w:first="{tray_no}" w:other="{tray_no}"/>"#));
+        }
         if p.borders.any() {
             o.push_str(r#"<w:pgBorders w:offsetFrom="text">"#);
             for (n, b, i) in [("top", &p.borders.t, 2), ("left", &p.borders.l, 0), ("bottom", &p.borders.b, 3), ("right", &p.borders.r, 1)] {
@@ -742,15 +746,32 @@ impl<'a> W<'a> {
                 let ini: String = author.split_whitespace().filter_map(|w| w.chars().next()).take(3).collect();
                 let d = if time.is_empty() { String::new() } else { format!(r#" w:date="{}""#, esc(&w3c(time))) };
                 o.push_str(&format!(r#"<w:comment w:id="{wid}" w:author="{}"{d} w:initials="{}">"#, esc(author), esc(&ini)));
-                let plain = crate::ownwrite::richtext::plain(text);
-                let lines: Vec<&str> = plain.split('\n').collect();
+                let lines: Vec<&str> = text.split('\n').collect();
                 let mut lead = true;
                 for (li, line) in lines.iter().enumerate() {
                     let last = li + 1 == lines.len();
                     let pid = if last { format!(r#" w14:paraId="{}""#, para_id(wid)) } else { String::new() };
                     let annot = if lead { r#"<w:r><w:annotationRef/></w:r>"# } else { "" };
                     lead = false;
-                    o.push_str(&format!(r#"<w:p{pid}><w:pPr/>{annot}<w:r><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#, esc(line)));
+                    let runs: String = crate::ownwrite::richtext::parse(line)
+                        .iter()
+                        .map(|sp| {
+                            let mut rpr = String::new();
+                            if sp.bold {
+                                rpr.push_str("<w:b/>");
+                            }
+                            if sp.italic {
+                                rpr.push_str("<w:i/>");
+                            }
+                            if sp.underline {
+                                rpr.push_str(r#"<w:u w:val="single"/>"#);
+                            }
+                            let rpr = if rpr.is_empty() { String::new() } else { format!("<w:rPr>{rpr}</w:rPr>") };
+                            format!(r#"<w:r>{rpr}<w:t xml:space="preserve">{}</w:t></w:r>"#, esc(&sp.text))
+                        })
+                        .collect();
+                    let runs = if runs.is_empty() { r#"<w:r><w:t xml:space="preserve"></w:t></w:r>"#.to_string() } else { runs };
+                    o.push_str(&format!(r#"<w:p{pid}><w:pPr/>{annot}{runs}</w:p>"#));
                 }
                 let par = parent.map(|p| format!(r#" w15:paraIdParent="{}""#, para_id(p))).unwrap_or_default();
                 ex.push_str(&format!(r#"<w15:commentEx w15:paraId="{}"{par} w15:done="{}"/>"#, para_id(wid), if done { 1 } else { 0 }));
@@ -803,7 +824,8 @@ impl<'a> W<'a> {
         }
         o.push_str(r#"<w:characterSpacingControl w:val="doNotCompress"/>"#);
         for (tag, ns, sep) in [("footnotePr", &s.footnotes, "footnote"), ("endnotePr", &s.endnotes, "endnote")] {
-            o.push_str(&format!(r#"<w:{tag}><w:numFmt w:val="{}"/><w:numStart w:val="{}"/><w:numRestart w:val="{}"/><w:{sep} w:id="-1"/><w:{sep} w:id="0"/></w:{tag}>"#, match &ns.num { NumKind::Arabic | NumKind::None | NumKind::Bullet(_) => "decimal", k => num_fmt_word(k) }, ns.start.max(1), if ns.per_page { "eachPage" } else { "continuous" }));
+            let pos = if tag == "footnotePr" && ns.at_end { r#"<w:pos w:val="docEnd"/>"# } else { "" };
+            o.push_str(&format!(r#"<w:{tag}>{pos}<w:numFmt w:val="{}"/><w:numStart w:val="{}"/><w:numRestart w:val="{}"/><w:{sep} w:id="-1"/><w:{sep} w:id="0"/></w:{tag}>"#, match &ns.num { NumKind::Arabic | NumKind::None | NumKind::Bullet(_) => "decimal", k => num_fmt_word(k) }, ns.start.max(1), if ns.per_page && !ns.at_end { "eachPage" } else { "continuous" }));
         }
         let lang = if s.lang.is_empty() { "de-DE" } else { &s.lang };
         o.push_str(r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#);
@@ -1106,6 +1128,16 @@ pub(super) fn rpr_inner(p: &CharProps) -> String {
         if !l.is_empty() {
             s.push_str(&format!(r#"<w:lang w:val="{0}" w:eastAsia="{0}"/>"#, esc(l)));
         }
+    }
+    if p.two_lines == Some(true) {
+        let br = match p.two_brackets.unwrap_or(0) {
+            1 => "round",
+            2 => "square",
+            3 => "angle",
+            4 => "curly",
+            _ => "none",
+        };
+        s.push_str(&format!(r#"<w:eastAsianLayout w:id="1" w:combine="1" w:combineBrackets="{br}"/>"#));
     }
     s
 }

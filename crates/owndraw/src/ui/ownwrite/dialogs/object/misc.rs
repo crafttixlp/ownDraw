@@ -252,7 +252,11 @@ impl Dialog for CaptionDlg {
 pub fn gallery_items() -> Vec<(&'static str, Vec<(ShapeKind, &'static str)>)> {
     let all = ShapeKind::ALL;
     let grp = |r: std::ops::Range<usize>| all[r].iter().map(|k| (*k, k.label())).collect::<Vec<_>>();
-    vec![("Grundformen", grp(0..11)), ("Linien und Pfeile", grp(11..17)), ("Sprechblase und Klammern", grp(17..20))]
+    let mut v = vec![("Grundformen", grp(0..11)), ("Linien und Pfeile", grp(11..17)), ("Sprechblase und Klammern", grp(17..20))];
+    for cat in owndraw_core::ownwrite::shapes::Cat::ALL {
+        v.push((cat.label(), owndraw_core::ownwrite::shapes::StdShape::in_cat(cat).map(|s| (ShapeKind::Std(s), s.def().label)).collect()));
+    }
+    v
 }
 
 /// Zeichnet den Umriss einer Form in `rect` (für Vorschaubilder).
@@ -377,7 +381,7 @@ impl Dialog for GalleryDlg {
 
 // ------------------------------------------------------------------------------------------------ Steuerelement
 
-const KINDS: [(ControlKind, &str); 20] = ControlKind::ALLE;
+const KINDS: [(ControlKind, &str); 21] = ControlKind::ALLE;
 
 /// Ändert das Steuerelement an `pos` (das Zeichen muss eins sein).
 fn put_control(d: &mut Doc, pos: Pos, ctl: Control) {
@@ -460,7 +464,7 @@ impl Dialog for ControlDlg {
                         ui.label(egui::RichText::new("0 = automatisch").size(fs::SMALL).color(c(pal().dim)));
                     });
                 }
-                if matches!(k, ControlKind::Group | ControlKind::Rich | ControlKind::Image | ControlKind::ImageButton | ControlKind::Scroll | ControlKind::List) {
+                if matches!(k, ControlKind::Group | ControlKind::Rich | ControlKind::Image | ControlKind::ImageButton | ControlKind::Scroll | ControlKind::List | ControlKind::Table) {
                     wd::row(ui, "Höhe", |ui| {
                         wd::len(ui, &mut self.ctl.h, 0.0..=1000.0);
                         ui.label(egui::RichText::new("0 = Zeilenhöhe").size(fs::SMALL).color(c(pal().dim)));
@@ -484,6 +488,13 @@ impl Dialog for ControlDlg {
                             wd::combo_edit(ui, "w-ctl-val", &mut self.ctl.value, &items, 200.0);
                         }
                     });
+                }),
+                ControlKind::Table => wd::group(ui, "Spalten", |ui| {
+                    wd::text_multi(ui, &mut self.items_text, "Ein Spaltentitel pro Zeile (höchstens 12)", 4);
+                    wd::hint(ui, "Beim Ausfüllen trägt man in das Raster Zeilen ein und fügt mit „Zeile hinzufügen“ weitere an.");
+                }),
+                ControlKind::Rich => wd::group(ui, "Vorgabe", |ui| {
+                    wd::hint(ui, "Der Inhalt (mit Fett, Kursiv, Unterstrichen) wird beim Ausfüllen im Dokument eingegeben.");
                 }),
                 ControlKind::Button | ControlKind::Label | ControlKind::Group | ControlKind::ImageButton | ControlKind::Image | ControlKind::File => {}
                 _ => wd::group(ui, "Vorgabe", |ui| {
@@ -598,7 +609,7 @@ impl Dialog for ControlDlg {
         match r {
             Done::Ok => {
                 let mut ctl = self.ctl.clone();
-                ctl.items = if matches!(ctl.kind, ControlKind::List | ControlKind::Combo) { self.items_text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect() } else { Vec::new() };
+                ctl.items = if matches!(ctl.kind, ControlKind::List | ControlKind::Combo | ControlKind::Table) { self.items_text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect() } else { Vec::new() };
                 if ctl.kind == ControlKind::List && !ctl.items.contains(&ctl.value) {
                     ctl.value = ctl.items.first().cloned().unwrap_or_default();
                 }
@@ -621,6 +632,165 @@ impl Dialog for ControlDlg {
             Done::Extra(_) => {
                 self.ctl = self.orig.clone();
                 self.items_text = self.ctl.items.join("\n");
+                true
+            }
+            Done::Cancel => false,
+            Done::Open => true,
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ Steuerelement-Assistent
+
+/// Das Steuerelement an der Schreibmarke (oder direkt davor) mit seiner Position.
+fn control_near(w: &Writer) -> Option<(Pos, Control)> {
+    let before = || {
+        let c = w.cur;
+        let p = Pos::new(c.s, c.b, c.o.checked_sub(1)?);
+        match w.d.para(p)?.inline_at(p.o)? {
+            Inline::Control(k) => Some((p, k.clone())),
+            _ => None,
+        }
+    };
+    match w.inline_near() {
+        Some((p, Inline::Control(c))) => Some((p, c.clone())),
+        _ => before(),
+    }
+}
+
+/// „Steuerelement-Assistent“: führt beim Einfügen von Listen-, Kombinations-, Gruppierungsfeld und Tabellen-Steuerelement
+/// durch die Schritte Einträge (bzw. Titel, Spalten), Vorgabe (bzw. Größe, Zeilen) und Name.
+pub struct ControlWizardDlg {
+    pos: Pos,
+    ctl: Control,
+    step: usize,
+    /// Einträge bzw. Spaltentitel, je Zeile einer.
+    items_text: String,
+    /// Anzahl Anfangszeilen (Tabellen-Steuerelement).
+    rows: i32,
+    others: Vec<String>,
+}
+
+impl ControlWizardDlg {
+    pub fn new(w: &Writer) -> Option<Self> {
+        let (pos, ctl) = control_near(w)?;
+        let others = owndraw_core::ownwrite::forms::controls(&w.d).into_iter().filter(|f| f.pos != pos).map(|f| f.ctl.name).collect();
+        let rows = owndraw_core::ownwrite::forms::table_rows(&ctl).len() as i32;
+        Some(ControlWizardDlg { pos, items_text: ctl.items.join("\n"), ctl, step: 0, rows: rows.max(3), others })
+    }
+
+    fn steps(&self) -> &'static [&'static str] {
+        match self.ctl.kind {
+            ControlKind::List | ControlKind::Combo => &["Einträge", "Vorgabe", "Name"],
+            ControlKind::Group => &["Titel", "Größe", "Name"],
+            ControlKind::Table => &["Spalten", "Zeilen", "Name"],
+            _ => &["Name"],
+        }
+    }
+
+    fn items(&self) -> Vec<String> {
+        self.items_text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()
+    }
+}
+
+impl Dialog for ControlWizardDlg {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        let steps = self.steps();
+        let n = steps.len();
+        let last = self.step + 1 >= n;
+        let title = format!("Steuerelement-Assistent – {} (Schritt {} von {})", self.ctl.kind.name(), self.step + 1, n);
+        let items = self.items();
+        let kind = self.ctl.kind;
+        let step_name = steps[self.step.min(n - 1)];
+        let ok_ok = match step_name {
+            "Einträge" | "Spalten" => !items.is_empty(),
+            "Name" => !self.ctl.name.trim().is_empty() && !self.others.contains(&self.ctl.name),
+            _ => true,
+        };
+        let back: &[&str] = if self.step > 0 { &["Zurück"] } else { &[] };
+        let r = wd::Dlg::new("w-ctl-wizard", &title).width(dw(ctx, 480.0)).ok(if last { "Fertig" } else { "Weiter" }).ok_enabled(ok_ok).extra(back).enter_ok(false).show(ctx, |ui| {
+            wd::group(ui, step_name, |ui| match step_name {
+                "Einträge" => {
+                    wd::hint(ui, "Welche Einträge soll die Auswahl bieten? Ein Eintrag pro Zeile.");
+                    wd::text_multi(ui, &mut self.items_text, "Eintrag 1\nEintrag 2", 6);
+                }
+                "Vorgabe" => {
+                    wd::hint(ui, "Welcher Eintrag ist beim Öffnen und nach „Formular zurücksetzen“ gewählt?");
+                    wd::row(ui, "Vorgabewert", |ui| {
+                        if kind == ControlKind::List {
+                            wd::combo_str(ui, "w-wiz-val", &mut self.ctl.value, &items, 220.0);
+                        } else {
+                            wd::combo_edit(ui, "w-wiz-val", &mut self.ctl.value, &items, 220.0);
+                        }
+                    });
+                }
+                "Titel" => {
+                    wd::hint(ui, "Der Titel steht oben links im Gruppierungsrahmen.");
+                    wd::row(ui, "Titel", |ui| {
+                        wd::text(ui, &mut self.ctl.label, "Gruppe");
+                    });
+                }
+                "Größe" => {
+                    wd::row(ui, "Breite", |ui| {
+                        wd::len(ui, &mut self.ctl.w, 20.0..=1000.0);
+                    });
+                    wd::row(ui, "Höhe", |ui| {
+                        wd::len(ui, &mut self.ctl.h, 10.0..=1000.0);
+                    });
+                }
+                "Spalten" => {
+                    wd::hint(ui, "Welche Spalten hat das Raster? Ein Spaltentitel pro Zeile.");
+                    wd::text_multi(ui, &mut self.items_text, "Art\nMenge\nPreis", 5);
+                }
+                "Zeilen" => {
+                    wd::hint(ui, "Wie viele Zeilen sind anfangs sichtbar? Beim Ausfüllen kommen weitere mit „Zeile hinzufügen“.");
+                    wd::row(ui, "Zeilen", |ui| {
+                        wd::int(ui, &mut self.rows, 1..=40);
+                    });
+                }
+                _ => {
+                    wd::hint(ui, "Unter diesem Namen erscheint das Feld im Formular-Navigator, in den Daten und im Seriendruck.");
+                    wd::row(ui, "Name", |ui| {
+                        wd::text(ui, &mut self.ctl.name, "z. B. Auswahl");
+                    });
+                    if self.others.contains(&self.ctl.name) {
+                        ui.label(egui::RichText::new("Ein anderes Feld heißt schon so.").size(fs::SMALL).color(c(pal().danger_text)));
+                    }
+                }
+            });
+        });
+        match r {
+            Done::Ok if !last => {
+                self.step += 1;
+                // Vorgabe sinnvoll vorbelegen
+                if steps[self.step] == "Vorgabe" {
+                    let it = self.items();
+                    if !it.contains(&self.ctl.value) {
+                        self.ctl.value = if kind == ControlKind::List { it.first().cloned().unwrap_or_default() } else { String::new() };
+                    }
+                }
+                true
+            }
+            Done::Ok => {
+                let mut ctl = self.ctl.clone();
+                if matches!(kind, ControlKind::List | ControlKind::Combo | ControlKind::Table) {
+                    ctl.items = self.items();
+                    if kind == ControlKind::Table {
+                        ctl.items.truncate(12);
+                        let cols = owndraw_core::ownwrite::forms::table_cols(&ctl);
+                        ctl.value = (0..self.rows.clamp(1, 40)).map(|_| "\t".repeat(cols - 1)).collect::<Vec<_>>().join("\n");
+                        ctl.h = (ctl.h).max(self.rows.clamp(1, 40) as f32 * 14.0 + 16.0);
+                    } else if kind == ControlKind::List && !ctl.items.contains(&ctl.value) {
+                        ctl.value = ctl.items.first().cloned().unwrap_or_default();
+                    }
+                }
+                ctl.init = if kind == ControlKind::Table { String::new() } else { ctl.value.clone() };
+                let pos = self.pos;
+                w.apply(sh.now, |d| put_control(d, pos, ctl));
+                false
+            }
+            Done::Extra(_) => {
+                self.step = self.step.saturating_sub(1);
                 true
             }
             Done::Cancel => false,

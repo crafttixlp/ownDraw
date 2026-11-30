@@ -13,7 +13,7 @@ use owndraw_core::ownwrite::style::{LIST_BULLET, LIST_NUMBER};
 use owndraw_core::ownwrite::table::{self, BorderSet, CellPos};
 use owndraw_core::ownwrite::track::{self, Which};
 use owndraw_core::ownwrite::{index, lists, nav, styleops};
-use owndraw_core::ownwrite::{Align, Anchor, Border, BorderStyle, Break, Caps, CharProps, Control, ControlKind, Field, FrameKind, HAlign, Info, Inline, LineKind, LineSpacing, Owner, ParaProps, Pos, Strike, VAlign, VPos, Wrap, LINE_BREAK};
+use owndraw_core::ownwrite::{Align, Anchor, Border, BorderStyle, Break, Caps, CharProps, Control, ControlKind, Field, FrameKind, HAlign, Info, Inline, LineKind, LineSpacing, Owner, ParaProps, Pos, Strike, TextDir, VAlign, VPos, Wrap, LINE_BREAK};
 
 /// Einzugsschritt (1,25 cm) und Abstandsschritt (0,1 cm) in pt.
 const INDENT: f32 = 35.43;
@@ -29,9 +29,9 @@ pub fn locked(c: Cmd) -> bool {
 /// Befehle, die das Dokument nicht ändern (auch bei Schreibschutz möglich).
 fn passive(c: Cmd) -> bool {
     use Cmd::*;
-    super::extra::passive(c) || matches!(
+    super::extra::passive(c) || super::custom::passive(c) || matches!(
         c,
-        NewDoc | NewFromTemplate | Open | Close | Save | SaveAs | SaveCopy | SaveAsTemplate | Export | ExportPdf | ExportDocx | ExportOdt | Share | PrintPreview | Print | DocProps | Copy | SelectAll | SelMode(_) | Find | GotoPage | TrackShow | TrackNext | TrackPrev | TrackManage | EditMode | ViewNormal | ViewWeb | BarStandard | BarFormat | BarTable | BarFrame | BarDraw | BarTrack | BarForm | StatusBar | Rulers | RulerV | TextBounds | TableBounds | ShowImages | ShowComments | Marks | FieldShading | FieldNames | HiddenParas | Sidebar | DeckProps | DeckStyles | DeckGallery | DeckNavigator | DeckPage | DeckInspector | FullScreen | ZoomPage | ZoomWidth | ZoomOptimal | Zoom(_) | ZoomIn | ZoomOut | ZoomDialog | PageView(_) | SaveImage | SelCell | SelRow | SelCol | SelTable | AutoSpell | WordCount | AutoCorrect | MergePreview | Protect | Shortcuts | Palette | Help | WhatsThis | About | Back | NextPage | PrevPage | GotoHeader | GotoFooter | GotoNoteAnchor | FindNext | FindPrev | ManageStyles | Versions | Rename | Spelling | Reload | OpenRecent(_) | PreviewBrowser | SendMail | OutlineClip | AutoAbstract | HtmlDocs | ViewHideWhitespace | CalcSel | ViewBookmarks | UserData
+        NewDoc | NewFromTemplate | Open | Close | Save | SaveAs | SaveCopy | SaveAsTemplate | Export | ExportPdf | ExportDocx | ExportOdt | Share | PrintPreview | Print | DocProps | Copy | SelectAll | SelMode(_) | Find | GotoPage | TrackShow | TrackNext | TrackPrev | TrackManage | EditMode | ViewNormal | ViewWeb | BarStandard | BarFormat | BarTable | BarFrame | BarDraw | BarTrack | BarForm | StatusBar | Rulers | RulerV | TextBounds | TableBounds | ShowImages | ShowComments | Marks | FieldShading | FieldNames | HiddenParas | Sidebar | DeckProps | DeckStyles | DeckGallery | DeckNavigator | DeckPage | DeckInspector | FullScreen | ZoomPage | ZoomWidth | ZoomOptimal | Zoom(_) | ZoomIn | ZoomOut | ZoomDialog | PageView(_) | SaveImage | SelCell | SelRow | SelCol | SelTable | AutoSpell | WordCount | AutoCorrect | MergePreview | Protect | Shortcuts | Palette | Help | WhatsThis | About | Back | NextPage | PrevPage | GotoHeader | GotoFooter | GotoNoteAnchor | FindNext | FindPrev | ManageStyles | Versions | Rename | Spelling | Reload | OpenRecent(_) | PreviewBrowser | SendMail | OutlineClip | AutoAbstract | HtmlDocs | ViewHideWhitespace | CalcSel | ViewBookmarks | UserData | Thesaurus | AutoGrammar | DocConverter | NewHtml | OutlinePptx | PdfDirect
     )
 }
 
@@ -42,7 +42,7 @@ fn protect_ok(w: &Writer, c: Cmd) -> bool {
         return false;
     }
     match w.protect_mode() {
-        Some(1) => matches!(c, Comment | CommentReply | CommentDone | CommentDelete),
+        Some(1) => matches!(c, Comment | CommentEdit | CommentReply | CommentDone | CommentDelete),
         Some(3) => matches!(c, FormReset),
         _ => false,
     }
@@ -133,7 +133,7 @@ impl Writer {
     /// Absatzhintergrund setzen (0 = keiner).
     pub fn set_para_bg(&mut self, col: u32, now: f64) {
         self.last_colors[2] = col;
-        self.set_para(&ParaProps { bg: Some(col), ..Default::default() }, now);
+        self.set_para(&ParaProps { bg: Some(col), fill: Some(Default::default()), ..Default::default() }, now);
     }
 
     /// Hintergrund der markierten Zellen setzen (0 = keiner).
@@ -143,7 +143,10 @@ impl Writer {
         if self.read_only() {
             return;
         }
-        self.apply(now, |d| table::set_cell_props(d, s, b, r0, c0, r1, c1, &|p| p.bg = col));
+        self.apply(now, |d| table::set_cell_props(d, s, b, r0, c0, r1, c1, &|p| {
+            p.bg = col;
+            p.fill = Default::default();
+        }));
     }
 
     /// Umrandung der markierten Zellen setzen.
@@ -220,7 +223,7 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
         // Schutz aufheben und Bearbeitungsmodus bleiben erreichbar
         return false;
     }
-    if let Some(b) = super::extra::enabled(w, c) {
+    if let Some(b) = super::extra::enabled(w, c).or_else(|| super::custom::enabled(w, c)) {
         return b;
     }
     let tbl = || w.table_ctx().is_some();
@@ -242,21 +245,30 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
             (r0, c0) != (r1, c1)
         }),
         TextToTable => w.has_text_sel(),
-        ImageProps | Crop | OriginalSize | ReplaceImage | SaveImage => w.sel_image().is_some(),
+        ImageProps | Crop | OriginalSize | ReplaceImage | SaveImage | LinkImage | UnlinkImage | ImageMap => w.sel_image().is_some(),
+        EditPoints => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| matches!(f.kind, FrameKind::Path { .. })),
+        NodeInsert | NodeDelete | NodeToggle => w.edit_pts.is_some() && w.sel_frame() == w.edit_pts.map(|e| e.0),
+        UpdateImageLinks => w.d.frames.values().any(|f| matches!(&f.kind, FrameKind::Image(im) if !im.src.is_empty())),
         FrameProps | FrameName | AnchorTo(_) | WrapTo(_) | WrapBehind | ZFront | ZForward | ZBackward | ZBack | RotateLeft | RotateRight | FlipH | FlipV | ObjAlign(_) | EditObject => frm(),
         Caption => frm() || tbl(),
+        FrameChain => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| matches!(f.kind, FrameKind::Text { .. }) && f.next == 0),
+        FrameUnchain => w.sel_frame().is_some_and(|id| w.d.frames.get(&id).is_some_and(|f| f.next != 0) || frames::chain_prev(&w.d, id).is_some()),
+        FrameVertical => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| matches!(f.kind, FrameKind::Text { .. })),
+        WrapContour => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.anchor != Anchor::AsChar && !matches!(f.wrap, Wrap::None | Wrap::Through)),
+        WrapOutside => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.contour),
         EditLink | RemoveLink => edit::link_at(&w.d, w.cur).is_some(),
         EditField => matches!(w.inline_near(), Some((_, Inline::Field(_)))),
         EditCite => matches!(w.inline_near(), Some((_, Inline::Field(Field::Cite { .. })))),
         EditNote | GotoNoteAnchor => w.cur_note().is_some(),
         EditIndexMark => matches!(w.inline_near(), Some((_, Inline::IndexMark { .. }))),
-        ControlProps => matches!(w.inline_near(), Some((_, Inline::Control(_)))),
+        ControlProps | ControlWizard => matches!(w.inline_near(), Some((_, Inline::Control(_)))) || w.cur.o > 0 && w.d.para(Pos::new(w.cur.s, w.cur.b, w.cur.o - 1)).is_some_and(|p| matches!(p.inline_at(w.cur.o - 1), Some(Inline::Control(_)))),
+        FormRecords => w.d.merge.as_ref().is_some_and(|m| !m.rows.is_empty()) || w.form_rec.is_some(),
         CommentReply | CommentDone | CommentDelete => w.cur_comment().is_some(),
         CommentDeleteAll | CommentsDoneAll | CommentsDeleteBy => !w.d.comments.is_empty(),
         RevComment => !w.d.revs.is_empty(),
         Reload => w.file().is_some(),
         OpenRecent(n) => (n.max(0) as usize) < w.recent_docs.len(),
-        OutlineClip | AutoAbstract => !lists::headings(&w.d).is_empty(),
+        OutlineClip | AutoAbstract | OutlinePptx => !lists::headings(&w.d).is_empty(),
         TrackNext | TrackPrev => !w.d.revs.is_empty(),
         NoList | ListRestart | ListNoNumber | ListItemUp | ListItemDown | ListContinue => w.fmt().list.is_some(),
         ListAddTo => true,
@@ -276,7 +288,7 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
 /// Zustand eines Schalters (Haken im Menü, eingerasteter Knopf).
 pub fn checked(w: &Writer, c: Cmd) -> bool {
     use Cmd::*;
-    if let Some(b) = super::extra::checked(w, c) {
+    if let Some(b) = super::extra::checked(w, c).or_else(|| super::custom::checked(w, c)) {
         return b;
     }
     let v = &w.view;
@@ -324,11 +336,13 @@ pub fn checked(w: &Writer, c: Cmd) -> bool {
         Overwrite => w.overwrite,
         CloneFormat => w.brush.is_some(),
         AutoSpell => v.auto_spell,
+        AutoGrammar => owndraw_core::ownwrite::grammar::enabled(),
         AutoCorrect => v.auto_correct,
         MergePreview => w.merge_row.is_some(),
         Protect => !w.d.set.protect.is_empty(),
         NumRecognize => w.d.set.num_recognize,
         FormDesign => v.design,
+        FormRecords => w.form_rec.is_some(),
         FormulaBar => w.formula_bar.is_some(),
         CellDir(n) => w.table_ctx().and_then(|t| w.d.table(t.0, t.1).and_then(|tb| tb.cell(t.2, t.3))).is_some_and(|cl| cl.p.rot == n),
         Bold | Italic | Underline | UnderlineDouble | Strike | Overline | Sup | Sub | Shadow | Outline | SmallCaps | AlignLeft | AlignCenter | AlignRight | AlignJustify | LineSpacing(_) | Bullets | Numbers | Hyphenation | ParaStyle(_) | CharStyle(_) | ListStyle(_) => {
@@ -364,6 +378,12 @@ pub fn checked(w: &Writer, c: Cmd) -> bool {
         ImageFilterToggle(x) => w.sel_image().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| matches!(&f.kind, FrameKind::Image(im) if im.fx.filters.contains(&x))),
         WrapTo(x) => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.wrap == x && !f.behind),
         WrapBehind => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.behind),
+        FrameChain => w.chain_from.is_some(),
+        FrameVertical => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.vertical),
+        WrapContour => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.contour),
+        WrapOutside => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.contour && f.contour_outside),
+        ParaLtr => w.fmt().pa.dir == Some(TextDir::Ltr),
+        ParaRtl => w.fmt().pa.dir == Some(TextDir::Rtl),
         RepeatHeader => w.table_ctx().and_then(|t| w.d.table(t.0, t.1)).is_some_and(|t| t.p.header_rows > 0),
         RowSplit => w.table_ctx().and_then(|t| w.d.table(t.0, t.1)).is_some_and(|t| t.p.row_split),
         CellVAlign(n) => w.table_ctx().and_then(|t| w.d.table(t.0, t.1).and_then(|tb| tb.cell(t.2, t.3))).is_some_and(|cl| cl.p.valign == valign(n)),
@@ -495,6 +515,7 @@ pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) {
     }
     // Name des Befehls als Beschreibung des Rückgängig-Schritts
     w.zu.label = cmd::label(c).trim_end_matches('…').trim().to_string();
+    super::custom::note(w, c);
     run_inner(w, c, sh, ctx);
     w.zu.label.clear();
 }
@@ -536,11 +557,14 @@ fn view(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool {
     use Cmd::*;
     let now = sh.now;
     let tog = |b: &mut bool| *b = !*b;
+    if super::custom::run(w, c, sh, ctx) {
+        return true;
+    }
     match c {
         Undo => w.undo(now),
         Redo => w.redo(now),
-        Cut => w.cut(ctx, now),
-        Copy => w.copy(ctx),
+        Cut => w.cut_rich(ctx, sh, now),
+        Copy => w.copy_rich(ctx, sh),
         Paste | PastePlain => {
             w.paste_plain = c == PastePlain;
             if crate::platform::WEB || cfg!(target_os = "android") {
@@ -607,7 +631,15 @@ fn view(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool {
                 None => sh.toast("Keine Änderungen"),
             }
         }
-        EditMode => tog(&mut w.view.read_only),
+        EditMode => {
+            if w.view.read_only && !w.d.set.modify_pw.is_empty() && !w.zu.sec.modify_ok {
+                // Schreibschutz-Kennwort: erst das Kennwort, dann bearbeiten
+                sh.toast("Schreibgeschützt mit Kennwort – bitte das Kennwort eingeben.");
+                w.dlg = Some(Box::new(dialogs::tools::security_dlg(w)));
+            } else {
+                tog(&mut w.view.read_only)
+            }
+        }
         ViewNormal => {
             w.view.web = false;
             w.relayout();
@@ -687,6 +719,11 @@ fn view(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool {
             }
         }
         AutoSpell => tog(&mut w.view.auto_spell),
+        AutoGrammar => {
+            owndraw_core::ownwrite::grammar::set_enabled(!owndraw_core::ownwrite::grammar::enabled());
+            dialogs::tools::save_spell_settings(sh);
+            w.relayout();
+        }
         AutoCorrect => tog(&mut w.view.auto_correct),
         MergePreview => {
             w.merge_row = if w.merge_row.is_some() { None } else { Some(0) };
@@ -965,6 +1002,34 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
             sh.toast("Form auf der Seite aufziehen oder antippen (Esc bricht ab).");
             return true;
         }
+        PolygonTool | CurveTool => {
+            w.poly.clear();
+            w.draw_tool = Some(DrawTool::Poly { curve: c == CurveTool });
+            sh.toast(if c == CurveTool { "Auf die Seite klicken; Ziehen formt die Kurve. Doppelklick oder Enter beendet, Esc bricht ab." } else { "Eckpunkte anklicken. Klick auf den ersten Punkt schließt, Doppelklick oder Enter beendet offen, Esc bricht ab." });
+            return true;
+        }
+        EditPoints => {
+            match w.sel_frame() {
+                Some(id) if w.edit_pts.map(|e| e.0) == Some(id) => w.edit_pts = None,
+                Some(id) => {
+                    w.edit_pts = Some((id, 0));
+                    sh.toast("Knoten ziehen; Entf löscht den gewählten Knoten, Menü Einfügen ▸ Grafik fügt ein oder glättet.");
+                }
+                None => {}
+            }
+            return true;
+        }
+        NodeInsert => {
+            w.node_insert(now);
+        }
+        NodeDelete => {
+            if !w.node_delete(now) {
+                sh.toast("Es bleiben mindestens zwei Knoten.");
+            }
+        }
+        NodeToggle => {
+            w.node_toggle(now);
+        }
         TextBox => {
             w.draw_tool = Some(DrawTool::TextBox);
             sh.toast("Textfeld auf der Seite aufziehen oder antippen (Esc bricht ab).");
@@ -1046,10 +1111,22 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
                     ctl.w = 220.0;
                     ctl.h = 56.0;
                 }
+                ControlKind::Table => {
+                    ctl.items = vec!["Spalte 1".to_string(), "Spalte 2".into(), "Spalte 3".into()];
+                    ctl.value = "\t\t\n\t\t\n\t\t".into();
+                    ctl.w = 270.0;
+                    ctl.h = 74.0;
+                }
                 ControlKind::Text => ctl.w = 120.0,
             }
-            ctl.init = ctl.value.clone();
+            ctl.init = if k == ControlKind::Table { String::new() } else { ctl.value.clone() };
             w.insert_inline(Inline::Control(ctl), now);
+            // Assistent: Einträge, Vorgabe, Name
+            if matches!(k, ControlKind::List | ControlKind::Combo | ControlKind::Group | ControlKind::Table) && !w.read_only() {
+                if let Some(d) = dialogs::open(ControlWizard, w, sh) {
+                    w.dlg = Some(d);
+                }
+            }
         }
 
         // ---- Objekte ----
@@ -1255,6 +1332,17 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
             sh.toast(if w.view.design { "Entwurfsmodus: Steuerelemente auswählen und bearbeiten (Doppelklick öffnet die Eigenschaften)." } else { "Ausfüllmodus: Steuerelemente lassen sich bedienen." });
             return true;
         }
+        FormRecords => {
+            if w.form_rec.is_some() {
+                w.form_rec = None;
+            } else if w.d.merge.as_ref().is_some_and(|m| !m.rows.is_empty()) {
+                w.form_rec = Some(0);
+                super::canvas::forms::goto_record(w, 0, now);
+            } else {
+                sh.toast("Es gibt noch keine Datenquelle. Lege sie unter „Seriendruck ▸ Datenquelle“ an.");
+            }
+            return true;
+        }
         FormReset => {
             let n = w.apply(now, owndraw_core::ownwrite::forms::reset_all);
             sh.toast(&if n == 0 { "Das Formular ist schon im Ausgangszustand.".to_string() } else { format!("Formular zurückgesetzt ({n} Felder)") });
@@ -1363,6 +1451,13 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
 
         // ---- Extras ----
         UpdateFields | UpdateIndexes | UpdateIndex | UpdateAll => {
+            if c == UpdateAll {
+                // verknüpfte Bereiche und Bilder neu aus ihren Dateien lesen
+                let (_, errs) = files::update_all_links(w, sh);
+                if let Some(e) = errs.first() {
+                    sh.toast_for(&format!("Verknüpfung nicht aktualisiert: {e}"), 4.0);
+                }
+            }
             w.relayout();
             if c != UpdateFields {
                 let lay = w.layout().clone();
@@ -1382,6 +1477,26 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
             sh.toast("Aktualisiert");
             return true;
         }
+        FrameChain => {
+            if w.chain_from.take().is_none() {
+                if let Some(id) = w.sel_frame() {
+                    w.chain_from = Some(id);
+                    sh.toast("Jetzt den leeren Textrahmen anklicken, in den der Text weiterfließen soll.");
+                }
+            }
+        }
+        FrameUnchain => {
+            let Some(id) = w.sel_frame() else { return true };
+            let a = if w.d.frames.get(&id).is_some_and(|f| f.next != 0) { Some(id) } else { frames::chain_prev(&w.d, id) };
+            if let Some(a) = a {
+                w.apply(now, |d| frames::unchain(d, a));
+            }
+        }
+        FrameVertical => w.edit_frame(now, |f| f.vertical = !f.vertical),
+        WrapContour => w.edit_frame(now, |f| f.contour = !f.contour),
+        WrapOutside => w.edit_frame(now, |f| f.contour_outside = !f.contour_outside),
+        ParaLtr => w.set_para(&ParaProps { dir: Some(TextDir::Ltr), ..ParaProps::default() }, now),
+        ParaRtl => w.set_para(&ParaProps { dir: Some(TextDir::Rtl), ..ParaProps::default() }, now),
         _ => return false,
     }
     let _ = (ctx, Break::None);

@@ -1671,7 +1671,7 @@ impl Imp {
                             e.parent = par;
                         }
                     }
-                    None => styles.chr.push(CharStyle { name, parent: parent.unwrap_or_default(), c: sd.c, user: true, hidden: false }),
+                    None => styles.chr.push(CharStyle { name, parent: parent.unwrap_or_default(), c: sd.c, user: true, hidden: false, auto_update: false }),
                 },
                 _ => {}
             }
@@ -2434,7 +2434,7 @@ mod tests {
     fn rundlauf_vorlagen() {
         let mut doc = Doc::new();
         doc.styles.para.push(ParaStyle { name: "Meine Vorlage".into(), parent: "Textkörper".into(), c: CharProps { bold: Some(true), color: Some(0xFF008000), ..Default::default() }, p: ParaProps { align: Some(Align::Right), ..Default::default() }, user: true, ..ParaStyle::default() });
-        doc.styles.chr.push(CharStyle { name: "Meine Zeichen".into(), parent: String::new(), c: CharProps { italic: Some(true), ..Default::default() }, user: true, hidden: false });
+        doc.styles.chr.push(CharStyle { name: "Meine Zeichen".into(), parent: String::new(), c: CharProps { italic: Some(true), ..Default::default() }, user: true, hidden: false, auto_update: false });
         let mut a = Attr::default();
         a.cs = "Meine Zeichen".into();
         let p = Para { style: "Meine Vorlage".into(), runs: vec![Run::plain("A "), Run::new("B", a)], ..Para::default() };

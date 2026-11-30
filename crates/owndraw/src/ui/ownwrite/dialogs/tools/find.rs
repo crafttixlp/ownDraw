@@ -152,6 +152,23 @@ impl Dialog for ReplaceDlg {
                 }
             };
             ui.label(RichText::new(if self.msg.is_empty() { status } else { self.msg.clone() }).size(fs::BODY).strong().color(c(pal().text)));
+            // Treffer in Kommentartexten (Springen zum Kommentar)
+            if !w.find.q.is_empty() {
+                let cm = core_find::find_comments(&w.d, &w.find.q, &w.find.o);
+                if !cm.is_empty() {
+                    ui.collapsing(format!("Kommentare mit Treffer ({})", cm.len()), |ui| {
+                        for id in cm.iter().take(30) {
+                            let Some(c) = w.d.comments.iter().find(|c| c.id == *id) else { continue };
+                            let label = format!("{}: {}", c.author, owndraw_core::ownwrite::richtext::plain(&c.text).chars().take(48).collect::<String>());
+                            if ui.add(egui::Button::new(RichText::new(label).size(fs::SMALL)).frame(false)).on_hover_text("Zum Kommentar springen").clicked() {
+                                if let Some((a, b)) = owndraw_core::ownwrite::notes::comment_range(&w.d, *id) {
+                                    w.select(a, b);
+                                }
+                            }
+                        }
+                    });
+                }
+            }
             let dir = if self.back { -1 } else { 1 };
             let mut act = None;
             ui.horizontal_wrapped(|ui| {

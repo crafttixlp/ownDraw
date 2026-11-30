@@ -63,7 +63,8 @@ impl NewFromTemplateDlg {
         let doc = if it.user { files::user_template(sh, &it.key) } else { Some(templates::template(&it.key, &w.author, today.get(..10).unwrap_or("2026-01-01"))) };
         let tex = doc.and_then(|d| {
             let lay = layout::layout(&d, &w.cx());
-            let png = render::thumb(&d, &lay, &Images::new())?;
+            let imgs = if it.user { files::user_template_images(sh, &it.key) } else { Images::new() };
+            let png = render::thumb(&d, &lay, &imgs)?;
             let img = image::load_from_memory(&png).ok()?.to_rgba8();
             let ci = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
             Some(ctx.load_texture(format!("owd-tpl-{}", it.key), ci, egui::TextureOptions::LINEAR))
@@ -172,7 +173,8 @@ impl Dialog for NewFromTemplateDlg {
                 Some(mut d) => {
                     // Name der Vorlage für das Feld „Vorlage“
                     d.meta.template = it.label.clone();
-                    files::new_from_doc(sh, d, Images::new(), &it.label);
+                    let imgs = if it.user { files::user_template_images(sh, &it.key) } else { Images::new() };
+                    files::new_from_doc(sh, d, imgs, &it.label);
                     return false;
                 }
                 None => sh.toast("Die Vorlage konnte nicht geladen werden."),

@@ -261,6 +261,32 @@ pub fn char_attrs(c: &CharProps, f: &mut Fonts) -> String {
             o.push_str(&a("style:text-rotation-scale", if fit { "line-height" } else { "fixed" }));
         }
     }
+    if c.feat_liga.is_some() || c.feat_frac.is_some() || c.feat_tabular.is_some() {
+        // Erweiterung: „Merkmale…“ (liga = Ligaturen, frac = Brüche, tnum = Tabellenziffern)
+        let mut f: Vec<&str> = Vec::new();
+        for (v, n) in [(c.feat_liga, "liga"), (c.feat_frac, "frac"), (c.feat_tabular, "tnum")] {
+            if v == Some(true) {
+                f.push(n);
+            }
+        }
+        o.push_str(&a("od:font-features", &f.join(",")));
+    }
+    if let Some(tl) = c.two_lines {
+        o.push_str(&a("style:text-combine", if tl { "lines" } else { "none" }));
+        if tl {
+            let (s, e) = match c.two_brackets.unwrap_or(0) {
+                1 => ("(", ")"),
+                2 => ("[", "]"),
+                3 => ("<", ">"),
+                4 => ("{", "}"),
+                _ => ("", ""),
+            };
+            if !s.is_empty() {
+                o.push_str(&a("style:text-combine-start-char", s));
+                o.push_str(&a("style:text-combine-end-char", e));
+            }
+        }
+    }
     if let Some(b) = &c.char_border {
         o.push_str(&a("fo:border", &border_str(b)));
         if let Some(p) = c.char_border_pad {
@@ -386,6 +412,12 @@ pub fn para_props_xml(p: &ParaProps) -> String {
             Align::Justify => "justify",
         }));
     }
+    match p.dir {
+        Some(TextDir::Rtl) => o.push_str(&a("style:writing-mode", "rl-tb")),
+        Some(TextDir::Ltr) => o.push_str(&a("style:writing-mode", "lr-tb")),
+        Some(TextDir::Inherit) => o.push_str(&a("style:writing-mode", "page")),
+        None => {}
+    }
     for (k, v) in [("fo:margin-left", p.indent_left), ("fo:margin-right", p.indent_right), ("fo:text-indent", p.indent_first), ("fo:margin-top", p.space_before), ("fo:margin-bottom", p.space_after)] {
         if let Some(v) = v {
             o.push_str(&a(k, &cm(v)));
@@ -428,7 +460,10 @@ pub fn para_props_xml(p: &ParaProps) -> String {
     if let Some(n) = p.page_number {
         o.push_str(&a("style:page-number", &if n == 0 { "auto".to_string() } else { n.to_string() }));
     }
-    if let Some(bg) = p.bg {
+    if let Some(f) = p.fill.as_ref().filter(|f| f.is_set()) {
+        o.push_str(&a("fo:background-color", &hex(f.approx())));
+        o.push_str(&fill_attr(f));
+    } else if let Some(bg) = p.bg {
         o.push_str(&a("fo:background-color", &if bg == 0 { "transparent".to_string() } else { hex(bg) }));
     }
     if let Some(b) = &p.borders {
@@ -589,8 +624,9 @@ pub fn hf_style_xml(h: &HeaderFooter, header: bool) -> String {
     at.push_str(&a("fo:margin-right", &cm(h.margin_r)));
     at.push_str(&a(if header { "fo:margin-bottom" } else { "fo:margin-top" }, &cm(h.spacing)));
     at.push_str(&a("style:dynamic-spacing", "false"));
-    if h.bg != 0 {
-        at.push_str(&a("fo:background-color", &hex(h.bg)));
+    if h.bg != 0 || h.fill.is_set() {
+        at.push_str(&a("fo:background-color", &hex(if h.fill.is_set() { h.fill.approx() } else { h.bg })));
+        at.push_str(&fill_attr(&h.fill));
     }
     at.push_str(&border_attrs(&h.borders, true));
     format!("<{tag}><style:header-footer-properties{at}/></{tag}>")
@@ -609,6 +645,9 @@ pub fn page_layout_xml(name: &str, p: &PageProps) -> String {
     at.push_str(&a("fo:page-height", &cm(p.h)));
     at.push_str(&a("style:num-format", num_format(&p.num).max("1")));
     at.push_str(&a("style:print-orientation", if p.landscape() { "landscape" } else { "portrait" }));
+    if !p.tray.is_empty() {
+        at.push_str(&a("style:paper-tray-name", &p.tray));
+    }
     at.push_str(&a("fo:margin-top", &cm(p.mt)));
     at.push_str(&a("fo:margin-bottom", &cm(p.mb)));
     at.push_str(&a("fo:margin-left", &cm(p.ml)));
@@ -619,11 +658,12 @@ pub fn page_layout_xml(name: &str, p: &PageProps) -> String {
             at.push_str(&a("od:gutter-pos", "top"));
         }
     }
-    if p.bg != 0 {
-        at.push_str(&a("fo:background-color", &hex(p.bg)));
+    if p.bg != 0 || p.fill.is_set() {
+        at.push_str(&a("fo:background-color", &hex(if p.fill.is_set() { p.fill.approx() } else { p.bg })));
+        at.push_str(&fill_attr(&p.fill));
     }
     at.push_str(&border_attrs(&p.borders, true));
-    at.push_str(&a("style:writing-mode", "lr-tb"));
+    at.push_str(&a("style:writing-mode", if p.dir == TextDir::Rtl { "rl-tb" } else { "lr-tb" }));
     at.push_str(&a("style:footnote-max-height", &cm(p.footnote.max_h)));
     if p.register && !p.register_style.is_empty() {
         at.push_str(&a("style:register-truth-ref-style-name", &odf_name(Fam::Para, &p.register_style)));

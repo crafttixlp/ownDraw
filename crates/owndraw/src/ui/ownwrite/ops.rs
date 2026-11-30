@@ -7,7 +7,7 @@ use crate::session;
 use egui::{Key, Modifiers};
 use std::rc::Rc;
 use owndraw_core::ownwrite::edit::{self, Fragment};
-use owndraw_core::ownwrite::{find, frames, lang, lists, nav, table, track};
+use owndraw_core::ownwrite::{find, forms, frames, lang, styleops, lists, nav, table, track};
 use owndraw_core::ownwrite::{ordered, Anchor, Attr, CharProps, Doc, Field, Inline, Owner, ParaProps, Pos, ShapeKind, OBJ};
 
 /// Art einer Änderung (gleiche Art kurz hintereinander = ein Rückgängig-Schritt).
@@ -75,6 +75,8 @@ pub enum DrawTool {
     Frame,
     TextBox,
     Shape(ShapeKind),
+    /// Polygon (Klicks) oder Kurve (Klicken und ziehen).
+    Poly { curve: bool },
 }
 
 /// Format an der Auswahl, einmal je Zustand berechnet (für Leisten, Menüs, Seitenleiste).
@@ -524,8 +526,32 @@ impl Writer {
             }
             let before = self.text_before(48);
             // eigene Ersetzungen gehen vor: das Wort vor der Schreibmarke wird an einer Wortgrenze ersetzt
-            let own = (ch.is_whitespace() || ".,;:!?)".contains(ch)).then(|| before.rsplit(char::is_whitespace).next().unwrap_or("")).filter(|t| !t.is_empty()).and_then(|t| self.ac_user.as_ref()?.iter().find(|(k, _)| k == t)).map(|(k, v)| lang::Correction { remove: k.chars().count(), insert: v.clone(), consume_typed: false });
-            if let Some(c) = own.or_else(|| lang::autocorrect_with(&before, ch, &self.ac)) {
+            // Sprache der Textstelle: wählt die Ersetzungstabelle (eigene Einträge je Sprache, Tippfehlertabelle)
+            let boundary = ch.is_whitespace() || ".,;:!?)".contains(ch);
+            let code = if boundary {
+                let sp = lang::doc::para_scopes(&self.d, self.cur);
+                match lang::doc::scope_in(&sp, self.cur.o.saturating_sub(1)) {
+                    lang::Scope::Lang(l) => l.code(),
+                    _ => "",
+                }
+            } else {
+                ""
+            };
+            let tok = boundary.then(|| before.rsplit(char::is_whitespace).next().unwrap_or("")).filter(|t| !t.is_empty());
+            let own = tok
+                .and_then(|t| {
+                    let by_lang = self.ac_lang.iter().find(|(l, k, _)| !code.is_empty() && l == code && k == t).map(|(_, k, v)| (k, v));
+                    by_lang.or_else(|| self.ac_user.as_ref()?.iter().find(|(k, _)| k == t).map(|(k, v)| (k, v)))
+                })
+                .map(|(k, v)| lang::Correction { remove: k.chars().count(), insert: v.clone(), consume_typed: false });
+            let acx;
+            let ac = if code.is_empty() {
+                &self.ac
+            } else {
+                acx = lang::AcOpts { lang: code.to_string(), ..self.ac.clone() };
+                &acx
+            };
+            if let Some(c) = own.or_else(|| lang::autocorrect_with(&before, ch, ac)) {
                 let mut p0 = self.cur;
                 p0.o = p0.o.saturating_sub(c.remove);
                 let p = edit::delete(&mut self.d, p0, self.cur);
@@ -640,6 +666,10 @@ impl Writer {
     /// Tabulator: in Tabellen nächste/vorige Zelle (am Ende neue Zeile), am Anfang eines Listenabsatzes Ebene ändern,
     /// sonst Tabulatorzeichen.
     pub fn tab(&mut self, back: bool, now: f64) {
+        // Formular: Tab springt in Aktivierungsreihenfolge von Steuerelement zu Steuerelement
+        if self.tab_control(back) {
+            return;
+        }
         if let Some(c) = self.cell() {
             let next = if back { nav::prev_cell(&self.d, &c) } else { nav::next_cell(&self.d, &c) };
             let next = match next {
@@ -680,6 +710,32 @@ impl Writer {
         }
     }
 
+    /// Steuerelement, das genau markiert ist (Auswahl = das eine Zeichen).
+    fn selected_control(&self) -> Option<Pos> {
+        let (a, b) = self.sel();
+        if a.s != b.s || a.b != b.b || b.o != a.o + 1 {
+            return None;
+        }
+        matches!(self.d.para(a)?.inline_at(a.o), Some(Inline::Control(_))).then_some(a)
+    }
+
+    /// Tab im Formular: Ist ein Steuerelement markiert, geht es zum nächsten in Aktivierungsreihenfolge (Umschalt+Tab zum
+    /// vorigen). Mit „Automatischer Steuerelement-Fokus“ springt Tab aus dem Text auch zum ersten Steuerelement.
+    /// `true` = Taste verbraucht.
+    fn tab_control(&mut self, back: bool) -> bool {
+        let from = self.selected_control();
+        if from.is_none() && !(self.d.set.form.auto_focus && !self.has_text_sel() && self.cell().is_none()) {
+            return false;
+        }
+        match forms::next_control(&self.d, from, back) {
+            Some(f) => {
+                super::canvas::forms::focus(self, f.pos);
+                true
+            }
+            None => false,
+        }
+    }
+
     // ------------------------------------------------------------ Bewegen
 
     /// Schreibmarke bewegen (`extend` = markieren).
@@ -699,8 +755,13 @@ impl Writer {
         let cur = self.cur;
         let mut goal = None;
         let p = match n {
-            Nav::Left => nav::prev(&self.d, cur),
-            Nav::Right => nav::next(&self.d, cur),
+            // gemischte bzw. rechts-nach-links-Schrift: optisch bewegen
+            Nav::Left | Nav::Right => {
+                let dir = if n == Nav::Left { -1 } else { 1 };
+                let lay = self.layout();
+                let (vm, rtl) = (lay.visual_move(cur, dir), lay.line_rtl(cur));
+                vm.unwrap_or_else(|| if (dir < 0) != rtl { nav::prev(&self.d, cur) } else { nav::next(&self.d, cur) })
+            }
             Nav::WordLeft => nav::word_left(&self.d, cur),
             Nav::WordRight => nav::word_right(&self.d, cur),
             Nav::LineStart => self.layout().line_bounds(cur).0,
@@ -802,10 +863,31 @@ impl Writer {
     pub fn key(&mut self, key: Key, m: Modifiers, sh: &mut Shared, ctx: &egui::Context) -> bool {
         let now = sh.now;
         // Wortergänzung: Enter übernimmt den Vorschlag
-        if key == Key::Enter && !m.any() && super::extra::accept_completion(self, now) {
+        if matches!(key, Key::Enter | Key::Tab) && !m.any() && super::extra::accept_completion(self, now, key) {
+            return true;
+        }
+        if m.alt && matches!(key, Key::ArrowDown | Key::ArrowUp) && super::extra::cycle_completion(self, key == Key::ArrowDown) {
             return true;
         }
         let (cmd, shift) = (m.command, m.shift);
+        // Polygon/Kurve zeichnen: Enter beendet, Rücktaste nimmt den letzten Punkt zurück
+        if !self.poly.is_empty() && matches!(self.draw_tool, Some(DrawTool::Poly { .. })) {
+            match key {
+                Key::Enter => {
+                    self.finish_poly(false, now);
+                    return true;
+                }
+                Key::Backspace | Key::Delete => {
+                    self.poly.pop();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        // Punkte bearbeiten: Entf löscht den gewählten Knoten
+        if self.edit_pts.is_some() && matches!(key, Key::Delete | Key::Backspace) {
+            return self.node_delete(now);
+        }
         // Objekt ausgewählt: Pfeile schieben, Enter geht in den Text, Esc hebt auf
         if let Some(id) = self.sel_frame() {
             let step = if m.alt { 0.5 } else { 3.0 };
@@ -865,7 +947,8 @@ impl Writer {
             Key::Tab => self.tab(shift, now),
             Key::Insert => self.overwrite = !self.overwrite,
             Key::Escape => {
-                if self.brush.take().is_some() || self.draw_tool.take().is_some() {
+                if self.brush.take().is_some() || self.draw_tool.take().is_some() || self.edit_pts.take().is_some() {
+                    self.poly.clear();
                     self.brush_multi = false;
                     self.brush_para = None;
                 } else if self.find.open {
@@ -1039,6 +1122,38 @@ impl Writer {
         }
     }
 
+    /// Die Auswahl als HTML (für andere Programme beim Kopieren).
+    pub fn sel_html(&self, f: &Fragment) -> String {
+        let mut d = owndraw_core::ownwrite::io::text::import_text("");
+        d.styles = self.d.styles.clone();
+        let p = owndraw_core::ownwrite::Pos::new(owndraw_core::ownwrite::BODY, 0, 0);
+        edit::insert_fragment(&mut d, p, f);
+        owndraw_core::ownwrite::io::html::export(&d, &self.doc.images.files, "")
+    }
+
+    /// Kopieren in die System-Zwischenablage: Text und, wo die Plattform es kann, zusätzlich HTML mit Formaten.
+    pub fn copy_rich(&mut self, ctx: &egui::Context, sh: &Shared) {
+        if let Some((t, f)) = self.sel_fragment() {
+            let t = if t.is_empty() { "\u{FFFC}".to_string() } else { t };
+            let html = self.sel_html(&f);
+            if !sh.platform.clipboard_set_html(&html, &t) {
+                ctx.copy_text(t.clone());
+            }
+            self.clip = Some((t, f));
+        }
+    }
+
+    /// Ausschneiden mit [`Self::copy_rich`].
+    pub fn cut_rich(&mut self, ctx: &egui::Context, sh: &Shared, now: f64) {
+        if self.read_only() || self.cell_locked() || !self.has_sel() {
+            return;
+        }
+        self.copy_rich(ctx, sh);
+        self.begin(Edit::Other, now);
+        self.delete_sel();
+        self.changed(now);
+    }
+
     pub fn cut(&mut self, ctx: &egui::Context, now: f64) {
         if self.read_only() || self.cell_locked() || !self.has_sel() {
             return;
@@ -1142,6 +1257,7 @@ impl Writer {
                 self.begin(Edit::Other, now);
                 for (a, b) in rs {
                     edit::set_char(&mut self.d, a, b, set);
+                    styleops::auto_update(&mut self.d, a, b);
                 }
                 self.changed(now);
             }
@@ -1237,6 +1353,7 @@ impl Writer {
         self.begin(Edit::Other, now);
         for (a, b) in self.para_ranges() {
             edit::set_para(&mut self.d, a, b, set);
+            styleops::auto_update(&mut self.d, a, b);
         }
         self.changed(now);
     }

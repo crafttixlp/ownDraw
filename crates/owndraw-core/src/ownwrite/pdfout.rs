@@ -1,6 +1,7 @@
 //! PDF-Ausgabe und Druck von OwnWrite: Seitenbereich, Seiten pro Blatt, Broschüre, Kommentare (Anmerkungen, Randspalte,
 //! Liste am Ende), Lesezeichen aus Überschriften, Links (Hyperlinks und Querverweise), Formularfelder, Öffnen-Einstellungen
-//! und Bildqualität. Baut auf [`super::render`] und [`crate::export::pdfv`] auf.
+//! und Bildqualität; wahlweise PDF/A-2b, Tagged PDF (Strukturbaum aus Absätzen, Überschriften, Tabellen und Bildern),
+//! eingebettete Schriften statt Umrissen und Kennwortschutz. Baut auf [`super::render`] und [`crate::export::pdfv`] auf.
 
 use super::layout::{self, Item, Layout};
 use super::lists;
@@ -11,7 +12,8 @@ use super::printing::{self, CommentPrint, Plan};
 use super::render;
 use super::richtext;
 use crate::canvas::VOp;
-use crate::export::pdfv::{self, PdfField, PdfLayout, PdfLink, PdfNote, PdfOpts, PdfOutline, PdfTarget, PdfZoom};
+use crate::export::pdfv::{self, PdfCrypt, PdfField, PdfLayout, PdfLink, PdfMark, PdfNote, PdfOpts, PdfOutline, PdfStruct, PdfTarget, PdfText, PdfZoom};
+use std::collections::HashMap;
 use std::collections::HashSet;
 use tiny_skia::{PathBuilder, Rect as SkRect, Transform};
 
@@ -46,11 +48,53 @@ pub struct PdfExport {
     pub layout: PdfLayout,
     pub show_outline: bool,
     pub fit_window: bool,
+    /// PDF/A-2b (Archiv); schließt den Kennwortschutz aus.
+    pub pdfa: bool,
+    /// Tagged PDF (Struktur für Vorlesehilfen und Umfließen).
+    pub tagged: bool,
+    /// Schriften einbetten (echter, kopierbarer Text) statt Umrissen.
+    pub embed_fonts: bool,
+    /// Kennwort zum Öffnen (leer = keins) und für die Rechte (leer = wie zum Öffnen).
+    pub user_pw: String,
+    pub owner_pw: String,
+    /// Rechte bei Kennwortschutz.
+    pub allow_print: bool,
+    pub allow_copy: bool,
+    pub allow_modify: bool,
+    pub allow_annot: bool,
+}
+
+impl PdfExport {
+    /// Kennwortschutz eingestellt (und nicht durch PDF/A ausgeschlossen)?
+    pub fn encrypted(&self) -> bool {
+        !self.pdfa && (!self.user_pw.is_empty() || !self.owner_pw.is_empty())
+    }
 }
 
 impl Default for PdfExport {
     fn default() -> Self {
-        PdfExport { bookmarks: true, links: true, comments: CommentsOut::None, forms: false, jpeg: 0, max_dpi: 0, first_page: 1, zoom: PdfZoom::Standard, layout: PdfLayout::Standard, show_outline: true, fit_window: false }
+        PdfExport {
+            bookmarks: true,
+            links: true,
+            comments: CommentsOut::None,
+            forms: false,
+            jpeg: 0,
+            max_dpi: 0,
+            first_page: 1,
+            zoom: PdfZoom::Standard,
+            layout: PdfLayout::Standard,
+            show_outline: true,
+            fit_window: false,
+            pdfa: false,
+            tagged: true,
+            embed_fonts: false,
+            user_pw: String::new(),
+            owner_pw: String::new(),
+            allow_print: true,
+            allow_copy: true,
+            allow_modify: true,
+            allow_annot: true,
+        }
     }
 }
 
@@ -192,6 +236,137 @@ fn apply_open(r: &mut PdfOpts, o: &PdfExport, pages: usize) {
     r.jpeg = o.jpeg;
     r.max_dpi = o.max_dpi;
     r.lang = "de-DE".into();
+    if o.encrypted() {
+        r.crypt = Some(PdfCrypt { user: o.user_pw.clone(), owner: o.owner_pw.clone(), print: o.allow_print, copy: o.allow_copy, modify: o.allow_modify, annotate: o.allow_annot });
+    }
+}
+
+/// Zellen aller Tabellen: Story der Zelle → (Tabelle, Zeile, Spalte, Kopfzeile).
+fn cell_map(doc: &Doc) -> HashMap<u32, (usize, usize, usize, bool)> {
+    let mut m = HashMap::new();
+    let mut n = 0usize;
+    for st in doc.stories.values() {
+        for b in &st.blocks {
+            if let Block::Table(t) = b {
+                for (ri, row) in t.rows.iter().enumerate() {
+                    for (ci, c) in row.cells.iter().enumerate() {
+                        m.insert(c.story, (n, ri, ci, ri < t.p.header_rows as usize));
+                    }
+                }
+                n += 1;
+            }
+        }
+    }
+    m
+}
+
+/// Sammelt Tags und eingebetteten Text für eine Ausgabeseite (`out`), deren Befehle bei `offset` beginnen.
+struct Tagger<'a> {
+    doc: &'a Doc,
+    cells: HashMap<u32, (usize, usize, usize, bool)>,
+    paras: HashMap<(u32, usize), usize>,
+    tables: HashMap<usize, usize>,
+    rows: HashMap<(usize, usize), usize>,
+    tds: HashMap<(usize, usize, usize), usize>,
+    fonts: Vec<super::fonts::FontKey>,
+}
+
+impl<'a> Tagger<'a> {
+    fn new(doc: &'a Doc) -> Self {
+        Tagger { doc, cells: cell_map(doc), paras: HashMap::new(), tables: HashMap::new(), rows: HashMap::new(), tds: HashMap::new(), fonts: Vec::new() }
+    }
+
+    fn elem(r: &mut PdfOpts, role: &str, alt: &str, parent: Option<usize>) -> usize {
+        r.structs.push(PdfStruct { role: role.into(), alt: alt.into(), parent });
+        r.structs.len() - 1
+    }
+
+    /// Element für einen Absatz (legt Tabelle, Zeile und Zelle bei Bedarf an).
+    fn para_elem(&mut self, r: &mut PdfOpts, story: u32, b: usize) -> usize {
+        if let Some(&e) = self.paras.get(&(story, b)) {
+            return e;
+        }
+        let parent = match self.cells.get(&story).copied() {
+            Some((t, row, col, head)) => {
+                let te = match self.tables.get(&t) {
+                    Some(&e) => e,
+                    None => {
+                        let e = Self::elem(r, "Table", "", None);
+                        self.tables.insert(t, e);
+                        e
+                    }
+                };
+                let re = match self.rows.get(&(t, row)) {
+                    Some(&e) => e,
+                    None => {
+                        let e = Self::elem(r, "TR", "", Some(te));
+                        self.rows.insert((t, row), e);
+                        e
+                    }
+                };
+                Some(match self.tds.get(&(t, row, col)) {
+                    Some(&e) => e,
+                    None => {
+                        let e = Self::elem(r, if head { "TH" } else { "TD" }, "", Some(re));
+                        self.tds.insert((t, row, col), e);
+                        e
+                    }
+                })
+            }
+            None => None,
+        };
+        let role = match self.doc.story(story).para(b) {
+            Some(p) => match self.doc.styles.para_fmt(p).outline_level {
+                0 => "P".to_string(),
+                lv => format!("H{}", lv.min(6)),
+            },
+            None => "P".into(),
+        };
+        let e = Self::elem(r, &role, "", parent);
+        self.paras.insert((story, b), e);
+        e
+    }
+
+    fn page(&mut self, r: &mut PdfOpts, o: &PdfExport, out: usize, offset: usize, rec: &render::OpRec) {
+        if o.tagged {
+            for &(story, b, a, e) in &rec.lines {
+                if a >= e {
+                    continue;
+                }
+                let root_ok = self.doc.stories.get(&story).is_some();
+                if !root_ok {
+                    continue;
+                }
+                let el = self.para_elem(r, story, b);
+                r.marks.push(PdfMark { page: out, start: a + offset, end: e + offset, elem: el });
+            }
+            for &(id, a, e) in &rec.frames {
+                let Some(f) = self.doc.frames.get(&id) else { continue };
+                if a >= e || !matches!(f.kind, FrameKind::Image(_)) {
+                    continue;
+                }
+                let alt = if f.alt.is_empty() { f.name.clone() } else { f.alt.clone() };
+                let el = Self::elem(r, "Figure", &alt, None);
+                r.marks.push(PdfMark { page: out, start: a + offset, end: e + offset, elem: el });
+            }
+        }
+        if o.embed_fonts {
+            for run in &rec.runs {
+                if run.chars.iter().any(|(c, _)| !c.is_whitespace() && !c.is_control() && !super::fonts::has(run.font, *c)) {
+                    continue;
+                }
+                let fi = match self.fonts.iter().position(|k| *k == run.font) {
+                    Some(i) => i,
+                    None => {
+                        self.fonts.push(run.font);
+                        r.fonts.push(run.font.data());
+                        self.fonts.len() - 1
+                    }
+                };
+                r.texts.push(PdfText { page: out, op: run.op + offset, font: fi, size: run.size, sx: run.sx, color: run.color, base: run.base, chars: run.chars.clone() });
+            }
+        }
+    }
 }
 
 /// Rechteck um eine Seite (Hilfslinie beim Mehrfachdruck).
@@ -222,7 +397,21 @@ pub fn render_pdf(doc: &Doc, lay: &Layout, title: &str, imgs: &Images, o: &PdfEx
     if simple {
         let k = if comments == CommentsOut::Margin { 0.72 } else { 1.0 };
         let mut pages: Vec<(Vec<VOp>, f32, f32)> = Vec::new();
+        let rich = (o.tagged || o.embed_fonts) && comments != CommentsOut::Margin;
+        let mut tagger = Tagger::new(doc);
+        let mut tags = PdfOpts::default();
         for &i in &order {
+            if rich {
+                let Some(pg) = lay.pages.get(i) else { continue };
+                let mut ops = Vec::new();
+                rect_op(&mut ops, 0.0, 0.0, pg.w, pg.h, 0xFFFF_FFFF);
+                let offset = ops.len();
+                let (pops, rec) = render::page_ops_rec(doc, lay, i, imgs);
+                ops.extend(pops);
+                tagger.page(&mut tags, o, pages.len(), offset, &rec);
+                pages.push((ops, pg.w, pg.h));
+                continue;
+            }
             let Some((ops, w, h)) = render::paper_ops(doc, lay, i, imgs) else { continue };
             if comments == CommentsOut::Margin {
                 let ids = comments_on(lay, i);
@@ -265,7 +454,11 @@ pub fn render_pdf(doc: &Doc, lay: &Layout, title: &str, imgs: &Images, o: &PdfEx
         let map = move |p: usize, y: f32| first_of.iter().position(|x| *x == p).map(|i| (i, y));
         let mut ex = extras(doc, lay, o, &map, k);
         apply_open(&mut ex, o, n);
-        return pdfv::pdf_ex(&pages, false, title, &ex);
+        ex.structs = tags.structs;
+        ex.marks = tags.marks;
+        ex.texts = tags.texts;
+        ex.fonts = tags.fonts;
+        return pdfv::pdf_ex(&pages, o.pdfa, title, &ex);
     }
     // Mehrere Seiten je Blatt oder Broschüre
     let sheets = printing::sheets(total, plan);
@@ -296,7 +489,7 @@ pub fn render_pdf(doc: &Doc, lay: &Layout, title: &str, imgs: &Images, o: &PdfEx
     apply_open(&mut ex, o, out.len());
     ex.jpeg = o.jpeg;
     ex.max_dpi = o.max_dpi;
-    pdfv::pdf_ex(&out, false, title, &ex)
+    pdfv::pdf_ex(&out, o.pdfa, title, &ex)
 }
 
 #[cfg(test)]
@@ -395,5 +588,45 @@ mod tests {
         let o = PdfExport { jpeg: 70, max_dpi: 150, forms: true, ..PdfExport::default() };
         let p = render_pdf(&d, &lay, "", &Images::new(), &o, Some(&Plan { pages: vec![7], ..Plan::default() }), CommentPrint::End);
         assert!(p.starts_with(b"%PDF-"));
+    }
+
+    #[test]
+    fn pdf_tagged_schriften_kennwort() {
+        let mut d = super::super::io::text::fixtures::rich_doc().0;
+        d.repair();
+        let lay = layout(&d, &Cx::default());
+        let o = PdfExport { tagged: true, embed_fonts: true, ..PdfExport::default() };
+        let b = render_pdf(&d, &lay, "T", &Images::new(), &o, None, CommentPrint::None);
+        assert!(count(&b, "/Type /StructTreeRoot") == 1, "Strukturbaum");
+        assert!(count(&b, "/S /H1") >= 1 && count(&b, "/S /P ") >= 1);
+        assert!(count(&b, "/S /Table") >= 1 && count(&b, "/S /TD") >= 1);
+        // Inhaltsströme entpacken und die Markierungen zählen
+        let mut content = String::new();
+        let mut rest = &b[..];
+        while let Some(i) = rest.windows(7).position(|w| w == b"stream\n") {
+            let body = &rest[i + 7..];
+            let Some(e) = body.windows(10).position(|w| w == b"\nendstream") else { break };
+            if let Ok(v) = miniz_oxide::inflate::decompress_to_vec_zlib(&body[..e]) {
+                content.push_str(&String::from_utf8_lossy(&v));
+            }
+            rest = &body[e..];
+        }
+        assert!(content.matches("BDC").count() >= 3, "markierte Inhalte");
+        assert_eq!(content.matches("BDC").count(), content.matches("EMC").count());
+        assert!(content.contains("Tf") && content.contains("Tj"), "echter Text");
+        assert!(count(&b, "/Type /MCR") >= 3);
+        assert!(count(&b, "/CIDFontType2") >= 1);
+        let (back, _) = super::super::io::pdfin::import(&b, "").unwrap();
+        let text: String = back.body().blocks.iter().filter_map(|b| if let Block::Para(p) = b { Some(p.text()) } else { None }).collect::<Vec<_>>().join(" ");
+        assert!(text.contains("Hauptüberschrift"), "{text}");
+        // PDF/A und Kennwort
+        let a = render_pdf(&d, &lay, "T", &Images::new(), &PdfExport { pdfa: true, ..PdfExport::default() }, None, CommentPrint::None);
+        assert!(count(&a, "GTS_PDFA1") == 1);
+        let o = PdfExport { user_pw: "x".into(), allow_copy: false, embed_fonts: true, ..PdfExport::default() };
+        assert!(o.encrypted());
+        let e = render_pdf(&d, &lay, "T", &Images::new(), &o, None, CommentPrint::None);
+        assert!(count(&e, "/Encrypt ") == 1);
+        assert!(super::super::io::pdfin::import(&e, "").is_err());
+        assert!(super::super::io::pdfin::import(&e, "x").is_ok());
     }
 }

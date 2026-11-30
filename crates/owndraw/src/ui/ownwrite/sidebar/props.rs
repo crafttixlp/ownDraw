@@ -315,6 +315,14 @@ fn para_section(w: &mut Writer, ui: &mut Ui, sh: &mut Shared) {
                 w.set_para_bg(col.map(|x| x | 0xFF00_0000).unwrap_or(0), now);
             }
         });
+        ui.collapsing("Fläche: Verlauf, Bild, Muster …", |ui| {
+            let none = owndraw_core::ownwrite::Fill::default();
+            let mut fe = owndraw_core::ownwrite::Fill::eff(pa.bg.unwrap_or(0), pa.fill.as_ref().unwrap_or(&none));
+            if widgets::fill_edit_ctx(ui, "wp-pfill-ed", &mut fe) {
+                let (b, fl) = fe.store();
+                w.set_para(&ParaProps { bg: Some(b), fill: Some(fl), ..Default::default() }, now);
+            }
+        });
         para_len(w, ui, now, "Abstand über", pa.space_before, 0.0..=720.0, |p, x| p.space_before = Some(x));
         para_len(w, ui, now, "Abstand unter", pa.space_after, 0.0..=720.0, |p, x| p.space_after = Some(x));
         para_len(w, ui, now, "Einzug vor", pa.indent_left, -720.0..=1440.0, |p, x| p.indent_left = Some(x));
@@ -596,6 +604,24 @@ fn frame_sections(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, id: u32, f: Fram
             }
         });
     });
+    section(ui, "f-shadow", "Schatten", false, true, |ui| {
+        field(ui, "Versatz", |ui| {
+            let mut v = fr.borders.shadow;
+            if widgets::len(ui, &mut v, 0.0..=36.0).changed() {
+                fr.borders.shadow = v.max(0.0);
+            }
+        });
+        if fr.borders.shadow > 0.0 {
+            field(ui, "Farbe", |ui| {
+                let mut col = Some(if fr.borders.shadow_color >> 24 == 0 { 0xFF80_8080 } else { fr.borders.shadow_color });
+                if widgets::color_btn(ui, "wp-fshadow", &mut col, "") {
+                    if let Some(cc) = col {
+                        fr.borders.shadow_color = cc | 0xFF00_0000;
+                    }
+                }
+            });
+        }
+    });
     section(ui, "f-anchor", "Verankerung", false, true, |ui| {
         btn_row(ui, |ui| {
             for (a, l) in [(Anchor::Page, "Seite"), (Anchor::Para, "Absatz"), (Anchor::Frame, "Rahmen"), (Anchor::Char, "Zeichen"), (Anchor::AsChar, "Als Zeichen")] {
@@ -662,15 +688,32 @@ fn frame_sections(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, id: u32, f: Fram
     section(ui, "f-fill", "Fläche", false, true, |ui| {
         field(ui, "Farbe", |ui| {
             let cur = match &fr.kind {
-                FrameKind::Shape { fill, .. } => *fill,
+                FrameKind::Shape { fill, .. } | FrameKind::Path { fill, .. } => *fill,
                 _ => fr.bg,
             };
+            let cur = if fr.fill.is_set() { fr.fill.approx() } else { cur };
             let mut col = Some(cur).filter(|x| *x != 0);
             if widgets::color_btn(ui, "wp-ffill", &mut col, "Keine Füllung") {
                 let v = col.map(|x| x | 0xFF00_0000).unwrap_or(0);
+                fr.fill = Default::default();
                 match &mut fr.kind {
-                    FrameKind::Shape { fill, .. } => *fill = v,
+                    FrameKind::Shape { fill, .. } | FrameKind::Path { fill, .. } => *fill = v,
                     _ => fr.bg = v,
+                }
+            }
+        });
+        ui.collapsing("Verlauf, Bild, Muster, Schraffur …", |ui| {
+            let legacy = match &fr.kind {
+                FrameKind::Shape { fill, .. } | FrameKind::Path { fill, .. } => *fill,
+                _ => fr.bg,
+            };
+            let mut fe = owndraw_core::ownwrite::Fill::eff(legacy, &fr.fill);
+            if widgets::fill_edit_ctx(ui, "wp-ffill-ed", &mut fe) {
+                let (b, fl) = fe.store();
+                fr.fill = fl;
+                match &mut fr.kind {
+                    FrameKind::Shape { fill, .. } | FrameKind::Path { fill, .. } => *fill = b,
+                    _ => fr.bg = b,
                 }
             }
         });

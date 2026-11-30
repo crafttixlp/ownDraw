@@ -57,6 +57,8 @@ pub(super) struct Sty {
     pub fx: CharFx,
     pub asc: f32,
     pub desc: f32,
+    /// Sprache für die Silbentrennung.
+    pub scope: crate::ownwrite::lang::Scope,
 }
 
 impl Sty {
@@ -146,6 +148,8 @@ pub(super) fn sty_of(doc: &Doc, cx: &Cx, f: &CharFmt, a: &Attr, dark: bool, fiel
         over_color: if f.overline_color != 0 { f.overline_color } else { line_color },
         rot: if matches!(f.rotate, 90 | 270) { f.rotate } else { 0 },
         fit: f.rotate_fit,
+        two: if f.two_lines { 1 + f.two_brackets.min(4) } else { 0 },
+        feat: u8::from(f.feat_liga) | (u8::from(f.feat_frac) << 1) | (u8::from(f.feat_tabular) << 2),
     };
     Sty {
         font,
@@ -170,6 +174,7 @@ pub(super) fn sty_of(doc: &Doc, cx: &Cx, f: &CharFmt, a: &Attr, dark: bool, fiel
         fx,
         asc,
         desc,
+        scope: crate::ownwrite::lang::Scope::from_tag(if f.lang.trim().is_empty() { &doc.set.lang } else { &f.lang }),
     }
 }
 
@@ -243,6 +248,9 @@ pub(super) struct Prep {
     pub drop_lh: f32,
     /// Enthält Felder mit Seitenbezug (bei Seitenwechsel neu messen).
     pub page_fields: bool,
+    /// Bidi-Klassen und Einbettungsebenen je Zeichen ([`set_dir`]); leer = alles links nach rechts.
+    pub cls: Vec<crate::ownwrite::bidi::Class>,
+    pub levels: Vec<u8>,
 }
 
 impl Prep {
@@ -400,6 +408,7 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
                                 ControlKind::Scroll => 120.0,
                                 ControlKind::Group | ControlKind::Rich => 200.0,
                                 ControlKind::File => 150.0,
+                                ControlKind::Table => 270.0,
                                 ControlKind::Image => 80.0,
                                 _ => 100.0,
                             }
@@ -411,6 +420,7 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
                             match ctl.kind {
                                 ControlKind::Group => 56.0,
                                 ControlKind::Rich => 48.0,
+                                ControlKind::Table => super::super::forms::table_height(ctl),
                                 ControlKind::Image | ControlKind::ImageButton => 48.0,
                                 _ => 0.0,
                             }
@@ -475,6 +485,60 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
         }
     }
     let n = atoms.len();
+    // Merkmale: Tabellenziffern, Ligaturen (fi, fl) und Brüche (1/2, 1/4, 3/4) aus vorhandenen Zeichen der Schrift
+    if stys.iter().any(|s| s.fx.feat != 0) {
+        for i in 0..n {
+            if atoms[i].k != K::Text || atoms[i].alt.is_some() {
+                continue;
+            }
+            let st = atoms[i].st;
+            let feat = stys[st as usize].fx.feat;
+            if feat == 0 {
+                continue;
+            }
+            let plain = |a: &Atom| a.k == K::Text && a.alt.is_none() && a.st == st;
+            let sty = &stys[st as usize];
+            if feat & 4 != 0 && atoms[i].ch.is_ascii_digit() {
+                let widest = ('0'..='9').map(|d| sty.adv(d)).fold(0.0f32, f32::max);
+                atoms[i].w = widest;
+            }
+            if feat & 1 != 0 && atoms[i].ch == 'f' && i + 1 < n && plain(&atoms[i + 1]) {
+                let lig = match atoms[i + 1].ch {
+                    'i' => '\u{FB01}',
+                    'l' => '\u{FB02}',
+                    _ => continue,
+                };
+                let w = sty.adv(lig);
+                if w > 0.0 {
+                    atoms[i].ch = lig;
+                    atoms[i].w = w;
+                    let next = atoms[i + 1].ch;
+                    atoms[i + 1] = Atom::new(K::Zero, next, 0.0, st);
+                }
+            }
+            if feat & 2 != 0 && matches!(atoms[i].ch, '1' | '3') && i + 2 < n && plain(&atoms[i + 1]) && plain(&atoms[i + 2]) && atoms[i + 1].ch == '/' {
+                let before_ok = i == 0 || !atoms[i - 1].ch.is_alphanumeric();
+                let after_ok = i + 3 >= n || !atoms[i + 3].ch.is_alphanumeric();
+                let frac = match (atoms[i].ch, atoms[i + 2].ch) {
+                    ('1', '2') => Some('\u{BD}'),
+                    ('1', '4') => Some('\u{BC}'),
+                    ('3', '4') => Some('\u{BE}'),
+                    _ => None,
+                };
+                if let (true, true, Some(fc)) = (before_ok, after_ok, frac) {
+                    let w = sty.adv(fc);
+                    if w > 0.0 {
+                        atoms[i].ch = fc;
+                        atoms[i].w = w;
+                        for k in 1..=2 {
+                            let ch = atoms[i + k].ch;
+                            atoms[i + k] = Atom::new(K::Zero, ch, 0.0, st);
+                        }
+                    }
+                }
+            }
+        }
+    }
     // Gedrehter Text: jedes Wort belegt die Breite der Schrifthöhe, seine Länge steht senkrecht (und macht die Zeile
     // ggf. höher); die übrigen Zeichen des Worts haben keine Breite.
     {
@@ -502,6 +566,53 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
             } else {
                 i += 1;
             }
+        }
+    }
+    // Zweizeilig: bis zu 24 Zeichen mit gleichem Aussehen werden zu einem Kasten mit zwei Zeilen in halber Größe
+    {
+        let mut i = 0;
+        while i < n {
+            let text_like = |a: &Atom| matches!(a.k, K::Text | K::Space | K::Nbsp);
+            let two = if text_like(&atoms[i]) { stys[atoms[i].st as usize].fx.two } else { 0 };
+            if two == 0 {
+                i += 1;
+                continue;
+            }
+            let st0 = atoms[i].st;
+            let mut j = i;
+            let mut text = String::new();
+            while j < n && j - i < 24 && text_like(&atoms[j]) && atoms[j].st == st0 {
+                match &atoms[j].alt {
+                    Some(t) => text.push_str(t),
+                    None => text.push(atoms[j].ch),
+                }
+                j += 1;
+            }
+            let full = stys[st0 as usize].clone();
+            let chars: Vec<char> = text.chars().collect();
+            let k = chars.len().div_ceil(2);
+            let (top, bot): (String, String) = (chars[..k].iter().collect(), chars[k..].iter().collect());
+            let half = full.size * 0.5;
+            let (ha, hd) = fonts::metrics(full.font, half);
+            let up = Sty { size: half, asc: full.asc, desc: 0.0, dy: full.dy - (full.asc - ha) + full.asc * 0.02 - (ha + hd) * 0.5 + ha * 0.1, ..full.clone() };
+            let down = Sty { size: half, asc: ha, desc: full.desc, dy: full.dy + hd * 0.2, ..full.clone() };
+            let (open, close) = match two - 1 {
+                1 => ("(", ")"),
+                2 => ("[", "]"),
+                3 => ("<", ">"),
+                4 => ("{", "}"),
+                _ => ("", ""),
+            };
+            let (ow, cw) = (full.width(open), full.width(close));
+            let (iu, id, ifull) = (intern(&mut stys, up), intern(&mut stys, down), st0);
+            let inner = stys[iu as usize].width(&top).max(stys[id as usize].width(&bot)).max(1.0);
+            let alt = format!("\u{1}{id}\u{2}{top}\u{2}{bot}\u{2}{ifull}\u{2}{open}\u{2}{close}");
+            let first = atoms[i].ch;
+            atoms[i] = Atom { alt: Some(alt.into_boxed_str()), ..Atom::new(K::Field, first, ow + inner + cw, iu) };
+            for a in atoms[i + 1..j].iter_mut() {
+                *a = Atom::new(K::Zero, a.ch, 0.0, st0);
+            }
+            i = j;
         }
     }
     // Umbruch nach Bindestrich (nur vor einem Buchstaben)
@@ -567,7 +678,9 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
     for i in drop_n..n.saturating_sub(1) {
         if atoms[i].k == K::Text && atoms[i + 1].k == K::Text && atoms[i].st == atoms[i + 1].st {
             let sty = &stys[atoms[i].st as usize];
-            if sty.kern {
+            // Tabellenziffern: zwischen Ziffern keine Unterschneidung (alle Ziffern bleiben gleich breit)
+            let tab_digits = sty.fx.feat & 4 != 0 && atoms[i].last_char().is_ascii_digit() && atoms[i + 1].first_char().is_ascii_digit();
+            if sty.kern && !tab_digits {
                 let kw = sty.kern_w(atoms[i].last_char(), atoms[i + 1].first_char());
                 atoms[i].w = (atoms[i].w + kw).max(0.0);
             }
@@ -588,7 +701,8 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
                 let caps = fmt.hyph_no_caps && orig[s0..i].iter().all(|c| !c.is_lowercase());
                 if i - s0 >= h_min && !caps {
                     let w: String = orig[s0..i].iter().collect();
-                    for j in crate::office::lang::hyphenate(&w) {
+                    let scope = stys[atoms[s0].st as usize].scope;
+                    for j in crate::ownwrite::lang::hyphenate_in(&w, scope) {
                         if j >= h_end && j + h_start <= i - s0 {
                             atoms[s0 + j - 1].brk = true;
                             atoms[s0 + j - 1].hyph = true;
@@ -600,7 +714,73 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
             }
         }
     }
-    Prep { atoms, stys, base, drop_n, drop_lines: if drop_n > 0 { dc.lines.min(20) } else { 0 }, drop_w, drop_lh, page_fields }
+    Prep { atoms, stys, base, drop_n, drop_lines: if drop_n > 0 { dc.lines.min(20) } else { 0 }, drop_w, drop_lh, page_fields, cls: Vec::new(), levels: Vec::new() }
+}
+
+/// Textrichtung des Absatzes: bestimmt die Bidi-Ebenen (nur, wenn rechts-nach-links-Text vorkommt oder der Absatz
+/// rechts nach links läuft) und wählt die arabischen Präsentationsformen, sofern die Schrift sie hat.
+pub(super) fn set_dir(pr: &mut Prep, rtl: bool) {
+    use crate::ownwrite::bidi::{self, Class};
+    pr.cls.clear();
+    pr.levels.clear();
+    let ctl = |c: char| matches!(c as u32, 0x200E | 0x200F | 0x061C | 0x202A..=0x202E | 0x2066..=0x2069);
+    let cls: Vec<Class> = pr
+        .atoms
+        .iter()
+        .map(|a| match a.k {
+            K::Text => bidi::class(a.ch),
+            K::Nbsp => Class::CS,
+            K::Space | K::Break => Class::WS,
+            K::Tab => Class::S,
+            K::Soft => Class::BN,
+            K::Zero if ctl(a.ch) => bidi::class(a.ch),
+            K::Zero | K::Frame(_, false) => Class::BN,
+            K::Field | K::Note(_) | K::Frame(_, true) | K::Control => Class::ON,
+        })
+        .collect();
+    if !rtl && !bidi::needs_bidi(&cls) {
+        return;
+    }
+    // arabische Formen (nur mit vorhandenen Zeichen der Schrift; sonst bleibt der Grundbuchstabe)
+    if pr.atoms.iter().any(|a| a.k == K::Text && bidi::is_arabic_letter(a.ch)) {
+        let mut i = 0;
+        let n = pr.atoms.len();
+        while i < n {
+            if pr.atoms[i].k != K::Text || pr.atoms[i].alt.is_some() {
+                i += 1;
+                continue;
+            }
+            let s0 = i;
+            while i < n && pr.atoms[i].k == K::Text && pr.atoms[i].alt.is_none() {
+                i += 1;
+            }
+            let chars: Vec<char> = pr.atoms[s0..i].iter().map(|a| a.ch).collect();
+            let mut prev_done = false;
+            for (k, (c, lig)) in bidi::shape_arabic(&chars).into_iter().enumerate() {
+                let a = &pr.atoms[s0 + k];
+                let st = pr.sty(a.st).clone();
+                if lig {
+                    // Alif in einer Lam-Alif-Ligatur: nur leer, wenn das Lam wirklich ersetzt wurde
+                    if prev_done {
+                        let a = &mut pr.atoms[s0 + k];
+                        a.alt = Some("".into());
+                        a.w = 0.0;
+                    }
+                    prev_done = false;
+                } else if c != chars[k] && fonts::has(st.font, c) {
+                    let a = &mut pr.atoms[s0 + k];
+                    a.ch = c;
+                    a.w = st.adv(c);
+                    prev_done = true;
+                } else {
+                    prev_done = false;
+                }
+            }
+        }
+    }
+    let br: Vec<i32> = pr.atoms.iter().zip(&cls).map(|(a, c)| if *c == Class::ON && a.k == K::Text { bidi::bracket(a.ch) } else { 0 }).collect();
+    pr.levels = bidi::levels(&cls, &br, u8::from(rtl));
+    pr.cls = cls;
 }
 
 /// Breite Zeichen (CJK, Vollbreite) eines Textgitters mit Zeichen auf ganze Zellen der Breite `cell` bringen. Die
@@ -699,6 +879,8 @@ pub(super) struct Geo {
     /// Silbentrennung: Trennzone (pt) und höchstens so viele Trennungen nacheinander (0 = beliebig).
     pub hyph_zone: f32,
     pub hyph_max: u8,
+    /// Rechts nach links: Einzüge, Tabulatoren und Ausrichtung gelten vom rechten Rand aus.
+    pub rtl: bool,
 }
 
 /// Geometrie eines Absatzes; `list` = Listennummer, `note` = (Notenzeichen, Zeichenvorlage) vor dem ersten Absatz
@@ -716,7 +898,7 @@ pub(super) fn geo(doc: &Doc, cx: &Cx, p: &Para, fmt: &ParaFmt, w: f32, list: Opt
         left: il,
         first: lim(first),
         right: ir,
-        tab0: il,
+        tab0: if cx.tabs_from_margin { 0.0 } else { il },
         tabs: fmt.tabs.iter().filter(|t| t.pos.is_finite()).cloned().collect(),
         deftab,
         align: fmt.align,
@@ -726,6 +908,7 @@ pub(super) fn geo(doc: &Doc, cx: &Cx, p: &Para, fmt: &ParaFmt, w: f32, list: Opt
         justify_single: fmt.justify_single,
         hyph_zone: fin(fmt.hyph_zone, 0.0).clamp(0.0, 1000.0),
         hyph_max: fmt.hyph_max,
+        rtl: false,
     };
     let label_sty = |cs: &str| {
         let mut f = doc.styles.para_style_char(&p.style);
@@ -869,6 +1052,8 @@ pub(super) fn line(pr: &Prep, g: &Geo, start: usize, li: usize, bounds: (f32, f3
     if pr.drop_n > 0 && li > 0 && li < pr.drop_lines as usize {
         left = left.max(g.first + pr.drop_w);
     }
+    // rechts nach links: der Umlaufbereich wird gespiegelt, gesetzt wird vom Textbeginn aus
+    let bounds = if g.rtl { (g.w - bounds.1, g.w - bounds.0) } else { bounds };
     let lo = left.max(bounds.0);
     let hi = (g.w - g.right).min(bounds.1).max(lo + 1.0);
     let mut ws: Vec<f32> = Vec::with_capacity(64);
@@ -1000,44 +1185,79 @@ pub(super) fn line(pr: &Prep, g: &Geo, start: usize, li: usize, bounds: (f32, f3
         _ => (0.0, 0.0),
     };
     let last_letter = if letter > 0.0 { (from..ce).rev().find(|&j| matches!(pr.atoms[j].k, K::Text | K::Nbsp)) } else { None };
-    let mut xs = Vec::with_capacity(end - start + 1);
     let mut segs: Vec<Seg> = Vec::new();
     let mut objs = Vec::new();
     let mut notes = Vec::new();
-    // (Aussehen, x, Breite, Text, Beginn, Länge, endet mit Leerzeichen)
-    let mut cur: Option<(u16, f32, f32, String, usize, usize, bool)> = None;
-    let flush = |cur: &mut Option<(u16, f32, f32, String, usize, usize, bool)>, segs: &mut Vec<Seg>| {
-        if let Some((st, x, w, t, s0, len, _)) = cur.take() {
+    // Endbreiten der Zeichen (mit Blocksatz-Zuschlag)
+    let wv: Vec<f32> = (start..end)
+        .map(|i| {
+            let a = &pr.atoms[i];
+            let mut w = ws[i - start];
+            if stretch > 0.0 && a.k == K::Space && i >= from && i < ce {
+                w += stretch;
+            }
+            if letter > 0.0 && matches!(a.k, K::Text | K::Nbsp) && i >= from && i < ce {
+                let n = a.nchars() - usize::from(Some(i) == last_letter);
+                w += letter * n as f32;
+            }
+            w
+        })
+        .collect();
+    // Reihenfolge vom Zeilenanfang (Textbeginn: links bzw. bei rechts nach links rechts) zum Zeilenende und
+    // Einbettungsebene je Zeichen. Ohne Bidi: logische Reihenfolge.
+    let para_odd = g.rtl;
+    let bidi = para_odd || !pr.levels.is_empty();
+    let lvl: Vec<u8> = if !pr.levels.is_empty() {
+        crate::ownwrite::bidi::line_levels(&pr.cls, &pr.levels, start, end, u8::from(para_odd))
+    } else {
+        vec![u8::from(para_odd); end - start]
+    };
+    let ord: Vec<usize> = if bidi {
+        let mut v: Vec<usize> = crate::ownwrite::bidi::visual(&lvl).into_iter().map(|k| k + start).collect();
+        if para_odd {
+            v.reverse();
+        }
+        v
+    } else {
+        (start..end).collect()
+    };
+    let odd_of = |i: usize| lvl.get(i - start).copied().unwrap_or(0) % 2 == 1;
+    // (Aussehen, x, Breite, Text, Beginn, Länge, endet mit Leerzeichen, letztes Zeichen, rechts nach links)
+    type Cur = (u16, f32, f32, String, usize, usize, bool, usize, bool);
+    let mut cur: Option<Cur> = None;
+    let flush = |cur: &mut Option<Cur>, segs: &mut Vec<Seg>| {
+        if let Some((st, x, w, t, s0, len, _, _, _)) = cur.take() {
+            // im Textfluss gesammelt; bei rechts nach links steht der Text am Bildschirm umgekehrt
+            let t = if para_odd { t.chars().rev().collect() } else { t };
             segs.push(pr.sty(st).seg(x, w, t, s0, len));
         }
     };
+    let mut xpos = vec![0.0f32; end - start];
     let mut x = lo + off;
-    for i in start..end {
+    for &i in &ord {
         let a = &pr.atoms[i];
-        let mut w = ws[i - start];
-        if stretch > 0.0 && a.k == K::Space && i >= from && i < ce {
-            w += stretch;
-        }
-        if letter > 0.0 && matches!(a.k, K::Text | K::Nbsp) && i >= from && i < ce {
-            let n = a.nchars() - usize::from(Some(i) == last_letter);
-            w += letter * n as f32;
-        }
-        xs.push(x);
+        let w = wv[i - start];
+        xpos[i - start] = x;
+        let odd = odd_of(i);
         match a.k {
             K::Text | K::Space | K::Nbsp => {
                 let sp = a.k != K::Text;
-                let ext = matches!(&cur, Some(c) if c.0 == a.st && !(c.6 && !sp));
+                // Fortsetzen: gleiches Aussehen, nicht nach Leerzeichen, im Textfluss benachbart, gleiche Richtung
+                let adj = |c: &Cur| if !bidi { true } else if odd == para_odd { i == c.7 + 1 } else { i + 1 == c.7 };
+                let ext = matches!(&cur, Some(c) if c.0 == a.st && !(c.6 && !sp) && c.8 == odd && adj(c));
                 if !ext {
                     flush(&mut cur, &mut segs);
-                    cur = Some((a.st, x, 0.0, String::new(), i, 0, false));
+                    cur = Some((a.st, x, 0.0, String::new(), i, 0, false, i, odd));
                 }
                 if let Some(c) = cur.as_mut() {
                     c.2 += w;
+                    c.4 = c.4.min(i);
                     c.5 += 1;
                     c.6 = sp;
+                    c.7 = i;
                     match &a.alt {
                         Some(t) => c.3.push_str(t),
-                        None => c.3.push(a.ch),
+                        None => c.3.push(if odd { crate::ownwrite::bidi::mirror(a.ch) } else { a.ch }),
                     }
                 }
             }
@@ -1060,13 +1280,29 @@ pub(super) fn line(pr: &Prep, g: &Geo, start: usize, li: usize, bounds: (f32, f3
                     let mut it = rest.split('\u{2}');
                     let down: u16 = it.next().and_then(|v| v.parse().ok()).unwrap_or(a.st);
                     let (top, bot) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
+                    // Zweizeilig als Zeichenformat: Vollformat und Klammern folgen
+                    let full: Option<u16> = it.next().and_then(|v| v.parse().ok());
+                    let (open, close) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
                     let (su, sd) = (pr.sty(a.st), pr.sty(down));
                     let (wt, wb) = (su.width(top), sd.width(bot));
+                    let (ow, cw) = match full {
+                        Some(f) => (pr.sty(f).width(open), pr.sty(f).width(close)),
+                        None => (0.0, 0.0),
+                    };
+                    let (bx, bw) = (x + ow, (w - ow - cw).max(0.0));
                     if !top.is_empty() {
-                        segs.push(su.seg(x + (w - wt) / 2.0, wt, top.to_string(), i, 1));
+                        segs.push(su.seg(bx + (bw - wt) / 2.0, wt, top.to_string(), i, 1));
                     }
                     if !bot.is_empty() {
-                        segs.push(sd.seg(x + (w - wb) / 2.0, wb, bot.to_string(), i, 0));
+                        segs.push(sd.seg(bx + (bw - wb) / 2.0, wb, bot.to_string(), i, 0));
+                    }
+                    if let Some(f) = full {
+                        if !open.is_empty() {
+                            segs.push(pr.sty(f).seg(x, ow, open.to_string(), i, 0));
+                        }
+                        if !close.is_empty() {
+                            segs.push(pr.sty(f).seg(x + w - cw, cw, close.to_string(), i, 0));
+                        }
                     }
                 } else if let Some(t) = &a.alt {
                     if !t.is_empty() {
@@ -1085,8 +1321,29 @@ pub(super) fn line(pr: &Prep, g: &Geo, start: usize, li: usize, bounds: (f32, f3
         }
         x += w;
     }
-    xs.push(x);
     flush(&mut cur, &mut segs);
+    // Schreibmarke vor jedem Zeichen: Kante am Textbeginn des Zeichens (gegenläufige Zeichen: die andere Kante)
+    let mut xs = Vec::with_capacity(end - start + 1);
+    if bidi {
+        for i in start..end {
+            let (x0, w) = (xpos[i - start], wv[i - start]);
+            xs.push(if odd_of(i) == para_odd { x0 } else { x0 + w });
+        }
+        xs.push(if end > start {
+            let j = end - 1;
+            let (x0, w) = (xpos[j - start], wv[j - start]);
+            if odd_of(j) == para_odd {
+                x0 + w
+            } else {
+                x0
+            }
+        } else {
+            lo + off
+        });
+    } else {
+        xs.extend(xpos.iter().copied());
+        xs.push(x);
+    }
     if letter > 0.0 {
         // gestrecktes Wort: der Zeichner verteilt die Zusatzbreite über den Zeichenabstand
         for sg in segs.iter_mut() {
@@ -1128,7 +1385,23 @@ pub(super) fn line(pr: &Prep, g: &Geo, start: usize, li: usize, bounds: (f32, f3
         bot = st.desc;
     }
     let (h, base) = spaced(&g.ls, top, bot);
-    PLine { start, end, lx: lo, lw: hi - lo, h, base, xs, segs, label: if first { g.label.clone() } else { None }, first, last, forced, objs, notes, hyph: hy && end > start, clear }
+    let mut label = if first { g.label.clone() } else { None };
+    let mut lx = lo;
+    if para_odd {
+        // rechts nach links: alles am Absatzbereich spiegeln
+        let gw = g.w;
+        for v in xs.iter_mut() {
+            *v = gw - *v;
+        }
+        for sg in segs.iter_mut().chain(label.iter_mut()) {
+            sg.x = gw - sg.x - sg.w;
+        }
+        for o in objs.iter_mut() {
+            o.x = gw - o.x - o.w;
+        }
+        lx = gw - hi;
+    }
+    PLine { start, end, lx, lw: hi - lo, h, base, xs, segs, label, first, last, forced, objs, notes, hyph: hy && end > start, clear }
 }
 
 /// Bricht den Absatz ab Zeichen `o` (Zeilennummer `li`) bis zum Ende in Zeilen um.

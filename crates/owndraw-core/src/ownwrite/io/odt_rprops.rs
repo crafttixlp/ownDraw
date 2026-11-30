@@ -273,6 +273,25 @@ pub fn char_props(n: N, fonts: &HashMap<String, String>) -> CharProps {
             c.rotate_fit = Some(s == "line-height");
         }
     }
+    if let Some(f) = at(n, "font-features") {
+        let on = |k: &str| f.split(',').any(|x| x.trim() == k);
+        c.feat_liga = Some(on("liga"));
+        c.feat_frac = Some(on("frac"));
+        c.feat_tabular = Some(on("tnum"));
+    }
+    if let Some(tc) = at(n, "text-combine") {
+        let on = tc == "lines";
+        c.two_lines = Some(on);
+        if on {
+            c.two_brackets = Some(match at(n, "text-combine-start-char") {
+                Some("(") => 1,
+                Some("[") => 2,
+                Some("<") => 3,
+                Some("{") => 4,
+                _ => 0,
+            });
+        }
+    }
     if let Some(b) = at(n, "border").and_then(border) {
         if b.visible() {
             c.char_border = Some(b);
@@ -374,6 +393,14 @@ pub fn para_props(n: N, text_n: Option<N>) -> ParaProps {
             "end" | "right" => Some(Align::Right),
             "center" => Some(Align::Center),
             "justify" => Some(Align::Justify),
+            _ => None,
+        };
+    }
+    if let Some(wm) = at(n, "writing-mode") {
+        p.dir = match wm {
+            "rl-tb" | "rl" => Some(TextDir::Rtl),
+            "lr-tb" | "lr" => Some(TextDir::Ltr),
+            "page" => Some(TextDir::Inherit),
             _ => None,
         };
     }
@@ -479,6 +506,9 @@ pub fn para_props(n: N, text_n: Option<N>) -> ParaProps {
     }
     if let Some(bg) = at(n, "background-color").and_then(color) {
         p.bg = Some(bg);
+    }
+    if let Some(j) = at(n, "ow-fill") {
+        p.fill = Some(fill_from(Some(j)));
     }
     p.borders = borders(&n);
     if let Some(d) = child(n, "drop-cap") {
@@ -609,6 +639,21 @@ pub fn shape_of(t: &str) -> ShapeKindName {
         _ => "rect",
     };
     ShapeKindName(k)
+}
+
+/// Form zu einem `draw:type` (Namen aus ODF und OOXML), auch die weiteren Formen aus `shapes.rs`.
+pub fn shape_kind_of(t: &str) -> crate::ownwrite::model::ShapeKind {
+    use crate::ownwrite::model::ShapeKind;
+    let raw = t.trim();
+    let name = raw.strip_prefix("ooxml-").unwrap_or(raw);
+    if let Some(s) = crate::ownwrite::shapes::StdShape::by_ooxml(name) {
+        // ältere Namen behalten ihre ursprüngliche Form (z. B. „star5“, „heart“)
+        let old = shape_of(raw);
+        if old.0 == "rect" || old.0 == "star" && name != "star5" || old.0 == "callout" && name != "wedgeRectCallout" || old.0 == "pentagon" && name == "homePlate" || old.0 == "triangle" && name == "rtTriangle" || old.0 == "round" && name != "roundRect" || old.0 == "arrow" && name != "rightArrow" || old.0 == "ellipse" && name == "donut" || old.0 == "doublearrow" && name == "upDownArrow" {
+            return ShapeKind::Std(s);
+        }
+    }
+    shape_of(raw).kind()
 }
 
 /// Name einer Form im Modell (kleingeschrieben wie in serde).

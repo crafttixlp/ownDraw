@@ -187,6 +187,10 @@ impl Numbers {
                     }
                 }
             }
+            // Fußnoten je Kapitel neu zählen: jede Überschrift der Ebene 1 im Haupttext beginnt ein Kapitel
+            if s == BODY && outline_lvl == 1 && doc.set.footnotes.per_chapter && !doc.set.footnotes.per_page {
+                foot = 0;
+            }
             if s == BODY && outline_lvl >= 1 {
                 let number = n.number(s, b).unwrap_or("").to_string();
                 n.heads.push(Heading { b, level: outline_lvl.min(10), number, text: plain_of(p).trim().to_string() });
@@ -293,6 +297,43 @@ impl Numbers {
     pub fn prop_marks(&self) -> &[(String, Pos, Option<Pos>)] {
         &self.marks
     }
+    /// Fußnoten je Seite neu zählen: `pages` ordnet jeder Fußnote die Seite (Index) zu, auf der sie steht. Die Noten
+    /// werden in Lesereihenfolge je Seite ab dem Startwert gezählt; Noten mit eigenem Zeichen bleiben unverändert.
+    /// Liefert `true`, wenn sich ein Zeichen geändert hat.
+    pub fn number_notes_by_page(&mut self, doc: &Doc, pages: &HashMap<u32, usize>) -> bool {
+        let set = &doc.set.footnotes;
+        let mut order: Vec<(usize, usize, usize, u32)> = Vec::new();
+        for (rank, (s, b)) in doc.reading_order().into_iter().enumerate() {
+            let Some(p) = doc.story(s).para(b) else { continue };
+            for (o, inl) in p.inlines() {
+                if let Inline::Note(id) = inl {
+                    if doc.notes.get(id).is_some_and(|n| !n.end && n.label.is_empty()) {
+                        if let Some(pg) = pages.get(id) {
+                            order.push((*pg, rank, o, *id));
+                        }
+                    }
+                }
+            }
+        }
+        order.sort();
+        let mut changed = false;
+        let mut cur_page = usize::MAX;
+        let mut cnt = 0u32;
+        for (pg, _, _, id) in order {
+            if pg != cur_page {
+                cur_page = pg;
+                cnt = 0;
+            }
+            let text = format!("{}{}{}", set.prefix, format_num(&set.num, set.start.saturating_add(cnt)), set.suffix);
+            cnt += 1;
+            if self.notes.get(&id) != Some(&text) {
+                self.notes.insert(id, text);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Angezeigtes Zeichen einer Fuß-/Endnote („1“, „iv“, eigenes Zeichen).
     pub fn note(&self, id: u32) -> String {
         self.notes.get(&id).cloned().unwrap_or_else(|| "?".into())

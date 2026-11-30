@@ -7,7 +7,7 @@ use super::{dialogs, opts, Cmd, Writer};
 use crate::app::Shared;
 use owndraw_core::ownwrite::edit;
 use owndraw_core::ownwrite::track;
-use owndraw_core::ownwrite::{lists, nav, Block, Doc, Inline, Pos, Section, BODY, OBJ};
+use owndraw_core::ownwrite::{lists, nav, Doc, Inline, Pos, Section, BODY, OBJ};
 
 /// Befehle, die das Dokument nicht ändern (auch bei Schreibschutz möglich).
 pub fn passive(c: Cmd) -> bool {
@@ -124,19 +124,20 @@ pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool
             sh.toast("Seitenformatierung aktualisiert.");
         }
         UpdateLinks => {
-            let n = w.d.stories.values().flat_map(|s| s.blocks.iter()).filter_map(Block::as_para).map(|p| p.runs.iter().filter(|r| !r.a.link.is_empty()).count()).sum::<usize>();
-            w.relayout();
-            sh.toast(&if n == 0 { "Das Dokument enthält keine Hyperlinks.".to_string() } else { format!("{n} Hyperlinks geprüft; Verknüpfungen zu Dateien werden beim Öffnen gelesen.") });
+            let total = w.d.sections.values().filter(|s| !s.link.trim().is_empty()).count() + w.d.frames.values().filter(|f| matches!(&f.kind, owndraw_core::ownwrite::FrameKind::Image(im) if !im.src.trim().is_empty())).count();
+            if total == 0 {
+                sh.toast("Das Dokument hat keine Verknüpfungen zu Dateien (Bereiche oder Bilder).");
+            } else if w.read_only() {
+                sh.toast("Das Dokument ist schreibgeschützt.");
+            } else {
+                let (n, errs) = super::files::update_all_links(w, sh);
+                w.relayout();
+                sh.toast_for(&if errs.is_empty() { format!("{n} Verknüpfungen aus ihren Dateien aktualisiert.") } else { format!("{n} aktualisiert, {} fehlgeschlagen: {}", errs.len(), errs[0]) }, 4.0);
+            }
         }
         SyncLabels => {
             let n = w.apply(now, |d| owndraw_core::ownwrite::templates::sync_cells(d));
             sh.toast(&if n == 0 { "Hier gibt es keine Etiketten oder Visitenkarten zum Abgleichen.".to_string() } else { format!("{n} Felder mit dem ersten abgeglichen.") });
-        }
-        NewFax | NewAgenda => {
-            let name = if c == NewFax { "Fax" } else { "Agenda" };
-            let today = crate::session::rfc3339_now();
-            let d = owndraw_core::ownwrite::templates::template(name, &w.author, today.get(..10).unwrap_or("2026-01-01"));
-            super::files::new_from_doc(sh, d, owndraw_core::ownwrite::io::Images::new(), name);
         }
         UpdateCharts => {
             w.engine.reset();
@@ -375,6 +376,7 @@ impl Writer {
         owndraw_core::ownwrite::layout::engine::set_rev_color_override(self.opts.track_color);
         track::set_compare_chars(self.opts.compare_chars);
         super::cmd::set_key_overrides(&self.opts.keys);
+        super::custom::set_locale(self.opts.locale);
         self.ac = dialogs::format::autocorrect_opts(sh);
         self.engine.reset();
         self.relayout();
@@ -480,8 +482,20 @@ thread_local! {
     static WORDS: std::cell::RefCell<(u64, Vec<(String, usize)>)> = const { std::cell::RefCell::new((0, Vec::new())) };
 }
 
-/// Alle Wörter ab 4 Buchstaben des Dokuments mit Häufigkeit (zwischengespeichert je Änderungsstand).
+thread_local! {
+    /// Gesammelte Wörter dieser Sitzung (Option „Wörter sammeln“) und gewählter Vorschlag.
+    static COLLECTED: std::cell::RefCell<std::collections::BTreeMap<String, usize>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+    static CHOICE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Löscht die gesammelten Wörter.
+pub fn clear_collected_words() {
+    COLLECTED.with(|c| c.borrow_mut().clear());
+}
+
+/// Alle Wörter ab `min` Buchstaben des Dokuments mit Häufigkeit (zwischengespeichert je Änderungsstand).
 fn doc_words(w: &Writer) -> Vec<(String, usize)> {
+    let min = (w.opts.wc_min as usize).max(2) + 1;
     WORDS.with(|c| {
         let mut c = c.borrow_mut();
         if c.0 != w.rev || c.1.is_empty() {
@@ -490,57 +504,95 @@ fn doc_words(w: &Writer) -> Vec<(String, usize)> {
                 if let Some(p) = w.d.story(s).para(b) {
                     for wd in p.text().split(|ch: char| !ch.is_alphanumeric() && ch != '-') {
                         let wd = wd.trim_matches('-');
-                        if wd.chars().count() >= 4 && wd.chars().all(|ch| ch != OBJ) {
+                        if wd.chars().count() >= min && wd.chars().all(|ch| ch != OBJ) {
                             *map.entry(wd.to_string()).or_default() += 1;
                         }
                     }
                 }
             }
+            if w.opts.wc_collect {
+                COLLECTED.with(|col| {
+                    let mut col = col.borrow_mut();
+                    for (k, n) in &map {
+                        *col.entry(k.clone()).or_default() += n;
+                    }
+                    // Obergrenze: seltene Wörter fallen weg
+                    if col.len() > 5000 {
+                        let mut v: Vec<(String, usize)> = std::mem::take(&mut *col).into_iter().collect();
+                        v.sort_by_key(|x| std::cmp::Reverse(x.1));
+                        v.truncate(4000);
+                        *col = v.into_iter().collect();
+                    }
+                });
+            }
             *c = (w.rev, map.into_iter().collect());
         }
-        c.1.clone()
+        let mut out = c.1.clone();
+        if w.opts.wc_collect {
+            COLLECTED.with(|col| {
+                let have: std::collections::HashSet<String> = out.iter().map(|x| x.0.clone()).collect();
+                out.extend(col.borrow().iter().filter(|(k, _)| !have.contains(*k) && k.chars().count() >= min).map(|(k, n)| (k.clone(), *n)));
+            });
+        }
+        out
     })
 }
 
-/// Vorschlag für die Wortergänzung: der Rest des Wortes hinter der Schreibmarke (ab 3 Buchstaben).
-pub fn completion(w: &Writer) -> Option<String> {
+/// Vorschläge für die Wortergänzung (volle Wörter, häufigste zuerst, höchstens `wc_count`).
+pub fn candidates(w: &Writer) -> Vec<String> {
     if !w.opts.word_complete || w.has_sel() || w.read_only() {
-        return None;
+        return Vec::new();
     }
     // nur am Wortende
     if let Some(p) = w.d.para(w.cur) {
         let next = p.text().chars().nth(w.cur.o);
         if next.is_some_and(|c| c.is_alphanumeric()) {
-            return None;
+            return Vec::new();
         }
     }
-    let pre = word_before(w)?;
-    if pre.chars().count() < 3 || !pre.chars().all(|c| c.is_alphabetic() || c == '-') {
-        return None;
+    let Some(pre) = word_before(w) else { return Vec::new() };
+    let plen = pre.chars().count();
+    if plen < (w.opts.wc_min as usize).max(2) || !pre.chars().all(|c| c.is_alphabetic() || c == '-') {
+        return Vec::new();
     }
     let lp = pre.to_lowercase();
-    let mut best: Option<(String, usize)> = None;
-    for (wd, n) in doc_words(w) {
-        if wd.chars().count() > pre.chars().count() && wd.to_lowercase().starts_with(&lp) {
-            // das gerade getippte Wort selbst zählt nicht mit
-            let better = match &best {
-                None => true,
-                Some((b, bn)) => n > *bn || (n == *bn && wd.chars().count() < b.chars().count()),
-            };
-            if better {
-                best = Some((wd, n));
-            }
-        }
-    }
-    let (wd, _) = best?;
+    let mut cand: Vec<(String, usize)> = doc_words(w).into_iter().filter(|(wd, _)| wd.chars().count() > plen && wd.to_lowercase().starts_with(&lp)).collect();
+    cand.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.chars().count().cmp(&b.0.chars().count())).then(a.0.cmp(&b.0)));
+    cand.into_iter().take(w.opts.wc_count.clamp(1, 9) as usize).map(|x| x.0).collect()
+}
+
+/// Vorschlag für die Wortergänzung: der Rest des Wortes hinter der Schreibmarke.
+pub fn completion(w: &Writer) -> Option<String> {
+    let c = candidates(w);
+    let pre = word_before(w)?;
+    let i = CHOICE.with(|x| x.get()).min(c.len().saturating_sub(1));
+    let wd = c.get(i)?;
     Some(wd.chars().skip(pre.chars().count()).collect())
 }
 
-/// Enter übernimmt den Vorschlag. `true` = Taste verbraucht.
-pub fn accept_completion(w: &mut Writer, now: f64) -> bool {
+/// Wechselt zum nächsten oder vorigen Vorschlag. `true` = Taste verbraucht.
+pub fn cycle_completion(w: &Writer, forward: bool) -> bool {
+    let n = candidates(w).len();
+    if n < 2 {
+        return false;
+    }
+    CHOICE.with(|x| x.set(if forward { (x.get() + 1) % n } else { (x.get() + n - 1) % n }));
+    true
+}
+
+/// Enter oder Tab übernimmt den Vorschlag (je nach Option). `true` = Taste verbraucht.
+pub fn accept_completion(w: &mut Writer, now: f64, key: egui::Key) -> bool {
+    let ok = match (w.opts.wc_accept, key) {
+        (0, egui::Key::Enter) | (1, egui::Key::Tab) | (2, _) => true,
+        _ => false,
+    };
+    if !ok {
+        return false;
+    }
     match completion(w) {
         Some(rest) => {
             w.type_text(&rest, now);
+            CHOICE.with(|x| x.set(0));
             true
         }
         None => false,
@@ -558,8 +610,17 @@ pub fn paint_completion(w: &Writer, ui: &egui::Ui, caret: Option<egui::Rect>) {
     let g = p.layout_no_wrap(rest.clone(), fid, col);
     let pos = egui::pos2(r.right() + 1.0, r.center().y - g.size().y / 2.0);
     p.galley(pos, g, col);
-    let hint = p.layout_no_wrap("↵".to_string(), egui::FontId::proportional((size * 0.7).max(7.0)), col);
-    let _ = hint;
+    // weitere Vorschläge als kleine Liste unter der Schreibmarke
+    let all = candidates(w);
+    if all.len() > 1 {
+        let cur = CHOICE.with(|x| x.get()).min(all.len() - 1);
+        let line: String = all.iter().enumerate().map(|(i, s)| if i == cur { format!("[{s}]") } else { s.clone() }).collect::<Vec<_>>().join("   ");
+        let sg = p.layout_no_wrap(line, egui::FontId::proportional((size * 0.7).max(8.0)), crate::style::c(pal.text));
+        let rect = egui::Rect::from_min_size(egui::pos2(r.left(), r.bottom() + 2.0), sg.size() + egui::vec2(10.0, 4.0));
+        p.rect_filled(rect, 4.0, crate::style::c(pal.sunken));
+        p.rect_stroke(rect, 4.0, egui::Stroke::new(1.0, crate::style::c(pal.line)), egui::StrokeKind::Inside);
+        p.galley(rect.min + egui::vec2(5.0, 2.0), sg, crate::style::c(pal.text));
+    }
 }
 
 // ---------------------------------------------------------------- Automatisch formatieren beim Tippen

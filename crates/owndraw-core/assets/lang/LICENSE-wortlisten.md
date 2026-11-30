@@ -41,3 +41,12 @@ Dateien `patterns/txt/hyph-de-1996.pat.txt` und `patterns/txt/hyph-en-us.pat.txt
 
   > Copying and distribution of this file, with or without modification, are permitted in any medium
   > without royalty provided the copyright notice and this notice are preserved.
+
+## Selbst erstellte Daten: `grund-*.txt`, `thes-de.txt`, `thes-en.txt`
+
+- `grund-fr.txt`, `grund-es.txt`, `grund-it.txt`, `grund-nl.txt`, `grund-pt.txt`: Grundwortlisten (je einige hundert
+  häufige Wortformen) für Französisch, Spanisch, Italienisch, Niederländisch und Portugiesisch.
+- `thes-de.txt`, `thes-en.txt`: Synonymlisten (Bedeutungsgruppen) für Deutsch und Englisch.
+- Alle fünf Wortlisten und beide Thesaurus-Dateien wurden für OwnDraw selbst geschrieben, ohne Übernahme aus
+  fremden Wörterbüchern oder Thesauri (z. B. OpenThesaurus, LGPL, bewusst nicht verwendet). Lizenz: wie der
+  Programmcode (Apache-2.0).

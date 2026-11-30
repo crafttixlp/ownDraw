@@ -24,17 +24,19 @@ mod tests;
 
 /// Liest eine Word-Datei (.docx/.dotx) in ein Textdokument und seine Bilder.
 pub fn import(bytes: &[u8]) -> Result<(Doc, Images), String> {
-    read::import(bytes)
+    let (mut d, imgs) = read::import(bytes)?;
+    super::package::read_extras(bytes, &mut d);
+    Ok((d, imgs))
 }
 
 /// Schreibt ein Textdokument als Word-Datei (.docx).
 pub fn export(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
-    write::export(doc, imgs)
+    super::package::docx_finish(write::export(doc, imgs)?, doc)
 }
 
 /// Schreibt ein Textdokument als Word-Dokumentvorlage (.dotx).
 pub fn export_template(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
-    write::export_template(doc, imgs)
+    super::package::docx_finish(write::export_template(doc, imgs)?, doc)
 }
 
 /// Zeichnet ein Objekt ohne Bilddatei (Diagramm, Formel, Zeichnung, Schriftgrafik) als PNG für den Export.

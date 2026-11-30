@@ -25,7 +25,7 @@ const MENU_W: f32 = 240.0;
 
 /// Eintrag einer Leiste.
 #[derive(Clone, Copy)]
-enum It {
+pub enum It {
     /// Feine senkrechte Trennlinie.
     Sep,
     /// Befehlsknopf (Icon aus `cmd.rs`, ohne Icon ein Textknopf).
@@ -42,7 +42,7 @@ enum It {
 
 /// Sonderelemente mit eigener Darstellung.
 #[derive(Clone, Copy)]
-enum X {
+pub enum X {
     /// Absatzvorlage (Aufklappliste) mit Breite.
     PStyle(f32),
     Font,
@@ -67,13 +67,13 @@ enum X {
 
 /// Zeile eines Aufklappmenüs.
 #[derive(Clone, Copy)]
-enum R {
+pub enum R {
     C(Cmd),
     Sep,
 }
 
 /// Aufklappmenü aus Befehlen. Mit `main` ist es ein geteilter Knopf (Klick = Befehl, Pfeil = Menü), sonst öffnet der ganze Knopf das Menü.
-struct Menu {
+pub struct Menu {
     /// Eindeutige Kennung (Popup-Id).
     id: &'static str,
     icon: Icon,
@@ -430,6 +430,35 @@ const FORM: &[It] = &[
     I(Cmd::ControlProps, Icon::Props),
 ];
 
+const FONTWORK: &[It] = &[
+    C(Cmd::Fontwork),
+    Sep,
+    Xi(X::ObjProps),
+    C(Cmd::EditObject),
+    Sep,
+    C(Cmd::ZFront),
+    C(Cmd::ZBack),
+    C(Cmd::RotateLeft),
+    C(Cmd::RotateRight),
+    C(Cmd::FlipH),
+    C(Cmd::FlipV),
+    Sep,
+    M(&ANCHOR),
+    M(&WRAP),
+];
+
+const FORMDESIGN: &[It] = &[
+    C(Cmd::FormDesign),
+    C(Cmd::FormNavigator),
+    C(Cmd::FormTabOrder),
+    Sep,
+    I(Cmd::ControlProps, Icon::Props),
+    C(Cmd::FormProps),
+    C(Cmd::FormReset),
+];
+
+const REDACT: &[It] = &[C(Cmd::Redact), C(Cmd::RedactAuto), Sep, C(Cmd::TrackShow), C(Cmd::Find)];
+
 const NAV: &[It] = &[Xi(X::Nav)];
 
 const INSERT: &[It] = &[
@@ -655,10 +684,10 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
         match mode {
             0 => {
                 if std {
-                    panel(w, ui, sh, "w-bar-std", STANDARD, false);
+                    place(w, ui, sh, "w-bar-std", "Standard", Some(Bar::Standard), STANDARD);
                 }
                 if fmt {
-                    panel(w, ui, sh, "w-bar-fmt", FORMAT, false);
+                    place(w, ui, sh, "w-bar-fmt", "Formatierungen", Some(Bar::Format), FORMAT);
                 }
             }
             1 => ribbon(w, ui, sh),
@@ -674,16 +703,187 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
         return;
     }
     if w.view.bar(Bar::Table) && w.table_ctx().is_some() {
-        panel(w, ui, sh, "w-bar-tbl", TABLE, false);
+        place(w, ui, sh, "w-bar-tbl", "Tabelle", Some(Bar::Table), TABLE);
     }
     if w.view.bar(Bar::Frame) && w.sel_frame().is_some() {
-        panel(w, ui, sh, "w-bar-frm", FRAME, false);
+        place(w, ui, sh, "w-bar-frm", "Bild und Rahmen", Some(Bar::Frame), FRAME);
     }
-    for (b, id, items) in [(Bar::Draw, "w-bar-drw", DRAW), (Bar::Track, "w-bar-trk", TRACK), (Bar::Form, "w-bar-frf", FORM), (Bar::Nav, "w-bar-nav", NAV), (Bar::Insert, "w-bar-ins", INSERT), (Bar::Merge, "w-bar-mrg", MERGE), (Bar::TextObj, "w-bar-txo", TEXTOBJ), (Bar::Lists, "w-bar-lst", LISTS), (Bar::Align, "w-bar-aln", ALIGN_OBJ)] {
+    for (b, id, name, items) in [
+        (Bar::Draw, "w-bar-drw", "Zeichnung", DRAW),
+        (Bar::Track, "w-bar-trk", "Änderungen", TRACK),
+        (Bar::Form, "w-bar-frf", "Formular", FORM),
+        (Bar::Nav, "w-bar-nav", "Navigation", NAV),
+        (Bar::Insert, "w-bar-ins", "Einfügen", INSERT),
+        (Bar::Merge, "w-bar-mrg", "Serienbrief", MERGE),
+        (Bar::TextObj, "w-bar-txo", "Textobjekt", TEXTOBJ),
+        (Bar::Lists, "w-bar-lst", "Aufzählungen", LISTS),
+        (Bar::Align, "w-bar-aln", "Objekte ausrichten", ALIGN_OBJ),
+        (Bar::Fontwork, "w-bar-fwk", "Schriftgrafik", FONTWORK),
+        (Bar::FormDesign, "w-bar-fdn", "Formularentwurf", FORMDESIGN),
+        (Bar::Redact, "w-bar-red", "Schwärzen", REDACT),
+    ] {
         if w.view.bar(b) {
-            panel(w, ui, sh, id, items, false);
+            place(w, ui, sh, id, name, Some(b), items);
         }
     }
+    // Eigene Leisten
+    let own: Vec<super::custom::BarCfg> = w.opts.custom.own().filter(|b| b.on).cloned().collect();
+    for cfg in own {
+        let items = own_items(&cfg);
+        place(w, ui, sh, &cfg.id, &cfg.name, None, &items);
+    }
+}
+
+/// Setzt eine Leiste dorthin, wo sie angedockt ist (oben, unten, links, rechts, schwebend). Am Handy immer oben.
+fn place(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, id: &str, name: &str, bar: Option<Bar>, items: &[It]) {
+    let dock = if narrow(ui.ctx()) { super::custom::Dock::Top } else { w.opts.custom.dock_of(id) };
+    match dock {
+        super::custom::Dock::Top => panel(w, ui, sh, id, items, false),
+        super::custom::Dock::Bottom => panel(w, ui, sh, id, items, true),
+        super::custom::Dock::Left | super::custom::Dock::Right => side_panel(w, ui, sh, id, items, dock == super::custom::Dock::Left),
+        super::custom::Dock::Float => float_win(w, ui, sh, id, name, bar, items),
+    }
+}
+
+/// Senkrechte Leiste am linken oder rechten Rand.
+fn side_panel(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, id: &str, items: &[It], left: bool) {
+    let fr = egui::Frame::new().fill(c(pal().card)).inner_margin(Margin::symmetric(6, 6));
+    let pid = format!("{id}-side");
+    let p = if left { egui::Panel::left(pid) } else { egui::Panel::right(pid) };
+    p.exact_size(82.0).frame(fr).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt(("w-side-scroll", id)).auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+            grip(w, ui, sh, id, true);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+                items_row(w, ui, sh, id, items, true);
+            });
+        });
+    });
+}
+
+/// Schwebende Leiste in einem eigenen Fenster; die Lage wird in den Einstellungen gemerkt.
+fn float_win(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, id: &str, name: &str, bar: Option<Bar>, items: &[It]) {
+    let (x, y) = w.opts.custom.cfg(id).map_or((0.0, 0.0), |c| (c.x, c.y));
+    let screen = ui.ctx().content_rect();
+    let start = if x > 0.0 || y > 0.0 { pos2(x.clamp(0.0, (screen.width() - 60.0).max(0.0)), y.clamp(0.0, (screen.height() - 40.0).max(0.0))) } else { pos2(screen.right() - 420.0, screen.top() + 150.0).max(pos2(10.0, 10.0)) };
+    let mut open = true;
+    let locked = w.opts.custom.locked;
+    let title = if name.is_empty() { "Leiste" } else { name };
+    let mut win = egui::Window::new(title).id(egui::Id::unique("w-float").with(id)).open(&mut open).collapsible(false).resizable(false).default_pos(start).default_width(360.0).movable(!locked);
+    if locked {
+        win = win.fixed_pos(start);
+    }
+    let r = win.show(ui.ctx(), |ui| {
+        ui.set_max_width(360.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(2.0, 4.0);
+            items_row(w, ui, sh, id, items, false);
+        });
+        if !locked {
+            ui.add_space(2.0);
+            ui.horizontal(|ui| grip_menu(w, ui, sh, id));
+        }
+    });
+    if let Some(r) = r {
+        let min = r.response.rect.min;
+        let down = ui.input(|i| i.pointer.any_down());
+        if !down && !locked && ((min.x - x).abs() > 1.0 || (min.y - y).abs() > 1.0) {
+            let cfg = w.opts.custom.cfg_mut(id);
+            cfg.x = min.x.max(0.0);
+            cfg.y = min.y.max(0.0);
+            w.opts.save(sh);
+        }
+    }
+    if !open {
+        match bar {
+            Some(b) => w.view.bars[b as usize] = false,
+            None => w.opts.custom.cfg_mut(id).on = false,
+        }
+        w.opts.save(sh);
+    }
+}
+
+/// Wo eine Leiste landet, wenn man sie am Zeiger `p` loslässt.
+pub fn dock_for_drop(screen: Rect, p: egui::Pos2) -> super::custom::Dock {
+    use super::custom::Dock;
+    let m = 80.0;
+    if p.x < screen.left() + m {
+        Dock::Left
+    } else if p.x > screen.right() - m {
+        Dock::Right
+    } else if p.y > screen.bottom() - m {
+        Dock::Bottom
+    } else if p.y < screen.top() + 150.0 {
+        Dock::Top
+    } else {
+        Dock::Float
+    }
+}
+
+/// Menü zum Andocken (Klick auf den Griff).
+fn grip_menu(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, id: &str) {
+    let cur = w.opts.custom.dock_of(id);
+    ui.label(egui::RichText::new("Andocken:").size(fs::SMALL).color(c(pal().dim)));
+    for (d, label) in super::custom::Dock::ALL {
+        if ui.selectable_label(cur == d, label).clicked() {
+            set_dock(w, sh, id, d, None);
+        }
+    }
+}
+
+fn set_dock(w: &mut Writer, sh: &mut Shared, id: &str, d: super::custom::Dock, at: Option<egui::Pos2>) {
+    let cfg = w.opts.custom.cfg_mut(id);
+    cfg.dock = d;
+    if let Some(p) = at {
+        cfg.x = p.x.max(0.0);
+        cfg.y = p.y.max(0.0);
+    }
+    w.opts.save(sh);
+}
+
+/// Griff am Anfang einer Leiste: ziehen verschiebt (an einen Rand = andocken, sonst schweben), Klick öffnet das
+/// Andock-Menü. Gesperrte Leisten haben keinen Griff.
+fn grip(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, id: &str, vertical: bool) {
+    if w.opts.custom.locked {
+        return;
+    }
+    let size = if vertical { vec2(ui.available_width().min(70.0), 10.0) } else { vec2(10.0, BTN) };
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let col = c(if resp.hovered() || resp.dragged() { pal().dim } else { pal().disabled });
+    for k in [-1.0f32, 0.0, 1.0] {
+        let (dx, dy) = if vertical { (k * 8.0, 0.0) } else { (0.0, k * 6.0) };
+        for j in [-1.0f32, 1.0] {
+            let (ex, ey) = if vertical { (0.0, j * 2.0) } else { (j * 2.0, 0.0) };
+            ui.painter().circle_filled(rect.center() + vec2(dx + ex, dy + ey), 1.2, col);
+        }
+    }
+    let resp = resp.on_hover_text("Ziehen: Leiste verschieben oder an einen Rand andocken. Klick: Andockmenü");
+    if resp.hovered() || resp.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+    }
+    if resp.drag_started() {
+        w.cu.dragging = Some(id.to_string());
+    }
+    if w.cu.dragging.as_deref() == Some(id) {
+        let screen = ui.ctx().content_rect();
+        if let Some(p) = ui.input(|i| i.pointer.latest_pos()) {
+            let target = dock_for_drop(screen, p);
+            let lp = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("w-bar-drag")));
+            lp.text(p + vec2(14.0, 10.0), Align2::LEFT_TOP, format!("Andocken: {}", target.label()), FontId::proportional(fs::SMALL), c(pal().accent));
+            if !ui.input(|i| i.pointer.any_down()) {
+                w.cu.dragging = None;
+                set_dock(w, sh, id, target, Some(p));
+            }
+            ui.ctx().request_repaint();
+        } else {
+            w.cu.dragging = None;
+        }
+    }
+    let pid = ui.make_persistent_id(("w-grip", id));
+    widgets::popup_at(ui, &resp, pid, resp.clicked(), egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+        ui.set_min_width(140.0);
+        grip_menu(w, ui, sh, id);
+    });
 }
 
 /// Registerleiste: oben die Reiter, darunter die Gruppen des gewählten Reiters.
@@ -711,7 +911,7 @@ fn ribbon(w: &mut Writer, ui: &mut Ui, sh: &mut Shared) {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing = vec2(2.0, 0.0);
                         ui.allocate_ui(vec2(0.0, BAR_H - 4.0), |ui| {
-                            ui.horizontal_centered(|ui| items_row(w, ui, sh, "ribbon", items));
+                            ui.horizontal_centered(|ui| items_row(w, ui, sh, "ribbon", items, false));
                         });
                         ui.label(egui::RichText::new(*group).size(fs::CAPTION).color(c(pal().dim)));
                     });
@@ -724,25 +924,184 @@ fn ribbon(w: &mut Writer, ui: &mut Ui, sh: &mut Shared) {
 /// Eine Leiste: Fläche, Linie, waagerecht rollbarer Inhalt.
 fn panel(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, id: &str, items: &[It], bottom: bool) {
     let fr = egui::Frame::new().fill(c(pal().card)).inner_margin(Margin::symmetric(8, 0));
-    let p = if bottom { egui::Panel::bottom(id) } else { egui::Panel::top(id) };
+    let p = if bottom { egui::Panel::bottom(id.to_string()) } else { egui::Panel::top(id.to_string()) };
+    let dockable = id.starts_with("w-bar-") && !matches!(id, "w-bar-mobile" | "w-bar-compact") || id.starts_with("own:");
     p.exact_size(BAR_H).frame(fr).show(ui, |ui| {
-        egui::ScrollArea::horizontal().auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+        egui::ScrollArea::horizontal().id_salt(("w-bar-scroll", id)).auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing = vec2(2.0, 0.0);
-                items_row(w, ui, sh, id, items);
+                if dockable {
+                    grip(w, ui, sh, id, false);
+                }
+                items_row(w, ui, sh, id, items, false);
             });
         });
     });
 }
 
-/// Schlüssel eines Eintrags für „Symbolleisten anpassen“ (Befehlsname, Menükennung); Sonderelemente haben keinen.
+/// Die Leiste (Ansichtsschalter) zu einer Kennung.
+pub fn bar_of(id: &str) -> Option<Bar> {
+    Some(match id {
+        "w-bar-std" => Bar::Standard,
+        "w-bar-fmt" => Bar::Format,
+        "w-bar-tbl" => Bar::Table,
+        "w-bar-frm" => Bar::Frame,
+        "w-bar-drw" => Bar::Draw,
+        "w-bar-trk" => Bar::Track,
+        "w-bar-frf" => Bar::Form,
+        "w-bar-nav" => Bar::Nav,
+        "w-bar-ins" => Bar::Insert,
+        "w-bar-mrg" => Bar::Merge,
+        "w-bar-txo" => Bar::TextObj,
+        "w-bar-lst" => Bar::Lists,
+        "w-bar-aln" => Bar::Align,
+        "w-bar-fwk" => Bar::Fontwork,
+        "w-bar-fdn" => Bar::FormDesign,
+        "w-bar-red" => Bar::Redact,
+        _ => return None,
+    })
+}
+
+/// Alle Aufklappmenüs der Leisten.
+fn all_menus() -> [&'static Menu; 13] {
+    [&NEW, &PASTE, &FIELDS, &BULLETS, &NUMBERS, &SPACING, &ALIGN, &SELECT, &SIZING, &ANCHOR, &IMGFX, &IMGFILTER, &WRAP]
+}
+
+/// Sonderelemente mit Schlüssel und Beschriftung.
+const SPECIALS: [(&str, &str, X); 14] = [
+    ("x:Vorlage", "Absatzvorlage (Liste)", X::PStyle(150.0)),
+    ("x:Schrift", "Schriftart (Liste)", X::Font),
+    ("x:Größe", "Schriftgröße (Liste)", X::Size),
+    ("x:Farbe0", "Schriftfarbe", X::Color(0)),
+    ("x:Farbe1", "Hervorhebung", X::Color(1)),
+    ("x:Farbe2", "Absatzhintergrund", X::Color(2)),
+    ("x:Farbe3", "Zellhintergrund", X::Color(3)),
+    ("x:Tabelle", "Tabelle einfügen (Raster)", X::TableGrid),
+    ("x:Formen", "Formen (Raster)", X::Shapes),
+    ("x:Unterstrich", "Unterstreichen mit Arten", X::Underline),
+    ("x:Rahmen", "Zellumrandung", X::Borders),
+    ("x:Objekt", "Eigenschaften von Bild oder Rahmen", X::ObjProps),
+    ("x:Navigation", "Navigation (Art wählen)", X::Nav),
+    ("x:Verlauf0", "Rückgängig mit Liste", X::History(false)),
+];
+
+/// Schlüssel eines Eintrags für „Symbolleisten anpassen“ (Befehlsname, Menükennung, „x:…“, „|“ = Trenner).
 fn item_key(it: &It) -> Option<String> {
     match it {
+        It::Sep => Some("|".to_string()),
         It::C(c) | It::I(c, _) => cmd::info(*c).map(|i| i.name.to_string()),
         It::Shape(k) => cmd::info(Cmd::Shape(*k)).map(|i| i.name.to_string()),
         It::M(m) => Some(m.id.to_string()),
-        _ => None,
+        It::X(X::History(true)) => Some("x:Verlauf1".to_string()),
+        It::X(x) => SPECIALS.iter().find(|(_, _, y)| std::mem::discriminant(y) == std::mem::discriminant(x) && match (x, y) {
+            (X::Color(a), X::Color(b)) => a == b,
+            (X::History(a), X::History(b)) => a == b,
+            _ => true,
+        }).map(|(k, ..)| k.to_string()),
     }
+}
+
+/// Eintrag zu einem Schlüssel (Befehlsname, Menükennung, Sonderelement, Trenner).
+pub fn resolve_key(key: &str) -> Option<It> {
+    if key == "|" {
+        return Some(It::Sep);
+    }
+    if key == "x:Verlauf1" {
+        return Some(It::X(X::History(true)));
+    }
+    if let Some((_, _, x)) = SPECIALS.iter().find(|(k, ..)| *k == key) {
+        return Some(It::X(*x));
+    }
+    if let Some(m) = all_menus().into_iter().find(|m| m.id == key) {
+        return Some(It::M(m));
+    }
+    let c = super::custom::cmd_by_name(key)?;
+    Some(match c {
+        Cmd::Shape(k) => It::Shape(k),
+        c => It::C(c),
+    })
+}
+
+/// Beschriftung eines Schlüssels für die Listen im Anpassen-Fenster.
+pub fn key_label(key: &str) -> String {
+    if key == "|" {
+        return "——  Trenner  ——".to_string();
+    }
+    if key == "x:Verlauf1" {
+        return "Wiederherstellen mit Liste".to_string();
+    }
+    if let Some((_, l, _)) = SPECIALS.iter().find(|(k, ..)| *k == key) {
+        return l.to_string();
+    }
+    if let Some(m) = all_menus().into_iter().find(|m| m.id == key) {
+        return format!("Menü: {}", if m.label.is_empty() { m.tip } else { m.label });
+    }
+    super::custom::cmd_by_name(key).map(|c| cmd::label(c).trim_end_matches('…').to_string()).unwrap_or_else(|| key.to_string())
+}
+
+/// Alle Schlüssel, die sich in eine Leiste einfügen lassen (Befehle aus `CMDS`, Menüs, Sonderelemente).
+pub fn addable_keys() -> Vec<String> {
+    let mut v: Vec<String> = SPECIALS.iter().map(|(k, ..)| k.to_string()).collect();
+    v.push("x:Verlauf1".into());
+    v.extend(all_menus().iter().map(|m| m.id.to_string()));
+    v.extend(cmd::CMDS.iter().filter(|i| !matches!(i.cmd, Cmd::OpenRecent(_) | Cmd::WindowDoc(_))).map(|i| i.name.to_string()));
+    v
+}
+
+/// Vorgabe-Schlüssel einer eingebauten Leiste (mit „|“ für Trenner).
+pub fn default_keys(id: &str) -> Vec<String> {
+    match base_items(id) {
+        Some(items) => items.iter().filter_map(item_key).collect(),
+        None => Vec::new(),
+    }
+}
+
+/// Die eingebaute Tabelle einer Leiste.
+fn base_items(id: &str) -> Option<&'static [It]> {
+    Some(match id {
+        "w-bar-std" => STANDARD,
+        "w-bar-fmt" => FORMAT,
+        "w-bar-tbl" => TABLE,
+        "w-bar-frm" => FRAME,
+        "w-bar-drw" => DRAW,
+        "w-bar-trk" => TRACK,
+        "w-bar-frf" => FORM,
+        "w-bar-nav" => NAV,
+        "w-bar-ins" => INSERT,
+        "w-bar-mrg" => MERGE,
+        "w-bar-txo" => TEXTOBJ,
+        "w-bar-lst" => LISTS,
+        "w-bar-aln" => ALIGN_OBJ,
+        "w-bar-fwk" => FONTWORK,
+        "w-bar-fdn" => FORMDESIGN,
+        "w-bar-red" => REDACT,
+        "w-bar-compact" => COMPACT,
+        _ => return None,
+    })
+}
+
+/// Einträge einer Leiste nach den Anpassungen: Reihenfolge, zusätzliche Knöpfe, Trenner.
+fn bar_items(w: &Writer, id: &str, base: &[It]) -> Vec<It> {
+    let Some(cfg) = w.opts.custom.cfg(id).filter(|c| !c.items.is_empty()) else { return base.to_vec() };
+    let keys: Vec<String> = base.iter().map(|i| item_key(i).unwrap_or_default()).collect();
+    let order = super::custom::arrange(&keys, &cfg.items, |k| k == "|" || resolve_key(k).is_some());
+    let mut used = vec![false; base.len()];
+    let mut out = Vec::with_capacity(order.len());
+    for k in order {
+        match keys.iter().enumerate().position(|(i, b)| !used[i] && *b == k) {
+            Some(i) => {
+                used[i] = true;
+                out.push(base[i]);
+            }
+            None => out.extend(resolve_key(&k)),
+        }
+    }
+    out
+}
+
+/// Eintrag einer eigenen Leiste aus ihren Schlüsseln.
+fn own_items(cfg: &super::custom::BarCfg) -> Vec<It> {
+    cfg.items.iter().filter_map(|k| resolve_key(k)).collect()
 }
 
 /// Alle Leisten mit ihren ausblendbaren Knöpfen: (Leisten-Kennung, Titel, [(Schlüssel, Beschriftung)]).
@@ -777,6 +1136,9 @@ pub fn bar_list() -> Vec<(&'static str, &'static str, Vec<(String, String)>)> {
         ("w-bar-txo", "Textobjekt", list(TEXTOBJ)),
         ("w-bar-lst", "Aufzählungen und Nummerierung", list(LISTS)),
         ("w-bar-aln", "Objekte ausrichten", list(ALIGN_OBJ)),
+        ("w-bar-fwk", "Schriftgrafik", list(FONTWORK)),
+        ("w-bar-fdn", "Formularentwurf", list(FORMDESIGN)),
+        ("w-bar-red", "Schwärzen", list(REDACT)),
         ("w-bar-compact", "Kompakte Leiste", list(COMPACT)),
     ];
     let all: Vec<It> = RIBBON.iter().flat_map(|(_, g)| g.iter().flat_map(|(_, i)| i.iter().copied())).collect();
@@ -802,9 +1164,11 @@ fn visible(w: &Writer, it: &It) -> bool {
 }
 
 /// Zeichnet die Einträge einer Leiste (ohne gesperrte, ohne doppelte oder überstehende Trennlinien).
-fn items_row(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, bar: &str, items: &[It]) {
+fn items_row(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, bar: &str, items: &[It], vertical: bool) {
+    let items = bar_items(w, bar, items);
     let mut v: Vec<It> = Vec::with_capacity(items.len());
-    for it in items.iter().filter(|i| visible(w, i) && item_key(i).is_none_or(|k| !w.opts.hidden(bar, &k))) {
+    let wide = |i: &It| matches!(i, It::X(X::PStyle(_) | X::Font | X::Size | X::Nav));
+    for it in items.iter().filter(|i| visible(w, i) && !(vertical && wide(i)) && item_key(i).is_none_or(|k| k == "|" || !w.opts.hidden(bar, &k))) {
         if matches!(it, It::Sep) && matches!(v.last(), None | Some(It::Sep)) {
             continue;
         }
@@ -815,7 +1179,13 @@ fn items_row(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, bar: &str, items: &[I
     }
     for it in v {
         match it {
-            It::Sep => sep(ui),
+            It::Sep => {
+                if vertical {
+                    ui.end_row();
+                } else {
+                    sep(ui)
+                }
+            }
             It::C(cmd) => cmd_btn(w, ui, sh, cmd, None),
             It::I(cmd, icon) => cmd_btn(w, ui, sh, cmd, Some(icon)),
             It::Shape(k) => shape_btn(w, ui, sh, k),
@@ -1133,9 +1503,11 @@ fn pstyle(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, width: f32) {
     clip.text(pos2(rect.left() + 10.0, rect.center().y), Align2::LEFT_CENTER, &cur, FontId::proportional(fs::BODY), c(if en { p.text } else { p.disabled }));
     arrow(ui.painter(), pos2(rect.right() - 11.0, rect.center().y), c(p.dim));
     let resp = resp.on_hover_text("Absatzvorlage");
+    let open_now = std::mem::take(&mut w.cu.focus_style);
     let names: Vec<(String, (f32, bool, bool))> = w.d.styles.para.iter().filter(|s| !s.hidden).map(|s| (s.name.clone(), style_look(w, &s.name))).collect();
     let ctx = ui.ctx().clone();
-    widgets::popup(ui, &resp, "w-pop-pstyle", |ui| {
+    let pid = ui.make_persistent_id("w-pop-pstyle");
+    widgets::popup_at(ui, &resp, pid, resp.clicked() || open_now, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
         ui.set_width(width.max(220.0));
         egui::ScrollArea::vertical().max_height(360.0).auto_shrink([true, true]).show(ui, |ui| {
             for (name, (size, bold, italic)) in &names {

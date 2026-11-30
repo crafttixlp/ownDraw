@@ -5,11 +5,20 @@
 //! Aufbau siehe `docs/ownwrite.md`.
 
 pub mod access;
+pub mod bidi;
 pub mod mailout;
 pub mod abstracts;
+pub mod barcode;
+pub mod chart;
+pub mod clipart;
+pub mod gfx;
+
+pub mod qr;
 pub mod cond;
+pub mod crypt;
 pub mod edit;
 pub mod fields;
+pub mod fill;
 pub mod find;
 pub mod fonts;
 pub mod forms;
@@ -17,6 +26,7 @@ pub mod frames;
 pub mod imgfx;
 pub mod index;
 pub mod io;
+pub mod grammar;
 pub mod lang;
 pub mod layout;
 pub mod lists;
@@ -32,15 +42,19 @@ pub mod printing;
 pub mod props;
 pub mod redact;
 pub mod render;
+pub mod shapes;
 pub mod richtext;
 pub mod stats;
 pub mod style;
 pub mod styleops;
 pub mod table;
 pub mod templates;
+pub mod thes;
 pub mod track;
 
 pub use layout::{Cx, Engine, Layout};
+pub use chart::{ChartOpts, DataLabel, LegendPos, Stack};
+pub use fill::{Fill, FillImageMode, FillKind, GradKind, HatchKind};
 pub use model::*;
 pub use props::*;
 pub use style::StyleSheet;

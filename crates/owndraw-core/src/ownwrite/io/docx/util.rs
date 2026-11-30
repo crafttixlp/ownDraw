@@ -556,3 +556,113 @@ pub fn ext_of(name: &str) -> String {
         _ => "png".into(),
     }
 }
+
+// ---------------------------------------------------------------- Flächen (Fill) ↔ Word
+
+use crate::ownwrite::fill::{Fill, FillKind, GradKind, HatchKind};
+
+/// `w:shd` (Muster, Vorder- und Hintergrundfarbe) → Fläche; `None` bei einfarbig/ohne Muster.
+pub fn shd_to_fill(val: &str, color: &str, fill: &str) -> Option<Fill> {
+    let fg = if color == "auto" || color.is_empty() { 0xFF000000 } else { color_from_hex(color) | 0xFF000000 };
+    let bg = if fill == "auto" || fill.is_empty() { 0 } else { color_from_hex(fill) | 0xFF000000 };
+    let hatch = |kind: HatchKind, angle: f32| Fill { kind: FillKind::Hatch, color: fg, color2: bg, hatch: kind, angle, hatch_gap: 3.0, ..Fill::default() };
+    let pct = |n: u32| {
+        let idx = if n <= 7 { 0 } else if n <= 15 { 1 } else if n <= 37 { 2 } else { 3 };
+        Fill { kind: FillKind::Pattern, color: fg, color2: bg, pattern: crate::ownwrite::fill::PATTERNS[idx].1, ..Fill::default() }
+    };
+    match val {
+        "" | "clear" | "solid" | "nil" => None,
+        "horzStripe" | "thinHorzStripe" => Some(hatch(HatchKind::Single, 0.0)),
+        "vertStripe" | "thinVertStripe" => Some(hatch(HatchKind::Single, 90.0)),
+        "diagStripe" | "thinDiagStripe" => Some(hatch(HatchKind::Single, 135.0)),
+        "reverseDiagStripe" | "thinReverseDiagStripe" => Some(hatch(HatchKind::Single, 45.0)),
+        "horzCross" | "thinHorzCross" => Some(hatch(HatchKind::Double, 0.0)),
+        "diagCross" | "thinDiagCross" => Some(hatch(HatchKind::Double, 45.0)),
+        v => v.strip_prefix("pct").and_then(|n| n.parse::<u32>().ok()).map(pct),
+    }
+}
+
+/// Fläche → Werte für `w:shd` (Muster, Vordergrund, Hintergrund) – nur so weit Word es kennt, sonst ungefähre Farbe.
+pub fn fill_to_shd(f: &Fill) -> (&'static str, String, String) {
+    let col = |c: u32| if c >> 24 == 0 { "auto".to_string() } else { hex6(c) };
+    match f.kind {
+        FillKind::Pattern => {
+            let on = f.pattern.count_ones();
+            let v = if on <= 4 { "pct5" } else if on <= 10 { "pct10" } else if on <= 20 { "pct25" } else { "pct50" };
+            (v, col(f.color), col(f.color2))
+        }
+        FillKind::Hatch => {
+            let a = f.angle.rem_euclid(180.0);
+            let v = match f.hatch {
+                HatchKind::Single => {
+                    if a < 22.5 || a >= 157.5 { "thinHorzStripe" } else if (67.5..112.5).contains(&a) { "thinVertStripe" } else if a < 90.0 { "thinReverseDiagStripe" } else { "thinDiagStripe" }
+                }
+                HatchKind::Double => {
+                    if a < 22.5 || a >= 157.5 || (67.5..112.5).contains(&a) { "thinHorzCross" } else { "thinDiagCross" }
+                }
+                HatchKind::Triple => "thinDiagCross",
+            };
+            (v, col(f.color), col(f.color2))
+        }
+        _ => ("clear", "auto".to_string(), col(f.approx())),
+    }
+}
+
+/// DrawingML-Füllung (`a:solidFill`, `a:gradFill`, `a:pattFill`) für eine Fläche; Bilder werden zur ungefähren Farbe.
+pub fn fill_dml(f: &Fill, extra_alpha: u8) -> String {
+    let clr = |c: u32, alpha: u32| {
+        let a = ((c >> 24) * alpha / 255).min(255);
+        if a >= 255 {
+            format!(r#"<a:srgbClr val="{}"/>"#, hex6(c))
+        } else {
+            format!(r#"<a:srgbClr val="{}"><a:alpha val="{}"/></a:srgbClr>"#, hex6(c), a * 100000 / 255)
+        }
+    };
+    let ea = extra_alpha as u32;
+    match f.kind {
+        FillKind::Gradient => {
+            let a0 = f.alpha_at(0.0) * ea / 255;
+            let a1 = f.alpha_at(1.0) * ea / 255;
+            let c0 = (f.color & 0x00FF_FFFF) | (a0.min(255) << 24);
+            let c1 = (f.color2 & 0x00FF_FFFF) | (a1.min(255) << 24);
+            let stops = match f.grad {
+                GradKind::Axial => format!(r#"<a:gs pos="0">{}</a:gs><a:gs pos="50000">{}</a:gs><a:gs pos="100000">{}</a:gs>"#, clr(c0, 255), clr(c1, 255), clr(c0, 255)),
+                GradKind::Linear => format!(r#"<a:gs pos="0">{}</a:gs><a:gs pos="100000">{}</a:gs>"#, clr(c0, 255), clr(c1, 255)),
+                // „von“ = Rand, „nach“ = Mitte: in DrawingML läuft pos 0 von der Mitte nach außen
+                _ => format!(r#"<a:gs pos="0">{}</a:gs><a:gs pos="100000">{}</a:gs>"#, clr(c1, 255), clr(c0, 255)),
+            };
+            let geo = match f.grad {
+                GradKind::Linear | GradKind::Axial => {
+                    // 0° = nach unten (DrawingML: 90° = nach unten, im Uhrzeigersinn)
+                    let ang = ((f.angle + 90.0).rem_euclid(360.0) * 60000.0).round() as i64;
+                    format!(r#"<a:lin ang="{ang}" scaled="0"/>"#)
+                }
+                g => {
+                    let path = if g == GradKind::Square { "rect" } else { "circle" };
+                    let (cx, cy) = ((f.cx.clamp(0.0, 100.0) * 1000.0) as i64, (f.cy.clamp(0.0, 100.0) * 1000.0) as i64);
+                    format!(r#"<a:path path="{path}"><a:fillToRect l="{cx}" t="{cy}" r="{}" b="{}"/></a:path>"#, 100000 - cx, 100000 - cy)
+                }
+            };
+            format!(r#"<a:gradFill rotWithShape="1"><a:gsLst>{stops}</a:gsLst>{geo}</a:gradFill>"#)
+        }
+        FillKind::Pattern | FillKind::Hatch => {
+            let (v, fg, bg) = fill_to_shd(f);
+            let prst = match v {
+                "pct5" => "pct5",
+                "pct10" => "pct10",
+                "pct25" => "pct25",
+                "thinHorzStripe" => "narHorz",
+                "thinVertStripe" => "narVert",
+                "thinReverseDiagStripe" => "ltUpDiag",
+                "thinDiagStripe" => "ltDnDiag",
+                "thinHorzCross" => "smGrid",
+                "thinDiagCross" => "smCheck",
+                _ => "pct50",
+            };
+            let fgc = if fg == "auto" { "000000".to_string() } else { fg };
+            let bgc = if bg == "auto" { "FFFFFF".to_string() } else { bg };
+            format!(r#"<a:pattFill prst="{prst}"><a:fgClr><a:srgbClr val="{fgc}"/></a:fgClr><a:bgClr><a:srgbClr val="{bgc}"/></a:bgClr></a:pattFill>"#)
+        }
+        _ => format!("<a:solidFill>{}</a:solidFill>", clr(f.approx(), ea)),
+    }
+}

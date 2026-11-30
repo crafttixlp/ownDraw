@@ -3,6 +3,20 @@
 
 use crate::ownwrite::props::NumKind;
 
+/// Attribut `od:ow-fill` für eine erweiterte Fläche (leer, wenn keine gesetzt ist).
+pub fn fill_attr(f: &crate::ownwrite::fill::Fill) -> String {
+    if f.is_set() {
+        format!(" od:ow-fill=\"{}\"", esc(&serde_json::to_string(f).unwrap_or_default()))
+    } else {
+        String::new()
+    }
+}
+
+/// Erweiterte Fläche aus dem Wert von `od:ow-fill`.
+pub fn fill_from(j: Option<&str>) -> crate::ownwrite::fill::Fill {
+    j.and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default()
+}
+
 /// 1 cm in pt (wie im Modell).
 pub const CM: f32 = 28.3465;
 

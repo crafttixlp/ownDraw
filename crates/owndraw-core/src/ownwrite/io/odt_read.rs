@@ -65,6 +65,8 @@ pub(super) struct Rd<'a> {
     pub list_seen: HashSet<String>,
     pub user_fields: Vec<(String, String)>,
     pub cur_link: String,
+    /// Verkettete Textrahmen: Rahmen → Name des Folgerahmens (`draw:chain-next-name`).
+    pub chains: Vec<(u32, String)>,
     pub depth: usize,
     pub extra: Option<serde_json::Value>,
 }
@@ -186,6 +188,7 @@ impl<'a> Rd<'a> {
             list_seen: HashSet::new(),
             user_fields: Vec::new(),
             cur_link: String::new(),
+            chains: Vec::new(),
             depth: 0,
             extra: None,
         }
@@ -414,7 +417,7 @@ impl<'a> Rd<'a> {
                         _ => builtin().para_style(&name).map(|s| s.cat).unwrap_or(StyleCat::Custom),
                     };
                     let user = !builtin_names.contains(&name);
-                    let st = ParaStyle { name: name.clone(), parent, next, c, p, cat, user, hidden: false };
+                    let st = ParaStyle { name: name.clone(), parent, next, c, p, cat, user, hidden: false, auto_update: at(node, "auto-update") == Some("true"), conds: at(node, "conds").and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default() };
                     match self.doc.styles.para.iter().position(|s| s.name == name) {
                         Some(i) => self.doc.styles.para[i] = st,
                         None => self.doc.styles.para.push(st),
@@ -427,7 +430,7 @@ impl<'a> Rd<'a> {
                     }
                     let c = child(node, "text-properties").map(|t| char_props(t, &self.fonts)).unwrap_or_default();
                     let parent = at(node, "parent-style-name").filter(|x| !x.is_empty()).map(|x| self.map_style(Fam::Char, "text", x)).unwrap_or_default();
-                    let st = CharStyle { name: name.clone(), parent, c, user: !builtin_chr.contains(&name), hidden: false };
+                    let st = CharStyle { name: name.clone(), parent, c, user: !builtin_chr.contains(&name), hidden: false, auto_update: at(node, "auto-update") == Some("true") };
                     match self.doc.styles.chr.iter().position(|s| s.name == name) {
                         Some(i) => self.doc.styles.chr[i] = st,
                         None => self.doc.styles.chr.push(st),
@@ -442,7 +445,7 @@ impl<'a> Rd<'a> {
                     let mut f = Frame::default();
                     f.anchor = Anchor::Para;
                     self.graphic_props(&ch, &mut f);
-                    let st = FrameStyle { name: name.clone(), anchor: f.anchor, wrap: f.wrap, halign: f.halign, valign: f.valign, margin: f.margin, borders: f.borders, bg: f.bg, user: builtin().frame_style(&name).is_none() };
+                    let st = FrameStyle { name: name.clone(), anchor: f.anchor, wrap: f.wrap, halign: f.halign, valign: f.valign, margin: f.margin, borders: f.borders, bg: f.bg, user: builtin().frame_style(&name).is_none(), x: f.x, y: f.y, parent: at(node, "frame-parent").map(|x| self.map_style(Fam::Frame, "graphic", x)).filter(|x| *x != name).unwrap_or_default(), own: at(node, "frame-own").and_then(|v| v.parse::<u16>().ok()).unwrap_or(0).min(FS_ALL), hidden: at(node, "frame-hidden") == Some("true") };
                     match self.doc.styles.frame.iter().position(|s| s.name == name) {
                         Some(i) => self.doc.styles.frame[i] = st,
                         None => self.doc.styles.frame.push(st),
@@ -553,6 +556,28 @@ impl<'a> Rd<'a> {
                         s.start = v + 1;
                     }
                     s.per_page = !end && at(n, "start-numbering-at") == Some("page");
+                    s.per_chapter = at(n, "start-numbering-at") == Some("chapter");
+                    if !end {
+                        s.at_end = at(n, "footnotes-position") == Some("document");
+                        if s.at_end {
+                            s.per_page = false;
+                        }
+                    }
+                    if let Some(m) = at(n, "master-page-name").filter(|m| !m.is_empty()) {
+                        s.page_style = self.map_page(m);
+                    }
+                    let notice = |tag: &str| n.children().find(|c| c.is_element() && c.tag_name().name() == tag).map(|c| c.descendants().filter(|d| d.is_text()).filter_map(|d| d.text()).collect::<String>());
+                    let fwd = notice("note-continuation-notice-forward");
+                    let back = notice("note-continuation-notice-backward");
+                    if fwd.is_some() || back.is_some() {
+                        s.cont_on = true;
+                        if let Some(t) = fwd.filter(|t| !t.trim().is_empty()) {
+                            s.cont_end = t;
+                        }
+                        if let Some(t) = back.filter(|t| !t.trim().is_empty()) {
+                            s.cont_start = t;
+                        }
+                    }
                     if let Some(x) = at(n, "default-style-name") {
                         s.para_style = self.map_style(Fam::Para, "paragraph", x);
                     }
@@ -657,6 +682,9 @@ impl<'a> Rd<'a> {
                 p.mt = at_len(pl, "margin-top").unwrap_or(p.mt);
                 p.mb = at_len(pl, "margin-bottom").unwrap_or(p.mb);
                 p.gutter = at_len(pl, "margin-gutter").unwrap_or(0.0);
+                if let Some(t) = at(pl, "paper-tray-name") {
+                    p.tray = t.to_string();
+                }
                 if at(pl, "gutter-pos") == Some("top") {
                     p.gutter_pos = GutterPos::Top;
                 }
@@ -673,6 +701,7 @@ impl<'a> Rd<'a> {
                     }
                 }
                 p.bg = at(pl, "background-color").and_then(color).unwrap_or(0);
+                p.fill = fill_from(at(pl, "ow-fill"));
                 p.borders = borders(&pl).unwrap_or_default();
                 if let Some(c) = child(pl, "columns") {
                     p.cols = columns(c);
@@ -694,6 +723,9 @@ impl<'a> Rd<'a> {
                 }
                 if let Some(h) = at_len(pl, "footnote-max-height") {
                     p.footnote.max_h = h;
+                }
+                if matches!(at(pl, "writing-mode"), Some("rl-tb" | "rl")) {
+                    p.dir = TextDir::Rtl;
                 }
                 if let Some(r) = at(pl, "register-truth-ref-style-name") {
                     p.register = true;
@@ -767,6 +799,7 @@ impl<'a> Rd<'a> {
             h.margin_l = at_len(pp, "margin-left").unwrap_or(0.0);
             h.margin_r = at_len(pp, "margin-right").unwrap_or(0.0);
             h.bg = at(pp, "background-color").and_then(color).unwrap_or(0);
+            h.fill = fill_from(at(pp, "ow-fill"));
             h.borders = borders(&pp).unwrap_or_default();
         }
         h
@@ -858,6 +891,17 @@ impl<'a> Rd<'a> {
 
     /// Letzte Arbeiten: Verweise, Vorlagen, erste Seitenvorlage, Zusatzdaten.
     fn finish(mut self) -> (Doc, Images) {
+        // Rahmenverkettung über die Namen auflösen
+        for (id, next) in std::mem::take(&mut self.chains) {
+            let target = self.doc.frames.iter().find(|(k, f)| **k != id && f.name == next && matches!(f.kind, FrameKind::Text { .. })).map(|(k, _)| *k);
+            if let Some(t) = target {
+                if crate::ownwrite::frames::can_chain(&self.doc, id, t).is_ok() {
+                    if let Some(f) = self.doc.frames.get_mut(&id) {
+                        f.next = t;
+                    }
+                }
+            }
+        }
         // Benutzerfelder
         for (name, value) in std::mem::take(&mut self.user_fields) {
             if !self.doc.user_fields.iter().any(|u| u.name == name) {
@@ -957,6 +1001,9 @@ impl<'a> Rd<'a> {
         }
         if let Some(v) = x.get("form").and_then(|v| serde_json::from_value::<FormSettings>(v.clone()).ok()) {
             self.doc.set.form = v;
+        }
+        if let Some(v) = x.get("bookmark_props").and_then(|v| serde_json::from_value::<std::collections::BTreeMap<String, BookmarkProps>>(v.clone()).ok()) {
+            self.doc.bookmark_props = v;
         }
     }
 }

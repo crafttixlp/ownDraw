@@ -277,12 +277,15 @@ pub struct BookmarkDlg {
     /// Ausblenden (mit Bedingung) für die gewählte bzw. neue Textmarke.
     hide: bool,
     cond: String,
+    /// Kennwort der gewählten Textmarke (zum Entsperren bzw. als altes Kennwort) und neues Kennwort.
+    pw: String,
+    new_pw: String,
 }
 
 impl BookmarkDlg {
     /// Liest die vorhandenen Textmarken.
     pub fn new(w: &mut Writer) -> BookmarkDlg {
-        let mut d = BookmarkDlg { name: String::new(), marks: Vec::new(), sel: None, filter: String::new(), hide: false, cond: String::new() };
+        let mut d = BookmarkDlg { name: String::new(), marks: Vec::new(), sel: None, filter: String::new(), hide: false, cond: String::new(), pw: String::new(), new_pw: String::new() };
         d.reload(w);
         d
     }
@@ -315,6 +318,8 @@ impl Dialog for BookmarkDlg {
         let mut sel = self.sel;
         let before = sel;
         let mut set_props = false;
+        let (mut set_pw, mut clear_pw) = (false, false);
+        let locked = cur.as_ref().is_some_and(|n| notes::bookmark_locked(&w.d, n));
         let r = widgets::Dlg::new("w-bookmark", "Textmarke").width(width(ctx, 540.0)).ok("Einfügen").cancel("Schließen").extra(&["Gehe zu", "Umbenennen", "Löschen"]).ok_enabled(ok).show(ctx, |ui| {
             widgets::group(ui, "Name", |ui| {
                 caption(ui, "Name der neuen Textmarke (oder neuer Name zum Umbenennen)");
@@ -334,6 +339,31 @@ impl Dialog for BookmarkDlg {
                     set_props = true;
                 }
             });
+            if cur.is_some() {
+                widgets::group(ui, "Kennwort", |ui| {
+                    if locked {
+                        caption(ui, "Diese Textmarke ist durch ein Kennwort geschützt: Löschen, Umbenennen und Ändern der Eigenschaften gehen nur mit Kennwort.");
+                    } else {
+                        caption(ui, "Ein Kennwort schützt die gewählte Textmarke vor Löschen, Umbenennen und Ändern der Eigenschaften.");
+                    }
+                    if locked {
+                        widgets::row(ui, "Kennwort", |ui| {
+                            ui.add(egui::TextEdit::singleline(&mut self.pw).password(true).desired_width(200.0));
+                        });
+                    }
+                    widgets::row(ui, if locked { "Neues Kennwort" } else { "Kennwort" }, |ui| {
+                        ui.add(egui::TextEdit::singleline(&mut self.new_pw).password(true).desired_width(200.0));
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(!self.new_pw.is_empty(), egui::Button::new(if locked { "Kennwort ändern" } else { "Kennwort setzen" })).clicked() {
+                            set_pw = true;
+                        }
+                        if locked && ui.button("Kennwort entfernen").clicked() {
+                            clear_pw = true;
+                        }
+                    });
+                });
+            }
         });
         self.sel = sel;
         if sel != before {
@@ -342,13 +372,32 @@ impl Dialog for BookmarkDlg {
                 let bp = w.d.bookmark_props.get(&m.name).cloned().unwrap_or_default();
                 self.hide = bp.hidden || !bp.cond.is_empty();
                 self.cond = bp.cond;
+                self.pw.clear();
+                self.new_pw.clear();
             }
+        }
+        if set_pw || clear_pw {
+            if let Some(n) = &cur {
+                let (old, new) = (self.pw.clone(), if clear_pw { String::new() } else { self.new_pw.clone() });
+                if w.apply(sh.now, |d| notes::set_bookmark_password(d, n, &old, &new)) {
+                    sh.toast(if new.is_empty() { "Kennwort entfernt" } else { "Kennwort gesetzt" });
+                    self.pw = new.clone();
+                    self.new_pw.clear();
+                } else {
+                    sh.toast("Falsches Kennwort.");
+                }
+            }
+            return true;
         }
         if set_props {
             if let Some(n) = &cur {
                 let (h, c) = (self.hide, if self.hide { self.cond.trim().to_string() } else { String::new() });
-                w.apply(sh.now, |d| notes::set_bookmark_props(d, n, h && c.is_empty(), &c));
-                sh.toast("Übernommen");
+                let pw = self.pw.clone();
+                if w.apply(sh.now, |d| notes::set_bookmark_props_checked(d, n, h && c.is_empty(), &c, &pw)) {
+                    sh.toast("Übernommen");
+                } else {
+                    sh.toast("Falsches Kennwort.");
+                }
             }
             return true;
         }
@@ -380,7 +429,10 @@ impl Dialog for BookmarkDlg {
                         }
                     }
                     1 => {
-                        if name.is_empty() || name == old || self.exists(&name) || !w.apply(sh.now, |d| notes::rename_bookmark(d, &old, &name)) {
+                        let pw = self.pw.clone();
+                        if !notes::bookmark_unlock(&w.d, &old, &pw) {
+                            sh.toast("Falsches Kennwort.");
+                        } else if name.is_empty() || name == old || self.exists(&name) || !w.apply(sh.now, |d| notes::rename_bookmark_checked(d, &old, &name, &pw)) {
                             sh.toast("Gib einen neuen, freien Namen ein.");
                         } else {
                             self.reload(w);
@@ -388,10 +440,15 @@ impl Dialog for BookmarkDlg {
                         }
                     }
                     _ => {
-                        w.apply(sh.now, |d| notes::remove_bookmark(d, &old));
-                        self.sel = None;
-                        self.name.clear();
-                        self.reload(w);
+                        let pw = self.pw.clone();
+                        if w.apply(sh.now, |d| notes::remove_bookmark_checked(d, &old, &pw)) {
+                            self.sel = None;
+                            self.name.clear();
+                            self.pw.clear();
+                            self.reload(w);
+                        } else {
+                            sh.toast("Falsches Kennwort.");
+                        }
                     }
                 }
                 true

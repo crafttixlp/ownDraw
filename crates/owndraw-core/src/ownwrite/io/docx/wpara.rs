@@ -98,6 +98,7 @@ fn prst_of(s: ShapeKind) -> &'static str {
         ShapeKind::Plus => "mathPlus",
         ShapeKind::Bracket => "bracketPair",
         ShapeKind::Brace => "bracePair",
+        ShapeKind::Std(s) => if s.def().ooxml.is_empty() { "rect" } else { s.def().ooxml },
     }
 }
 
@@ -205,7 +206,10 @@ impl W<'_> {
                 s.push_str("</w:pBdr>");
             }
         }
-        if let Some(bg) = pp.bg {
+        if let Some(f) = pp.fill.as_ref().filter(|f| f.is_set()) {
+            let (v, fg, bg) = fill_to_shd(f);
+            s.push_str(&format!(r#"<w:shd w:val="{v}" w:color="{fg}" w:fill="{bg}"/>"#));
+        } else if let Some(bg) = pp.bg {
             s.push_str(&format!(r#"<w:shd w:val="clear" w:color="auto" w:fill="{}"/>"#, if (bg >> 24) == 0 { "auto".to_string() } else { hex6(bg) }));
         }
         if let Some(tabs) = &pp.tabs {
@@ -233,6 +237,11 @@ impl W<'_> {
         }
         if let Some(h) = pp.hyphenate {
             s.push_str(&tog("suppressAutoHyphens", !h));
+        }
+        match pp.dir {
+            Some(TextDir::Rtl) => s.push_str(&tog("bidi", true)),
+            Some(TextDir::Ltr) => s.push_str(&tog("bidi", false)),
+            _ => {}
         }
         if let Some(v) = pp.snap_grid {
             s.push_str(&tog("snapToGrid", v));
@@ -616,7 +625,7 @@ impl W<'_> {
             Field::Stat(_) => "1".into(),
             Field::Chapter { .. } => String::new(),
             Field::Ref { target, show } => match (target, show) {
-                (_, RefShow::Page) => "1".into(),
+                (_, RefShow::Page | RefShow::PageStyle) => "1".into(),
                 (RefTarget::Bookmark(n), _) => self.bm_text.get(n).cloned().unwrap_or_default(),
                 (RefTarget::Para(i), _) => self.para_text.get(i).cloned().unwrap_or_default(),
                 (RefTarget::Note(_), _) => "1".into(),
@@ -696,7 +705,8 @@ impl W<'_> {
                     RefTarget::Note(i) => format!("_RefN{i}"),
                 };
                 let instr = match (target, show) {
-                    (_, RefShow::Page) => format!("PAGEREF {bm} \\h"),
+                    (_, RefShow::Page) => format!("PAGEREF {bm} \\h \\# \"0\""),
+                    (_, RefShow::PageStyle) => format!("PAGEREF {bm} \\h"),
                     (RefTarget::Note(_), _) => format!("NOTEREF {bm} \\h"),
                     (_, RefShow::Number) => format!("REF {bm} \\r \\h"),
                     (_, RefShow::NumberNoContext) => format!("REF {bm} \\n \\h"),
@@ -855,12 +865,23 @@ impl W<'_> {
         )
     }
 
-    fn wsp(&mut self, fr: &Frame, prst: &str, fill: u32, line: &str, story: u32, txbox: bool, ncols: u8) -> String {
-        let fillx = if (fill >> 24) == 0 { "<a:noFill/>".to_string() } else { solid(fill, fr.opacity) };
-        let txt = if story != 0 {
+    /// `link`: verkettete Textfelder – (Kennung der Kette, Stelle); Stelle 0 trägt den Text, die übrigen verweisen darauf.
+    #[allow(clippy::too_many_arguments)]
+    fn wsp(&mut self, fr: &Frame, prst: &str, fill: u32, line: &str, story: u32, txbox: bool, ncols: u8, link: Option<(u32, u32)>) -> String {
+        let fillx = if fr.fill.is_set() && !fr.fill.is_empty() {
+            fill_dml(&fr.fill, fr.opacity)
+        } else if (fill >> 24) == 0 {
+            "<a:noFill/>".to_string()
+        } else {
+            solid(fill, fr.opacity)
+        };
+        let txt = if let Some((lid, seq)) = link.filter(|l| l.1 > 0) {
+            format!(r#"<wps:linkedTxbx id="{lid}" seq="{seq}"/>"#)
+        } else if story != 0 {
             let mut inner = String::new();
             self.story_blocks(story, &mut inner);
-            format!("<wps:txbx><w:txbxContent>{inner}</w:txbxContent></wps:txbx>")
+            let idattr = link.map(|(lid, _)| format!(r#" id="{lid}""#)).unwrap_or_default();
+            format!("<wps:txbx{idattr}><w:txbxContent>{inner}</w:txbxContent></wps:txbx>")
         } else {
             String::new()
         };
@@ -950,11 +971,15 @@ impl W<'_> {
             },
             FrameKind::Text { story, cols } => {
                 let line = Self::border_line(fr);
-                self.wsp(fr, "rect", fr.bg, &line, *story, true, cols.n)
+                // Verkettung: Kennung = Nummer der Kette (Kopfrahmen), Stelle in der Kette
+                let head = crate::ownwrite::frames::chain_head(doc, id);
+                let chain = crate::ownwrite::frames::chain_of(doc, head);
+                let link = if chain.len() > 1 { chain.iter().position(|x| *x == id).map(|k| ((head % 8_000_000).max(1), k as u32)) } else { None };
+                self.wsp(fr, "rect", fr.bg, &line, *story, true, cols.n, link)
             }
             FrameKind::Shape { shape, fill, stroke, sw, story } => {
                 let line = ln_xml(*stroke, *sw, BorderStyle::Solid);
-                self.wsp(fr, prst_of(*shape), *fill, &line, *story, *story != 0, 1)
+                self.wsp(fr, prst_of(*shape), *fill, &line, *story, *story != 0, 1, None)
             }
             _ => match super::object_png(doc, fr, self.imgs) {
                 Some(png) => {
@@ -970,7 +995,7 @@ impl W<'_> {
 
     /// Graues Rechteck für Objekte ohne Bild.
     fn placeholder(&mut self, fr: &Frame) -> String {
-        self.wsp(fr, "rect", 0xFFD9D9D9, &ln_xml(0xFF808080, 0.75, BorderStyle::Solid), 0, false, 1)
+        self.wsp(fr, "rect", 0xFFD9D9D9, &ln_xml(0xFF808080, 0.75, BorderStyle::Solid), 0, false, 1, None)
     }
 
     // ------------------------------------------------------------ Tabellen
@@ -1079,7 +1104,10 @@ impl W<'_> {
                 } else {
                     self.style_bg(t, r)
                 };
-                if (bg >> 24) != 0 {
+                if cp.fill.is_set() {
+                    let (v, fg, bgc) = fill_to_shd(&cp.fill);
+                    tc.push_str(&format!(r#"<w:shd w:val="{v}" w:color="{fg}" w:fill="{bgc}"/>"#));
+                } else if (bg >> 24) != 0 {
                     tc.push_str(&format!(r#"<w:shd w:val="clear" w:color="auto" w:fill="{}"/>"#, hex6(bg)));
                 }
                 tc.push_str(&format!(r#"<w:tcMar><w:top w:w="{}" w:type="dxa"/><w:left w:w="{}" w:type="dxa"/><w:bottom w:w="{}" w:type="dxa"/><w:right w:w="{}" w:type="dxa"/></w:tcMar>"#, tw(cp.pad[2]), tw(cp.pad[0]), tw(cp.pad[3]), tw(cp.pad[1])));

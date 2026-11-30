@@ -6,7 +6,7 @@ use crate::style::{self, c, fs, pal, sp};
 use crate::ui::ownwrite::widgets::{self, Done};
 use crate::ui::ownwrite::{Dialog, Writer};
 use egui::{pos2, vec2, Rect, Stroke, Ui};
-use owndraw_core::ownwrite::{lists, Align, Borders, Break, DropCap, LineSpacing, ParaFmt, ParaProps, Tab, TabKind};
+use owndraw_core::ownwrite::{lists, Align, Borders, Break, DropCap, LineSpacing, ParaFmt, ParaProps, Tab, TabKind, TextDir};
 
 /// Namen der Absatz-Karten (Reihenfolge = `para_card`).
 pub const PARA_TABS: [&str; 8] = ["Einzüge und Abstände", "Ausrichtung", "Textfluss", "Gliederung und Liste", "Tabulatoren", "Initialen", "Umrandung", "Fläche"];
@@ -185,14 +185,20 @@ pub fn para_card(ui: &mut Ui, card: usize, ed: &mut Ed<ParaProps>, names: &Names
         }
         1 => {
             widgets::group(ui, "Ausrichtung", |ui| {
-                fld!(ed, align, Align::Left, |v| widgets::seg(ui, &mut v, &[(Align::Left, "Links"), (Align::Center, "Zentriert"), (Align::Right, "Rechts"), (Align::Justify, "Blocksatz")]));
+                // in Absätzen von rechts nach links heißt „links“ Anfang (rechter Rand) und „rechts“ Ende
+                let rtl = ed.cur.dir == Some(TextDir::Rtl);
+                let (l0, r0) = if rtl { ("Anfang", "Ende") } else { ("Links", "Rechts") };
+                fld!(ed, align, Align::Left, |v| widgets::seg(ui, &mut v, &[(Align::Left, l0), (Align::Center, "Zentriert"), (Align::Right, r0), (Align::Justify, "Blocksatz")]));
                 ui.add_enabled_ui(ed.cur.align == Some(Align::Justify), |ui| {
                     widgets::row(ui, "Letzte Zeile", |ui| fld!(ed, align_last, Align::Left, |v| widgets::combo(ui, "pd-alast", &mut v, &[(Align::Left, "Links"), (Align::Center, "Zentriert"), (Align::Justify, "Blocksatz")])));
                     ui.add_enabled_ui(ed.cur.align_last == Some(Align::Justify), |ui| {
                         flag!(ui, ed, justify_single, "Einzelnes Wort strecken");
                     });
                 });
-                super::unavailable(ui, "Text an Text senkrecht ausrichten");
+            });
+            widgets::group(ui, "Textrichtung", |ui| {
+                widgets::row(ui, "Textrichtung", |ui| fld!(ed, dir, TextDir::Inherit, |v| widgets::combo(ui, "pd-dir", &mut v, &[(TextDir::Inherit, "Einstellungen des übergeordneten Objekts verwenden"), (TextDir::Ltr, "Von links nach rechts"), (TextDir::Rtl, "Von rechts nach links")])));
+                widgets::hint(ui, "Von rechts nach links: für Hebräisch und Arabisch. Zahlen und lateinische Wörter behalten ihre Leserichtung; „Anfang“ und „Ende“ der Ausrichtung richten sich nach der Textrichtung.");
             });
             widgets::group(ui, "Eigenschaften", |ui| {
                 flag!(ui, ed, snap_grid, "Am Textgitter ausrichten (falls aktiviert)");
@@ -327,10 +333,14 @@ pub fn para_card(ui: &mut Ui, card: usize, ed: &mut Ed<ParaProps>, names: &Names
         }
         _ => {
             widgets::group(ui, "Hintergrund", |ui| {
-                let mut col = ed.cur.bg.filter(|b| *b != 0);
-                if widgets::color_grid(ui, "pd-bg", &mut col, "Keine Füllung") {
-                    ed.cur.bg = Some(col.unwrap_or(0));
-                    ed.set.bg = Some(col.unwrap_or(0));
+                let none = owndraw_core::ownwrite::Fill::default();
+                let mut f = owndraw_core::ownwrite::Fill::eff(ed.cur.bg.unwrap_or(0), ed.cur.fill.as_ref().unwrap_or(&none));
+                if widgets::fill_edit(ui, "pd-fill", &mut f, &names.imgs) {
+                    let (bg, fl) = f.store();
+                    ed.cur.bg = Some(bg);
+                    ed.set.bg = Some(bg);
+                    ed.cur.fill = Some(fl.clone());
+                    ed.set.fill = Some(fl);
                 }
             });
         }

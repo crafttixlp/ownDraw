@@ -57,6 +57,8 @@ pub enum Req {
     PickSave { purpose: PickPurpose, name: String, kind: FileKind },
     /// Neues Textdokument mit Inhalt (aus Dokumentvorlage, Umschlag, Etiketten) im Standard-Ort anlegen und öffnen.
     NewText(Box<Document>),
+    /// Zu einem anderen offenen Textdokument wechseln (Fenster-Menü, Navigator).
+    SwitchDoc(usize),
 }
 
 /// Von allen Bildschirmen gemeinsam genutzter Zustand.
@@ -113,6 +115,9 @@ pub struct App {
     back_screen: Screen,
     editor: Option<Editor>,
     writer: Option<Writer>,
+    /// Weitere geöffnete Textdokumente; an Stelle `at` steht `None` (das aktive in `writer`).
+    others: Vec<Option<Writer>>,
+    at: usize,
     start: StartState,
     tutorial: crate::ui::tutorial::TutorialState,
     recent: Recent,
@@ -146,6 +151,8 @@ impl App {
             back_screen: Screen::Start,
             editor: None,
             writer: None,
+            others: Vec::new(),
+            at: 0,
             start: StartState::default(),
             tutorial: Default::default(),
             recent,
@@ -193,12 +200,23 @@ impl App {
 
     /// Textdokument öffnen (schließt ein offenes Board/Dokument).
     fn enter_writer(&mut self, ctx: &egui::Context, w: Writer) {
-        if self.editor.is_some() || self.writer.is_some() {
+        if self.editor.is_some() {
             self.close_editor(ctx);
         }
         if let Some(f) = w.file().cloned().filter(Self::in_recent) {
             self.recent.add(Self::recent_writer(f, &w));
         }
+        // ein schon offenes Textdokument bleibt im Hintergrund erhalten (Fenster-Menü)
+        if let Some(mut old) = self.writer.take() {
+            old.flush(&mut self.sh);
+            if self.others.is_empty() {
+                self.others.push(None);
+                self.at = 0;
+            }
+            self.others[self.at] = Some(old);
+        }
+        self.others.push(None);
+        self.at = self.others.len() - 1;
         self.writer = Some(w);
         self.screen = Screen::Writer;
         self.title(ctx);
@@ -216,6 +234,14 @@ impl App {
             w.autosave.set_read_only(true);
             self.sh.toast_for(session::READ_ONLY_HINT, 7.0);
         }
+        // HTML-Dokument: Weblayout; Schreibschutz-Kennwort: nur lesen, bis das Kennwort eingegeben ist
+        if w.d.set.web_doc {
+            w.view.web = true;
+        }
+        if !w.d.set.modify_pw.is_empty() {
+            w.view.read_only = true;
+            self.sh.toast_for("Schreibgeschützt mit Kennwort. Zum Bearbeiten: Datei ▸ Eigenschaften ▸ Sicherheit.", 5.0);
+        }
         if save_now {
             w.autosave.mark_changed(self.sh.now);
             w.flush(&mut self.sh);
@@ -230,6 +256,48 @@ impl App {
         }
         if let Some(w) = self.writer.as_mut() {
             w.flush(&mut self.sh);
+        }
+        for w in self.others.iter_mut().flatten() {
+            w.flush(&mut self.sh);
+        }
+    }
+
+    /// Wechselt zum Textdokument Nummer `n` der Fensterliste.
+    fn switch_doc(&mut self, ctx: &egui::Context, n: usize) {
+        if n == self.at || n >= self.others.len() || self.writer.is_none() {
+            return;
+        }
+        let Some(next) = self.others[n].take() else { return };
+        if let Some(mut cur) = self.writer.take() {
+            cur.flush(&mut self.sh);
+            self.others[self.at] = Some(cur);
+        }
+        self.at = n;
+        self.writer = Some(next);
+        self.screen = Screen::Writer;
+        self.title(ctx);
+    }
+
+    /// Schließt nur das aktive Textdokument, wenn weitere offen sind; sonst wie `close_editor`.
+    fn back(&mut self, ctx: &egui::Context) {
+        if self.writer.is_some() && self.others.len() > 1 && self.editor.is_none() {
+            if let Some(mut w) = self.writer.take() {
+                w.flush(&mut self.sh);
+                if let Some(f) = w.file().cloned().filter(Self::in_recent) {
+                    self.recent.add(Self::recent_writer(f.clone(), &w));
+                    self.start.forget(&f);
+                }
+            }
+            self.others.remove(self.at);
+            self.at = self.at.min(self.others.len() - 1);
+            self.writer = self.others[self.at].take();
+            if self.others.len() == 1 && self.writer.is_some() {
+                self.others.clear();
+                self.at = 0;
+            }
+            self.title(ctx);
+        } else {
+            self.close_editor(ctx);
         }
     }
 
@@ -284,6 +352,14 @@ impl App {
                 self.start.forget(&f);
             }
         }
+        for mut w in std::mem::take(&mut self.others).into_iter().flatten() {
+            w.flush(&mut self.sh);
+            if let Some(f) = w.file().cloned().filter(Self::in_recent) {
+                self.recent.add(Self::recent_writer(f.clone(), &w));
+                self.start.forget(&f);
+            }
+        }
+        self.at = 0;
         // Liste der Server-Boards und Speicherplatz auffrischen
         {
             crate::net::refresh_boards();
@@ -307,12 +383,21 @@ impl App {
 
     /// Öffnet `.owndraw` oder importiert `.xopp`.
     pub fn open_ref(&mut self, ctx: &egui::Context, f: FileRef) {
+        self.open_ref_pw(ctx, f, String::new());
+    }
+
+    /// Wie [`Self::open_ref`], mit Kennwort für verschlüsselte Textdokumente (leer = keins).
+    fn open_ref_pw(&mut self, ctx: &egui::Context, f: FileRef, pw: String) {
         if self.editor.as_ref().and_then(|e| e.file()) == Some(&f) {
             self.screen = Screen::Editor;
             return;
         }
         if self.writer.as_ref().and_then(|w| w.file()) == Some(&f) {
             self.screen = Screen::Writer;
+            return;
+        }
+        if let Some(n) = self.others.iter().position(|o| o.as_ref().and_then(|w| w.file()) == Some(&f)) {
+            self.switch_doc(ctx, n);
             return;
         }
         // Fremde Textformate (Word, ODT, RTF, HTML, Markdown, Text) werden zu einem Textdokument
@@ -323,15 +408,28 @@ impl App {
             return;
         }
         let docx = docx.is_some();
+        // Verschlüsselte Datei: wird an Ort und Stelle (wieder verschlüsselt) weitergespeichert, keine Klartext-Kopie
+        let mut in_place: Option<crate::ui::ownwrite::files::TextFmt> = None;
         let opened = if docx {
             let name = f.display_name();
             let name = name[..name.len() - ext.len() - 1].to_string();
-            self.sh.platform.read(&f).map_err(|e| format!("Datei konnte nicht gelesen werden: {e}")).and_then(|b| crate::ui::ownwrite::files::doc_from_bytes(&b, &name, &ext).map_err(|e| format!("Die Datei konnte nicht geöffnet werden: {e}")))
+            self.sh.platform.read(&f).map_err(|e| format!("Datei konnte nicht gelesen werden: {e}")).and_then(|b| {
+                let r = crate::ui::ownwrite::files::doc_from_bytes_pw(&b, &name, &ext, &pw).map_err(|e| format!("Die Datei konnte nicht geöffnet werden: {e}"));
+                if r.is_ok() {
+                    in_place = crate::ui::ownwrite::files::native_fmt(&b, &ext);
+                }
+                r
+            })
         } else {
             session::open_document(&*self.sh.platform, &f)
         };
         let doc = match opened {
             Ok(d) => d,
+            Err(e) if docx && (e.contains(owndraw_core::ownwrite::io::encrypt::NEED_PASSWORD) || e.contains(owndraw_core::ownwrite::io::encrypt::WRONG_PASSWORD)) && !e.contains("nicht öffnen") => {
+                let error = if pw.is_empty() { String::new() } else { owndraw_core::ownwrite::io::encrypt::WRONG_PASSWORD.to_string() };
+                self.sh.dialog = Some(crate::ui::dialogs::Dialog::Password { file: f, text: String::new(), error, focus: true });
+                return;
+            }
             Err(e) => {
                 self.sh.toast_for(&e, 4.0);
                 if !self.sh.platform.exists(&f) {
@@ -341,6 +439,15 @@ impl App {
             }
         };
         let mut doc = doc;
+        if let Some(fmt) = in_place {
+            self.open_writer(ctx, doc, Some(f), false);
+            if let Some(w) = self.writer.as_mut() {
+                w.zu.sec.save_fmt = Some(fmt);
+                w.zu.sec.open_pw = pw;
+                self.sh.toast_for("Verschlüsselte Datei geöffnet. Änderungen werden wieder verschlüsselt in derselben Datei gespeichert.", 5.0);
+            }
+            return;
+        }
         if docx || FileKind::of_name(&f.display_name()) == FileKind::Xopp {
             // Xournal++-Import: Original bleibt unverändert; Autosave schreibt `<name>.owndraw` daneben
             // (oder direkt ins .xopp, wenn eingestellt).
@@ -536,7 +643,8 @@ impl App {
     fn handle_reqs(&mut self, ctx: &egui::Context) {
         for r in std::mem::take(&mut self.sh.reqs) {
             match r {
-                Req::Back => self.close_editor(ctx),
+                Req::Back => self.back(ctx),
+                Req::SwitchDoc(n) => self.switch_doc(ctx, n),
                 Req::OpenSettings => {
                     if self.screen != Screen::Settings {
                         self.back_screen = self.screen;
@@ -618,6 +726,7 @@ impl App {
                     e.apply_anim(a);
                 }
             }
+            Outcome::Password(f, pw) => self.open_ref_pw(ctx, f, pw),
         }
     }
 
@@ -809,6 +918,15 @@ impl App {
             if w.recent_docs != list {
                 w.recent_docs = list;
             }
+            let names: Vec<String> = if self.others.len() > 1 {
+                self.others.iter().enumerate().map(|(i, o)| if i == self.at { w.name().to_string() } else { o.as_ref().map(|x| x.name().to_string()).unwrap_or_default() }).collect()
+            } else {
+                vec![w.name().to_string()]
+            };
+            if w.cu.docs != names {
+                w.cu.docs = names;
+            }
+            w.cu.doc_at = if self.others.len() > 1 { self.at } else { 0 };
         }
         if let Some(w) = &self.writer {
             if let (AutosaveStatus::Saved(t), Some(f)) = (w.autosave.status(), w.file().filter(|f| Self::in_recent(f))) {

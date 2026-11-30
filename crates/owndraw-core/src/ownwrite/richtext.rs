@@ -123,6 +123,78 @@ pub fn plain_index(s: &str, i: usize) -> usize {
     n
 }
 
+/// Auszeichnung je Zeichen für Bearbeitungsfenster: Bit 0 fett, Bit 1 kursiv, Bit 2 unterstrichen.
+pub const FETT: u8 = 1;
+pub const KURSIV: u8 = 2;
+pub const UNTERSTRICHEN: u8 = 4;
+
+/// Zerlegt Text mit Marken in den reinen Text und die Auszeichnung je Zeichen.
+pub fn to_chars(s: &str) -> (String, Vec<u8>) {
+    let mut text = String::new();
+    let mut fm = Vec::new();
+    for p in parse(s) {
+        let f = (p.bold as u8) | ((p.italic as u8) << 1) | ((p.underline as u8) << 2);
+        for ch in p.text.chars() {
+            text.push(ch);
+            fm.push(f);
+        }
+    }
+    (text, fm)
+}
+
+/// Setzt reinen Text und Auszeichnung je Zeichen wieder zu Text mit Marken zusammen.
+pub fn from_chars(text: &str, fm: &[u8]) -> String {
+    let mut spans: Vec<Span> = Vec::new();
+    for (i, ch) in text.chars().enumerate() {
+        // Zeilenumbrüche tragen keine Auszeichnung, damit Marken nie über Zeilen reichen
+        let f = if ch == '\n' { 0 } else { fm.get(i).copied().unwrap_or(0) };
+        let (b, it, u) = (f & FETT != 0, f & KURSIV != 0, f & UNTERSTRICHEN != 0);
+        match spans.last_mut() {
+            Some(l) if l.bold == b && l.italic == it && l.underline == u => l.text.push(ch),
+            _ => spans.push(Span { text: ch.to_string(), bold: b, italic: it, underline: u }),
+        }
+    }
+    join(&spans)
+}
+
+/// Passt die Auszeichnung an eine Textänderung an (gemeinsamer Anfang und Ende bleiben, eingefügter Text erbt die
+/// Auszeichnung des Zeichens davor).
+pub fn adjust(old: &str, new: &str, fm: &[u8]) -> Vec<u8> {
+    let o: Vec<char> = old.chars().collect();
+    let n: Vec<char> = new.chars().collect();
+    let mut pre = 0;
+    while pre < o.len() && pre < n.len() && o[pre] == n[pre] {
+        pre += 1;
+    }
+    let mut suf = 0;
+    while suf < o.len() - pre && suf < n.len() - pre && o[o.len() - 1 - suf] == n[n.len() - 1 - suf] {
+        suf += 1;
+    }
+    let get = |i: usize| fm.get(i).copied().unwrap_or(0);
+    let inherit = if pre > 0 { get(pre - 1) } else { get(0) };
+    let mut out = Vec::with_capacity(n.len());
+    out.extend((0..pre).map(get));
+    out.extend(std::iter::repeat(inherit).take(n.len() - pre - suf));
+    out.extend((0..suf).map(|k| get(o.len() - suf + k)));
+    out
+}
+
+/// Schaltet ein Auszeichnungsbit für die Zeichen `a..b` um: Ist schon alles so ausgezeichnet, wird es entfernt.
+pub fn toggle_chars(fm: &mut [u8], a: usize, b: usize, bit: u8) {
+    let (a, b) = (a.min(b).min(fm.len()), a.max(b).min(fm.len()));
+    if a == b {
+        return;
+    }
+    let all = fm[a..b].iter().all(|f| f & bit != 0);
+    for f in &mut fm[a..b] {
+        if all {
+            *f &= !bit;
+        } else {
+            *f |= bit;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,5 +235,24 @@ mod tests {
         assert_eq!(toggle("abc", 5, 9, 0), "abc");
         assert_eq!(toggle("abc", 1, 1, 0), "abc");
         assert_eq!(toggle("äö", 0, 1, 2), "[u]ä[/u]ö");
+    }
+
+    #[test]
+    fn zeichenweise_auszeichnung() {
+        let (t, mut fm) = to_chars("ab [b]cd[/b] e");
+        assert_eq!(t, "ab cd e");
+        assert_eq!(fm.iter().filter(|f| **f == FETT).count(), 2);
+        toggle_chars(&mut fm, 0, 2, KURSIV);
+        assert_eq!(from_chars(&t, &fm), "[i]ab[/i] [b]cd[/b] e");
+        // Einfügen erbt die Auszeichnung des Zeichens davor
+        let neu = "ab cXd e";
+        let fm2 = adjust(&t, neu, &fm);
+        assert_eq!(fm2.len(), neu.chars().count());
+        assert_eq!(fm2[4], FETT);
+        // Löschen und beliebige Eingaben stürzen nicht ab
+        assert_eq!(adjust("abc", "", &[1, 1, 1]), Vec::<u8>::new());
+        assert_eq!(adjust("", "xy", &[]).len(), 2);
+        let mut leer: Vec<u8> = Vec::new();
+        toggle_chars(&mut leer, 3, 9, FETT);
     }
 }

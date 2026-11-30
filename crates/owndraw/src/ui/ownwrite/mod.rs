@@ -19,21 +19,25 @@
 pub mod auswahl;
 pub mod canvas;
 pub mod cmd;
+pub mod custom;
 pub mod demo;
 pub mod dialogs;
 pub mod exec;
 pub mod extra;
+pub mod fenster;
 pub mod files;
 pub mod icons;
 pub mod menubar;
 mod objgroup;
 pub mod ops;
 pub mod opts;
+pub mod poly;
 pub mod ruler;
 pub mod sidebar;
 pub mod statusbar;
 pub mod toolbar;
 pub mod widgets;
+pub mod ziehen;
 
 use crate::app::{PickPurpose, Shared};
 use crate::autosave::Autosave;
@@ -81,6 +85,8 @@ pub enum Deck {
     Changes,
     /// Designs (Farbpalette und Schriften).
     Design,
+    /// Datenquellen (eingebettete Seriendruck-Tabellen).
+    Data,
 }
 
 /// Symbolleisten.
@@ -102,10 +108,15 @@ pub enum Bar {
     TextObj = 10,
     Lists = 11,
     Align = 12,
+    #[allow(dead_code)]
+    Find = 13,
+    Fontwork = 14,
+    FormDesign = 15,
+    Redact = 16,
 }
 
 /// Anzahl der Leisten.
-pub const BARS: usize = 13;
+pub const BARS: usize = 17;
 
 /// Ansichtseinstellungen (Menü „Ansicht“).
 #[derive(Clone, Debug)]
@@ -162,7 +173,7 @@ pub struct View {
 
 impl Default for View {
     fn default() -> View {
-        View { zoom: 1.0, zoom_mode: ZoomMode::Manual, page_view: 0, web: false, bars: [true, true, true, true, false, false, false, false, false, false, false, false, false], statusbar: true, rulers: true, ruler_v: false, text_bounds: true, table_bounds: true, show_images: true, show_comments: true, marks: false, field_shading: true, field_names: false, hidden_paras: false, sidebar: false, deck: Deck::Props, fullscreen: false, preview: false, read_only: false, auto_spell: true, auto_correct: true, show_changes: true, spot_para: false, spot_char: false, page_cols: 0, hide_ws: false, web_w: 0.0, design: false, bookmarks: false }
+        View { zoom: 1.0, zoom_mode: ZoomMode::Manual, page_view: 0, web: false, bars: [true, true, true, true, false, false, false, false, false, false, false, false, false, false, false, false, false], statusbar: true, rulers: true, ruler_v: false, text_bounds: true, table_bounds: true, show_images: true, show_comments: true, marks: false, field_shading: true, field_names: false, hidden_paras: false, sidebar: false, deck: Deck::Props, fullscreen: false, preview: false, read_only: false, auto_spell: true, auto_correct: true, show_changes: true, spot_para: false, spot_char: false, page_cols: 0, hide_ws: false, web_w: 0.0, design: false, bookmarks: false }
     }
 }
 
@@ -271,6 +282,10 @@ pub struct CtlEdit {
     pub err: String,
     /// Angezeigter Monat im Kalender (Jahr, Monat 1..12).
     pub cal: (i32, u32),
+    /// Rich-Text-Inhaltssteuerelement: Bearbeitungspuffer mit Auszeichnung.
+    pub rich: Option<widgets::RichBuf>,
+    /// Tabellen-Steuerelement: Zeilen im Bearbeiten.
+    pub grid: Vec<Vec<String>>,
 }
 
 pub struct Writer {
@@ -301,6 +316,8 @@ pub struct Writer {
     pub group_open: u32,
     /// Bild für den Aufzählungspunkt, bis zum Bestätigen im Listendialog.
     pub bullet_img: Option<String>,
+    /// Gewählte Bilddatei für eine Bildfläche (Name im Bildordner), wird vom Flächen-Editor abgeholt.
+    pub fill_img: Option<String>,
     /// Wunsch-x für Pfeil hoch/runter.
     pub(crate) goal_x: Option<f32>,
     /// Format für den nächsten getippten Text (Fett ohne Auswahl usw.).
@@ -327,6 +344,8 @@ pub struct Writer {
     pub brush_multi: bool,
     /// Mit aufgenommene direkte Absatzeigenschaften (fehlt bei Strg = nur Zeichen).
     pub brush_para: Option<ParaProps>,
+    /// „Verketten“ aktiv: Quellrahmen; der nächste Klick auf einen Textrahmen verkettet.
+    pub(crate) chain_from: Option<u32>,
 
     // ---- Ansicht ----
     pub view: View,
@@ -345,10 +364,19 @@ pub struct Writer {
     pub author: String,
     /// Seriendruck-Vorschau: gezeigter Datensatz.
     pub merge_row: Option<usize>,
+    /// Datensatz-Navigationsleiste im Formular: Nummer des gezeigten Datensatzes (`None` = Leiste aus).
+    pub form_rec: Option<usize>,
     /// Form, die als Nächstes auf der Seite aufgezogen wird („Rahmen aufziehen“, Formen).
     pub draw_tool: Option<ops::DrawTool>,
+    /// Polygon/Kurve im Entstehen: Knoten in Seitenkoordinaten (pt) und Seite.
+    pub poly: Vec<owndraw_core::ownwrite::gfx::PathNode>,
+    pub poly_page: usize,
+    /// „Punkte bearbeiten“: Rahmen und gewählter Knoten.
+    pub edit_pts: Option<(u32, usize)>,
     /// Eigene Ersetzungen der AutoKorrektur (Kürzel, Ersatz); `None` = noch nicht aus den Einstellungen gelesen.
     pub ac_user: Option<Vec<(String, String)>>,
+    /// Eigene Ersetzungen je Sprache: (Sprachcode, Kürzel, Ersatz).
+    pub ac_lang: Vec<(String, String, String)>,
     /// Persönliche Einstellungen (Optionen, ausgeblendete Knöpfe, Tastenkürzel).
     pub opts: opts::Opts,
     /// Eingeklappte Kapitel: Blockindizes der Überschriften im Haupttext (nur Bildschirm).
@@ -414,6 +442,12 @@ pub struct Writer {
     pub side: sidebar::State,
     pub menu: menubar::State,
     pub rulers: ruler::State,
+    /// Anpassung (Aufzeichnung, Fensterliste, Kommentar-Bearbeitung).
+    pub cu: custom::State,
+    /// Zweite Ansicht desselben Dokuments (geteilt nebeneinander).
+    pub pane: Option<Box<fenster::Pane>>,
+    /// Die aktive Ansicht sitzt rechts (nach Klick in die zweite Ansicht).
+    pub pane_flip: bool,
 }
 
 impl Writer {
@@ -443,6 +477,7 @@ impl Writer {
             frame_extra: Vec::new(),
             group_open: 0,
             bullet_img: None,
+            fill_img: None,
             goal_x: None,
             pend: None,
             sel_mode: 0,
@@ -456,6 +491,7 @@ impl Writer {
             brush: None,
             brush_multi: false,
             brush_para: None,
+            chain_from: None,
             view: View::default(),
             find: Find::default(),
             geo: Geo::default(),
@@ -466,8 +502,13 @@ impl Writer {
             dlg: None,
             author: "Ich".into(),
             merge_row: None,
+            form_rec: None,
             draw_tool: None,
+            poly: Vec::new(),
+            poly_page: 0,
+            edit_pts: None,
             ac_user: None,
+            ac_lang: Vec::new(),
             opts: Default::default(),
             folds: Vec::new(),
             whats_this: false,
@@ -504,6 +545,9 @@ impl Writer {
             side: Default::default(),
             menu: Default::default(),
             rulers: Default::default(),
+            cu: Default::default(),
+            pane: None,
+            pane_flip: false,
         }
     }
 
@@ -534,6 +578,9 @@ impl Writer {
             field_names: self.view.field_names,
             merge_row: self.merge_row,
             user: self.opts.user.sender_parts(),
+            collapse_spacing: !self.opts.compat.add_spacing,
+            keep_top_space: self.opts.compat.top_spacing,
+            tabs_from_margin: !self.opts.compat.tabs_relative,
             ..Cx::default()
         }
     }
@@ -563,6 +610,11 @@ impl Writer {
         let mut d = self.doc.clone();
         let td = self.d.clone();
         let cx = self.cx();
+        // Nach „Speichern unter“ bzw. bei verschlüsselt geöffneten Dateien: im fremden Format weiterspeichern
+        if let Some(f) = self.zu.sec.save_fmt {
+            let (xo, pw, name) = (self.zu.xo.clone(), self.zu.sec.open_pw.clone(), self.doc.meta.name.clone());
+            return crate::autosave::Job(Box::new(move || files::encode_doc(&td, &d.images.files, f, &name, &xo, &pw).unwrap_or_default()));
+        }
         // Vorschaubild und JSON entstehen im Hintergrund
         crate::autosave::Job(Box::new(move || {
             let lay = owndraw_core::ownwrite::layout::layout(&td, &cx);
@@ -774,10 +826,30 @@ impl Writer {
         if fresh && !self.read_only() && self.demo_cmds.is_empty() && self.opts.fonts.iter().any(|f| !f.name.trim().is_empty() || f.size > 0.0) {
             self.apply_base_fonts(sh.now);
         }
+        // verknüpfte Bilder neu lesen (nicht im Schreibschutz und nicht in Vorführungen)
+        if !self.read_only() && self.demo_cmds.is_empty() && self.d.frames.values().any(|f| matches!(&f.kind, owndraw_core::ownwrite::FrameKind::Image(im) if !im.src.is_empty())) {
+            let (ok, bad) = files::update_links(self, sh);
+            if bad > 0 {
+                sh.toast(&format!("{bad} verknüpfte Bilder nicht lesbar – das eingebettete Bild wird gezeigt."));
+            }
+            let _ = ok;
+        }
         self.tip_due = self.opts.tip_start && self.demo_cmds.is_empty() && self.demo_side.is_none() && !self.read_only();
         self.view.sidebar = self.demo_side.unwrap_or(!narrow(ctx) && ctx.content_rect().width() >= 1100.0);
+        let demo = !self.demo_cmds.is_empty();
         for c in std::mem::take(&mut self.demo_cmds) {
             self.run(c, sh, ctx);
+        }
+        if !std::mem::replace(&mut self.cu.opened, true) && !self.read_only() {
+            custom::fire(self, custom::Event::Open, sh, ctx);
+        }
+        // Formular: im Entwurfsmodus öffnen bzw. gleich zum ersten Steuerelement
+        if !demo {
+            if self.d.set.form.open_design {
+                self.view.design = true;
+            } else if self.d.set.form.auto_focus && !self.read_only() {
+                canvas::forms::focus_first(self);
+            }
         }
     }
 
@@ -788,12 +860,32 @@ impl Writer {
         self.start(sh, &ctx);
         self.tick(sh);
         self.tick_tables(sh.now);
+        // Bilder des Dokuments für den Flächen-Editor bereitstellen (nur bei Änderung neu kopieren)
+        {
+            let sig = (self.doc.images.files.len(), self.doc.images.files.values().map(|b| b.len()).sum::<usize>());
+            let key = egui::Id::new("w-doc-images-sig");
+            if ctx.data(|d| d.get_temp::<(usize, usize)>(key)) != Some(sig) {
+                ctx.data_mut(|d| {
+                    d.insert_temp(key, sig);
+                    d.insert_temp(egui::Id::new("w-doc-images"), std::sync::Arc::new(self.doc.images.files.clone()));
+                });
+            }
+        }
+        // Bildfläche: Dateiwunsch des Flächen-Editors an die Shell, gewählten Namen zurückgeben
+        if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new("w-fill-img-pick"))).unwrap_or(false) {
+            sh.reqs.push(crate::app::Req::PickOpen { purpose: crate::app::PickPurpose::Writer(files::Pick::FillImage), kinds: vec![FileKind::Image] });
+        }
+        if let Some(n) = self.fill_img.take() {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("w-fill-img-new"), n));
+        }
         if let Some(t) = self.notice.take() {
             sh.toast(&t);
         }
         if self.ac_user.is_none() {
             self.ac_user = Some(dialogs::format::autocorrect_entries(sh));
+            self.ac_lang = dialogs::format::autocorrect_lang_entries(sh);
             self.ac = dialogs::format::autocorrect_opts(sh);
+            dialogs::tools::load_spell_settings(sh);
         }
         if self.dlg.is_none() && self.palette.is_none() && self.rename.is_none() {
             exec::shortcuts(self, &ctx, sh);
@@ -816,7 +908,7 @@ impl Writer {
         }
         let p = crate::style::pal();
         let desk = if p.dark { 0xFF1B1C20 } else { 0xFFEEF0F4 };
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(crate::style::c(desk))).show(ui, |ui| canvas::show(self, ui, sh));
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(crate::style::c(desk))).show(ui, |ui| fenster::central(self, ui, sh));
         menubar::palette(self, &ctx, sh);
         if std::mem::take(&mut self.tip_due) && self.dlg.is_none() {
             self.tip = Some(dialogs::tools::tip_card(self));
@@ -835,6 +927,7 @@ impl Writer {
         if self.pending_save.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
+        ziehen::finish(self, &ctx, sh);
         dialogs::insert::auto_caption(self, sh);
         if let Some(m) = self.prot_hint.take() {
             sh.toast_for(&m, 3.5);

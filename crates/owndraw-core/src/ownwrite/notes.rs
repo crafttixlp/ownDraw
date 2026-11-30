@@ -429,13 +429,68 @@ pub fn rename_bookmark(doc: &mut Doc, old: &str, new: &str) -> bool {
     true
 }
 
-/// Setzt „Ausblenden“ und die Bedingung einer Textmarke (beides leer/aus = Eigenschaften entfernen).
+/// Setzt „Ausblenden“ und die Bedingung einer Textmarke (beides leer/aus und ohne Kennwort = Eigenschaften entfernen).
+/// Ein gesetztes Kennwort bleibt erhalten.
 pub fn set_bookmark_props(doc: &mut Doc, name: &str, hidden: bool, cond: &str) {
-    if !hidden && cond.trim().is_empty() {
+    let password = doc.bookmark_props.get(name).map(|p| p.password.clone()).unwrap_or_default();
+    if !hidden && cond.trim().is_empty() && password.is_empty() {
         doc.bookmark_props.remove(name);
     } else {
-        doc.bookmark_props.insert(name.to_string(), BookmarkProps { hidden, cond: cond.trim().to_string() });
+        doc.bookmark_props.insert(name.to_string(), BookmarkProps { hidden, cond: cond.trim().to_string(), password });
     }
+}
+
+/// Hat die Textmarke ein Kennwort?
+pub fn bookmark_locked(doc: &Doc, name: &str) -> bool {
+    doc.bookmark_props.get(name).is_some_and(|p| !p.password.is_empty())
+}
+
+/// Stimmt `pw` für die Textmarke? Ohne Kennwort immer.
+pub fn bookmark_unlock(doc: &Doc, name: &str, pw: &str) -> bool {
+    match doc.bookmark_props.get(name) {
+        Some(p) if !p.password.is_empty() => p.password == crate::office::objects::protect_hash(pw),
+        _ => true,
+    }
+}
+
+/// Setzt oder ändert das Kennwort einer Textmarke (der Hash entsteht wie beim Bereichsschutz). Ist schon eines gesetzt,
+/// muss `old` stimmen. `new` leer = Kennwort entfernen. Rückgabe: `false` bei falschem altem Kennwort oder unbekannter
+/// Textmarke.
+pub fn set_bookmark_password(doc: &mut Doc, name: &str, old: &str, new: &str) -> bool {
+    if !has_bookmark(doc, name) || !bookmark_unlock(doc, name, old) {
+        return false;
+    }
+    let mut bp = doc.bookmark_props.get(name).cloned().unwrap_or_default();
+    bp.password = if new.is_empty() { String::new() } else { crate::office::objects::protect_hash(new) };
+    if !bp.hidden && bp.cond.is_empty() && bp.password.is_empty() {
+        doc.bookmark_props.remove(name);
+    } else {
+        doc.bookmark_props.insert(name.to_string(), bp);
+    }
+    true
+}
+
+/// Wie [`remove_bookmark`], aber nur mit richtigem Kennwort (bei Textmarken ohne Kennwort immer).
+pub fn remove_bookmark_checked(doc: &mut Doc, name: &str, pw: &str) -> bool {
+    if !bookmark_unlock(doc, name, pw) {
+        return false;
+    }
+    doc.bookmark_props.remove(name);
+    remove_bookmark(doc, name)
+}
+
+/// Wie [`rename_bookmark`], aber nur mit richtigem Kennwort; das Kennwort zieht mit.
+pub fn rename_bookmark_checked(doc: &mut Doc, old: &str, new: &str, pw: &str) -> bool {
+    bookmark_unlock(doc, old, pw) && rename_bookmark(doc, old, new)
+}
+
+/// Wie [`set_bookmark_props`], aber nur mit richtigem Kennwort.
+pub fn set_bookmark_props_checked(doc: &mut Doc, name: &str, hidden: bool, cond: &str, pw: &str) -> bool {
+    if !bookmark_unlock(doc, name, pw) {
+        return false;
+    }
+    set_bookmark_props(doc, name, hidden, cond);
+    true
 }
 
 /// Ziel eines Dokument-Links: „#Textmarke“, „#|Überschrift“ (Text einer Überschrift im Haupttext) oder „#p<Kennung>“
@@ -750,6 +805,56 @@ pub fn set_footer_on(doc: &mut Doc, page_style: &str, on: bool) {
     }
 }
 
+/// Lage der Spalten (Anfang, Breite) in einer Breite `w` – wie im Satz (Mindestbreite 20 pt, Abstand notfalls kleiner).
+pub fn column_spans(c: &Columns, w: f32) -> Vec<(f32, f32)> {
+    let n = (c.n as usize).max(1);
+    let w = if w.is_finite() { w.max(1.0) } else { 1.0 };
+    let mut gap = if c.gap.is_finite() { c.gap.max(0.0) } else { 0.0 };
+    if n > 1 && gap * (n - 1) as f32 > w - 20.0 * n as f32 {
+        gap = ((w - 20.0 * n as f32) / (n - 1) as f32).max(0.0);
+    }
+    let avail = (w - gap * (n - 1) as f32).max(1.0);
+    let ok = c.widths.len() == n && c.widths.iter().all(|v| v.is_finite() && *v > 0.0);
+    let sum: f32 = if ok { c.widths.iter().sum() } else { n as f32 };
+    let mut x = 0.0;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let cw = (avail * if ok { c.widths[i] } else { 1.0 } / sum).max(20.0);
+        out.push((x, cw));
+        x += cw + gap;
+    }
+    out
+}
+
+/// Spaltengrenzen (Mitte des Abstands) relativ zum Anfang der Breite `w`.
+pub fn column_edges(c: &Columns, w: f32) -> Vec<f32> {
+    let sp = column_spans(c, w);
+    sp.windows(2).map(|p| (p[0].0 + p[0].1 + p[1].0) / 2.0).collect()
+}
+
+/// Verschiebt die Grenze `edge` (zwischen Spalte `edge` und `edge + 1`) um `dx` pt; die beiden Nachbarspalten
+/// tauschen Breite, jede bleibt mindestens 20 pt breit. Die Breiten werden danach als eigene Anteile gespeichert.
+pub fn move_column_edge(c: &mut Columns, w: f32, edge: usize, dx: f32) -> bool {
+    let n = (c.n as usize).max(1);
+    if n < 2 || edge + 1 >= n || !dx.is_finite() || dx.abs() < 1e-4 {
+        return false;
+    }
+    let mut ws: Vec<f32> = column_spans(c, w).iter().map(|s| s.1).collect();
+    let pair = ws[edge] + ws[edge + 1];
+    if pair < 40.0 {
+        return false;
+    }
+    let a = (ws[edge] + dx).clamp(20.0, pair - 20.0);
+    if (a - ws[edge]).abs() < 1e-4 {
+        return false;
+    }
+    ws[edge] = a;
+    ws[edge + 1] = pair - a;
+    let sum: f32 = ws.iter().sum();
+    c.widths = ws.iter().map(|x| x / sum.max(1.0)).collect();
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -763,6 +868,35 @@ mod tests {
 
     fn txt(d: &Doc, b: usize) -> String {
         d.body().para(b).unwrap().text().replace(OBJ, "#")
+    }
+
+    #[test]
+    fn textmarke_mit_kennwort() {
+        let mut d = Doc::new();
+        d.story_mut(BODY).para_mut(0).unwrap().insert(0, "Text", &Attr::default());
+        assert!(insert_bookmark(&mut d, Pos::new(BODY, 0, 0), Pos::new(BODY, 0, 4), "marke"));
+        assert!(!bookmark_locked(&d, "marke"));
+        assert!(set_bookmark_password(&mut d, "marke", "", "geheim"));
+        assert!(bookmark_locked(&d, "marke"));
+        assert!(!bookmark_unlock(&d, "marke", "falsch"));
+        assert!(bookmark_unlock(&d, "marke", "geheim"));
+        // ohne Kennwort geht nichts
+        assert!(!rename_bookmark_checked(&mut d, "marke", "neu", "falsch"));
+        assert!(!remove_bookmark_checked(&mut d, "marke", ""));
+        assert!(!set_bookmark_props_checked(&mut d, "marke", true, "", "x"));
+        assert!(has_bookmark(&d, "marke"));
+        // Eigenschaften ändern behält das Kennwort, Umbenennen zieht es mit
+        assert!(set_bookmark_props_checked(&mut d, "marke", true, "", "geheim"));
+        assert!(bookmark_locked(&d, "marke"));
+        assert!(rename_bookmark_checked(&mut d, "marke", "neu", "geheim"));
+        assert!(bookmark_locked(&d, "neu") && !bookmark_locked(&d, "marke"));
+        // falsches altes Kennwort ändert nichts; richtiges entfernt es
+        assert!(!set_bookmark_password(&mut d, "neu", "x", ""));
+        assert!(set_bookmark_password(&mut d, "neu", "geheim", ""));
+        assert!(!bookmark_locked(&d, "neu"));
+        assert!(remove_bookmark_checked(&mut d, "neu", ""));
+        assert!(!has_bookmark(&d, "neu"));
+        assert!(!set_bookmark_password(&mut d, "weg", "", "x"));
     }
 
     #[test]
@@ -1124,5 +1258,25 @@ mod tests {
         assert_eq!(protected_changed(&d, &e, Pos::new(ns, 0, 0)), Some(7));
         d.sections.get_mut(&7).unwrap().protect = false;
         assert_eq!(protected_changed(&d, &b, Pos::body(1, 0)), None);
+    }
+
+    #[test]
+    fn spaltengrenze_verschieben() {
+        let mut c = Columns { n: 2, gap: 20.0, ..Columns::default() };
+        let e = column_edges(&c, 420.0);
+        assert_eq!(e.len(), 1);
+        assert!((e[0] - 210.0).abs() < 0.01, "{e:?}");
+        assert!(move_column_edge(&mut c, 420.0, 0, 50.0));
+        let sp = column_spans(&c, 420.0);
+        assert!((sp[0].1 - 250.0).abs() < 0.1 && (sp[1].1 - 150.0).abs() < 0.1, "{sp:?}");
+        // nicht über die Mindestbreite hinaus
+        assert!(move_column_edge(&mut c, 420.0, 0, 1e6));
+        assert!((column_spans(&c, 420.0)[1].1 - 20.0).abs() < 0.1);
+        assert!(!move_column_edge(&mut c, 420.0, 0, 1e6));
+        assert!(!move_column_edge(&mut c, 420.0, 5, 10.0));
+        assert!(!move_column_edge(&mut c, f32::NAN, 0, f32::NAN));
+        let mut eins = Columns::default();
+        assert!(!move_column_edge(&mut eins, 400.0, 0, 10.0));
+        assert!(column_edges(&eins, 400.0).is_empty());
     }
 }

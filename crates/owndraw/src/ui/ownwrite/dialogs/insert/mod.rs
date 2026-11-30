@@ -35,6 +35,13 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
             }
         },
         Cmd::Comment => Some(Box::new(notes::CommentDlg::new(w, sh, false))),
+        Cmd::CommentEdit => match w.cur_comment() {
+            Some(_) => Some(Box::new(notes::CommentDlg::new(w, sh, false))),
+            None => {
+                sh.toast("Hier steht kein Kommentar.");
+                None
+            }
+        },
         Cmd::CommentReply => match w.cur_comment() {
             Some(_) => Some(Box::new(notes::CommentDlg::new(w, sh, true))),
             None => {

@@ -73,6 +73,32 @@ pub(super) fn plain_text(n: N) -> String {
     out.join("\n")
 }
 
+/// Wie [`plain_text`], aber Fett, Kursiv und Unterstrichen bleiben als Marken erhalten (Kommentare).
+pub(super) fn marked_text(n: N) -> String {
+    use crate::ownwrite::richtext::{join, Span};
+    let on = |r: N, tag: &str| r.children().find(|x| x.is_element() && x.tag_name().name() == "rPr").and_then(|pr| pr.children().find(|x| x.is_element() && x.tag_name().name() == tag)).is_some_and(|e| !matches!(wa(e, "val"), Some("0" | "false" | "none")));
+    let mut out: Vec<String> = Vec::new();
+    for p in n.descendants().filter(|d| d.is_element() && d.tag_name().name() == "p") {
+        let mut spans: Vec<Span> = Vec::new();
+        for r in p.children().filter(|d| d.is_element() && d.tag_name().name() == "r") {
+            let mut s = String::new();
+            for d in r.children().filter(|d| d.is_element()) {
+                match d.tag_name().name() {
+                    "t" | "delText" => s.push_str(d.text().unwrap_or("")),
+                    "tab" => s.push('\t'),
+                    "br" | "cr" => s.push('\n'),
+                    _ => {}
+                }
+            }
+            if !s.is_empty() {
+                spans.push(Span { text: s, bold: on(r, "b"), italic: on(r, "i"), underline: on(r, "u") });
+            }
+        }
+        out.push(join(&spans));
+    }
+    out.join("\n")
+}
+
 fn font_ours(name: &str) -> String {
     match Family::ALL.iter().find(|f| f.export_name().eq_ignore_ascii_case(name.trim())) {
         Some(f) => f.name().to_string(),
@@ -172,6 +198,7 @@ pub(super) struct SectInfo {
     pub ml: f32,
     pub mr: f32,
     pub gutter: f32,
+    pub tray: String,
     pub hdr_d: f32,
     pub ftr_d: f32,
     pub cols: Columns,
@@ -552,6 +579,18 @@ impl<'a> R<'a> {
                     }
                     _ => {}
                 },
+                "eastAsianLayout" => {
+                    if truthy(wa(c, "combine")) {
+                        p.two_lines = Some(true);
+                        p.two_brackets = Some(match wa(c, "combineBrackets") {
+                            Some("round") => 1,
+                            Some("square") => 2,
+                            Some("angle") => 3,
+                            Some("curly") => 4,
+                            _ => 0,
+                        });
+                    }
+                }
                 "color" => p.color = self.color_of(c),
                 "spacing" => p.spacing = an(c, "val").map(|t| pt_of_tw(t).clamp(-100.0, 400.0)),
                 "w" => p.scale_w = an(c, "val").map(|w| (w as f32).clamp(1.0, 600.0)),
@@ -621,6 +660,7 @@ impl<'a> R<'a> {
         for c in n.children().filter(|c| c.is_element()) {
             let v = wa(c, "val");
             match c.tag_name().name() {
+                "bidi" => p.dir = Some(if matches!(v, Some("0" | "false" | "off")) { TextDir::Ltr } else { TextDir::Rtl }),
                 "jc" => {
                     p.align = Some(match v {
                         Some("center") => Align::Center,
@@ -687,6 +727,9 @@ impl<'a> R<'a> {
                 "shd" => {
                     if let Some(f) = wa(c, "fill") {
                         p.bg = Some(if f == "auto" { 0 } else { color_from_hex(f) });
+                    }
+                    if let Some(fl) = shd_to_fill(wa(c, "val").unwrap_or(""), wa(c, "color").unwrap_or("auto"), wa(c, "fill").unwrap_or("auto")) {
+                        p.fill = Some(fl);
                     }
                 }
                 "pBdr" => {
@@ -898,7 +941,7 @@ impl<'a> R<'a> {
                     let next = cv(*s, "next").and_then(|n| self.pstyle.get(n)).cloned().filter(|n| *n != name).unwrap_or_default();
                     let builtin = builtin();
                     let b = builtin.para_style(&name);
-                    let st = ParaStyle { name: name.clone(), parent, next, c, p, cat: b.map(|b| b.cat).unwrap_or(StyleCat::Custom), user: b.is_none(), hidden: false };
+                    let st = ParaStyle { name: name.clone(), parent, next, c, p, cat: b.map(|b| b.cat).unwrap_or(StyleCat::Custom), user: b.is_none(), hidden: false, auto_update: false, conds: Vec::new() };
                     match self.doc.styles.para.iter_mut().find(|x| x.name == name) {
                         Some(x) => *x = st,
                         None => self.doc.styles.para.push(st),
@@ -915,7 +958,7 @@ impl<'a> R<'a> {
                     let c = ch(*s, "rPr").map(|r| self.rpr(r)).unwrap_or_default();
                     let parent = based.and_then(|b| self.cstyle.get(b)).cloned().filter(|b| *b != name).unwrap_or_default();
                     let builtin = builtin();
-                    let st = CharStyle { name: name.clone(), parent, c, user: builtin.char_style(&name).is_none(), hidden: false };
+                    let st = CharStyle { name: name.clone(), parent, c, user: builtin.char_style(&name).is_none(), hidden: false, auto_update: false };
                     match self.doc.styles.chr.iter_mut().find(|x| x.name == name) {
                         Some(x) => *x = st,
                         None => self.doc.styles.chr.push(st),
@@ -1164,6 +1207,10 @@ impl<'a> R<'a> {
             if let Some(n) = ch(r, tag) {
                 let ns = note_settings(n);
                 self.apply_note_settings(end, ns);
+                if !end && cv(n, "pos") == Some("docEnd") {
+                    self.doc.set.footnotes.at_end = true;
+                    self.doc.set.footnotes.per_page = false;
+                }
             }
         }
     }
@@ -1262,7 +1309,7 @@ impl<'a> R<'a> {
         for c in d.root_element().children().filter(|n| n.is_element() && n.tag_name().name() == "comment") {
             let Some(wid) = wa(c, "id") else { continue };
             let pid = c.children().filter(|p| p.is_element() && p.tag_name().name() == "p").last().and_then(|p| wa(p, "paraId")).map(String::from);
-            raws.push(Raw { wid: wid.to_string(), author: wa(c, "author").unwrap_or("").to_string(), time: iso(wa(c, "date").unwrap_or("")), text: plain_text(c), pid });
+            raws.push(Raw { wid: wid.to_string(), author: wa(c, "author").unwrap_or("").to_string(), time: iso(wa(c, "date").unwrap_or("")), text: marked_text(c), pid });
         }
         let by_pid: HashMap<String, usize> = raws.iter().enumerate().filter_map(|(i, r)| r.pid.clone().map(|p| (p, i))).collect();
         let parent_of = |i: usize| -> Option<usize> { raws[i].pid.as_ref().and_then(|p| ext.get(p)).and_then(|(par, _)| par.as_ref()).and_then(|p| by_pid.get(p)).copied().filter(|j| *j != i) };
@@ -1962,6 +2009,11 @@ impl<'a> R<'a> {
                     if let Some(s) = wa_shd(p) {
                         shd = Some(s);
                     }
+                    if let Some(sh) = ch(p, "shd") {
+                        if let Some(fl) = shd_to_fill(wa(sh, "val").unwrap_or(""), wa(sh, "color").unwrap_or("auto"), wa(sh, "fill").unwrap_or("auto")) {
+                            cp.fill = fl;
+                        }
+                    }
                     if let Some(m) = ch(p, "tcMar") {
                         pad = Some(mar_of(m, cell_mar));
                     }
@@ -2281,6 +2333,11 @@ impl<'a> R<'a> {
             s.ftr_d = g("footer", s.ftr_d);
             s.gutter = g("gutter", 0.0);
         }
+        if let Some(ps) = ch(sp, "paperSrc") {
+            if let Some(n) = wa(ps, "first").or_else(|| wa(ps, "other")).and_then(|v| v.trim().parse::<u32>().ok()) {
+                s.tray = format!("Schacht {n}");
+            }
+        }
         if let Some(c) = ch(sp, "cols") {
             let n = an(c, "num").unwrap_or(1.0).clamp(1.0, 12.0) as u8;
             let gap = an(c, "space").map(pt_of_tw).unwrap_or(35.4);
@@ -2396,7 +2453,7 @@ impl<'a> R<'a> {
     }
 
     fn page_props(&mut self, s: &SectInfo, hdr: &[Option<String>; 3], ftr: &[Option<String>; 3]) -> PageProps {
-        let mut p = PageProps { w: s.w, h: s.h, ml: s.ml, mr: s.mr, gutter: s.gutter, num: s.num.clone(), borders: s.borders, cols: s.cols.clone(), bg: self.bg, ..Default::default() };
+        let mut p = PageProps { w: s.w, h: s.h, ml: s.ml, mr: s.mr, gutter: s.gutter, tray: s.tray.clone(), num: s.num.clone(), borders: s.borders, cols: s.cols.clone(), bg: self.bg, ..Default::default() };
         if self.mirror {
             p.layout = PageLayout::Mirrored;
         }
@@ -2765,5 +2822,6 @@ pub(super) fn import(bytes: &[u8]) -> Result<(Doc, Images), String> {
     }
     let mut r = R::new(zip);
     r.run_import()?;
+    r.resolve_linked_txbx();
     Ok((r.doc, r.imgs))
 }

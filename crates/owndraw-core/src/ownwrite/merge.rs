@@ -47,6 +47,23 @@ impl MergeData {
         let head = rows.remove(0).into_iter().map(|h| h.trim().to_string()).collect();
         MergeData { head, rows, ..MergeData::default() }
     }
+    /// Behält nur die Datensätze im Bereich `range` (1-basiert, einschließlich) und nicht ausgeschlossene; `skip` wird danach
+    /// geleert. Ohne Bereich zählen alle.
+    pub fn select(&mut self, range: Option<(usize, usize)>) {
+        let (a, b) = match range {
+            Some((a, b)) => (a.max(1) - 1, b.min(self.rows.len())),
+            None => (0, self.rows.len()),
+        };
+        let skip = std::mem::take(&mut self.skip);
+        let rows = std::mem::take(&mut self.rows);
+        self.rows = rows.into_iter().enumerate().filter(|(i, _)| *i >= a && *i < b && !skip.contains(i)).map(|(_, r)| r).collect();
+    }
+
+    /// Anzahl der Datensätze ohne die ausgeschlossenen.
+    pub fn active_count(&self) -> usize {
+        (0..self.rows.len()).filter(|i| !self.skip.contains(i)).count()
+    }
+
     /// Wert in Datensatz `row` und Spalte `name` (Groß-/Kleinschreibung egal, Leerraum außen entfernt).
     pub fn value(&self, row: usize, name: &str) -> Option<&str> {
         let c = self.head.iter().position(|h| h.eq_ignore_ascii_case(name.trim()))?;
@@ -275,6 +292,14 @@ pub fn copy_body(base: &mut Doc, copy: &Doc) -> Vec<Block> {
 /// Alle Datensätze hintereinander, je mit Seitenumbruch und neu beginnender Seitennummer (Kennungen von Stories,
 /// Rahmen und Noten je Kopie neu vergeben). Ohne Datensätze: ein Dokument mit leeren Feldern.
 pub fn merge_all(doc: &Doc) -> Doc {
+    // ausgeschlossene Empfänger fallen weg
+    if doc.merge.as_ref().is_some_and(|m| !m.skip.is_empty()) {
+        let mut d = doc.clone();
+        if let Some(m) = d.merge.as_mut() {
+            m.select(None);
+        }
+        return merge_all(&d);
+    }
     let n = doc.merge.as_ref().map(|m| m.rows.len()).unwrap_or(0);
     if n == 0 {
         return merge_row(doc, usize::MAX);
@@ -289,6 +314,125 @@ pub fn merge_all(doc: &Doc) -> Doc {
         i = next.max(i + 1);
     }
     out
+}
+
+// ---------------------------------------------------------------- Layout: Adressblock und Anrede im Brief
+
+/// Absatzvorlage der Zeilen des Adressblocks.
+pub const ADDR_STYLE: &str = "Empfänger";
+/// Name des Seriendruckfelds der Briefanrede (siehe `mailout::add_salutation`).
+pub const GREETING_FIELD: &str = "Briefanrede";
+
+/// Block im Brief, den der Serienbrief-Assistent im Schritt „Layout“ verschiebt und ausrichtet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockKind {
+    /// Anschrift: aufeinanderfolgende Absätze der Vorlage „Empfänger“ mit Seriendruckfeldern.
+    Address,
+    /// Briefanrede: Absatz mit dem Feld „Briefanrede“.
+    Greeting,
+}
+
+fn para_has_merge(p: &Para, name: Option<&str>) -> bool {
+    p.runs.iter().any(|r| match &r.a.inl {
+        Some(Inline::Field(Field::Merge { name: n })) => name.is_none_or(|w| n.eq_ignore_ascii_case(w)),
+        _ => false,
+    })
+}
+
+fn in_block(b: &Block, kind: BlockKind) -> bool {
+    match (b.as_para(), kind) {
+        (Some(p), BlockKind::Address) => p.style == ADDR_STYLE && para_has_merge(p, None),
+        (Some(p), BlockKind::Greeting) => para_has_merge(p, Some(GREETING_FIELD)),
+        _ => false,
+    }
+}
+
+/// Lage des Blocks im Haupttext: (erster Blockindex, Anzahl Absätze).
+pub fn find_block(doc: &Doc, kind: BlockKind) -> Option<(usize, usize)> {
+    let blocks = &doc.stories.get(&BODY)?.blocks;
+    let first = blocks.iter().position(|b| in_block(b, kind))?;
+    let n = blocks[first..].iter().take_while(|b| in_block(b, kind)).count();
+    Some((first, n))
+}
+
+fn block_paras(lines: &[Vec<String>], kind: BlockKind) -> Vec<Para> {
+    match kind {
+        BlockKind::Address => lines
+            .iter()
+            .filter(|l| !l.is_empty())
+            .map(|l| {
+                let mut p = Para::with_text(ADDR_STYLE, "");
+                for (i, f) in l.iter().enumerate() {
+                    if i > 0 {
+                        let o = p.len();
+                        p.insert(o, " ", &Attr::default());
+                    }
+                    let o = p.len();
+                    p.insert_inline(o, Inline::Field(Field::Merge { name: f.clone() }), &Attr::default());
+                }
+                p
+            })
+            .collect(),
+        BlockKind::Greeting => {
+            let mut p = Para::with_text("Standard", "");
+            p.p.space_after = Some(12.0);
+            p.insert_inline(0, Inline::Field(Field::Merge { name: GREETING_FIELD.into() }), &Attr::default());
+            vec![p]
+        }
+    }
+}
+
+/// Setzt den Block neu ein (ein vorhandener fällt weg) vor Block `at` des Haupttexts (Zählung vor dem Entfernen,
+/// darüber hinaus = am Ende). `lines` sind die Feldnamen je Zeile (Adressblock) und werden bei der Anrede nicht gebraucht.
+/// Liefert den Index des ersten eingefügten Absatzes.
+pub fn insert_block(doc: &mut Doc, kind: BlockKind, lines: &[Vec<String>], at: usize) -> usize {
+    let at = remove_block(doc, kind, at);
+    let paras = block_paras(lines, kind);
+    let Some(st) = doc.stories.get_mut(&BODY) else { return 0 };
+    let at = at.min(st.blocks.len());
+    for (i, p) in paras.into_iter().enumerate() {
+        st.blocks.insert(at + i, Block::para(p));
+    }
+    st.fix();
+    at
+}
+
+/// Entfernt den Block (falls vorhanden) und liefert `at` für den kleineren Haupttext.
+fn remove_block(doc: &mut Doc, kind: BlockKind, at: usize) -> usize {
+    let Some((first, n)) = find_block(doc, kind) else { return at };
+    let Some(st) = doc.stories.get_mut(&BODY) else { return at };
+    st.blocks.drain(first..(first + n).min(st.blocks.len()));
+    if st.blocks.is_empty() {
+        st.blocks.push(Block::para(Para::default()));
+    }
+    if at > first { at.saturating_sub(n) } else { at }
+}
+
+/// Verschiebt den vorhandenen Block vor Block `at` (Zählung vor dem Verschieben). Rückgabe: neuer erster Blockindex.
+pub fn move_block(doc: &mut Doc, kind: BlockKind, at: usize) -> Option<usize> {
+    let (first, n) = find_block(doc, kind)?;
+    let st = doc.stories.get_mut(&BODY)?;
+    let moved: Vec<Block> = st.blocks.drain(first..(first + n).min(st.blocks.len())).collect();
+    let at = if at > first { at.saturating_sub(n) } else { at }.min(st.blocks.len());
+    for (i, b) in moved.into_iter().enumerate() {
+        st.blocks.insert(at + i, b);
+    }
+    st.fix();
+    Some(at)
+}
+
+/// Richtet den Block aus (Anrede/Adresse links, mittig, rechts). Rückgabe: Anzahl geänderter Absätze.
+pub fn align_block(doc: &mut Doc, kind: BlockKind, align: Align) -> usize {
+    let Some((first, n)) = find_block(doc, kind) else { return 0 };
+    let Some(st) = doc.stories.get_mut(&BODY) else { return 0 };
+    let mut k = 0;
+    for b in first..first + n {
+        if let Some(p) = st.para_mut(b) {
+            p.p.align = Some(align);
+            k += 1;
+        }
+    }
+    k
 }
 
 // ---------------------------------------------------------------- Umschlag und Etiketten
@@ -337,6 +481,145 @@ pub fn envelope(sender: &str, recipient: &str) -> Doc {
     }
     d.stories.insert(BODY, Story::from_paras(paras));
     d
+}
+
+/// Angaben für einen Briefumschlag (Format, Lage der Anschriften, Einzug in den Drucker).
+#[derive(Clone, Debug, PartialEq)]
+pub struct EnvelopeSpec {
+    pub sender: String,
+    pub recipient: String,
+    /// Größe des Umschlags (Breite, Höhe) in pt.
+    pub size: (f32, f32),
+    /// Lage der Anschriften vom linken und oberen Rand (pt).
+    pub snd_pos: (f32, f32),
+    pub rec_pos: (f32, f32),
+    /// Reiter „Drucker“: Drehung beim Einzug (0, 90, 180, 270), Versatz nach rechts/unten (pt) und Papierschacht.
+    pub feed_rot: u16,
+    pub feed_dx: f32,
+    pub feed_dy: f32,
+    pub tray: String,
+}
+
+impl Default for EnvelopeSpec {
+    fn default() -> Self {
+        let mm = 72.0 / 25.4;
+        let size = (220.0 * mm, 110.0 * mm);
+        EnvelopeSpec { sender: String::new(), recipient: String::new(), size, snd_pos: (CM, CM), rec_pos: (size.0 * 0.48, size.1 * 0.5), feed_rot: 0, feed_dx: 0.0, feed_dy: 0.0, tray: String::new() }
+    }
+}
+
+/// Das Umschlag-Dokument (eine Seite mit Seitenvorlage „Umschlag“) nach den Angaben.
+pub fn envelope_doc(s: &EnvelopeSpec) -> Doc {
+    let mut d = envelope(&s.sender, &s.recipient);
+    if let Some(ps) = d.styles.page_style_mut("Umschlag") {
+        ps.p.w = s.size.0.clamp(72.0, 5000.0);
+        ps.p.h = s.size.1.clamp(72.0, 5000.0);
+        ps.p.ml = s.snd_pos.0;
+        ps.p.mt = s.snd_pos.1;
+        ps.p.mr = CM;
+        ps.p.mb = CM;
+        ps.p.feed_rot = match s.feed_rot % 360 {
+            90 => 90,
+            180 => 180,
+            270 => 270,
+            _ => 0,
+        };
+        ps.p.feed_dx = if s.feed_dx.is_finite() { s.feed_dx } else { 0.0 };
+        ps.p.feed_dy = if s.feed_dy.is_finite() { s.feed_dy } else { 0.0 };
+        ps.p.tray = s.tray.clone();
+    }
+    set_para_style(&mut d, "Empfänger", &|st| st.p.indent_left = Some((s.rec_pos.0 - s.snd_pos.0).max(0.0)));
+    let n_snd = s.sender.lines().filter(|l| !l.trim().is_empty()).count();
+    let sb = (s.rec_pos.1 - s.snd_pos.1 - n_snd as f32 * 11.0).max(0.0);
+    for b in &mut d.story_mut(BODY).blocks {
+        if let Block::Para(p) = b {
+            if p.style == "Empfänger" {
+                std::sync::Arc::make_mut(p).p.space_before = Some(sb);
+                break;
+            }
+        }
+    }
+    d
+}
+
+/// Vorlagen der eingefügten Umschlagseite (eigene Namen, damit „Empfänger“ des Briefs unberührt bleibt).
+const ENV_SND: &str = "Umschlag Absender";
+const ENV_REC: &str = "Umschlag Empfänger";
+
+/// Setzt den Briefumschlag als erste Seite in das Dokument, mit eigener Seitenvorlage „Umschlag“ (Größe, Ränder, Einzug in
+/// den Drucker). Der bisherige Anfang beginnt danach auf einer neuen Seite mit der bisherigen ersten Seitenvorlage. Ein schon
+/// eingefügter Umschlag wird ersetzt. Rückgabe: Anzahl der Umschlagabsätze.
+pub fn insert_envelope(doc: &mut Doc, s: &EnvelopeSpec) -> usize {
+    let env = envelope_doc(s);
+    // Seitenvorlage
+    if let Some(ps) = env.styles.page_style("Umschlag").cloned() {
+        let ps = crate::ownwrite::style::PageStyle { next: "Standard".into(), ..ps };
+        match doc.styles.page_style_mut("Umschlag") {
+            Some(x) => *x = ps,
+            None => doc.styles.page.push(ps),
+        }
+    }
+    // Absatzvorlagen unter eigenen Namen
+    for (from, to) in [("Absender", ENV_SND), ("Empfänger", ENV_REC)] {
+        if let Some(src) = env.styles.para_style(from).cloned() {
+            let ns = super::style::ParaStyle { name: to.into(), parent: "Standard".into(), user: true, ..src };
+            match doc.styles.para.iter_mut().find(|x| x.name == to) {
+                Some(x) => *x = ns,
+                None => doc.styles.para.push(ns),
+            }
+        }
+    }
+    let first_before = doc.set.first_page_style.clone();
+    let body = doc.story_mut(BODY);
+    // vorhandenen Umschlag entfernen
+    let old: usize = body.blocks.iter().take_while(|b| b.as_para().is_some_and(|p| p.style == ENV_SND || p.style == ENV_REC)).count();
+    let replaced = old > 0 || first_before == "Umschlag";
+    body.blocks.drain(0..old);
+    if body.blocks.is_empty() {
+        body.blocks.push(Block::para(Para::default()));
+    }
+    let restore = if first_before.is_empty() || first_before == "Umschlag" { "Standard".to_string() } else { first_before };
+    if !replaced || old == 0 {
+        // bisheriger Anfang: neue Seite mit der bisherigen ersten Seitenvorlage
+        match body.blocks.first_mut() {
+            Some(Block::Para(p)) => {
+                let p = std::sync::Arc::make_mut(p);
+                p.p.break_before = Some(Break::Page);
+                if p.p.page_style.as_deref().is_none_or(str::is_empty) {
+                    p.p.page_style = Some(restore.clone());
+                }
+            }
+            Some(Block::Table(t)) => {
+                let t = std::sync::Arc::make_mut(t);
+                t.p.break_before = Break::Page;
+                if t.p.page_style.is_empty() {
+                    t.p.page_style = restore.clone();
+                }
+            }
+            None => {}
+        }
+    }
+    // Umschlagabsätze
+    let mut paras: Vec<Para> = env
+        .story(BODY)
+        .blocks
+        .iter()
+        .filter_map(Block::as_para)
+        .cloned()
+        .map(|mut p| {
+            p.style = if p.style == "Empfänger" { ENV_REC.into() } else { ENV_SND.into() };
+            p
+        })
+        .collect();
+    if paras.is_empty() {
+        paras.push(Para::new(ENV_SND));
+    }
+    let n = paras.len();
+    doc.set.first_page_style = "Umschlag".into();
+    let body = doc.story_mut(BODY);
+    body.blocks.splice(0..0, paras.into_iter().map(Block::para));
+    body.fix();
+    n
 }
 
 /// Etikettenbogen A4: Tabelle ohne Linien mit `cols` × `rows` Zellen, in jeder derselbe Text; feste Zeilenhöhe.
@@ -392,6 +675,89 @@ mod tests {
         let o = p.len();
         p.insert(o, after, &Attr::default());
         p
+    }
+
+    #[test]
+    fn ausgeschlossene_empfaenger_und_bereich() {
+        let mut m = MergeData::from_csv("Name\nA\nB\nC\nD\n");
+        m.skip = vec![1];
+        assert_eq!(m.active_count(), 3);
+        let mut a = m.clone();
+        a.select(None);
+        assert_eq!(a.rows.iter().map(|r| r[0].as_str()).collect::<Vec<_>>(), ["A", "C", "D"]);
+        assert!(a.skip.is_empty());
+        let mut b = m.clone();
+        b.select(Some((2, 3)));
+        assert_eq!(b.rows.iter().map(|r| r[0].as_str()).collect::<Vec<_>>(), ["C"]);
+        // außerhalb und alles ausgeschlossen: kein Absturz
+        let mut c = m.clone();
+        c.select(Some((9, 20)));
+        assert!(c.rows.is_empty());
+        let mut d = Doc::new();
+        let mut p = Para::with_text("Standard", "");
+        let o = p.len();
+        p.insert_inline(o, Inline::Field(Field::Merge { name: "Name".into() }), &Attr::default());
+        d.stories.insert(BODY, Story::from_paras(vec![p]));
+        let mut all = m.clone();
+        all.skip = vec![0, 1, 2, 3];
+        d.merge = Some(m);
+        let text = |d: &Doc| crate::ownwrite::edit::text_of(d, Pos::new(BODY, 0, 0), d.end(BODY));
+        let t = text(&merge_all(&d));
+        assert!(!t.contains('B') && t.contains('A') && t.contains('C') && t.contains('D'));
+        d.merge = Some(all);
+        let _ = merge_all(&d);
+    }
+
+    #[test]
+    fn adressblock_und_anrede_einsetzen_verschieben_ausrichten() {
+        let mut d = Doc::new();
+        d.stories.insert(BODY, Story::from_paras(vec![Para::with_text("Standard", "Kopf"), Para::with_text("Standard", "Text eins"), Para::with_text("Standard", "Text zwei")]));
+        assert!(find_block(&d, BlockKind::Address).is_none());
+        let lines = vec![vec!["Vorname".to_string(), "Nachname".to_string()], vec!["Straße".to_string()], vec![], vec!["PLZ".to_string(), "Ort".to_string()]];
+        assert_eq!(insert_block(&mut d, BlockKind::Address, &lines, 1), 1);
+        assert_eq!(find_block(&d, BlockKind::Address), Some((1, 3)));
+        assert_eq!(insert_block(&mut d, BlockKind::Greeting, &[], 4), 4);
+        assert_eq!(find_block(&d, BlockKind::Greeting), Some((4, 1)));
+        // Adressblock ans Ende verschieben: Anrede rückt nach vorn
+        assert_eq!(move_block(&mut d, BlockKind::Address, 99), Some(4));
+        assert_eq!(find_block(&d, BlockKind::Greeting), Some((1, 1)));
+        assert_eq!(align_block(&mut d, BlockKind::Address, Align::Right), 3);
+        let p = d.stories[&BODY].para(4).unwrap();
+        assert_eq!(p.p.align, Some(Align::Right));
+        // Neu einsetzen ersetzt den alten Block
+        insert_block(&mut d, BlockKind::Address, &lines, 0);
+        assert_eq!(find_block(&d, BlockKind::Address), Some((0, 3)));
+        // Ohne Block: nichts passiert, kein Absturz
+        assert!(move_block(&mut Doc::new(), BlockKind::Greeting, 3).is_none());
+        assert_eq!(align_block(&mut Doc::new(), BlockKind::Greeting, Align::Left), 0);
+    }
+
+    #[test]
+    fn umschlag_als_erste_seite_einfuegen() {
+        let mut d = Doc::new();
+        d.stories.insert(BODY, Story::from_paras(vec![Para::with_text("Standard", "Brief"), Para::with_text("Standard", "Zweiter Absatz")]));
+        let spec = EnvelopeSpec { sender: "Ich\nHier".into(), recipient: "Du\nDort 1\n12345 Ort".into(), feed_rot: 90, feed_dx: 5.0, tray: "Umschlagzufuhr".into(), ..EnvelopeSpec::default() };
+        let n = insert_envelope(&mut d, &spec);
+        assert_eq!(n, 5);
+        assert_eq!(d.set.first_page_style, "Umschlag");
+        let st = d.styles.page_style("Umschlag").unwrap();
+        assert_eq!((st.p.feed_rot, st.p.feed_dx, st.p.tray.as_str()), (90, 5.0, "Umschlagzufuhr"));
+        let b = &d.stories[&BODY].blocks;
+        assert_eq!(b[0].as_para().unwrap().style, "Umschlag Absender");
+        assert_eq!(b[2].as_para().unwrap().style, "Umschlag Empfänger");
+        let brief = b[5].as_para().unwrap();
+        assert_eq!(brief.text(), "Brief");
+        assert_eq!(brief.p.break_before, Some(Break::Page));
+        assert_eq!(brief.p.page_style.as_deref(), Some("Standard"));
+        // Brief-Vorlage „Empfänger“ bleibt unberührt
+        assert_ne!(d.styles.para_style("Empfänger").unwrap().p.indent_left, d.styles.para_style("Umschlag Empfänger").unwrap().p.indent_left);
+        // nochmals einfügen ersetzt statt zu verdoppeln
+        let spec2 = EnvelopeSpec { sender: String::new(), recipient: "Neu".into(), ..spec };
+        assert_eq!(insert_envelope(&mut d, &spec2), 1);
+        let b = &d.stories[&BODY].blocks;
+        assert_eq!(b[0].as_para().unwrap().style, "Umschlag Empfänger");
+        assert_eq!(b[1].as_para().unwrap().text(), "Brief");
+        assert_eq!(b.len(), 3);
     }
 
     #[test]
@@ -652,5 +1018,188 @@ mod tests {
         let d = labels("x", 99, 99);
         assert_eq!((d.body().table(0).unwrap().ncols(), d.body().table(0).unwrap().nrows()), (10, 30));
         assert_eq!(Doc::from_json(&d.to_json()).body().len(), 2);
+    }
+}
+
+// ---------------------------------------------------------------- Datenquellen verwalten (Seitenleiste, „Datenbank austauschen“)
+
+/// Ordnet die Seriendruckfelder des Dokuments einer neuen Datenquelle zu: `map` = (altes Feld, neues Feld).
+/// Felder ohne Eintrag bleiben unverändert. Liefert die Zahl der umbenannten Felder.
+pub fn remap_fields(doc: &mut Doc, map: &[(String, String)]) -> usize {
+    let mut n = 0;
+    for (pos, f) in fields_in_order(doc) {
+        if let Field::Merge { name } = &f {
+            if let Some((_, new)) = map.iter().find(|(o, _)| o.eq_ignore_ascii_case(name)) {
+                if !new.is_empty() && new != name && set_field(doc, pos, Field::Merge { name: new.clone() }) {
+                    n += 1;
+                }
+            }
+        }
+    }
+    n
+}
+
+/// Felder des Dokuments, die in der Datenquelle keine Spalte haben.
+pub fn unmatched_fields(doc: &Doc, data: &MergeData) -> Vec<String> {
+    merge_fields(doc).into_iter().filter(|f| !data.head.iter().any(|h| h.eq_ignore_ascii_case(f.trim()))).collect()
+}
+
+/// Spalte der Datenquelle, die zum Feldnamen am besten passt (gleicher Name, sonst Namensteil), sonst leer.
+pub fn guess_column(head: &[String], field: &str) -> String {
+    let f = field.trim().to_lowercase();
+    if let Some(h) = head.iter().find(|h| h.trim().to_lowercase() == f) {
+        return h.clone();
+    }
+    if f.is_empty() {
+        return String::new();
+    }
+    head.iter().find(|h| {
+        let h = h.trim().to_lowercase();
+        !h.is_empty() && (h.contains(&f) || f.contains(&h))
+    }).cloned().unwrap_or_default()
+}
+
+/// Macht `idx` aus `data_sources` zur aktiven Datenquelle; die bisherige aktive wandert in die Liste.
+/// Liefert, ob gewechselt wurde.
+pub fn activate_source(doc: &mut Doc, idx: usize) -> bool {
+    if idx >= doc.data_sources.len() {
+        return false;
+    }
+    let new = doc.data_sources.remove(idx);
+    if let Some(old) = doc.merge.replace(new) {
+        if !old.head.is_empty() {
+            doc.data_sources.insert(idx.min(doc.data_sources.len()), old);
+        }
+    }
+    true
+}
+
+/// Datenquelle aus einer vCard-Datei (.vcf): eine Zeile je Kontakt mit Name, Vorname, Nachname, Firma, Straße, PLZ, Ort,
+/// Land, Telefon, E-Mail. Mehrere Karten hintereinander sind erlaubt; Zeilenfortsetzungen werden gelesen.
+pub fn from_vcard(s: &str) -> MergeData {
+    let head: Vec<String> = ["Name", "Vorname", "Nachname", "Firma", "Straße", "PLZ", "Ort", "Land", "Telefon", "E-Mail"].iter().map(|s| s.to_string()).collect();
+    // Zeilenfortsetzungen (Zeile beginnt mit Leerzeichen oder Tab) zusammenfügen
+    let mut lines: Vec<String> = Vec::new();
+    for l in s.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
+        if (l.starts_with(' ') || l.starts_with('\t')) && !lines.is_empty() {
+            if let Some(last) = lines.last_mut() {
+                last.push_str(&l[1..]);
+            }
+        } else {
+            lines.push(l.to_string());
+        }
+    }
+    let unesc = |v: &str| v.replace("\\n", " ").replace("\\N", " ").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\").trim().to_string();
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut cur: Option<Vec<String>> = None;
+    for l in lines {
+        let up = l.to_uppercase();
+        if up.starts_with("BEGIN:VCARD") {
+            cur = Some(vec![String::new(); head.len()]);
+            continue;
+        }
+        if up.starts_with("END:VCARD") {
+            if let Some(mut r) = cur.take() {
+                if r[0].is_empty() {
+                    r[0] = [r[1].as_str(), r[2].as_str()].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join(" ");
+                }
+                if r.iter().any(|x| !x.is_empty()) {
+                    rows.push(r);
+                }
+            }
+            continue;
+        }
+        let Some(r) = cur.as_mut() else { continue };
+        let Some((key, val)) = l.split_once(':') else { continue };
+        let key_main = key.split(';').next().unwrap_or("").to_uppercase();
+        let key_main = key_main.rsplit('.').next().unwrap_or("").to_string();
+        let set = |r: &mut Vec<String>, i: usize, v: String| {
+            if r[i].is_empty() {
+                r[i] = v;
+            }
+        };
+        match key_main.as_str() {
+            "FN" => set(r, 0, unesc(val)),
+            "N" => {
+                let p: Vec<&str> = val.split(';').collect();
+                set(r, 2, unesc(p.first().copied().unwrap_or("")));
+                set(r, 1, unesc(p.get(1).copied().unwrap_or("")));
+            }
+            "ORG" => set(r, 3, unesc(val.split(';').next().unwrap_or(""))),
+            "ADR" => {
+                let p: Vec<&str> = val.split(';').collect();
+                set(r, 4, unesc(p.get(2).copied().unwrap_or("")));
+                set(r, 6, unesc(p.get(3).copied().unwrap_or("")));
+                set(r, 5, unesc(p.get(5).copied().unwrap_or("")));
+                set(r, 7, unesc(p.get(6).copied().unwrap_or("")));
+            }
+            "TEL" => set(r, 8, unesc(val)),
+            "EMAIL" => set(r, 9, unesc(val)),
+            _ => {}
+        }
+    }
+    if rows.is_empty() {
+        return MergeData::default();
+    }
+    MergeData { name: String::new(), head, rows, skip: Vec::new() }
+}
+
+#[cfg(test)]
+mod q5_tests {
+    use super::*;
+
+    fn doc_with(fields: &[&str]) -> Doc {
+        let mut d = Doc::new();
+        for f in fields {
+            let p = Pos::body(0, d.body().para(0).map_or(0, |p| p.len()));
+            super::super::edit::insert_inline(&mut d, p, Inline::Field(Field::Merge { name: f.to_string() }), &Attr::default());
+        }
+        d
+    }
+
+    #[test]
+    fn felder_neu_zuordnen() {
+        let mut d = doc_with(&["Vorname", "Nachname", "Ort"]);
+        let data = MergeData { head: vec!["Name".into(), "Nachname".into(), "Stadt".into()], rows: vec![], name: String::new(), skip: Vec::new() };
+        assert_eq!(unmatched_fields(&d, &data), vec!["Vorname".to_string(), "Ort".to_string()]);
+        let n = remap_fields(&mut d, &[("vorname".into(), "Name".into()), ("Ort".into(), "Stadt".into()), ("Nachname".into(), "".into())]);
+        assert_eq!(n, 2);
+        assert!(unmatched_fields(&d, &data).is_empty());
+        // ohne Zuordnung ändert sich nichts
+        assert_eq!(remap_fields(&mut d, &[]), 0);
+    }
+
+    #[test]
+    fn spalte_raten() {
+        let head: Vec<String> = vec!["Vorname".into(), "Nachname".into(), "E-Mail-Adresse".into()];
+        assert_eq!(guess_column(&head, "nachname"), "Nachname");
+        assert_eq!(guess_column(&head, "E-Mail"), "E-Mail-Adresse");
+        assert_eq!(guess_column(&head, "Telefon"), "");
+        assert_eq!(guess_column(&head, ""), "");
+    }
+
+    #[test]
+    fn datenquelle_wechseln() {
+        let mut d = Doc::new();
+        let a = MergeData { name: "A".into(), head: vec!["x".into()], rows: vec![], skip: Vec::new() };
+        let b = MergeData { name: "B".into(), head: vec!["y".into()], rows: vec![], skip: Vec::new() };
+        d.merge = Some(a);
+        d.data_sources = vec![b];
+        assert!(!activate_source(&mut d, 5));
+        assert!(activate_source(&mut d, 0));
+        assert_eq!(d.merge.as_ref().unwrap().name, "B");
+        assert_eq!(d.data_sources[0].name, "A");
+    }
+
+    #[test]
+    fn vcard_lesen() {
+        let v = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Erika Muster\r\nN:Muster;Erika;;;\r\nORG:Firma\\, GmbH;Abt\r\nADR;TYPE=home:;;Hauptstr. 1;Berlin;;10115;Deutschland\r\nTEL;TYPE=cell:+49 30 1234\r\nitem1.EMAIL;TYPE=INTERNET:erika@example.org\r\nEND:VCARD\r\nBEGIN:VCARD\r\nN:Beispiel;Max\r\nEND:VCARD\r\nBEGIN:VCARD\r\nEND:VCARD\r\n";
+        let m = from_vcard(v);
+        assert_eq!(m.rows.len(), 2);
+        assert_eq!(m.head.len(), 10);
+        assert_eq!(m.rows[0], vec!["Erika Muster", "Erika", "Muster", "Firma, GmbH", "Hauptstr. 1", "10115", "Berlin", "Deutschland", "+49 30 1234", "erika@example.org"]);
+        assert_eq!(m.rows[1][0], "Max Beispiel");
+        assert!(from_vcard("kein vcard").head.is_empty());
+        assert!(from_vcard("").rows.is_empty());
     }
 }

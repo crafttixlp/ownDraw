@@ -315,9 +315,10 @@ impl RefPick {
 
     fn shows(&mut self, ui: &mut egui::Ui) {
         let head = matches!(self.kind, Kind::Heading);
-        let opts: [(RefShow, &str); 8] = [
+        let opts: [(RefShow, &str); 9] = [
             (RefShow::Text, "Referenztext"),
             (RefShow::Page, "Seite"),
+            (RefShow::PageStyle, "Seite (wie Seitenvorlage)"),
             (RefShow::Number, if head { "Kapitel (Nummer)" } else { "Nummer" }),
             (RefShow::NumberNoContext, "Nummer (ohne Kontext)"),
             (RefShow::NumberFull, "Nummer (vollständiger Kontext)"),
@@ -336,7 +337,8 @@ impl RefPick {
             ui.add_space(4.0);
             ui.label(egui::RichText::new(match self.show {
                 RefShow::Text => "Der Text des Ziels.",
-                RefShow::Page => "Die Seitenzahl des Ziels.",
+                RefShow::Page => "Die einfache Seitenzahl des Ziels (arabische Ziffern).",
+                RefShow::PageStyle => "Die Seitenzahl im Zahlenformat der Seitenvorlage des Ziels (z. B. „iv“ bei römischer Nummerierung).",
                 RefShow::Number => "Die Nummer des Ziels, wie sie dort steht.",
                 RefShow::NumberNoContext => "Nur die eigene Nummer, ohne übergeordnete Ebenen (aus „2.1.3“ wird „3“).",
                 RefShow::NumberFull => "Die Nummer mit allen übergeordneten Ebenen („2.1.3“), bei Beschriftungen samt Kapitelnummer.",

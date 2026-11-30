@@ -90,11 +90,17 @@ pub struct Cx {
     pub print: bool,
     /// Benutzerdaten der App für das Absender-Feld: (Schlüssel wie „name“, „email“, „firma“ …, Wert).
     pub user: Vec<(String, String)>,
+    /// Kompatibilität: Abstand zwischen Absätzen = der größere von „darunter“ und „darüber“ statt ihrer Summe.
+    pub collapse_spacing: bool,
+    /// Kompatibilität: Abstand über dem ersten Absatz einer Seite (nicht am Dokumentanfang) behalten.
+    pub keep_top_space: bool,
+    /// Kompatibilität: Tabulatoren vom Seitenrand statt vom linken Absatzeinzug aus messen.
+    pub tabs_from_margin: bool,
 }
 
 impl Default for Cx {
     fn default() -> Self {
-        Cx { today: "2026-01-01".into(), now: "12:00:00".into(), file_name: String::new(), show_changes: true, show_hidden: false, field_names: false, merge_row: None, web: None, print: false, user: Vec::new() }
+        Cx { today: "2026-01-01".into(), now: "12:00:00".into(), file_name: String::new(), show_changes: true, show_hidden: false, field_names: false, merge_row: None, web: None, print: false, user: Vec::new(), collapse_spacing: false, keep_top_space: false, tabs_from_margin: false }
     }
 }
 
@@ -120,11 +126,15 @@ pub struct CharFx {
     /// Drehung 0, 90 (aufwärts) oder 270 (abwärts) und Anpassung an die Zeilenhöhe.
     pub rot: u16,
     pub fit: bool,
+    /// Zweizeilig: 0 aus, sonst 1 + Klammerart (0 keine, 1 rund, 2 eckig, 3 spitz, 4 geschweift).
+    pub two: u8,
+    /// Merkmale: Bit 1 Ligaturen, 2 Brüche, 4 Tabellenziffern.
+    pub feat: u8,
 }
 
 impl Default for CharFx {
     fn default() -> Self {
-        CharFx { relief: Relief::None, emph: Emphasis::None, emph_below: false, alpha: 1.0, border: Border::NONE, border_pad: 1.0, border_shadow: 0.0, border_shadow_color: 0xFF808080, blink: false, strike_color: 0, over_color: 0, rot: 0, fit: false }
+        CharFx { relief: Relief::None, emph: Emphasis::None, emph_below: false, alpha: 1.0, border: Border::NONE, border_pad: 1.0, border_shadow: 0.0, border_shadow_color: 0xFF808080, blink: false, strike_color: 0, over_color: 0, rot: 0, fit: false, two: 0, feat: 0 }
     }
 }
 
@@ -259,6 +269,8 @@ pub struct InlineBox {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     Fill { r: Rect, color: u32 },
+    /// Erweiterte Fläche (Verlauf, Bild, Muster, Schraffur, Transparenzverlauf).
+    Area { r: Rect, fill: Box<crate::ownwrite::fill::Fill> },
     Stroke { x0: f32, y0: f32, x1: f32, y1: f32, w: f32, color: u32, style: BorderStyle },
     Line(Line),
     Frame(FrameBox),
@@ -266,6 +278,68 @@ pub enum Item {
     /// Alles bis zum passenden `ClipEnd` auf das Rechteck beschneiden.
     ClipStart(Rect),
     ClipEnd,
+    /// Alles bis zum passenden `RotEnd` um `deg` Grad im Uhrzeigersinn um (`cx`, `cy`) drehen (senkrechter Text in
+    /// Zellen und Textrahmen). Die Elemente dazwischen stehen ungedreht; `story` = Story des gedrehten Textes.
+    RotStart { deg: f32, cx: f32, cy: f32, story: u32 },
+    RotEnd,
+}
+
+/// Gedrehter Bereich einer Seite (aus `RotStart` … `RotEnd`, von [`Layout::finish`] gesammelt).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RotZone {
+    pub deg: f32,
+    pub cx: f32,
+    pub cy: f32,
+    pub story: u32,
+    /// Indizes in `Page::items` (`RotStart` bis `RotEnd`).
+    pub first: usize,
+    pub last: usize,
+    /// Fläche auf der Seite nach dem Drehen.
+    pub r: Rect,
+}
+
+impl RotZone {
+    /// Punkt aus ungedrehten in Seitenkoordinaten.
+    pub fn fwd(&self, x: f32, y: f32) -> (f32, f32) {
+        rot_pt(self.deg, self.cx, self.cy, x, y)
+    }
+    /// Seitenpunkt in ungedrehte Koordinaten.
+    pub fn back(&self, x: f32, y: f32) -> (f32, f32) {
+        rot_pt(-self.deg, self.cx, self.cy, x, y)
+    }
+    /// Rechteck drehen (umschließendes Rechteck; bei Vielfachen von 90° genau).
+    pub fn rect(&self, r: &Rect) -> Rect {
+        let pts = [self.fwd(r.x, r.y), self.fwd(r.right(), r.y), self.fwd(r.x, r.bottom()), self.fwd(r.right(), r.bottom())];
+        let x0 = pts.iter().map(|p| p.0).fold(f32::MAX, f32::min);
+        let x1 = pts.iter().map(|p| p.0).fold(f32::MIN, f32::max);
+        let y0 = pts.iter().map(|p| p.1).fold(f32::MAX, f32::min);
+        let y1 = pts.iter().map(|p| p.1).fold(f32::MIN, f32::max);
+        Rect::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
+    }
+}
+
+/// Dreht (x, y) um `deg` Grad im Uhrzeigersinn (y nach unten) um (cx, cy).
+pub fn rot_pt(deg: f32, cx: f32, cy: f32, x: f32, y: f32) -> (f32, f32) {
+    if !deg.is_finite() || deg.abs() < 1e-6 {
+        return (x, y);
+    }
+    let (s, c) = deg.to_radians().sin_cos();
+    let (dx, dy) = (x - cx, y - cy);
+    (cx + dx * c - dy * s, cy + dx * s + dy * c)
+}
+
+impl Item {
+    /// Fläche aus altem Farbfeld und erweiterter Fläche; einfarbige werden zu `Fill`. `None` = nichts zu zeichnen.
+    pub fn area(r: Rect, bg: u32, fill: &crate::ownwrite::fill::Fill) -> Option<Item> {
+        let f = crate::ownwrite::fill::Fill::eff(bg, fill);
+        if f.is_empty() {
+            return None;
+        }
+        Some(match f.plain_color() {
+            Some(color) => Item::Fill { r, color },
+            None => Item::Area { r, fill: Box::new(f) },
+        })
+    }
 }
 
 /// Art einer anklickbaren Fläche.
@@ -334,6 +408,8 @@ pub struct Page {
     pub footer: Option<Rect>,
     /// Seitenhintergrund; 0 = weiß.
     pub bg: u32,
+    /// Erweiterte Seitenfläche (überschreibt `bg`).
+    pub bg_fill: crate::ownwrite::fill::Fill,
     pub items: Vec<Item>,
     pub regions: Vec<Region>,
     pub grids: Vec<TableGrid>,
@@ -342,6 +418,8 @@ pub struct Page {
     pub numbers: Vec<Line>,
     /// Textgitter der Seite (zum Anzeigen der Gitterlinien).
     pub text_grid: Option<GridLines>,
+    /// Gedrehte Bereiche (senkrechter Text), von [`Layout::finish`] gefüllt.
+    pub rots: Vec<RotZone>,
 }
 
 /// Gitterlinien eines Textgitters: Zeilen der Höhe `pitch` ab `r.y` (und Zeichenzellen der Breite `char_w`).
@@ -388,6 +466,10 @@ impl Page {
             _ => None,
         })
     }
+    /// Innerster gedrehter Bereich, in dem das Element `ii` steht.
+    pub fn rot_at(&self, ii: usize) -> Option<&RotZone> {
+        self.rots.iter().filter(|z| ii > z.first && ii < z.last).min_by_key(|z| z.last - z.first)
+    }
     pub fn frames(&self) -> impl Iterator<Item = &FrameBox> {
         self.items.iter().filter_map(|i| match i {
             Item::Frame(f) => Some(f),
@@ -408,6 +490,41 @@ impl Layout {
     /// Baut den Suchindex; der Satz ruft das als Letztes auf.
     pub fn finish(mut self) -> Layout {
         self.index.clear();
+        for p in self.pages.iter_mut() {
+            p.rots.clear();
+            let mut stack: Vec<(usize, f32, f32, f32, u32)> = Vec::new();
+            let mut zones = Vec::new();
+            for (ii, it) in p.items.iter().enumerate() {
+                match it {
+                    Item::RotStart { deg, cx, cy, story } => stack.push((ii, *deg, *cx, *cy, *story)),
+                    Item::RotEnd => {
+                        if let Some((first, deg, cx, cy, story)) = stack.pop() {
+                            let mut z = RotZone { deg, cx, cy, story, first, last: ii, r: Rect::default() };
+                            let mut bb: Option<Rect> = None;
+                            for it in &p.items[first..ii] {
+                                let r = match it {
+                                    Item::Line(l) => Rect::new(l.x, l.y, l.w, l.h),
+                                    Item::Fill { r, .. } => *r,
+                                    _ => continue,
+                                };
+                                let r = z.rect(&r);
+                                bb = Some(match bb {
+                                    None => r,
+                                    Some(b) => {
+                                        let (x0, y0) = (b.x.min(r.x), b.y.min(r.y));
+                                        Rect::new(x0, y0, b.right().max(r.right()) - x0, b.bottom().max(r.bottom()) - y0)
+                                    }
+                                });
+                            }
+                            z.r = bb.unwrap_or(Rect::new(cx, cy, 0.0, 0.0));
+                            zones.push(z);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            p.rots = zones;
+        }
         for (pi, p) in self.pages.iter().enumerate() {
             for (ii, it) in p.items.iter().enumerate() {
                 if let Item::Line(l) = it {

@@ -202,6 +202,16 @@ props! {
         rotate: u16 = 0,
         /// Gedrehten Text an die Zeilenhöhe anpassen (stauchen).
         rotate_fit: bool = false,
+        /// Asiatisches Layout „Zweizeilig“: der Text steht in halber Größe auf zwei Zeilen innerhalb einer Zeile
+        /// (höchstens 24 Zeichen am Stück); Klammern: 0 keine, 1 rund, 2 eckig, 3 spitz, 4 geschweift.
+        two_lines: bool = false,
+        two_brackets: u8 = 0,
+        /// Merkmale („Merkmale…“): Ligaturen (fi, fl), Brüche (1/2, 1/4, 3/4 → ½ ¼ ¾), Tabellenziffern (alle Ziffern gleich
+        /// breit). Der Satz erzeugt sie aus den vorhandenen Zeichen der Schrift (die mitgelieferten Schriften haben
+        /// keine OpenType-Merkmalstabellen).
+        feat_liga: bool = false,
+        feat_frac: bool = false,
+        feat_tabular: bool = false,
     }
 }
 
@@ -225,6 +235,30 @@ pub enum Align {
     Center,
     Right,
     Justify,
+}
+
+/// Textrichtung eines Absatzes, einer Seite, eines Bereichs oder einer Zelle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TextDir {
+    /// Aus der Umgebung übernehmen (Zelle → Bereich → Seitenvorlage; ganz außen links nach rechts).
+    #[default]
+    Inherit,
+    /// Links nach rechts.
+    Ltr,
+    /// Rechts nach links (Arabisch, Hebräisch).
+    Rtl,
+}
+
+impl TextDir {
+    /// Aufgelöste Richtung: `true` = rechts nach links; `env` = Richtung der Umgebung.
+    pub fn rtl(self, env: bool) -> bool {
+        match self {
+            TextDir::Inherit => env,
+            TextDir::Ltr => false,
+            TextDir::Rtl => true,
+        }
+    }
 }
 
 /// Zeilenabstand.
@@ -398,6 +432,8 @@ props! {
         outline_level: u8 = 0,
         /// Hintergrundfarbe; 0 = keine.
         bg: u32 = 0,
+        /// Erweiterte Fläche (Verlauf, Bild, Muster, Schraffur, Transparenz); überschreibt `bg`, wenn gesetzt.
+        fill: crate::ownwrite::fill::Fill = crate::ownwrite::fill::Fill::default(),
         borders: Borders = Borders::default(),
         drop_cap: DropCap = DropCap::default(),
         /// Listenvorlage (Name); leer = keine Liste.
@@ -432,6 +468,8 @@ props! {
         /// Text der Initiale (leer = die ersten Zeichen des Absatzes) und Zeichenvorlage dafür (leer = keine).
         drop_text: String = String::new(),
         drop_style: String = String::new(),
+        /// Textrichtung (links nach rechts, rechts nach links oder aus der Umgebung).
+        dir: TextDir = TextDir::Inherit,
     }
 }
 
@@ -571,12 +609,14 @@ pub struct HeaderFooter {
     pub story_left: u32,
     pub story_first: u32,
     pub bg: u32,
+    #[serde(skip_serializing_if = "crate::ownwrite::fill::Fill::is_none")]
+    pub fill: crate::ownwrite::fill::Fill,
     pub borders: Borders,
 }
 
 impl Default for HeaderFooter {
     fn default() -> Self {
-        HeaderFooter { on: false, same_lr: true, same_first: true, spacing: 14.2, height: 14.2, auto_height: true, margin_l: 0.0, margin_r: 0.0, story: 0, story_left: 0, story_first: 0, bg: 0, borders: Borders::default() }
+        HeaderFooter { on: false, same_lr: true, same_first: true, spacing: 14.2, height: 14.2, auto_height: true, margin_l: 0.0, margin_r: 0.0, story: 0, story_left: 0, story_first: 0, bg: 0, fill: Default::default(), borders: Borders::default() }
     }
 }
 
@@ -618,6 +658,8 @@ pub struct PageProps {
     /// Format der Seitennummern.
     pub num: NumKind,
     pub bg: u32,
+    #[serde(skip_serializing_if = "crate::ownwrite::fill::Fill::is_none")]
+    pub fill: crate::ownwrite::fill::Fill,
     pub borders: Borders,
     pub cols: Columns,
     pub header: HeaderFooter,
@@ -633,6 +675,16 @@ pub struct PageProps {
     pub category: String,
     /// Lage des Bundstegs: links (bei gespiegelten Seiten innen) oder oben.
     pub gutter_pos: GutterPos,
+    /// Textrichtung der Seite (Vorgabe für Absätze mit „aus der Umgebung“; `Inherit` = links nach rechts).
+    #[serde(default)]
+    pub dir: TextDir,
+    /// Papierschacht des Druckers für Seiten dieser Vorlage (leer = Einstellung des Druckers); ODT, DOCX.
+    pub tray: String,
+    /// Einzug in den Drucker (z. B. Briefumschlag): Drehung der Seite in Grad (0, 90, 180, 270) und Versatz nach rechts
+    /// bzw. unten in pt. Wirkt auf die Seitenlage im PDF und beim Drucken.
+    pub feed_rot: u16,
+    pub feed_dx: f32,
+    pub feed_dy: f32,
 }
 
 /// Art des Textgitters einer Seitenvorlage.
@@ -682,7 +734,7 @@ pub enum GutterPos {
 impl Default for PageProps {
     fn default() -> Self {
         // A4 hoch, 2 cm Rand
-        PageProps { w: 595.28, h: 841.89, ml: 56.7, mr: 56.7, mt: 56.7, mb: 56.7, gutter: 0.0, layout: PageLayout::Both, num: NumKind::Arabic, bg: 0, borders: Borders::default(), cols: Columns::default(), header: HeaderFooter::default(), footer: HeaderFooter::default(), footnote: FootnoteArea::default(), register: false, register_style: "Textkörper".into(), grid: TextGrid::default(), category: String::new(), gutter_pos: GutterPos::Left }
+        PageProps { w: 595.28, h: 841.89, ml: 56.7, mr: 56.7, mt: 56.7, mb: 56.7, gutter: 0.0, layout: PageLayout::Both, num: NumKind::Arabic, bg: 0, fill: Default::default(), borders: Borders::default(), cols: Columns::default(), header: HeaderFooter::default(), footer: HeaderFooter::default(), footnote: FootnoteArea::default(), register: false, register_style: "Textkörper".into(), grid: TextGrid::default(), category: String::new(), gutter_pos: GutterPos::Left, dir: TextDir::Inherit, tray: String::new(), feed_rot: 0, feed_dx: 0.0, feed_dy: 0.0 }
     }
 }
 
@@ -762,6 +814,8 @@ impl Default for TableProps {
 #[serde(default)]
 pub struct CellProps {
     pub bg: u32,
+    #[serde(skip_serializing_if = "crate::ownwrite::fill::Fill::is_none")]
+    pub fill: crate::ownwrite::fill::Fill,
     pub l: Border,
     pub r: Border,
     pub t: Border,
@@ -782,12 +836,15 @@ pub struct CellProps {
     /// Textrichtung: 0 waagerecht, 90 / 270 gedreht (Grad gegen den Uhrzeigersinn).
     #[serde(default)]
     pub rot: u16,
+    /// Waagerechte Textrichtung des Zellinhalts (rechts nach links / links nach rechts / aus der Umgebung).
+    #[serde(default)]
+    pub dir: TextDir,
 }
 
 impl Default for CellProps {
     fn default() -> Self {
         let b = Border::solid(0.5, 0xFF000000);
-        CellProps { bg: 0, l: b, r: b, t: b, b, pad: [2.8; 4], valign: VAlign::Top, protect: false, formula: String::new(), numfmt: Default::default(), val: None, rot: 0 }
+        CellProps { bg: 0, fill: Default::default(), l: b, r: b, t: b, b, pad: [2.8; 4], valign: VAlign::Top, protect: false, formula: String::new(), numfmt: Default::default(), val: None, rot: 0, dir: TextDir::Inherit }
     }
 }
 

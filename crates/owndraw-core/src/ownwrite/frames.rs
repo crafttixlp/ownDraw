@@ -4,6 +4,7 @@ use super::model::*;
 use super::notes::{find_inline, inlines_in_order, put_inline};
 use super::props::*;
 use super::table::para_pos;
+use super::style::FrameStyle;
 
 /// Freier Name „Bild1“, „Rahmen2“ …
 fn auto_name(doc: &Doc, prefix: &str) -> String {
@@ -19,6 +20,10 @@ fn prefix_of(k: &FrameKind) -> &'static str {
         FrameKind::Formula { .. } => "Formel",
         FrameKind::Chart { .. } => "Diagramm",
         FrameKind::Fontwork { .. } => "Schriftgrafik",
+        FrameKind::Code { kind, .. } => if kind.is_qr() { "QR-Code" } else { "Strichcode" },
+        FrameKind::Signature { .. } => "Signaturzeile",
+        FrameKind::Path { .. } => "Pfad",
+        FrameKind::Clip { .. } => "Clipart",
     }
 }
 
@@ -87,6 +92,7 @@ pub fn insert_textbox(doc: &mut Doc, pos: Pos, w: f32, h: f32) -> u32 {
 
 /// Fügt eine Form ein (Größe und Farben je Form; Linien und Pfeile ohne Füllung).
 pub fn insert_shape(doc: &mut Doc, pos: Pos, kind: ShapeKind) -> u32 {
+    use super::shapes::Cat;
     let (w, h) = match kind {
         ShapeKind::Line => (150.0, 30.0),
         ShapeKind::Arrow | ShapeKind::ArrowLeft | ShapeKind::DoubleArrow => (150.0, 40.0),
@@ -94,18 +100,61 @@ pub fn insert_shape(doc: &mut Doc, pos: Pos, kind: ShapeKind) -> u32 {
         ShapeKind::Rect | ShapeKind::Round | ShapeKind::Callout => (140.0, 80.0),
         ShapeKind::Ellipse | ShapeKind::Cloud => (130.0, 80.0),
         ShapeKind::Bracket | ShapeKind::Brace => (30.0, 100.0),
+        ShapeKind::Std(s) => match s.def().cat {
+            Cat::Arrow => (130.0, 70.0),
+            Cat::Callout => (140.0, 90.0),
+            Cat::Flow => (120.0, 70.0),
+            _ => (100.0, 100.0),
+        },
         _ => (100.0, 100.0),
     };
-    let open = matches!(kind, ShapeKind::Line | ShapeKind::Arrow | ShapeKind::ArrowLeft | ShapeKind::ArrowUp | ShapeKind::ArrowDown | ShapeKind::DoubleArrow | ShapeKind::Bracket | ShapeKind::Brace);
+    let open = kind.is_open() || matches!(kind, ShapeKind::Arrow | ShapeKind::ArrowLeft | ShapeKind::ArrowUp | ShapeKind::ArrowDown | ShapeKind::DoubleArrow);
     let fill = if open { 0 } else { 0xFFDBEAFE };
     let sw = if open { 2.0 } else { 1.5 };
     insert_frame(doc, pos, Frame { kind: FrameKind::Shape { shape: kind, fill, stroke: 0xFF1D4ED8, sw, story: 0 }, w, h, anchor: Anchor::AsChar, ..Default::default() })
 }
 
+/// Fügt einen QR-Code oder Strichcode ein.
+pub fn insert_code(doc: &mut Doc, pos: Pos, kind: super::barcode::CodeKind, content: &str, ecc: super::qr::Ecc) -> u32 {
+    let (w, h) = if kind.is_qr() { (100.0, 100.0) } else { (170.0, 70.0) };
+    let k = FrameKind::Code { kind, content: content.into(), ecc, quiet: true, fg: 0xFF000000, bg: 0xFFFFFFFF, text: true };
+    insert_frame(doc, pos, Frame { kind: k, w, h, keep_ratio: kind.is_qr(), anchor: Anchor::AsChar, alt: format!("{}: {}", kind.label(), content), ..Default::default() })
+}
+
+/// Fügt eine Signaturzeile ein.
+pub fn insert_signature(doc: &mut Doc, pos: Pos, name: &str, title: &str, email: &str, hint: &str) -> u32 {
+    let k = FrameKind::Signature { name: name.into(), title: title.into(), email: email.into(), hint: hint.into() };
+    insert_frame(doc, pos, Frame { kind: k, w: 220.0, h: 70.0, anchor: Anchor::AsChar, alt: "Signaturzeile".into(), ..Default::default() })
+}
+
+/// Fügt einen Pfad (Polygon/Kurve) ein. `abs` sind Knoten in beliebigen Einheiten (Griffe als Versatz); der Rahmen
+/// wird auf die Ausdehnung zugeschnitten.
+pub fn insert_path(doc: &mut Doc, pos: Pos, abs: &[super::gfx::PathNode], closed: bool) -> u32 {
+    if abs.len() < 2 {
+        return 0;
+    }
+    let (nodes, [_, _, w, h]) = super::gfx::normalize(abs);
+    let open = !closed;
+    let k = FrameKind::Path { nodes, closed, fill: if open { 0 } else { 0xFFDBEAFE }, stroke: 0xFF1D4ED8, sw: if open { 2.0 } else { 1.5 } };
+    insert_frame(doc, pos, Frame { kind: k, w: w.max(4.0), h: h.max(4.0), anchor: Anchor::AsChar, ..Default::default() })
+}
+
+/// Fügt eine mitgelieferte Clipart (`Thema/Name`) ein.
+pub fn insert_clip(doc: &mut Doc, pos: Pos, id: &str) -> u32 {
+    if super::clipart::find(id).is_none() {
+        return 0;
+    }
+    insert_frame(doc, pos, Frame { kind: FrameKind::Clip { id: id.into() }, w: 80.0, h: 80.0, keep_ratio: true, anchor: Anchor::AsChar, alt: id.rsplit('/').next().unwrap_or(id).into(), ..Default::default() })
+}
+
 /// Fügt ein Diagramm mit Beispieldaten ein (wie im alten Editor).
 pub fn insert_chart(doc: &mut Doc, pos: Pos, kind: ChartKind) -> u32 {
     let d = |r: &[&str]| r.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    let data = vec![d(&["", "2025", "2026"]), d(&["Q1", "12", "15"]), d(&["Q2", "18", "21"]), d(&["Q3", "9", "14"]), d(&["Q4", "22", "26"])];
+    let data = match kind {
+        ChartKind::Bubble => vec![d(&["", "Y1", "Größe1"]), d(&["1", "12", "5"]), d(&["2", "18", "12"]), d(&["3", "9", "8"]), d(&["4", "22", "20"])],
+        ChartKind::Stock => vec![d(&["", "Eröffnung", "Hoch", "Tief", "Schluss"]), d(&["Mo", "10", "14", "9", "13"]), d(&["Di", "13", "16", "12", "12"]), d(&["Mi", "12", "15", "11", "14"]), d(&["Do", "14", "18", "13", "17"])],
+        _ => vec![d(&["", "2025", "2026"]), d(&["Q1", "12", "15"]), d(&["Q2", "18", "21"]), d(&["Q3", "9", "14"]), d(&["Q4", "22", "26"])],
+    };
     insert_frame(doc, pos, Frame { kind: FrameKind::Chart { kind, title: "Diagramm".into(), data, legend: true }, w: 320.0, h: 200.0, anchor: Anchor::AsChar, ..Default::default() })
 }
 
@@ -156,7 +205,8 @@ pub fn remove_frame(doc: &mut Doc, id: u32) -> Option<Pos> {
             }
         }
     }
-    doc.frames.remove(&id);
+    let next = doc.frames.remove(&id).map(|f| f.next).unwrap_or(0);
+    chain_repair(doc, id, next);
     doc.gc();
     pos
 }
@@ -555,6 +605,410 @@ pub fn chart_series(data: &[Vec<String>]) -> (Vec<String>, Vec<(String, Vec<f32>
     (labels, series)
 }
 
+// ------------------------------------------------------------------------------------------------ Verkettung
+
+/// Vorgänger eines Textrahmens in einer Kette (der Rahmen, dessen `next` auf `id` zeigt).
+pub fn chain_prev(doc: &Doc, id: u32) -> Option<u32> {
+    if id == 0 {
+        return None;
+    }
+    doc.frames.iter().find(|(k, f)| **k != id && f.next == id).map(|(k, _)| *k)
+}
+
+/// Erster Rahmen der Kette, in der `id` steht (ohne Kette: `id`). Kreise werden abgebrochen.
+pub fn chain_head(doc: &Doc, id: u32) -> u32 {
+    let mut cur = id;
+    for _ in 0..1000 {
+        match chain_prev(doc, cur) {
+            Some(p) if p != id => cur = p,
+            _ => break,
+        }
+    }
+    cur
+}
+
+/// Alle Rahmen einer Kette in Reihenfolge, ab dem ersten (ohne Kette: nur `id`).
+pub fn chain_of(doc: &Doc, id: u32) -> Vec<u32> {
+    let head = chain_head(doc, id);
+    let mut v = vec![head];
+    let mut cur = head;
+    while let Some(n) = doc.frames.get(&cur).map(|f| f.next).filter(|n| *n != 0 && doc.frames.contains_key(n)) {
+        if v.contains(&n) || v.len() > 1000 {
+            break;
+        }
+        v.push(n);
+        cur = n;
+    }
+    v
+}
+
+/// Story mit dem Text einer Kette (die des ersten Rahmens).
+pub fn chain_story(doc: &Doc, id: u32) -> Option<u32> {
+    doc.frames.get(&chain_head(doc, id)).and_then(|f| match &f.kind {
+        FrameKind::Text { story, .. } => Some(*story),
+        _ => None,
+    })
+}
+
+/// Kann `a` mit `b` verkettet werden? `Err` mit Begründung für die Oberfläche.
+pub fn can_chain(doc: &Doc, a: u32, b: u32) -> Result<(), &'static str> {
+    let (Some(fa), Some(fb)) = (doc.frames.get(&a), doc.frames.get(&b)) else { return Err("Rahmen nicht gefunden.") };
+    if a == b {
+        return Err("Ein Rahmen kann nicht mit sich selbst verkettet werden.");
+    }
+    if !matches!(fa.kind, FrameKind::Text { .. }) || !matches!(fb.kind, FrameKind::Text { .. }) {
+        return Err("Nur Textrahmen lassen sich verketten.");
+    }
+    if fa.next != 0 {
+        return Err("Der Rahmen hat schon einen Nachfolger.");
+    }
+    if chain_prev(doc, b).is_some() {
+        return Err("Der Zielrahmen hat schon einen Vorgänger.");
+    }
+    if chain_of(doc, b).contains(&a) {
+        return Err("Die Verkettung ergäbe einen Kreis.");
+    }
+    if let Some(bs) = fb.story() {
+        if chain_story(doc, a) == Some(bs) {
+            return Err("Die Rahmen teilen sich schon den Text.");
+        }
+    }
+    Ok(())
+}
+
+/// Verkettet Textrahmen `a` mit `b`: der Text läuft von `a` in `b` weiter. Text, der schon in `b` (und dessen
+/// Folgerahmen) steht, wird an den Text der Kette angehängt. Liefert `false`, wenn es nicht geht.
+pub fn chain(doc: &mut Doc, a: u32, b: u32) -> bool {
+    if can_chain(doc, a, b).is_err() {
+        return false;
+    }
+    let (Some(head_s), Some(bs)) = (chain_story(doc, a), doc.frames.get(&b).and_then(|f| f.story())) else { return false };
+    let moved = doc.story(bs).blocks.clone();
+    let has_text = moved.iter().any(|blk| blk.as_para().is_none_or(|p| !p.is_empty()));
+    if has_text && head_s != bs {
+        let style = moved.first().and_then(|blk| blk.as_para()).map(|p| p.style.clone()).unwrap_or_else(|| "Rahmeninhalt".into());
+        doc.story_mut(head_s).blocks.extend(moved);
+        doc.story_mut(head_s).fix();
+        *doc.story_mut(bs) = Story::with_style(&style);
+    }
+    if let Some(f) = doc.frames.get_mut(&a) {
+        f.next = b;
+    }
+    true
+}
+
+/// Löst die Verkettung hinter `a` (der Text bleibt im ersten Rahmen der Kette). `false`, wenn `a` keinen
+/// Nachfolger hatte.
+pub fn unchain(doc: &mut Doc, a: u32) -> bool {
+    match doc.frames.get_mut(&a) {
+        Some(f) if f.next != 0 => {
+            f.next = 0;
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Nach dem Entfernen eines Rahmens: die Kette schließt sich wieder (Vorgänger zeigt auf den Nachfolger).
+fn chain_repair(doc: &mut Doc, id: u32, next: u32) {
+    let next = if doc.frames.contains_key(&next) { next } else { 0 };
+    for f in doc.frames.values_mut() {
+        if f.next == id {
+            f.next = next;
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ Kontur
+
+/// Anzahl der Zeilenstreifen einer Kontur.
+pub const CONTOUR_ROWS: usize = 48;
+
+/// Kontur eines Rahmens als Zeilenstreifen: je Streifen (gleich hoch, von oben) die belegten x-Bereiche, alles
+/// relativ zur Rahmengröße (0..1). Quelle: eigenes Polygon, sonst Formumriss, sonst das ganze Rechteck.
+pub type ContourRows = Vec<Vec<(f32, f32)>>;
+
+/// Polygonzüge der Kontur (relativ 0..1): eigenes Polygon oder Umriss der Form; `None` = Rechteck.
+pub fn contour_polys(f: &Frame) -> Option<Vec<Vec<(f32, f32)>>> {
+    if f.contour_pts.len() >= 6 {
+        let v: Vec<(f32, f32)> = f.contour_pts.chunks_exact(2).filter(|p| p[0].is_finite() && p[1].is_finite()).map(|p| (p[0].clamp(-1.0, 2.0), p[1].clamp(-1.0, 2.0))).collect();
+        if v.len() >= 3 {
+            return Some(vec![v]);
+        }
+    }
+    if let FrameKind::Shape { shape, .. } = &f.kind {
+        let path = super::objects::shape_path(*shape, 100.0, 100.0)?;
+        let mut polys: Vec<Vec<(f32, f32)>> = Vec::new();
+        let mut cur: Vec<(f32, f32)> = Vec::new();
+        let mut last = (0.0f32, 0.0f32);
+        let mut start = (0.0f32, 0.0f32);
+        use tiny_skia::PathSegment as PS;
+        for seg in path.segments() {
+            match seg {
+                PS::MoveTo(p) => {
+                    if cur.len() >= 2 {
+                        polys.push(std::mem::take(&mut cur));
+                    }
+                    cur.clear();
+                    last = (p.x, p.y);
+                    start = last;
+                    cur.push(last);
+                }
+                PS::LineTo(p) => {
+                    last = (p.x, p.y);
+                    cur.push(last);
+                }
+                PS::QuadTo(c, p) => {
+                    for k in 1..=8 {
+                        let t = k as f32 / 8.0;
+                        let u = 1.0 - t;
+                        cur.push((u * u * last.0 + 2.0 * u * t * c.x + t * t * p.x, u * u * last.1 + 2.0 * u * t * c.y + t * t * p.y));
+                    }
+                    last = (p.x, p.y);
+                }
+                PS::CubicTo(c1, c2, p) => {
+                    for k in 1..=10 {
+                        let t = k as f32 / 10.0;
+                        let u = 1.0 - t;
+                        let x = u * u * u * last.0 + 3.0 * u * u * t * c1.x + 3.0 * u * t * t * c2.x + t * t * t * p.x;
+                        let y = u * u * u * last.1 + 3.0 * u * u * t * c1.y + 3.0 * u * t * t * c2.y + t * t * t * p.y;
+                        cur.push((x, y));
+                    }
+                    last = (p.x, p.y);
+                }
+                PS::Close => {
+                    cur.push(start);
+                    last = start;
+                }
+            }
+        }
+        if cur.len() >= 2 {
+            polys.push(cur);
+        }
+        let polys: Vec<Vec<(f32, f32)>> = polys.into_iter().map(|p| p.into_iter().map(|(x, y)| (x / 100.0, y / 100.0)).collect()).collect();
+        // offene Linien (Linie, Pfeil): keine Fläche → Rechteck
+        if polys.iter().all(|p| p.len() < 3) {
+            return None;
+        }
+        return Some(polys);
+    }
+    None
+}
+
+/// Belegte x-Bereiche eines Polygonzugs auf Höhe `y` (gerade-ungerade-Regel), sortiert.
+fn scan(polys: &[Vec<(f32, f32)>], y: f32) -> Vec<(f32, f32)> {
+    let mut xs: Vec<f32> = Vec::new();
+    for p in polys {
+        let n = p.len();
+        if n < 2 {
+            continue;
+        }
+        for i in 0..n {
+            let (a, b) = (p[i], p[(i + 1) % n]);
+            if (a.1 <= y && b.1 > y) || (b.1 <= y && a.1 > y) {
+                let t = (y - a.1) / (b.1 - a.1);
+                xs.push(a.0 + t * (b.0 - a.0));
+            }
+        }
+    }
+    xs.retain(|v| v.is_finite());
+    xs.sort_by(|a, b| a.total_cmp(b));
+    xs.chunks_exact(2).map(|c| (c[0], c[1])).collect()
+}
+
+/// Bereiche vereinigen (sortiert, überlappende zusammengefasst).
+pub fn merge_spans(mut v: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
+    v.retain(|s| s.0.is_finite() && s.1.is_finite() && s.1 >= s.0);
+    v.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out: Vec<(f32, f32)> = Vec::with_capacity(v.len());
+    for s in v {
+        match out.last_mut() {
+            Some(l) if s.0 <= l.1 + 1e-4 => l.1 = l.1.max(s.1),
+            _ => out.push(s),
+        }
+    }
+    out
+}
+
+thread_local! {
+    static CONTOURS: std::cell::RefCell<std::collections::HashMap<u64, std::sync::Arc<ContourRows>>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Zeilenstreifen der Kontur eines Rahmens (zwischengespeichert); `None` = Rechteck.
+pub fn contour_rows(f: &Frame) -> Option<std::sync::Arc<ContourRows>> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for v in &f.contour_pts {
+        v.to_bits().hash(&mut h);
+    }
+    if let FrameKind::Shape { shape, .. } = &f.kind {
+        format!("{shape:?}").hash(&mut h);
+    }
+    let key = h.finish();
+    if let Some(r) = CONTOURS.with(|m| m.borrow().get(&key).cloned()) {
+        return Some(r);
+    }
+    let polys = contour_polys(f)?;
+    let mut rows = Vec::with_capacity(CONTOUR_ROWS);
+    for j in 0..CONTOUR_ROWS {
+        let (y0, y1) = (j as f32 / CONTOUR_ROWS as f32, (j + 1) as f32 / CONTOUR_ROWS as f32);
+        let mut v = Vec::new();
+        for k in 0..=4 {
+            v.extend(scan(&polys, y0 + (y1 - y0) * k as f32 / 4.0 + if k == 4 { -1e-4 } else { 0.0 }));
+        }
+        rows.push(merge_spans(v.into_iter().map(|(a, b)| (a.clamp(0.0, 1.0), b.clamp(0.0, 1.0))).filter(|s| s.1 > s.0).collect()));
+    }
+    let rows = std::sync::Arc::new(rows);
+    CONTOURS.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.len() > 256 {
+            m.clear();
+        }
+        m.insert(key, rows.clone());
+    });
+    Some(rows)
+}
+
+/// Polygon (relativ 0..1, x/y abwechselnd) aus den deckenden Pixeln eines Bilds (Alpha > 32): linke Kanten von oben
+/// nach unten, rechte von unten nach oben – die äußere Hülle in Zeilenstreifen. Zuschnitt (`crop` links, oben, rechts,
+/// unten als Anteile) und Spiegeln werden berücksichtigt. Leer, wenn das Bild ganz durchsichtig ist.
+pub fn contour_from_alpha(pm: &tiny_skia::Pixmap, crop: [f32; 4], flip_h: bool, flip_v: bool) -> Vec<f32> {
+    let (w, h) = (pm.width() as usize, pm.height() as usize);
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
+    let c = crop.map(|v| if v.is_finite() { v.clamp(0.0, 0.95) } else { 0.0 });
+    let (x0, x1) = ((c[0] * w as f32) as usize, ((1.0 - c[2]) * w as f32).ceil().max(c[0] * w as f32 + 1.0) as usize);
+    let (y0, y1) = ((c[1] * h as f32) as usize, ((1.0 - c[3]) * h as f32).ceil().max(c[1] * h as f32 + 1.0) as usize);
+    let (x1, y1) = (x1.min(w), y1.min(h));
+    let (cw, ch) = ((x1 - x0).max(1) as f32, (y1 - y0).max(1) as f32);
+    let data = pm.data();
+    let n = 32usize;
+    let mut left: Vec<(f32, f32)> = Vec::new();
+    let mut right: Vec<(f32, f32)> = Vec::new();
+    for j in 0..n {
+        let ya = y0 + (j * (y1 - y0)) / n;
+        let yb = (y0 + ((j + 1) * (y1 - y0)) / n).max(ya + 1).min(y1);
+        let (mut lo, mut hi) = (usize::MAX, 0usize);
+        for y in ya..yb {
+            for x in x0..x1 {
+                if data[(y * w + x) * 4 + 3] > 32 {
+                    lo = lo.min(x);
+                    hi = hi.max(x + 1);
+                }
+            }
+        }
+        if lo == usize::MAX {
+            continue;
+        }
+        let (ry0, ry1) = ((ya - y0) as f32 / ch, (yb - y0) as f32 / ch);
+        let (rx0, rx1) = ((lo - x0) as f32 / cw, (hi - x0) as f32 / cw);
+        left.push((rx0, ry0));
+        left.push((rx0, ry1));
+        right.push((rx1, ry0));
+        right.push((rx1, ry1));
+    }
+    if left.is_empty() {
+        return Vec::new();
+    }
+    let mut pts: Vec<(f32, f32)> = left;
+    pts.extend(right.into_iter().rev());
+    // gleiche Punkte hintereinander zusammenfassen
+    pts.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4);
+    let mut out = Vec::with_capacity(pts.len() * 2);
+    for (x, y) in pts {
+        let x = if flip_h { 1.0 - x } else { x };
+        let y = if flip_v { 1.0 - y } else { y };
+        out.push(x);
+        out.push(y);
+    }
+    out
+}
+
+/// Verknüpft den Rahmen mit der Rahmenvorlage `name` (leer = Verknüpfung lösen) und übernimmt deren Werte
+/// (einschließlich der geerbten). Rückgabe: ob sich etwas geändert hat; unbekannte Vorlagen werden abgelehnt.
+pub fn link_style(doc: &mut Doc, id: u32, name: &str) -> bool {
+    let Some(f) = doc.frames.get(&id) else { return false };
+    if name.is_empty() {
+        let f = doc.frames.get_mut(&id).unwrap();
+        let had = !f.style.is_empty();
+        f.style.clear();
+        return had;
+    }
+    let Some(st) = doc.styles.frame_style_resolved(name) else { return false };
+    if f.style == name && f.anchor == st.anchor && f.wrap == st.wrap && f.halign == st.halign && f.valign == st.valign && f.margin == st.margin && f.borders == st.borders && f.bg == st.bg && f.x == st.x && f.y == st.y {
+        return false;
+    }
+    let f = doc.frames.get_mut(&id).unwrap();
+    f.style = name.to_string();
+    f.anchor = st.anchor;
+    f.wrap = st.wrap;
+    f.halign = st.halign;
+    f.valign = st.valign;
+    f.margin = st.margin;
+    f.borders = st.borders;
+    f.bg = st.bg;
+    f.x = st.x;
+    f.y = st.y;
+    true
+}
+
+/// Die aufgelösten Rahmenvorlagen (mit geerbten Werten), um nach einer Änderung [`propagate_styles`] zu füttern.
+pub fn style_snapshot(doc: &Doc) -> Vec<FrameStyle> {
+    doc.styles.frame.iter().filter_map(|s| doc.styles.frame_style_resolved(&s.name)).collect()
+}
+
+/// Nach einer Änderung von Rahmenvorlagen: Rahmen mit verknüpfter Vorlage übernehmen die neuen Werte, soweit sie noch
+/// den bisherigen Wert (`before`) haben; bewusst abweichende Werte bleiben. Rückgabe: Anzahl geänderter Rahmen.
+pub fn propagate_styles(doc: &mut Doc, before: &[FrameStyle]) -> usize {
+    let mut n = 0;
+    let ids: Vec<u32> = doc.frames.iter().filter(|(_, f)| !f.style.is_empty()).map(|(i, _)| *i).collect();
+    for id in ids {
+        let Some(name) = doc.frames.get(&id).map(|f| f.style.clone()) else { continue };
+        let (Some(old), Some(new)) = (before.iter().find(|s| s.name == name), doc.styles.frame_style_resolved(&name)) else { continue };
+        let f = doc.frames.get_mut(&id).unwrap();
+        let mut ch = false;
+        if f.anchor == old.anchor && old.anchor != new.anchor {
+            f.anchor = new.anchor;
+            ch = true;
+        }
+        if f.wrap == old.wrap && old.wrap != new.wrap {
+            f.wrap = new.wrap;
+            ch = true;
+        }
+        if f.halign == old.halign && old.halign != new.halign {
+            f.halign = new.halign;
+            ch = true;
+        }
+        if f.valign == old.valign && old.valign != new.valign {
+            f.valign = new.valign;
+            ch = true;
+        }
+        if f.margin == old.margin && old.margin != new.margin {
+            f.margin = new.margin;
+            ch = true;
+        }
+        if f.borders == old.borders && old.borders != new.borders {
+            f.borders = new.borders;
+            ch = true;
+        }
+        if f.bg == old.bg && old.bg != new.bg {
+            f.bg = new.bg;
+            ch = true;
+        }
+        if f.x == old.x && old.x != new.x {
+            f.x = new.x;
+            ch = true;
+        }
+        if f.y == old.y && old.y != new.y {
+            f.y = new.y;
+            ch = true;
+        }
+        n += ch as usize;
+    }
+    n
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -582,6 +1036,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::ownwrite::style::FS_BG;
     use crate::ownwrite::table::tests::check;
     use std::collections::BTreeSet;
 
@@ -899,5 +1354,109 @@ mod tests {
         assert_eq!(series[0], ("2025".to_string(), vec![12.0, 0.0]));
         assert_eq!(series[1], ("2026".to_string(), vec![1.5, 0.0]));
         assert_eq!(chart_series(&[]).1.len(), 0);
+    }
+
+    #[test]
+    fn rahmen_verketten_und_loesen() {
+        let mut d = doc_with("Hallo");
+        let a = insert_textbox(&mut d, Pos::body(0, 0), 100.0, 30.0);
+        let b = insert_textbox(&mut d, Pos::body(0, 1), 100.0, 30.0);
+        let c = insert_textbox(&mut d, Pos::body(0, 2), 100.0, 30.0);
+        let img = insert_image(&mut d, Pos::body(0, 3), "x.png", 10.0, 10.0, 100.0);
+        let sb = d.frames[&b].story().unwrap();
+        d.story_mut(sb).para_mut(0).unwrap().insert(0, "Text in B", &Attr::default());
+        assert!(can_chain(&d, a, a).is_err());
+        assert!(can_chain(&d, a, img).is_err());
+        assert!(chain(&mut d, a, b));
+        // Text aus B steht jetzt im Text der Kette
+        let sa = d.frames[&a].story().unwrap();
+        assert!(d.story(sa).blocks.iter().any(|blk| blk.as_para().is_some_and(|p| p.text() == "Text in B")));
+        assert!(d.story(sb).blocks.iter().all(|blk| blk.as_para().is_none_or(|p| p.is_empty())));
+        assert!(chain(&mut d, b, c));
+        assert_eq!(chain_of(&d, c), vec![a, b, c]);
+        assert_eq!(chain_head(&d, c), a);
+        assert_eq!(chain_story(&d, c), Some(sa));
+        assert_eq!(chain_prev(&d, b), Some(a));
+        // Kreis verboten
+        assert!(!chain(&mut d, c, a));
+        // Mittleren Rahmen löschen: Kette schließt sich
+        remove_frame(&mut d, b);
+        assert_eq!(d.frames[&a].next, c);
+        assert!(unchain(&mut d, a));
+        assert!(!unchain(&mut d, a));
+        assert_eq!(chain_of(&d, a), vec![a]);
+        check(&d);
+        // kaputte Verweise: kein Absturz, keine Endlosschleife
+        d.frames.get_mut(&a).unwrap().next = c;
+        d.frames.get_mut(&c).unwrap().next = a;
+        assert!(chain_of(&d, a).len() <= 2);
+        let _ = chain_head(&d, c);
+    }
+
+    #[test]
+    fn kontur_aus_polygon_form_und_bild() {
+        let mut f = Frame { contour_pts: vec![0.5, 0.0, 1.0, 1.0, 0.0, 1.0], ..Default::default() };
+        let rows = contour_rows(&f).unwrap();
+        assert_eq!(rows.len(), CONTOUR_ROWS);
+        // Dreieck: oben schmal, unten breit
+        let w = |r: &Vec<(f32, f32)>| r.iter().map(|s| s.1 - s.0).sum::<f32>();
+        assert!(w(&rows[2]) < 0.2 && w(&rows[CONTOUR_ROWS - 2]) > 0.8);
+        // Ellipse als Form
+        f.contour_pts.clear();
+        f.kind = FrameKind::Shape { shape: ShapeKind::Ellipse, fill: 0, stroke: 0, sw: 1.0, story: 0 };
+        let rows = contour_rows(&f).unwrap();
+        assert!(w(&rows[0]) < w(&rows[CONTOUR_ROWS / 2]));
+        // Textrahmen ohne Polygon: Rechteck
+        assert!(contour_rows(&Frame::default()).is_none());
+        // Unsinnige Punkte
+        let g = Frame { contour_pts: vec![f32::NAN, 1.0, f32::INFINITY], ..Default::default() };
+        assert!(contour_rows(&g).is_none());
+        // Bild mit durchsichtigem Rand: deckend nur in der Mitte
+        let mut pm = tiny_skia::Pixmap::new(20, 20).unwrap();
+        pm.fill_rect(tiny_skia::Rect::from_xywh(5.0, 5.0, 10.0, 10.0).unwrap(), &tiny_skia::Paint::default(), tiny_skia::Transform::identity(), None);
+        let pts = contour_from_alpha(&pm, [0.0; 4], false, false);
+        assert!(pts.len() >= 6);
+        let xs: Vec<f32> = pts.iter().step_by(2).copied().collect();
+        assert!(xs.iter().all(|x| *x >= 0.24 && *x <= 0.76), "{xs:?}");
+        assert!(contour_from_alpha(&tiny_skia::Pixmap::new(4, 4).unwrap(), [0.0; 4], true, true).is_empty());
+        assert_eq!(merge_spans(vec![(0.0, 1.0), (0.5, 2.0), (3.0, 4.0)]), vec![(0.0, 2.0), (3.0, 4.0)]);
+    }
+
+    #[test]
+    fn verknuepfte_rahmenvorlagen_erben_und_folgen() {
+        let mut d = Doc::new();
+        d.stories.insert(BODY, Story::from_paras(vec![Para::with_text("Standard", "Text")]));
+        let id = insert_textbox(&mut d, Pos::body(0, 0), 100.0, 50.0);
+        // Kindvorlage auf Basis von „Rahmen“: erbt alles
+        crate::ownwrite::styleops::new_style(&mut d, crate::ownwrite::styleops::StyleKind::Frame, "Kind", "Rahmen").unwrap();
+        let eltern = d.styles.frame_style_resolved("Rahmen").unwrap();
+        let kind = d.styles.frame_style_resolved("Kind").unwrap();
+        assert_eq!((kind.bg, kind.wrap, kind.parent.as_str()), (eltern.bg, eltern.wrap, "Rahmen"));
+        assert!(link_style(&mut d, id, "Kind"));
+        assert_eq!(d.frames[&id].style, "Kind");
+        // Elternvorlage ändern: Rahmen folgt über die Kette
+        let snap = style_snapshot(&d);
+        d.styles.frame.iter_mut().find(|s| s.name == "Rahmen").unwrap().bg = 0xFFFFEEAA;
+        assert_eq!(propagate_styles(&mut d, &snap), 1);
+        assert_eq!(d.frames[&id].bg, 0xFFFFEEAA);
+        // Kindvorlage setzt die Füllung selbst: Elternänderung wirkt nicht mehr durch
+        let snap = style_snapshot(&d);
+        {
+            let k = d.styles.frame.iter_mut().find(|s| s.name == "Kind").unwrap();
+            k.own = FS_BG;
+            k.bg = 0xFF112233;
+        }
+        propagate_styles(&mut d, &snap);
+        assert_eq!(d.frames[&id].bg, 0xFF112233);
+        // bewusst abweichender Wert bleibt
+        d.frames.get_mut(&id).unwrap().bg = 0xFF000001;
+        let snap = style_snapshot(&d);
+        d.styles.frame.iter_mut().find(|s| s.name == "Kind").unwrap().bg = 0xFF445566;
+        propagate_styles(&mut d, &snap);
+        assert_eq!(d.frames[&id].bg, 0xFF000001);
+        // Verknüpfung lösen / unbekannte Vorlage
+        assert!(!link_style(&mut d, id, "Gibt es nicht"));
+        assert!(link_style(&mut d, id, ""));
+        assert!(d.frames[&id].style.is_empty());
     }
 }

@@ -1098,6 +1098,316 @@
           "text": "Ein vorhandener Literaturverweis lässt sich auf eine andere Quelle umstellen, oder die Angaben der Quelle werden geändert.",
           "how": ["Verzeichnis ▸ Literaturverweis bearbeiten (oder Doppelklick über Feldbefehl bearbeiten).", "Unter „Weitere Angaben“: Herausgeber, Zeitschrift, Reihe, Band, Monat, Auflage, Institution, ISBN, DOI und Anmerkung."],
           "covers": ["ownwrite:Literaturverweis bearbeiten"]
+        },
+        {
+          "id": "tx-schreibrichtung",
+          "title": "Schreibrichtung von rechts nach links",
+          "text": "Für Hebräisch und Arabisch lässt sich die Textrichtung je Absatz, Seitenvorlage, Bereich und Tabellenzelle auf „Von rechts nach links“ stellen. Gemischter Text wird nach den Regeln des Unicode-Bidi-Verfahrens (vereinfacht) geordnet: Zahlen und lateinische Wörter behalten ihre Leserichtung, Klammern werden gespiegelt. Die Pfeiltasten bewegen die Schreibmarke so, wie der Text am Bildschirm steht.",
+          "how": ["Format ▸ Ausrichtung ▸ Von rechts nach links bzw. Von links nach rechts.", "Absatz ▸ Ausrichtung ▸ Textrichtung; dort heißen die Ausrichtungen dann „Anfang“ und „Ende“.", "Seitenvorlage ▸ Seite ▸ Textrichtung, Bereich ▸ Textrichtung, Tabelleneigenschaften ▸ Textrichtung.", "Die eingebauten Schriften enthalten keine hebräischen und arabischen Zeichen; die Reihenfolge stimmt, die Zeichen erscheinen aber als Ersatzzeichen, bis eine passende Schrift vorhanden ist."],
+          "covers": ["ownwrite:Textrichtung links nach rechts", "ownwrite:Textrichtung rechts nach links"]
+        },
+        {
+          "id": "tx-senkrecht",
+          "title": "Senkrechter Text in Rahmen und Zellen",
+          "text": "Text in Textrahmen und Tabellenzellen kann senkrecht laufen: von oben nach unten (um 270° gedreht) oder in Zellen auch von unten nach oben (um 90°). Schreibmarke, Auswahl und Klicks folgen der Drehung.",
+          "how": ["Rahmen wählen, Format ▸ Rahmen und Objekt ▸ Senkrechter Text, oder Rahmeneigenschaften ▸ Spalten ▸ Textrichtung.", "Zelle: Tabelle ▸ Textrichtung oder Tabelleneigenschaften ▸ Tabelle ▸ Textrichtung.", "Die Zeilenhöhe bestimmt die Länge der senkrechten Zeilen; Zeilen mit gedrehten Zellen werden nicht über Seiten geteilt."],
+          "covers": ["ownwrite:Rahmentext senkrecht"]
+        },
+        {
+          "id": "tx-verketten",
+          "title": "Textrahmen verketten",
+          "text": "Verkettete Textrahmen teilen sich einen Text: was nicht in den ersten Rahmen passt, fließt in den nächsten. Ist ein verketteter Rahmen gewählt, zeigt eine gestrichelte Linie die Verbindung zum Vorgänger und Nachfolger.",
+          "how": ["Ersten Rahmen wählen, Format ▸ Rahmen und Objekt ▸ Verketten, dann den Zielrahmen anklicken (ein Klick daneben bricht ab).", "Format ▸ Rahmen und Objekt ▸ Verkettung lösen trennt den gewählten Rahmen von seinem Nachfolger.", "Verkettungen bleiben beim Speichern als ODT und Word-Datei erhalten."],
+          "covers": ["ownwrite:Rahmen verketten", "ownwrite:Rahmenverkettung lösen"]
+        },
+        {
+          "id": "tx-kontur",
+          "title": "Umlauf an der Kontur",
+          "text": "Mit „Kontur“ folgt der Text dem Umriss einer Form oder eines Bilds statt dem umschließenden Rechteck; „Nur außen“ füllt keine Lücken innerhalb des Umrisses.",
+          "how": ["Objekt wählen, Format ▸ Umlauf ▸ Kontur bzw. Nur außen.", "Rahmeneigenschaften ▸ Umlauf ▸ Kontur bearbeiten: Punkte ziehen, Doppelklick fügt einen Punkt ein, Rechtsklick entfernt ihn.", "Bei Bildern erzeugt „Aus dem Bild erzeugen“ den Umriss aus den deckenden Bildpunkten."],
+          "covers": ["ownwrite:Umlauf Kontur", "ownwrite:Umlauf nur außen"]
+        },
+        {
+          "id": "tx-schatten-spalten",
+          "title": "Schatten und Spaltengrenzen im Lineal",
+          "text": "Umrandungen von Absätzen, Seiten, Kopf- und Fußzeilen und Objekten können einen Schatten werfen. Im Lineal lassen sich die Grenzen der Textspalten von Seite und Bereich ziehen.",
+          "how": ["Absatz ▸ Umrandung ▸ Schatten, Seitenvorlage ▸ Umrandung ▸ Schatten; für Objekte im Rahmendialog unter Umrandung oder in der Seitenleiste unter „Schatten“.", "Im waagerechten Lineal den breiten Griff zwischen zwei Spalten ziehen; die beiden Nachbarspalten tauschen Breite."],
+          "covers": ["extra:schatten-spalten"]
+        },
+        {
+          "id": "tx-fussnoten-mehr",
+          "title": "Fußnoten: je Seite, je Kapitel, am Dokumentende, Fortsetzung",
+          "text": "Fußnoten lassen sich durchgehend, auf jeder Seite neu oder in jedem Kapitel neu zählen und auch gesammelt am Dokumentende ausgeben. Passt eine lange Fußnote nicht mehr auf die Seite, läuft sie auf der nächsten Seite weiter, auf Wunsch mit Fortsetzungshinweisen.",
+          "how": ["Extras ▸ Fuß-/Endnoten…: Zählen, Position (Seitenende oder Dokumentende), Fortsetzungshinweis am Seitenende und auf der Folgeseite.", "Ein Kapitel beginnt mit jeder Überschrift der Gliederungsebene 1.", "Seitenvorlage für die Noten am Dokumentende wählbar."],
+          "covers": ["extra:fussnoten-mehr"]
+        },
+        {
+          "id": "tx-thesaurus",
+          "title": "Thesaurus: Synonyme nachschlagen",
+          "text": "Der Thesaurus zeigt Wörter gleicher Bedeutung für das Wort an der Schreibmarke, nach Bedeutungen gruppiert. Er kennt Deutsch und Englisch (selbst erstellte Liste häufiger Wörter; gebeugte Formen werden auf die Grundform zurückgeführt).",
+          "how": ["Extras ▸ Sprache ▸ Thesaurus (Strg+F7) öffnet den Dialog. Wähle eine Bedeutung und ein Synonym und klicke „Ersetzen“; die Groß-/Kleinschreibung passt sich an.", "Doppelklick auf ein Synonym schlägt dieses Wort nach, „Zurück“ geht zum vorigen Wort. Oben tippst du jedes beliebige Wort zum Nachschlagen.", "Rechtsklick auf ein Wort ▸ Synonyme zeigt die häufigsten Synonyme direkt im Kontextmenü."],
+          "covers": ["ownwrite:Thesaurus"]
+        },
+        {
+          "id": "tx-grammatik",
+          "title": "Grammatikprüfung mit blauer Wellenlinie",
+          "text": "Neben der roten Rechtschreib-Wellenlinie markiert OwnWrite regelbasiert Grammatik- und Stilhinweise in Deutsch und Englisch mit einer blauen Wellenlinie: doppelte Wörter, Leerzeichen vor und nach Satzzeichen, kleiner Satzanfang, Komma vor „dass/weil/obwohl/aber“, „das/dass“, „seid/seit“, „wider/wieder“, Anführungszeichen, „a/an“, „its/it's“, Zahl und Einheit und mehr (über 25 Regeln).",
+          "how": ["Rechtsklick auf die unterstrichene Stelle: Vorschlag übernehmen, „Regel ignorieren“ oder „Erklärung“.", "Extras ▸ Grammatikprüfung schaltet die Prüfung ein oder aus.", "Extras ▸ Rechtschreibung (F7) zeigt Grammatikhinweise mit „Vorschlag übernehmen“, „Einmal ignorieren“ und „Regel ignorieren“; der Reiter „Grammatikregeln“ schaltet jede Regel einzeln ein oder aus."],
+          "covers": ["ownwrite:Automatische Grammatikprüfung"]
+        },
+        {
+          "id": "tx-sprachen-pruefung",
+          "title": "Sprachen, Wörterbuch und Prüfoptionen",
+          "text": "Die Prüfung richtet sich nach der Sprache jeder Textstelle (Extras ▸ Sprache). Text in „Keine Sprache“ und in Sprachen ohne Wörterbuch bleibt ungeprüft. Neben Deutsch und Englisch gibt es für Französisch, Spanisch, Italienisch, Niederländisch und Portugiesisch eine selbst erstellte Grundwortliste mit Silbentrennung nach Regeln; dort werden nur unmögliche Wörter markiert.",
+          "how": ["Im Rechtschreibdialog wählst du die Sprache der Fundstelle; „AutoKorrektur“ übernimmt das Paar „falsch → richtig“ in die Ersetzungstabelle der Sprache.", "Reiter „Optionen“: Großschreibung prüfen, Wörter mit Zahlen prüfen, Wörter in GROSSBUCHSTABEN ignorieren, Grammatik ein/aus.", "Reiter „Wörterbuch“: Benutzerwörter und Ausnahmen (gelten immer als falsch) ansehen, hinzufügen und löschen.", "Extras ▸ AutoKorrektur ▸ Optionen ▸ Ersetzen: eigene Ersetzungen gelten für alle Sprachen oder nur für eine; die eingebaute Tippfehlertabelle gibt es je Sprache.", "Optionen ▸ Wortergänzung: Mindestlänge, Anzahl der Vorschläge, Annehmen mit Eingabetaste und/oder Tabulator, Wörter sammeln; Alt+Pfeil unten/oben wechselt den Vorschlag.", "Tabelle ▸ Sortieren: „Sortierregel (Sprache)“ – Deutsch, Deutsch (Telefonbuch: ä = ae), Englisch, Französisch, Spanisch (ñ nach n), Schwedisch (å ä ö nach z) oder binär."],
+          "covers": ["extra:ownwrite-sprachen"]
+        },
+        {
+          "id": "tx-q5-navigator",
+          "title": "Navigator: ziehen, umbenennen, einklappen",
+          "text": "Im Navigator lassen sich Einträge direkt in den Text ziehen, Kapitel einzeln einklappen und Tabellen, Bilder, Textmarken, Verzeichnisse und Überschriften umbenennen. Die Auswahl im Navigator folgt der Schreibmarke für alle Arten von Einträgen.",
+          "how": ["Eintrag mit der Maus in den Text ziehen; vorher oben die Art wählen: Als Hyperlink, Als Verweis (Querverweis) oder Als Kopie.", "Dreieck vor einer Überschrift klappt nur dieses Kapitel ein oder aus.", "Rechtsklick auf einen Eintrag ▸ Umbenennen (auch für Tabellen und Verzeichnisse).", "Bei mehreren geöffneten Dokumenten wechselt das Auswahlfeld „Dokument“ oben das Dokument."],
+          "covers": ["ownwrite:Gehe zu im Navigator"]
+        },
+        {
+          "id": "tx-q5-tasten",
+          "title": "Überschrift 5, Absatzvorlage wählen und mehrfache Auswahl",
+          "text": "Weitere Tastenkürzel: Strg+5 setzt Überschrift 5, Strg+F11 springt in die Liste der Absatzvorlagen, Strg+Umschalt+F5 öffnet den Navigator mit dem Seitenfeld. Mit gedrückter Strg-Taste ziehst du eine weitere Textauswahl auf, ohne die bisherige zu verlieren.",
+          "how": ["Strg+5 für Überschrift 5, Strg+F11 für die Vorlagenliste, Strg+Umschalt+F5 für „Gehe zu“.", "Strg gedrückt halten und Text markieren: die Auswahlen addieren sich (Formatieren, Kopieren und Löschen wirken auf alle)."],
+          "covers": ["ownwrite:Überschrift 5", "ownwrite:Absatzvorlage wählen"]
+        },
+        {
+          "id": "tx-q5-leisten",
+          "title": "Symbolleisten anpassen und andocken",
+          "text": "Alle Symbolleisten lassen sich anpassen: Schaltflächen hinzufügen, umordnen, Trennlinien einfügen, eigene Leisten anlegen, umbenennen und löschen. Leisten dockst du oben, unten, links, rechts an oder lässt sie als frei bewegliches Fenster schweben; die Anordnung bleibt gespeichert. Die Leisten Suchen, Schriftgrafik, Formularentwurf und Schwärzen schaltest du unter Ansicht ▸ Symbolleisten ein.",
+          "how": ["Extras ▸ Anpassen ▸ Symbolleisten: Leiste wählen, Befehle hinzufügen oder verschieben, Trennlinien setzen.", "Am Griff einer Leiste ziehen: andocken oder als Fenster lösen. „Leisten sperren“ verhindert versehentliches Verschieben.", "Ansicht ▸ Symbolleisten ▸ Schwärzen zeigt die Leiste mit den Befehlen zum Schwärzen."],
+          "covers": ["ownwrite:Symbolleiste Suchen", "ownwrite:Symbolleiste Schriftgrafik", "ownwrite:Symbolleiste Formularentwurf", "ownwrite:Symbolleiste Schwärzen"]
+        },
+        {
+          "id": "tx-q5-anpassen",
+          "title": "Menüs, Kontextmenüs, Ereignisse und Makros anpassen",
+          "text": "Unter Extras ▸ Anpassen blendest du Menüeinträge und Einträge der Kontextmenüs aus, benennst sie um, legst eigene Untermenüs an und setzt alles zurück. Die Karte „Ereignisse“ führt beim Öffnen, Speichern oder Drucken eine Befehlsfolge aus. Makros zeichnest du auf, spielst sie ab und verwaltest sie; sie liegen in den Einstellungen.",
+          "how": ["Extras ▸ Anpassen ▸ Menüs oder Kontextmenüs: Eintrag abwählen zum Ausblenden, Name ändern, „Zurücksetzen“.", "Karte Ereignisse: Befehle oder Makros für Öffnen, Speichern und Drucken wählen.", "Extras ▸ Makros ▸ Befehle aufzeichnen starten, Befehle ausführen, noch einmal wählen und benennen. Abspielen und Verwalten im selben Menü."],
+          "covers": ["ownwrite:Makro aufzeichnen", "ownwrite:Makro abspielen", "ownwrite:Makros verwalten"]
+        },
+        {
+          "id": "tx-q5-fenster",
+          "title": "Mehrere Fenster und Dokumente",
+          "text": "Fenster ▸ Neues Fenster zeigt dasselbe Dokument ein zweites Mal geteilt nebeneinander, etwa Anfang und Ende gleichzeitig. Schreibmarke, Auswahl, Zoom und Rollstand sind je Ansicht getrennt; Leisten und Menüs wirken auf die Ansicht, in die du zuletzt geklickt hast. Mehrere geöffnete Textdokumente stehen als Liste im Fenster-Menü und im Navigator.",
+          "how": ["Fenster ▸ Neues Fenster öffnet die zweite Ansicht, Fenster ▸ Zweite Ansicht schließen beendet sie.", "Fenster ▸ Dokument wählen (oder im Navigator „Dokument“) wechselt zwischen geöffneten Textdokumenten."],
+          "covers": ["ownwrite:Neues Fenster", "ownwrite:Zweite Ansicht schließen", "ownwrite:Fenster Dokument 1", "ownwrite:Fenster Dokument 2", "ownwrite:Fenster Dokument 3", "ownwrite:Fenster Dokument 4", "ownwrite:Fenster Dokument 5", "ownwrite:Fenster Dokument 6", "ownwrite:Fenster Dokument 7", "ownwrite:Fenster Dokument 8"]
+        },
+        {
+          "id": "tx-q5-vorschau",
+          "title": "Druckvorschau blättern und Kommentare bearbeiten",
+          "text": "Die Leiste der Druckvorschau hat Knöpfe für erste, vorherige, nächste und letzte Seite, ein Seitenfeld und einen Vollbildknopf. Kommentare lassen sich direkt in ihrer Karte bearbeiten, und die Suche findet auch Text in Kommentaren.",
+          "how": ["Ansicht ▸ Druckvorschau: Seitenzahl ins Feld tippen und Eingabetaste drücken.", "Kommentarkarte ▸ Bearbeiten ändert den Text in der Karte; ebenso Rechtsklick ▸ Kommentar bearbeiten.", "Suchen und Ersetzen: unter „Kommentare mit Treffer“ springst du zum gefundenen Kommentar."],
+          "covers": ["ownwrite:Erste Seite", "ownwrite:Letzte Seite", "ownwrite:Kommentar bearbeiten"]
+        },
+        {
+          "id": "tx-q5-optionen",
+          "title": "Weitere Optionen: Raster, Farben, Kompatibilität, Sicherheit, Sprache",
+          "text": "In den Optionen gibt es Karten für Raster (Objekte am Raster einrasten, Raster anzeigen), Farben der Anwendung (Textbegrenzung, Felder, Kommentare), Kompatibilität (Absatzabstände, Tabulatoren, Seitenanfang), Sicherheit (Warnung vor dem Speichern, persönliche Daten entfernen), Barrierefreiheit und Sprache (Standardsprache, Zahlen- und Datumsformat). „Optionen zurücksetzen“ stellt alle Vorgaben wieder her.",
+          "how": ["Extras ▸ OwnWrite-Optionen: Karte wählen und Werte ändern, mit OK übernehmen.", "Raster: gedrückte Alt-Taste hält das Einrasten beim Verschieben zurück.", "Extras ▸ Optionen zurücksetzen löscht alle eigenen Einstellungen nach einer Rückfrage."],
+          "covers": ["ownwrite:Optionen zurücksetzen"]
+        },
+        {
+          "id": "tx-q5-daten",
+          "title": "Datenquellen, Adressbuch und Datenbank austauschen",
+          "text": "Die Seitenleiste „Datenquellen“ zeigt die eingebetteten Seriendruck-Tabellen: Zellen bearbeiten, Datensätze hinzufügen, mehrere Quellen verwalten. Felder ziehst du mit der Maus in den Text. „Datenbank austauschen“ macht eine andere Quelle zur aktiven und ordnet die Feldnamen den neuen Spalten zu. Ein Adressbuch (vCard .vcf oder CSV) lässt sich als Quelle importieren.",
+          "how": ["Seitenleiste ▸ Datenquellen: Feldname in den Text ziehen oder anklicken.", "Extras ▸ Serienbrief ▸ Datenbank austauschen: Quelle wählen, Felder zuordnen, Austauschen.", "Extras ▸ Serienbrief ▸ Adressbuch importieren wählt eine .vcf- oder CSV-Datei."],
+          "covers": ["ownwrite:Datenquellen", "ownwrite:Datenbank austauschen", "ownwrite:Adressbuch importieren"]
+        },
+        {
+          "id": "tx-q5-assistenten",
+          "title": "Fax- und Agenda-Assistent, Designs speichern",
+          "text": "Datei ▸ Neu ▸ Fax und Agenda fragen zuerst nach Empfänger, Absender, Titel, Teilnehmern und Punkten und legen dann das fertige Dokument an. In der Seitenleiste „Design“ speicherst du die gewählte Palette samt Schriften unter einem Namen, lädst sie später wieder und löschst sie.",
+          "how": ["Datei ▸ Neu ▸ Fax bzw. Agenda: Felder ausfüllen (leere bleiben Platzhalter), Erstellen.", "Seitenleiste ▸ Design: Namen eingeben, Speichern; in der Liste Laden oder Löschen."],
+          "covers": []
+        },
+        {
+          "id": "tx-formular-assistent",
+          "title": "Formular: Assistent, Tab-Reihenfolge, Datensätze und Tabellenfeld",
+          "text": "Das Formular lässt sich jetzt wie ein kleines Eingabeprogramm benutzen: Die Tabulatortaste springt durch die Felder, ein Assistent legt Listen und Gruppen Schritt für Schritt an, ein Tabellenfeld nimmt mehrere Zeilen auf, und eine Navigationsleiste blättert durch die Datensätze der Serienbrief-Datenquelle.",
+          "how": [
+            "Beim Ausfüllen springt die Tabulatortaste zum nächsten Steuerelement, Umschalt+Tab zum vorigen – in der Reihenfolge von Formular ▸ Aktivierungsreihenfolge. Nach dem letzten Feld geht es wieder von vorn los.",
+            "Formular ▸ Formular-Eigenschaften: „Im Entwurfsmodus öffnen“ schaltet beim Öffnen des Dokuments gleich den Entwurfsmodus ein (es erscheint kein Dialog). „Automatischer Steuerelement-Fokus“ setzt die Schreibmarke beim Öffnen und nach „Formular zurücksetzen“ in das erste Feld.",
+            "Im Entwurfsmodus lassen sich Steuerelemente mit der Maus verschieben; die Ziehpunkte am Rand ändern die Größe.",
+            "Das Steuerelement „Rich-Text“ kennt Fett, Kursiv und Unterstrichen mit eigener Leiste und speichert die Formatierung mit.",
+            "Formular ▸ Steuerelement-Assistent… führt bei Listenfeld, Kombinationsfeld und Gruppierung durch die Schritte „Einträge“, „Vorgabe“ und „Name“.",
+            "Formular ▸ Tabellen-Steuerelement fügt ein Raster mit Spaltentiteln ein; im Formular lassen sich Zellen ausfüllen und über „Zeile hinzufügen“ weitere Zeilen anhängen.",
+            "Formular ▸ Datensatz-Navigationsleiste blendet unter dem Formular eine Leiste mit Vor, Zurück, Erster und Letzter ein. Die Felder zeigen die Werte des Datensatzes aus der Serienbrief-Datenquelle; Eingaben werden zum Datensatz zurückgeschrieben."
+          ],
+          "covers": [
+            "ownwrite:Steuerelement-Assistent",
+            "ownwrite:Datensatz-Navigationsleiste",
+            "ownwrite:Tabellen-Steuerelement"
+          ]
+        },
+        {
+          "id": "tx-serienbrief-assistent",
+          "title": "Serienbrief-Assistent: Ausgangsdokument, Layout und Empfänger",
+          "text": "Der Serienbrief-Assistent hat jetzt sieben Schritte und führt vom Ausgangsdokument bis zur Ausgabe.",
+          "how": [
+            "Schritt 1 „Ausgangsdokument“: das aktuelle Dokument, eine Vorlage oder ein anderes Dokument als Grundlage des Serienbriefs wählen.",
+            "Schritt 4 „Layout“: Adressblock und Anrede lassen sich per Ziehen in der Seitenvorschau verschieben und links, zentriert oder rechts ausrichten.",
+            "Schritt 5 „Empfänger“: einzelne Empfänger ausschließen; sie fehlen dann in Vorschau und Ausgabe.",
+            "Schritt 6 „Vorschau“: mit den Pfeilen durch die Datensätze blättern und jeden fertigen Brief prüfen."
+          ],
+          "covers": [
+            "extra:serienbrief-assistent"
+          ]
+        },
+        {
+          "id": "tx-tabelle-plus",
+          "title": "Tabelle: Plus-Griff und Tabellenvorlagen mit Schrift",
+          "text": "Zeilen und Spalten lassen sich direkt am Tabellenrand ergänzen, und Tabellenvorlagen legen auch Schriftart und Schriftgröße fest.",
+          "how": [
+            "Fährst du mit der Maus an den Rand einer Tabelle, erscheint dort ein kleines Plus. Ein Klick fügt an dieser Stelle eine Zeile oder Spalte ein.",
+            "Format ▸ Vorlagen ▸ Tabellenvorlage bearbeiten: für Tabellenkörper und Kopfzeile lassen sich Schriftart und Schriftgröße (0 = wie der Text) einstellen."
+          ],
+          "covers": [
+            "extra:tabelle-plus-griff"
+          ]
+        },
+        {
+          "id": "tx-textmarke-umschlag",
+          "title": "Kennwort für Textmarken, Verzeichnisvorlagen und Umschlag einfügen",
+          "text": "Weitere Einstellungen für Textmarken, Verzeichnisse, Briefumschläge und Seitenvorlagen.",
+          "how": [
+            "Einfügen ▸ Textmarke: „Kennwort…“ schützt eine Textmarke. Löschen, Umbenennen und Ändern der Eigenschaften fragen danach.",
+            "Einfügen ▸ Verzeichnis ▸ Reiter „Vorlagen“: jeder Ebene eine eigene Absatzvorlage zuweisen.",
+            "Verzeichnis (Stichwortverzeichnis): „Gleiche Einträge nicht zusammenfassen“, „Aufeinanderfolgende Seiten als f. und ff.“, „Schlüssel als eigene Einträge“ und die Schreibweise (wie eingegeben, Anfangsbuchstabe groß, klein) wählbar.",
+            "Einfügen ▸ Briefumschlag: „In Dokument einfügen“ setzt den Umschlag auf eine erste Seite mit eigener Seitenvorlage vor den Text. Der Reiter „Drucker“ stellt Drehung (wirkt auf die Seitenlage im PDF), Versatz und Papierschacht ein.",
+            "Format ▸ Seite ▸ Papierschacht: der Schacht wird mit der Seitenvorlage gespeichert (ODT und DOCX)."
+          ],
+          "covers": [
+            "extra:textmarke-kennwort",
+            "extra:umschlag-einfuegen",
+            "extra:papierschacht"
+          ]
+        },
+        {
+          "id": "tx-vorlagen-mehr",
+          "title": "Vorlagen: Bedingung, Automatik, Rahmenvorlagen und Zeichenmerkmale",
+          "text": "Absatz-, Zeichen- und Rahmenvorlagen können mehr, als nur Formatierung zu sammeln.",
+          "how": [
+            "Absatzvorlage bearbeiten ▸ Karte „Bedingung“: Steht ein Absatz in Tabelle, Kopf- oder Fußzeile, Fußnote, Rahmen, Bereich, einer Gliederungsebene oder Liste, gilt statt der Vorlage die gewählte andere Vorlage. Die erste passende Zeile gewinnt.",
+            "Karte „Verwalten“: „Automatisch aktualisieren“ übernimmt direkte Formatierung von Absätzen oder Text mit dieser Vorlage in die Vorlage.",
+            "Rahmenvorlagen lassen sich mit einer Basis verknüpfen: Mit Haken „Eigener Wert“ gilt der eigene Wert, sonst der der Basis. Verankerung, Ausrichtung und Abstand stehen in der Vorlage. Rahmen merken sich ihre Vorlage (Seitenleiste markiert sie, Objekteigenschaften zeigen „Verknüpft mit“); ändert sich die Vorlage, folgen Rahmen, die den Wert nicht selbst abgeändert haben. Rahmenvorlagen lassen sich ausblenden.",
+            "Die Absatzvorlage „Kommentar“ gibt Kommentartexten ihr Aussehen; Kommentare behalten Fett, Kursiv und Unterstrichen auch in ODT und DOCX.",
+            "Format ▸ Zeichen ▸ „Asiatisches Layout“: „Zwei Zeilen in einer“ setzt markierten Text in halber Größe auf zwei Zeilen, auf Wunsch mit Klammern.",
+            "Format ▸ Zeichen ▸ „Merkmale“: Ligaturen (fi, fl), Brüche (1/2, 1/4, 3/4) und Tabellenziffern. Die mitgelieferten Schriften haben keine OpenType-Merkmalstabellen; der Satz bildet diese Merkmale aus den vorhandenen Zeichen."
+          ],
+          "covers": [
+            "extra:vorlage-bedingung",
+            "extra:vorlage-automatisch",
+            "extra:rahmenvorlage-verknuepft",
+            "extra:zeichen-zweizeilig",
+            "extra:zeichen-merkmale"
+          ]
+        },
+        {
+          "id": "tx-querverweis-seitenvorlage",
+          "title": "Querverweis „Seite (wie Seitenvorlage)“",
+          "text": "Im Dialog „Querverweis“ gibt es neben „Seite“ (einfache Zahl) das Format „Seite (wie Seitenvorlage)“: Es zeigt die Seitenzahl im Zahlenformat der Seitenvorlage des Ziels, zum Beispiel „iv“ bei römischer Nummerierung.",
+          "how": [
+            "Einfügen ▸ Querverweis ▸ Darstellung „Seite (wie Seitenvorlage)“ wählen."
+          ],
+          "covers": [
+            "extra:querverweis-seitenvorlage"
+          ]
+        },
+        {
+          "id": "tx-formen-mehr",
+          "title": "Formen, Polygone und Kurven",
+          "text": "Über 90 weitere Formen stehen in Einfügen ▸ Form, geordnet nach Grundformen, Symbolformen, Pfeilen, Sternen und Bannern, Legenden und Flussdiagramm. Viele haben einen gelben Ziehpunkt, mit dem du die Form veränderst (z. B. die Spitze eines Pfeils).",
+          "how": ["Einfügen ▸ Form ▸ Kategorie wählen, dann auf der Seite aufziehen. Den gelben Punkt ziehen oder in Format ▸ Rahmen den Regler „Ziehpunkt“ nutzen.", "Einfügen ▸ Grafik ▸ Polygon zeichnen: Eckpunkte anklicken; ein Klick auf den ersten Punkt schließt die Figur, Doppelklick oder Enter beendet eine offene Linie, Rücktaste nimmt den letzten Punkt zurück, Esc bricht ab.", "Kurve zeichnen: Klicken und ziehen formt eine Bézier-Kurve.", "Punkte bearbeiten: Knoten ziehen, mit Knoten einfügen oder löschen (Entf) die Zahl ändern, mit Knoten glätten zwischen Ecke und Kurve wechseln."],
+          "covers": ["ownwrite:Polygon zeichnen", "ownwrite:Kurve zeichnen", "ownwrite:Punkte bearbeiten", "ownwrite:Knoten einfügen", "ownwrite:Knoten löschen", "ownwrite:Knoten glätten"]
+        },
+        {
+          "id": "tx-flaechen-erweitert",
+          "title": "Flächen: Verlauf, Bild, Muster und Schraffur",
+          "text": "Absätze, Seiten (auch Kopf- und Fußzeile), Bereiche, Rahmen, Formen und Tabellenzellen lassen sich nicht nur einfarbig, sondern mit Farbverlauf (linear, radial, axial, elliptisch, quadratisch), Bild (gekachelt, gestreckt, zentriert), 8×8-Muster oder Schraffur füllen – wahlweise mit Transparenz oder einem Transparenzverlauf.",
+          "how": ["Im Dialog (Absatz ▸ Hintergrund, Seite ▸ Fläche, Rahmen ▸ Fläche) die Art „Verlauf“, „Bild“, „Muster“ oder „Schraffur“ wählen; die Vorschau zeigt das Ergebnis sofort.", "Bildflächen nehmen ein Bild aus dem Dokument oder „Aus Datei …“.", "ODT speichert alles verlustfrei; Word zeigt Verläufe und Muster soweit möglich."],
+          "covers": ["extra:flaechen"]
+        },
+        {
+          "id": "tx-diagramm-mehr",
+          "title": "Diagramme: weitere Typen und Optionen",
+          "text": "Neben Säulen, Linien, Flächen und Kreis gibt es Ring, Blasen, Netz, Kurs (Hoch-Tief-Schluss) sowie Säule und Linie. Säulen, Balken, Flächen und Linien lassen sich stapeln.",
+          "how": ["Im Diagramm-Dialog Art, Reihen (nebeneinander, gestapelt, 100 % gestapelt) und Datenbeschriftung (Wert, Prozent, Rubrik) wählen.", "Achsentitel, Wertebereich (Minimum, Maximum, Schritt), logarithmische Achse und Gitternetz (Haupt-, Hilfslinien, senkrecht) einstellen.", "Die Legende steht oben, unten, links, rechts oder ist ausgeschaltet; jede Reihe bekommt eine eigene Farbe."],
+          "covers": ["extra:diagramm-optionen"]
+        },
+        {
+          "id": "tx-codes",
+          "title": "QR-Code und Strichcode",
+          "text": "Einfügen ▸ QR-Code und Strichcode erzeugt einen QR-Code oder einen Strichcode (EAN-13, EAN-8, UPC-A, Code 128, Code 39) als scharfe Vektorgrafik. Der Code entsteht ganz im Programm, ohne Internet.",
+          "how": ["Art und Inhalt eingeben; die Vorschau meldet, wenn der Text nicht passt (z. B. Ziffernzahl bei EAN).", "Beim QR-Code die Fehlerkorrektur L, M, Q oder H wählen: höher heißt robuster, aber größer.", "Ruhezone und Farben einstellen; zum Ändern das Objekt wählen und Doppelklick."],
+          "covers": ["ownwrite:QR-Code und Strichcode"]
+        },
+        {
+          "id": "tx-signatur",
+          "title": "Signaturzeile",
+          "text": "Einfügen ▸ Signaturzeile setzt eine Linie mit „X“ für die Unterschrift, darunter Name, Titel und E-Mail-Adresse und oben einen Hinweis.",
+          "how": ["Name, Titel, E-Mail-Adresse und Hinweis eintragen; der Name kommt aus Extras ▸ Benutzerdaten.", "Zum Ändern das Objekt wählen und Doppelklick."],
+          "covers": ["ownwrite:Signaturzeile"]
+        },
+        {
+          "id": "tx-imagemap",
+          "title": "ImageMap: klickbare Bildbereiche",
+          "text": "Auf einem Bild lassen sich Bereiche festlegen, die beim Klick einem Link folgen – etwa eine Landkarte mit mehreren Orten.",
+          "how": ["Bild wählen, dann Bearbeiten ▸ ImageMap. Rechteck oder Kreis aufziehen, bei Polygonen Punkte anklicken und doppelklicken.", "Für jeden Bereich Ziel (Adresse oder #Textmarke) und Alternativtext eintragen.", "Im Dokument öffnet Strg+Klick (beim Lesen ein Klick) den Link; der HTML-Export schreibt eine <map> mit."],
+          "covers": ["ownwrite:ImageMap"]
+        },
+        {
+          "id": "tx-bild-verknuepfen",
+          "title": "Bilder verknüpfen und aus der Zwischenablage einfügen",
+          "text": "Ein verknüpftes Bild verweist auf eine Datei und wird beim Öffnen sowie mit „Verknüpfte Bilder aktualisieren“ neu geladen. Eine Kopie des Bildes bleibt im Dokument, falls die Datei fehlt.",
+          "how": ["Bild wählen, Format ▸ Bild ▸ Bild verknüpfen und die Datei wählen; Verknüpfung lösen bettet das Bild nur noch im Dokument ein.", "Bearbeiten ▸ Inhalte einfügen ▸ Bild fügt ein kopiertes Bild (z. B. Bildschirmfoto) aus der Zwischenablage ein.", "Die Galerie (Seitenleiste) bietet Clipart-Themen und eigene Themen mit Bildern; Einfügen als Kopie, Verknüpfung, Seitenhintergrund oder Absatzhintergrund."],
+          "covers": ["ownwrite:Bild verknüpfen", "ownwrite:Verknüpfung lösen", "ownwrite:Verknüpfte Bilder aktualisieren", "extra:galerie-themen"]
+        },
+        {
+          "id": "tx-pdf-mehr",
+          "title": "PDF: Archiv, Tags, Schriften und Kennwort",
+          "text": "Beim PDF-Export (Datei ▸ Als PDF exportieren) wählst du zusätzlich PDF/A-2b für die Langzeitarchivierung, Tagged PDF mit Struktur für Vorlesehilfen (Überschriften, Absätze, Tabellen, Bilder mit Alternativtext, Lesereihenfolge) und eingebettete Schriften, damit Text im PDF markier- und durchsuchbar bleibt. Ein Kennwort zum Öffnen und ein Rechte-Kennwort verschlüsseln das PDF mit AES-128.",
+          "how": ["Datei ▸ PDF direkt exportieren nimmt die zuletzt gewählten Einstellungen und fragt nur nach dem Speicherort.", "Rechte: Drucken, Kopieren, Ändern und Kommentieren einzeln erlauben.", "PDF/A und Kennwortschutz schließen sich aus."],
+          "covers": ["ownwrite:PDF direkt exportieren"]
+        },
+        {
+          "id": "tx-sicherheit",
+          "title": "Dateien mit Kennwort schützen",
+          "text": "Unter Datei ▸ Eigenschaften ▸ Sicherheit setzt du ein Kennwort zum Öffnen: Beim Speichern als ODT oder Word wird die Datei verschlüsselt (ODT nach ODF 1.2 mit AES-256, Word nach ECMA-376 Agile). Verschlüsselte ODT- und Word-Dateien öffnet OwnWrite nach Eingabe des Kennworts und speichert sie wieder verschlüsselt in dieselbe Datei. Ein Schreibschutz-Kennwort öffnet das Dokument nur zum Lesen.",
+          "how": ["Kennwort zweimal eingeben; es bleibt nur bis zum Schließen im Speicher.", "Schreibschutz aufheben: Kennwort auf der Karte „Sicherheit“ eingeben (oder den Bearbeitungsmodus einschalten).", "Eigenschaften ▸ Schrift: Schriften beim Speichern als ODT/Word einbetten; eingebettete Schriften einer geöffneten Datei werden angezeigt."],
+          "covers": ["extra:kennwort-sicherheit"]
+        },
+        {
+          "id": "tx-formate-mehr",
+          "title": "Weitere Dateiformate",
+          "text": "OwnWrite öffnet zusätzlich ältere Word-Dateien (.doc), Word-2003-XML, DocBook, E-Books (EPUB) und – über Einfügen ▸ Text aus Datei oder den Dokumentkonverter – die Textebene von PDF-Dateien. Speichern unter und Exportieren bieten außerdem Word-2003-XML und MediaWiki-Quelltext. Nach „Speichern unter“ in ODT, Word, RTF, HTML, Markdown oder Text speichert OwnWrite weitere Änderungen in diese Datei.",
+          "how": ["Datei ▸ Neu ▸ HTML-Dokument: neues Dokument im Weblayout, „Speichern unter“ schlägt HTML vor.", "Kopieren legt zusätzlich HTML mit Formaten in die Zwischenablage; Inhalte einfügen übernimmt HTML, RTF oder ein Bild aus der Zwischenablage anderer Programme.", "Eigene Dokumentvorlagen behalten ihre Bilder."],
+          "covers": ["ownwrite:Neues HTML-Dokument"]
+        },
+        {
+          "id": "tx-konverter",
+          "title": "Dokumentkonverter",
+          "text": "Datei ▸ Assistenten ▸ Dokumentkonverter wandelt mehrere Dateien auf einmal in ein Zielformat (ODT, Word, PDF, RTF, HTML, Markdown, Text, EPUB, DocBook, Word-2003-XML, MediaWiki) und legt die Ergebnisse in ein ZIP-Archiv.",
+          "how": ["„Datei hinzufügen …“ mehrmals für mehrere Dateien.", "Zielformat wählen, „Umwandeln …“ und den Speicherort des ZIP-Archivs angeben."],
+          "covers": ["ownwrite:Dokumentkonverter"]
+        },
+        {
+          "id": "tx-gliederung-praesentation",
+          "title": "Gliederung an Präsentation",
+          "text": "Datei ▸ Senden ▸ Gliederung an Präsentation erzeugt eine PowerPoint-Datei (.pptx): Jede Überschrift 1 wird zum Folientitel, tiefere Überschriften werden eingerückte Aufzählungspunkte. Hat ein Kapitel keine Unterüberschriften, kommen die ersten Absätze als Punkte auf die Folie.",
+          "how": ["Die Folien enthalten echten Text und lassen sich in jedem Präsentationsprogramm weiterbearbeiten."],
+          "covers": ["ownwrite:Gliederung an Präsentation"]
+        },
+        {
+          "id": "tx-verknuepfungen",
+          "title": "Verknüpfungen verwalten",
+          "text": "Bearbeiten ▸ Verknüpfungen listet alle Bereiche und Bilder, deren Inhalt aus einer Datei kommt. Je Eintrag: Aktualisieren (neu aus der Datei lesen), Ändern (andere Datei wählen) und Lösen (Inhalt bleibt, Verknüpfung entfällt). Ein ausgewähltes Bild lässt sich hier mit einer Bilddatei verknüpfen.",
+          "how": ["Extras ▸ Aktualisieren ▸ Verknüpfungen bzw. Alles aktualisieren liest alle verknüpften Dateien neu ein."],
+          "covers": ["ownwrite:Verknüpfungen bearbeiten"]
         }
       ]
     },

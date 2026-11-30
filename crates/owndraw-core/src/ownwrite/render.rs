@@ -212,6 +212,9 @@ fn seg_ops(ops: &mut Vec<VOp>, l: &Line, s: &Seg) {
             if s.outline {
                 ops.push(VOp::Stroke { path: q, color, width: (size * 0.03).max(0.3), round_cap: false, dash: None });
             } else {
+                if rot == 0 {
+                    rec_run(ops.len(), l, font, size, sx, color, base, &pos);
+                }
                 ops.push(VOp::Fill(q, color));
             }
         }
@@ -269,6 +272,19 @@ fn text_at(ops: &mut Vec<VOp>, s: &str, x: f32, base: f32, size: f32, color: u32
     fill(ops, glyph_path(&pos, font, size, base, 1.0), color);
 }
 
+/// Text in wählbarem Schnitt; liefert die Breite.
+fn text_at_style(ops: &mut Vec<VOp>, s: &str, x: f32, base: f32, size: f32, color: u32, bold: bool, italic: bool) -> f32 {
+    let font = FontKey { fam: Family::Sans, bold, italic };
+    let mut pen = x;
+    let pos: Vec<(char, f32)> = s.chars().map(|ch| {
+        let p = pen;
+        pen += fonts::advance(font, ch, size);
+        (ch, p)
+    }).collect();
+    fill(ops, glyph_path(&pos, font, size, base, 1.0), color);
+    pen - x
+}
+
 fn text_width(s: &str, size: f32) -> f32 {
     fonts::width(FontKey { fam: Family::Sans, bold: false, italic: false }, s, size)
 }
@@ -323,6 +339,23 @@ fn control_ops(doc: &Doc, ops: &mut Vec<VOp>, c: &Control, r: &Rect, imgs: &Imag
         clipped(ops, r.x + 1.0, r.x + rw - 1.0, &|ops| {
             if v.is_empty() {
                 text_at(ops, &c.label, r.x + 3.0, base, size, HINT);
+            } else if c.kind == ControlKind::Rich && !c.rich.is_empty() {
+                // formatierter Inhalt: Fett, Kursiv, Unterstrichen
+                let lh = size * 1.25;
+                for (k, ln) in super::forms::rich_lines(c).iter().enumerate() {
+                    let y = r.y + 2.0 + asc.min(size) + k as f32 * lh;
+                    if y > r.bottom() {
+                        break;
+                    }
+                    let mut x = r.x + 3.0;
+                    for sp in ln {
+                        let wd = text_at_style(ops, &sp.text, x, y, size, ink, sp.bold, sp.italic);
+                        if sp.underline {
+                            rect_op(ops, x, y + 1.2, x + wd, y + 1.2 + (size / 16.0).max(0.5), ink);
+                        }
+                        x += wd;
+                    }
+                }
             } else if c.kind == ControlKind::Rich || !line1 {
                 let lh = size * 1.25;
                 for (k, ln) in v.lines().enumerate() {
@@ -464,6 +497,39 @@ fn control_ops(doc: &Doc, ops: &mut Vec<VOp>, c: &Control, r: &Rect, imgs: &Imag
         ControlKind::Label => {
             clipped(ops, r.x, r.right(), &|ops| text_at(ops, &caption, r.x, base, size, ink));
         }
+        ControlKind::Table => {
+            boxed(ops);
+            let cols = super::forms::table_cols(c);
+            let rows = super::forms::table_rows(c);
+            let rh = super::forms::TABLE_ROW_H;
+            let cw = r.w / cols as f32;
+            let ts = size.min(rh * 0.72);
+            // Titelzeile
+            rect_op(ops, r.x + 0.5, r.y + 0.5, r.right() - 0.5, (r.y + rh).min(r.bottom() - 0.5), 0xFFE5E7EB);
+            for k in 0..cols {
+                let x0 = r.x + cw * k as f32;
+                if k > 0 {
+                    rect_op(ops, x0 - 0.3, r.y + 0.5, x0 + 0.3, r.bottom() - 0.5, 0xFFD1D5DB);
+                }
+                let t = super::forms::table_col_title(c, k);
+                clipped(ops, x0 + 1.0, x0 + cw - 1.0, &|ops| {
+                    text_at_style(ops, &t, x0 + 3.0, r.y + rh * 0.5 + ts * 0.35, ts, ink, true, false);
+                });
+            }
+            for (i, row) in rows.iter().enumerate() {
+                let y0 = r.y + rh * (i as f32 + 1.0);
+                if y0 + rh * 0.5 > r.bottom() {
+                    break;
+                }
+                rect_op(ops, r.x + 0.5, y0 - 0.3, r.right() - 0.5, y0 + 0.3, 0xFFD1D5DB);
+                for (k, cell) in row.iter().enumerate() {
+                    let x0 = r.x + cw * k as f32;
+                    clipped(ops, x0 + 1.0, x0 + cw - 1.0, &|ops| {
+                        text_at_style(ops, cell, x0 + 3.0, y0 + rh * 0.5 + ts * 0.35, ts, ink, false, false);
+                    });
+                }
+            }
+        }
     }
 }
 
@@ -518,18 +584,84 @@ pub fn bullet_img_ops(ops: &mut Vec<VOp>, l: &Line, m: &Seg, file: &str, imgs: &
     ops.push(VOp::Image(pm, t));
 }
 
-/// Vektor-Befehle einer Seite in Seitenkoordinaten (pt). Der weiße Papiergrund gehört nicht dazu.
-pub fn page_ops(doc: &Doc, lay: &Layout, page: usize, imgs: &Images) -> Vec<VOp> {
-    let mut ops = Vec::new();
-    let Some(pg) = lay.pages.get(page) else { return ops };
-    if pg.bg != 0 {
-        rect_op(&mut ops, 0.0, 0.0, pg.w, pg.h, col(pg.bg, 0));
+// ---------------------------------------------------------------- Aufzeichnung für den PDF-Export
+
+/// Ein als Umriss gezeichnetes Textstück: Index des `VOp::Fill` und alles, um es als echten Text zu schreiben.
+#[derive(Clone, Debug)]
+pub struct GlyphRun {
+    pub op: usize,
+    pub story: u32,
+    pub b: usize,
+    pub font: FontKey,
+    pub size: f32,
+    /// Horizontale Skalierung.
+    pub sx: f32,
+    pub color: u32,
+    pub base: f32,
+    /// Zeichen und ihre x-Position.
+    pub chars: Vec<(char, f32)>,
+}
+
+/// Welche Befehle einer Seite zu welchem Absatz, Rahmen und Textstück gehören (Tagged PDF, eingebettete Schriften).
+#[derive(Clone, Debug, Default)]
+pub struct OpRec {
+    pub runs: Vec<GlyphRun>,
+    /// (Story, Absatz, erster Befehl, Ende) je gesetzter Zeile.
+    pub lines: Vec<(u32, usize, usize, usize)>,
+    /// (Rahmen, erster Befehl, Ende).
+    pub frames: Vec<(u32, usize, usize)>,
+}
+
+thread_local! {
+    static REC: std::cell::RefCell<Option<OpRec>> = const { std::cell::RefCell::new(None) };
+    /// > 0 während Befehle in einen eigenen Puffer gehen (Rahmeninhalt): dann wird nichts aufgezeichnet.
+    static REC_PAUSE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+fn rec_with(f: impl FnOnce(&mut OpRec)) {
+    if REC_PAUSE.with(|p| p.get()) > 0 {
+        return;
     }
-    watermark_ops(&mut ops, doc, pg);
+    REC.with(|r| {
+        if let Some(r) = r.borrow_mut().as_mut() {
+            f(r);
+        }
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rec_run(op: usize, l: &Line, font: FontKey, size: f32, sx: f32, color: u32, base: f32, pos: &[(char, f32)]) {
+    rec_with(|r| r.runs.push(GlyphRun { op, story: l.story, b: l.b, font, size, sx, color, base, chars: pos.to_vec() }));
+}
+
+/// Wie [`page_ops`], dazu die Aufzeichnung, welche Befehle zu welchem Text gehören.
+pub fn page_ops_rec(doc: &Doc, lay: &Layout, page: usize, imgs: &Images) -> (Vec<VOp>, OpRec) {
+    let outer = REC.with(|r| r.borrow_mut().replace(OpRec::default()));
+    let ops = page_ops(doc, lay, page, imgs);
+    let rec = REC.with(|r| std::mem::replace(&mut *r.borrow_mut(), outer)).unwrap_or_default();
+    (ops, rec)
+}
+
+/// Vektor-Befehle einer Folge von Satzelementen (Seitenkoordinaten).
+fn items_ops(doc: &Doc, items: &[Item], imgs: &Images) -> Vec<VOp> {
+    let mut ops = Vec::new();
     let mut clips = 0usize;
-    for it in &pg.items {
+    // gedrehte Gruppen (senkrechter Text): Startindex der Befehle und Drehung
+    let mut rots: Vec<(usize, Transform)> = Vec::new();
+    for it in items {
         match it {
+            Item::RotStart { deg, cx, cy, .. } => {
+                let t = if deg.is_finite() && cx.is_finite() && cy.is_finite() { Transform::from_rotate_at(*deg, *cx, *cy) } else { Transform::identity() };
+                rots.push((ops.len(), t));
+            }
+            Item::RotEnd => {
+                if let Some((at, t)) = rots.pop() {
+                    let tail: Vec<VOp> = ops.drain(at.min(ops.len())..).collect();
+                    ops.extend(transform_ops(tail, t));
+                }
+            }
             Item::Fill { r, color } => rect_op(&mut ops, r.x, r.y, r.right(), r.bottom(), col(*color, 0)),
+            Item::Area { r, fill } => ops.extend(super::fill::fill_rect_ops(fill, r.x, r.y, r.w, r.h, imgs)),
             Item::Stroke { x0, y0, x1, y1, w, color, style } => line_ops(&mut ops, *x0, *y0, *x1, *y1, *w, col(*color, INK), *style),
             Item::ClipStart(r) => {
                 ops.push(VOp::Save);
@@ -545,6 +677,7 @@ pub fn page_ops(doc: &Doc, lay: &Layout, page: usize, imgs: &Images) -> Vec<VOp>
                 }
             }
             Item::Line(l) => {
+                let a = ops.len();
                 for s in &l.segs {
                     seg_ops(&mut ops, l, s);
                 }
@@ -554,10 +687,14 @@ pub fn page_ops(doc: &Doc, lay: &Layout, page: usize, imgs: &Images) -> Vec<VOp>
                         None => seg_ops(&mut ops, l, m),
                     }
                 }
+                rec_with(|r| r.lines.push((l.story, l.b, a, ops.len())));
             }
             Item::Frame(fb) => {
                 let Some(f) = doc.frames.get(&fb.id) else { continue };
+                let a = ops.len();
+                REC_PAUSE.with(|p| p.set(p.get() + 1));
                 let inner = objects::frame_ops(doc, f, fb.r.w, fb.r.h, imgs);
+                REC_PAUSE.with(|p| p.set(p.get().saturating_sub(1)));
                 if inner.is_empty() {
                     continue;
                 }
@@ -574,6 +711,7 @@ pub fn page_ops(doc: &Doc, lay: &Layout, page: usize, imgs: &Images) -> Vec<VOp>
                 } else {
                     ops.extend(inner);
                 }
+                rec_with(|r| r.frames.push((fb.id, a, ops.len())));
             }
             Item::Inline(ib) => {
                 if let Some(Inline::Control(c)) = doc.para(doc.clamp(ib.pos)).and_then(|p| p.inline_at(ib.pos.o)) {
@@ -582,9 +720,46 @@ pub fn page_ops(doc: &Doc, lay: &Layout, page: usize, imgs: &Images) -> Vec<VOp>
             }
         }
     }
+    while let Some((at, t)) = rots.pop() {
+        let tail: Vec<VOp> = ops.drain(at.min(ops.len())..).collect();
+        ops.extend(transform_ops(tail, t));
+    }
     for _ in 0..clips {
         ops.push(VOp::Restore);
     }
+    ops
+}
+
+/// Rastert eine gedrehte Gruppe (`Page::rots[zone]`) ungedreht mit `k` Pixel je pt auf transparentem Grund;
+/// liefert das Bild und das ungedrehte Rechteck (Seitenkoordinaten), das es abdeckt.
+pub fn raster_rot_zone(doc: &Doc, lay: &Layout, page: usize, zone: usize, k: f32, imgs: &Images) -> Option<(Pixmap, Rect)> {
+    let pg = lay.pages.get(page)?;
+    let z = pg.rots.get(zone)?;
+    let inner = pg.items.get(z.first + 1..z.last.min(pg.items.len()))?;
+    let back = crate::ownwrite::layout::RotZone { deg: -z.deg, ..z.clone() };
+    let r = back.rect(&z.r);
+    if !(r.w > 0.0 && r.h > 0.0 && r.x.is_finite() && r.y.is_finite()) {
+        return None;
+    }
+    let k = if k.is_finite() && k > 0.0 { k.min(8.0) } else { 1.0 };
+    let (w, h) = ((r.w * k).ceil().clamp(1.0, 4096.0), (r.h * k).ceil().clamp(1.0, 4096.0));
+    let mut pm = Pixmap::new(w as u32, h as u32)?;
+    let ops = items_ops(doc, inner, imgs);
+    raster_ops(&mut pm, &ops, Transform::from_scale(w / r.w, h / r.h).pre_translate(-r.x, -r.y));
+    Some((pm, r))
+}
+
+/// Vektor-Befehle einer Seite in Seitenkoordinaten (pt). Der weiße Papiergrund gehört nicht dazu.
+pub fn page_ops(doc: &Doc, lay: &Layout, page: usize, imgs: &Images) -> Vec<VOp> {
+    let mut ops = Vec::new();
+    let Some(pg) = lay.pages.get(page) else { return ops };
+    if pg.bg_fill.is_set() {
+        ops.extend(super::fill::fill_rect_ops(&pg.bg_fill, 0.0, 0.0, pg.w, pg.h, imgs));
+    } else if pg.bg != 0 {
+        rect_op(&mut ops, 0.0, 0.0, pg.w, pg.h, col(pg.bg, 0));
+    }
+    watermark_ops(&mut ops, doc, pg);
+    ops.extend(items_ops(doc, &pg.items, imgs));
     // Zeilennummern und mitgedruckte Gitterlinien
     for l in &pg.numbers {
         for s in &l.segs {
@@ -616,8 +791,27 @@ pub fn pdf(doc: &Doc, lay: &Layout, title: &str, imgs: &Images) -> Vec<u8> {
 
 /// PDF einer Auswahl von Seiten (Nummern ab 0; ungültige werden übergangen).
 pub fn pdf_pages(doc: &Doc, lay: &Layout, title: &str, imgs: &Images, pages: &[usize]) -> Vec<u8> {
-    let v: Vec<(Vec<VOp>, f32, f32)> = pages.iter().filter_map(|&i| paper_ops(doc, lay, i, imgs)).collect();
+    let v: Vec<(Vec<VOp>, f32, f32)> = pages.iter().filter_map(|&i| paper_ops(doc, lay, i, imgs).map(|p| feed_page(doc, lay, i, p))).collect();
     crate::export::pdfv::pdf(&v, false, title)
+}
+
+/// Einzug in den Drucker (Seitenvorlage: Drehung und Versatz, z. B. Briefumschlag): Die Seite wird im PDF gedreht und
+/// verschoben, damit sie so im Drucker liegt. Ohne diese Angaben unverändert.
+fn feed_page(doc: &Doc, lay: &Layout, i: usize, page: (Vec<VOp>, f32, f32)) -> (Vec<VOp>, f32, f32) {
+    let (ops, w, h) = page;
+    let Some(ps) = lay.pages.get(i).and_then(|p| doc.styles.page_style(&p.style)) else { return (ops, w, h) };
+    let (rot, dx, dy) = (ps.p.feed_rot % 360, if ps.p.feed_dx.is_finite() { ps.p.feed_dx } else { 0.0 }, if ps.p.feed_dy.is_finite() { ps.p.feed_dy } else { 0.0 });
+    if rot == 0 && dx == 0.0 && dy == 0.0 {
+        return (ops, w, h);
+    }
+    let shift = Transform::from_translate(dx, dy);
+    let (turn, nw, nh) = match rot {
+        90 => (Transform::from_row(0.0, 1.0, -1.0, 0.0, h, 0.0), h, w),
+        180 => (Transform::from_row(-1.0, 0.0, 0.0, -1.0, w, h), w, h),
+        270 => (Transform::from_row(0.0, -1.0, 1.0, 0.0, 0.0, w), h, w),
+        _ => (Transform::identity(), w, h),
+    };
+    (objects::transform_ops(ops, shift.post_concat(turn)), nw, nh)
 }
 
 /// SVG einer Seite (mit weißem Papier).
@@ -829,6 +1023,42 @@ mod tests {
         assert_eq!(px(&pm, 480, 480), (255, 255, 255));
         assert_eq!(px(&pm, 80, 440), (204, 0, 0), "Rahmen mit Form");
         assert!(dunkel(&pm, 300, 600, 340, 640) > 20, "Kästchen mit Haken");
+    }
+
+    #[test]
+    fn gedrehte_gruppe_fuer_senkrechten_text() {
+        let d = Doc::new();
+        // waagerechter Balken 100×20 um (150,110) – um 90 Grad gedreht wird er senkrecht
+        let items = vec![
+            Item::RotStart { deg: 90.0, cx: 150.0, cy: 110.0, story: 0 },
+            Item::Fill { r: Rect::new(100.0, 100.0, 100.0, 20.0), color: 0xFF000000 },
+            Item::RotEnd,
+            Item::RotStart { deg: f32::NAN, cx: 0.0, cy: 0.0, story: 0 },
+        ];
+        let l = lay(vec![page(items)]);
+        let pm = raster_page(&d, &l, 0, 1.0, &Images::new()).unwrap();
+        assert_eq!(px(&pm, 150, 70), (0, 0, 0), "oben im senkrechten Balken");
+        assert_eq!(px(&pm, 110, 110), (255, 255, 255), "links daneben frei");
+        let leer = page_ops(&d, &lay(vec![page(vec![Item::RotEnd, Item::RotEnd])]), 0, &Images::new());
+        assert!(leer.is_empty());
+    }
+
+    #[test]
+    fn gedrehte_gruppe_einzeln_gerastert() {
+        let d = Doc::new();
+        let mut pg = page(vec![
+            Item::RotStart { deg: 90.0, cx: 150.0, cy: 110.0, story: 0 },
+            Item::Fill { r: Rect::new(100.0, 100.0, 100.0, 20.0), color: 0xFF000000 },
+            Item::RotEnd,
+        ]);
+        pg.rots.push(crate::ownwrite::layout::RotZone { deg: 90.0, cx: 150.0, cy: 110.0, story: 0, first: 0, last: 2, r: Rect::new(140.0, 60.0, 20.0, 100.0) });
+        let l = lay(vec![pg]);
+        let (pm, r) = raster_rot_zone(&d, &l, 0, 0, 1.0, &Images::new()).unwrap();
+        assert!((r.x - 100.0).abs() < 0.5 && (r.w - 100.0).abs() < 0.5 && (r.h - 20.0).abs() < 0.5, "{r:?}");
+        assert_eq!((pm.width(), pm.height()), (100, 20));
+        assert!(pm.pixel(50, 10).unwrap().alpha() > 200);
+        assert!(raster_rot_zone(&d, &l, 0, 5, 1.0, &Images::new()).is_none());
+        assert!(raster_rot_zone(&d, &l, 3, 0, f32::NAN, &Images::new()).is_none());
     }
 
     #[test]

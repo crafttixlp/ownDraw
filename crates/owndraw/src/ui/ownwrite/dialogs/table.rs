@@ -11,8 +11,9 @@ use crate::style::{self, c, pal, sp};
 use egui::{pos2, vec2, Rect, Ui, Vec2};
 use owndraw_core::ownwrite::style::{CellFmt, TableStyle};
 use owndraw_core::ownwrite::numfmt::{self, NumCat, NumFmt};
+use owndraw_core::ownwrite::lang::collate::{self, Collation};
 use owndraw_core::ownwrite::table::{self, BorderSet, CellPos, MergeErr, Shift, SortKind, SplitHead, TableOpts};
-use owndraw_core::ownwrite::{edit, frames, nav, Align, Attr, Block, Border, Borders, Break, Field, Inline, Pos, RowHeight, TableAlign, TableProps, VAlign};
+use owndraw_core::ownwrite::{edit, frames, nav, Align, Attr, Block, Border, Borders, Break, Field, Inline, Pos, RowHeight, TableAlign, TableProps, TextDir, VAlign};
 use std::cmp::Ordering;
 
 // ------------------------------------------------------------------------------------------------ Öffnen
@@ -1022,7 +1023,7 @@ struct Key {
 }
 
 /// Vergleicht zwei Werte (Zahl: Werte ohne Zahl ans Ende; Text: ohne Beachtung der Groß-/Kleinschreibung, wenn `case` aus ist).
-fn cmp_vals(a: &str, b: &str, kind: SortKind, case: bool) -> Ordering {
+fn cmp_vals(a: &str, b: &str, kind: SortKind, case: bool, rule: Collation) -> Ordering {
     if kind != SortKind::Text {
         let val = |t: &str| {
             if kind == SortKind::Date {
@@ -1039,7 +1040,7 @@ fn cmp_vals(a: &str, b: &str, kind: SortKind, case: bool) -> Ordering {
         };
     }
     // deutsche Sortierregel (ä = a, ö = o, ü = u, ß = ss) und natürliche Zahlen; mit „Groß/Klein beachten“ entscheidet bei Gleichstand die Schreibung
-    let o = table::natural_cmp(a, b);
+    let o = collate::natural_cmp(a, b, rule);
     if case && o == Ordering::Equal {
         a.cmp(b)
     } else {
@@ -1048,11 +1049,11 @@ fn cmp_vals(a: &str, b: &str, kind: SortKind, case: bool) -> Ordering {
 }
 
 /// Ordnung (Indizes) für Zeilen/Spalten oder Absätze; `txt[i][k]` ist der Wert von Element `i` für Schlüssel `k`.
-fn order_by(n: usize, keys: &[Key], txt: &[Vec<String>], case: bool) -> Vec<usize> {
+fn order_by(n: usize, keys: &[Key], txt: &[Vec<String>], case: bool, rule: Collation) -> Vec<usize> {
     let mut idx: Vec<usize> = (0..n).collect();
     idx.sort_by(|&x, &y| {
         for (k, key) in keys.iter().enumerate() {
-            let o = cmp_vals(&txt[x][k], &txt[y][k], key.kind, case);
+            let o = cmp_vals(&txt[x][k], &txt[y][k], key.kind, case, rule);
             let o = if key.desc { o.reverse() } else { o };
             if o != Ordering::Equal {
                 return o;
@@ -1064,7 +1065,7 @@ fn order_by(n: usize, keys: &[Key], txt: &[Vec<String>], case: bool) -> Vec<usiz
 }
 
 /// Sortiert die Tabelle nach den Schlüsseln; `false`, wenn verbundene Zellen im Weg sind.
-fn sort_table(d: &mut owndraw_core::ownwrite::Doc, s: u32, b: usize, keys: &[Key], case: bool, by_rows: bool, header: bool) -> bool {
+fn sort_table(d: &mut owndraw_core::ownwrite::Doc, s: u32, b: usize, keys: &[Key], case: bool, by_rows: bool, header: bool, rule: Collation) -> bool {
     let Some(t) = d.table(s, b) else { return false };
     if t.rows.iter().any(|r| r.cells.iter().any(|x| x.covered || x.cs > 1 || x.rs > 1)) {
         // verbundene Zellen: Zeilen mit überlappenden Zellen bleiben zusammen (nur Zeilen, nur der erste Schlüssel)
@@ -1072,7 +1073,7 @@ fn sort_table(d: &mut owndraw_core::ownwrite::Doc, s: u32, b: usize, keys: &[Key
         if !by_rows {
             return false;
         }
-        table::sort_rows_ex(d, s, b, k.col, k.desc, k.kind, header);
+        table::sort_rows_coll(d, s, b, k.col, k.desc, k.kind, header, rule);
         return true;
     }
     let (nr, nc) = (t.nrows(), t.ncols());
@@ -1086,7 +1087,7 @@ fn sort_table(d: &mut owndraw_core::ownwrite::Doc, s: u32, b: usize, keys: &[Key
         return true;
     }
     let txt: Vec<Vec<String>> = (start..n).map(|i| keys.iter().map(|k| if by_rows { cell_txt(d, s, b, i, k.col) } else { cell_txt(d, s, b, k.col, i) }).collect()).collect();
-    let order = order_by(n - start, &keys, &txt, case);
+    let order = order_by(n - start, &keys, &txt, case, rule);
     let Some(t) = d.table_mut(s, b) else { return false };
     if by_rows {
         let tail: Vec<_> = t.rows.drain(start..).collect();
@@ -1107,7 +1108,7 @@ fn sort_table(d: &mut owndraw_core::ownwrite::Doc, s: u32, b: usize, keys: &[Key
 }
 
 /// Sortiert die Absätze `a.b..=b.b`; der Schlüssel ist das `col`-te Feld, getrennt durch `sep`.
-fn sort_paras(d: &mut owndraw_core::ownwrite::Doc, a: Pos, b: Pos, keys: &[Key], case: bool, sep: char) {
+fn sort_paras(d: &mut owndraw_core::ownwrite::Doc, a: Pos, b: Pos, keys: &[Key], case: bool, sep: char, rule: Collation) {
     let keys: Vec<Key> = keys.iter().filter(|k| k.on).copied().collect();
     if keys.is_empty() || a.b >= b.b {
         return;
@@ -1119,7 +1120,7 @@ fn sort_paras(d: &mut owndraw_core::ownwrite::Doc, a: Pos, b: Pos, keys: &[Key],
             keys.iter().map(|k| if sep == '\u{1}' { t.clone() } else { t.split(sep).nth(k.col).unwrap_or("").to_string() }).collect()
         })
         .collect();
-    let order = order_by(b.b - a.b + 1, &keys, &txt, case);
+    let order = order_by(b.b - a.b + 1, &keys, &txt, case, rule);
     let st = d.story_mut(a.s);
     let old: Vec<Block> = st.blocks[a.b..=b.b].to_vec();
     st.blocks.splice(a.b..=b.b, order.iter().map(|&i| old[i].clone()));
@@ -1139,11 +1140,14 @@ struct SortDlg {
     row_labels: Vec<String>,
     sep: Sep,
     other: String,
+    /// Sortierregel (Sprache).
+    rule: Collation,
 }
 
 impl SortDlg {
     fn new(w: &mut Writer) -> Option<Self> {
         let key = |on| Key { on, col: 0, kind: SortKind::Text, desc: false };
+        let rule = Collation::from_tag(&owndraw_core::ownwrite::lang::doc::tag_at(&w.d, w.cur));
         let keys = [key(true), key(false), key(false)];
         if let Some((s, b, r0, c0, ..)) = w.table_ctx() {
             let t = w.d.table(s, b)?;
@@ -1151,7 +1155,7 @@ impl SortDlg {
             let col_labels = (0..t.ncols()).map(|c| format!("Spalte {}: {}", col_name(c), clip(&cell_txt(&w.d, s, b, 0, c)))).collect();
             let row_labels = (0..t.nrows()).map(|r| format!("Zeile {}: {}", r + 1, clip(&cell_txt(&w.d, s, b, r, 0)))).collect();
             let p = Pos::new(s, b, 0);
-            return Some(SortDlg { tbl: Some((s, b)), span: (p, p), keys, case: false, by_rows: true, header: t.p.header_rows > 0, col_labels, row_labels, sep: Sep::Tab, other: String::new() });
+            return Some(SortDlg { tbl: Some((s, b)), span: (p, p), keys, case: false, by_rows: true, header: t.p.header_rows > 0, col_labels, row_labels, sep: Sep::Tab, other: String::new(), rule });
         }
         if !w.has_text_sel() {
             return None;
@@ -1160,7 +1164,7 @@ impl SortDlg {
         if a.s != b.s || a.b >= b.b || (a.b..=b.b).any(|i| w.d.story(a.s).para(i).is_none()) {
             return None;
         }
-        Some(SortDlg { tbl: None, span: (a, b), keys, case: false, by_rows: true, header: false, col_labels: Vec::new(), row_labels: Vec::new(), sep: Sep::Tab, other: String::new() })
+        Some(SortDlg { tbl: None, span: (a, b), keys, case: false, by_rows: true, header: false, col_labels: Vec::new(), row_labels: Vec::new(), sep: Sep::Tab, other: String::new(), rule })
     }
 }
 
@@ -1221,20 +1225,22 @@ impl Dialog for SortDlg {
                     wd::row(ui, "Trenner", |ui| sep_pick(ui, &mut self.sep, &mut self.other, false));
                 }
                 wd::check(ui, &mut self.case, "Groß- und Kleinschreibung beachten");
+                let rules: Vec<(Collation, &str)> = Collation::ALL.iter().map(|r| (*r, r.name())).collect();
+                wd::row(ui, "Sortierregel (Sprache)", |ui| wd::combo(ui, "w-sort-rule", &mut self.rule, &rules));
             });
         });
         match r {
             Done::Ok => {
-                let (keys, case, rows, header) = (self.keys, self.case, self.by_rows, self.header);
+                let (keys, case, rows, header, rule) = (self.keys, self.case, self.by_rows, self.header, self.rule);
                 if let Some((s, b)) = self.tbl {
-                    let ok = w.apply(sh.now, |d| sort_table(d, s, b, &keys, case, rows, header));
+                    let ok = w.apply(sh.now, |d| sort_table(d, s, b, &keys, case, rows, header, rule));
                     if !ok {
                         sh.toast("Spalten lassen sich in Tabellen mit verbundenen Zellen nicht sortieren.");
                     }
                 } else {
                     let sep = self.sep.ch(&self.other).unwrap_or('\t');
                     let (a, b) = self.span;
-                    w.apply(sh.now, |d| sort_paras(d, a, b, &keys, case, sep));
+                    w.apply(sh.now, |d| sort_paras(d, a, b, &keys, case, sep, rule));
                 }
                 false
             }
@@ -1312,7 +1318,14 @@ struct PropsDlg {
     bg_target: usize,
     bg: [Option<u32>; 3],
     bg_touched: [bool; 3],
+    /// Fläche der Zelle(n) (Verlauf, Bild, Muster, Schraffur …).
+    cell_fill: owndraw_core::ownwrite::Fill,
+    fill_touched: bool,
     nrows: usize,
+    /// Textrichtung der gewählten Zellen: Drehung (0, 90, 270) und Schreibrichtung.
+    rot: u16,
+    dir: TextDir,
+    rot_touched: bool,
 }
 
 impl PropsDlg {
@@ -1350,7 +1363,12 @@ impl PropsDlg {
             bg_target: 0,
             bg: [nz(sel.bg), nz(row_bg), nz(t.p.bg)],
             bg_touched: [false; 3],
+            cell_fill: owndraw_core::ownwrite::Fill::eff(sel.bg, &sel.fill),
+            fill_touched: false,
             nrows: nr,
+            rot: sel.rot,
+            dir: sel.dir,
+            rot_touched: false,
             p: t.p,
         }
     }
@@ -1506,6 +1524,19 @@ impl PropsDlg {
             });
             wd::hint(ui, "Gilt für alle Zellen der Tabelle.");
         });
+        wd::group(ui, "Textrichtung", |ui| {
+            wd::row(ui, "Ausrichtung", |ui| {
+                if wd::combo(ui, "w-tp-rot", &mut self.rot, &[(0, "Waagerecht"), (270, "Senkrecht (von oben nach unten)"), (90, "Senkrecht (von unten nach oben)")]) {
+                    self.rot_touched = true;
+                }
+            });
+            wd::row(ui, "Schreibrichtung", |ui| {
+                if wd::combo(ui, "w-tp-dir", &mut self.dir, &[(TextDir::Inherit, "Wie die Seite"), (TextDir::Ltr, "Von links nach rechts"), (TextDir::Rtl, "Von rechts nach links")]) {
+                    self.rot_touched = true;
+                }
+            });
+            wd::hint(ui, "Gilt für die gewählten Zellen. Senkrechter Text läuft über die Zeilenhöhe; die Zeile wird dabei nicht geteilt.");
+        });
     }
 
     fn card_cols(&mut self, ui: &mut Ui) {
@@ -1557,12 +1588,20 @@ impl PropsDlg {
             wd::row(ui, "Gilt für", |ui| {
                 wd::seg(ui, &mut self.bg_target, &[(0, if ext { "Markierte Zellen" } else { "Zelle" }), (1, "Zeile"), (2, "Ganze Tabelle")]);
             });
-            wd::row(ui, "Farbe", |ui| {
-                let t = self.bg_target;
-                if wd::color_btn(ui, "w-tp-bg", &mut self.bg[t], "Keine") {
-                    self.bg_touched[t] = true;
+            if self.bg_target == 0 {
+                if wd::fill_edit_ctx(ui, "w-tp-fill", &mut self.cell_fill) {
+                    self.fill_touched = true;
+                    self.bg_touched[0] = true;
+                    self.bg[0] = Some(self.cell_fill.clone().store().0).filter(|x| *x != 0);
                 }
-            });
+            } else {
+                wd::row(ui, "Farbe", |ui| {
+                    let t = self.bg_target;
+                    if wd::color_btn(ui, "w-tp-bg", &mut self.bg[t], "Keine") {
+                        self.bg_touched[t] = true;
+                    }
+                });
+            }
             wd::hint(ui, "Die Farbe der Zelle geht vor der der Zeile, diese vor der der ganzen Tabelle.");
         });
     }
@@ -1581,6 +1620,8 @@ impl PropsDlg {
             p.bg = self.bg[2].unwrap_or(0);
         }
         let (cols, va, va_t, bd, bd_t, inner, in_t, bg, bgt) = (self.cols.clone(), self.va, self.va_touched, self.bd, self.bd_touched, self.inner, self.inner_touched, self.bg, self.bg_touched);
+        let (rot, dir, rot_t) = (self.rot, self.dir, self.rot_touched);
+        let cell_fill = if self.fill_touched { Some(self.cell_fill.clone()) } else { None };
         w.apply(sh.now, |d| {
             let last = (nr.saturating_sub(1), nc.saturating_sub(1));
             if bd_t {
@@ -1596,9 +1637,24 @@ impl PropsDlg {
             if va_t {
                 table::set_cell_props(d, s, b, 0, 0, last.0, last.1, &|x| x.valign = va);
             }
+            if rot_t {
+                table::set_cell_props(d, s, b, r0, c0, r1, c1, &|x| {
+                    x.rot = rot;
+                    x.dir = dir;
+                });
+            }
             if bgt[0] {
                 let col = bg[0].unwrap_or(0);
-                table::set_cell_props(d, s, b, r0, c0, r1, c1, &|x| x.bg = col);
+                match &cell_fill {
+                    Some(f) => {
+                        let (lb, lf) = f.clone().store();
+                        table::set_cell_props(d, s, b, r0, c0, r1, c1, &|x| {
+                            x.bg = lb;
+                            x.fill = lf.clone();
+                        });
+                    }
+                    None => table::set_cell_props(d, s, b, r0, c0, r1, c1, &|x| x.bg = col),
+                }
             }
             if let Some(t) = d.table_mut(s, b) {
                 t.p = p;
@@ -1881,7 +1937,7 @@ mod tests {
         let (s, b, ..) = w.table_ctx().unwrap();
         let k = |col, numeric: bool, desc| Key { on: true, col, kind: if numeric { SortKind::Number } else { SortKind::Text }, desc };
         let before = cell_txt(&w.d, s, b, 1, 0);
-        assert!(sort_table(&mut w.d, s, b, &[k(0, false, true)], false, true, true));
+        assert!(sort_table(&mut w.d, s, b, &[k(0, false, true)], false, true, true, Collation::De));
         // Überschrift bleibt oben, absteigend: „Summe“ vor „Belag“
         assert_eq!(cell_txt(&w.d, s, b, 0, 0), "Posten");
         assert_ne!(cell_txt(&w.d, s, b, 1, 0), before);

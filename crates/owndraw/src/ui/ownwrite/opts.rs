@@ -114,6 +114,11 @@ pub struct Opts {
     pub guides: bool,
     pub direct_cursor: bool,
     pub word_complete: bool,
+    /// Wortergänzung: Mindestlänge des getippten Anfangs, Anzahl Vorschläge, Annehmen mit (0 Enter, 1 Tab, 2 beides), Wörter sammeln.
+    pub wc_min: u32,
+    pub wc_count: u32,
+    pub wc_accept: u8,
+    pub wc_collect: bool,
     // ---- Formatierungshilfen: welche Zeichen angezeigt werden ----
     pub mk_spaces: bool,
     pub mk_tabs: bool,
@@ -151,6 +156,52 @@ pub struct Opts {
     pub keys: Vec<(String, String)>,
     /// Vorlage, die „Neu“ direkt öffnet (leer = Auswahl zeigen).
     pub default_template: String,
+    /// Anpassung von Leisten, Menüs, Ereignissen und Makros (Extras ▸ Anpassen).
+    pub custom: super::custom::Custom,
+    // ---- Raster ----
+    /// Objekte beim Verschieben am Raster einrasten, Rasterweite (pt), Raster anzeigen.
+    pub grid_snap: bool,
+    pub grid_size: f32,
+    pub grid_show: bool,
+    // ---- Anwendungsfarben (0 = Vorgabe) ----
+    pub col_bounds: u32,
+    pub col_fields: u32,
+    pub col_comment: u32,
+    // ---- Kompatibilität ----
+    pub compat: Compat,
+    // ---- Sicherheit ----
+    /// Vor dem Speichern warnen, wenn aufgezeichnete Änderungen oder Kommentare enthalten sind.
+    pub warn_save: bool,
+    /// Beim Speichern persönliche Daten (Autornamen von Kommentaren und Änderungen, Dokumentautor) entfernen.
+    pub strip_personal: bool,
+    // ---- Barrierefreiheit ----
+    /// Beim Speichern und Exportieren die Barrierefreiheit prüfen und Hinweise zeigen.
+    pub a11y_check: bool,
+    /// Bildschirmtext der Hinweise: auch Warnungen zeigen.
+    pub a11y_hints: bool,
+    // ---- Sprache ----
+    /// Standardsprache neuer Dokumente („de-DE“; leer = Vorgabe).
+    pub doc_lang: String,
+    /// Gebietsschema für Zahlen und Datum: 0 Deutschland, 1 Schweiz, 2 Österreich, 3 USA.
+    pub locale: u8,
+}
+
+/// Schalter der Kompatibilität (Verhalten älterer Textverarbeitungen).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Compat {
+    /// Absatzabstände benachbarter Absätze addieren (aus: der größere gilt).
+    pub add_spacing: bool,
+    /// Tabulatoren relativ zum linken Absatzeinzug messen (aus: vom Seitenrand).
+    pub tabs_relative: bool,
+    /// Abstand über dem ersten Absatz einer Seite behalten (aus: entfällt, außer am Dokumentanfang).
+    pub top_spacing: bool,
+}
+
+impl Default for Compat {
+    fn default() -> Self {
+        Compat { add_spacing: true, tabs_relative: true, top_spacing: false }
+    }
 }
 
 impl Default for Opts {
@@ -160,6 +211,10 @@ impl Default for Opts {
             guides: true,
             direct_cursor: false,
             word_complete: false,
+            wc_min: 3,
+            wc_count: 1,
+            wc_accept: 0,
+            wc_collect: true,
             mk_spaces: true,
             mk_tabs: true,
             mk_paras: true,
@@ -181,6 +236,20 @@ impl Default for Opts {
             hidden_btns: Vec::new(),
             keys: Vec::new(),
             default_template: String::new(),
+            custom: Default::default(),
+            grid_snap: false,
+            grid_size: 14.17,
+            grid_show: false,
+            col_bounds: 0,
+            col_fields: 0,
+            col_comment: 0,
+            compat: Compat::default(),
+            warn_save: false,
+            strip_personal: false,
+            a11y_check: false,
+            a11y_hints: true,
+            doc_lang: String::new(),
+            locale: 0,
         }
     }
 }
@@ -192,6 +261,8 @@ impl Opts {
         o.fonts.resize(5, BaseFont::default());
         o.unit = o.unit.min(3);
         o.ui_mode = o.ui_mode.min(3);
+        o.locale = o.locale.min(3);
+        o.grid_size = if o.grid_size.is_finite() { o.grid_size.clamp(2.0, 200.0) } else { 14.17 };
         if o.user == User::default() {
             if let Some(v) = sh.settings.extra.get(LEGACY_USER_KEY) {
                 o.user = User::from_legacy(v);
@@ -199,6 +270,11 @@ impl Opts {
         }
         o.user.normalize();
         o
+    }
+
+    /// Vorgaben für alle Optionen; Benutzerdaten, Tastenkürzel, Anpassungen der Oberfläche und der Tipp-Zähler bleiben.
+    pub fn reset(&self) -> Opts {
+        Opts { user: self.user.clone(), keys: self.keys.clone(), custom: self.custom.clone(), hidden_btns: self.hidden_btns.clone(), tip_index: self.tip_index, ui_mode: self.ui_mode, ..Opts::default() }
     }
 
     /// Speichert die Optionen dauerhaft.
@@ -266,6 +342,26 @@ mod tests {
         let b: Opts = serde_json::from_value(serde_json::json!({"unit": 2})).unwrap();
         assert_eq!(b.unit, 2);
         assert!(b.tip_start);
+    }
+
+    #[test]
+    fn zuruecksetzen_behaelt_persoenliches() {
+        let mut o = Opts::default();
+        o.unit = 2;
+        o.grid_snap = true;
+        o.compat.add_spacing = false;
+        o.warn_save = true;
+        o.user.name = "Anna".into();
+        o.set_key("Fett", Some("F6"));
+        o.custom.locked = true;
+        let r = o.reset();
+        assert_eq!((r.unit, r.grid_snap, r.warn_save, r.compat.add_spacing), (0, false, false, true));
+        assert_eq!(r.user.name, "Anna");
+        assert_eq!(r.key_of("Fett"), Some("F6"));
+        assert!(r.custom.locked);
+        // alte Einstellungen ohne die neuen Felder laden mit Vorgaben
+        let b: Opts = serde_json::from_value(serde_json::json!({"unit": 1, "tbl_header": false})).unwrap();
+        assert!(b.compat.tabs_relative && !b.grid_snap && b.grid_size > 1.0 && b.custom.bars.is_empty());
     }
 
     #[test]

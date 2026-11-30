@@ -89,6 +89,8 @@ pub enum RefShow {
     NumberNoContext,
     /// Nummer mit allen übergeordneten Ebenen („2.1.3“).
     NumberFull,
+    /// Seitenzahl im Zahlenformat der Seitenvorlage des Ziels („iv“, „12“); [`RefShow::Page`] zeigt die einfache Zahl.
+    PageStyle,
 }
 
 /// Ziel eines Querverweises.
@@ -302,11 +304,13 @@ pub enum ControlKind {
     File,
     /// Rich-Text-Inhaltssteuerelement (mehrzeilig).
     Rich,
+    /// Tabellen-Steuerelement: Raster aus Spalten ([`Control::items`] = Spaltentitel), Zeilen als Tabulator-Text in `value`.
+    Table,
 }
 
 impl ControlKind {
     /// Alle Arten mit deutscher Bezeichnung.
-    pub const ALLE: [(ControlKind, &'static str); 20] = [
+    pub const ALLE: [(ControlKind, &'static str); 21] = [
         (ControlKind::Text, "Textfeld"),
         (ControlKind::Check, "Markierfeld"),
         (ControlKind::Radio, "Optionsfeld"),
@@ -327,6 +331,7 @@ impl ControlKind {
         (ControlKind::Image, "Bild-Steuerelement"),
         (ControlKind::File, "Dateiauswahl"),
         (ControlKind::Rich, "Rich-Text-Inhaltssteuerelement"),
+        (ControlKind::Table, "Tabellen-Steuerelement"),
     ];
 
     /// Bezeichnung der Art.
@@ -369,6 +374,10 @@ pub struct FormSettings {
     pub mail: String,
     /// Datenformat beim Exportieren/Absenden: 0 CSV, 1 JSON.
     pub fmt: u8,
+    /// Dokument im Entwurfsmodus öffnen (Steuerelemente auswählen statt ausfüllen).
+    pub open_design: bool,
+    /// Beim Öffnen springt die Schreibmarke automatisch zum ersten Steuerelement (Aktivierungsreihenfolge).
+    pub auto_focus: bool,
 }
 
 /// Formular-Steuerelement im Text.
@@ -416,6 +425,8 @@ pub struct Control {
     pub img: String,
     /// Vorgabewert (für „Formular zurücksetzen“).
     pub init: String,
+    /// Rich-Text-Inhaltssteuerelement: formatierter Inhalt mit Marken (siehe `richtext`); `value` hält den Text ohne Marken.
+    pub rich: String,
 }
 
 /// Eingebettetes Element; steht im Text als ein Zeichen [`OBJ`].
@@ -1010,6 +1021,12 @@ pub struct Image {
     /// Farbkorrektur, Bildmodus und Filter (nicht zerstörend: die Bilddatei bleibt unverändert).
     #[serde(skip_serializing_if = "ImageFx::is_plain")]
     pub fx: ImageFx,
+    /// Klickbare Bereiche (ImageMap).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub map: Vec<super::gfx::MapArea>,
+    /// Verknüpfte Quelldatei (Schlüssel/Pfad; leer = eingebettet).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub src: String,
 }
 
 /// Bildmodus.
@@ -1119,6 +1136,8 @@ pub enum ShapeKind {
     Plus,
     Bracket,
     Brace,
+    /// Eine der weiteren Formen aus `shapes.rs` (gespeichert als Kennung).
+    Std(super::shapes::StdShape),
 }
 
 impl ShapeKind {
@@ -1145,6 +1164,15 @@ impl ShapeKind {
             ShapeKind::Plus => "Kreuz",
             ShapeKind::Bracket => "Eckige Klammer",
             ShapeKind::Brace => "Geschweifte Klammer",
+            ShapeKind::Std(s) => s.def().label,
+        }
+    }
+    /// Offener Pfad (nur Linie, keine Füllung).
+    pub fn is_open(self) -> bool {
+        match self {
+            ShapeKind::Line | ShapeKind::Bracket | ShapeKind::Brace => true,
+            ShapeKind::Std(s) => s.def().open,
+            _ => false,
         }
     }
 }
@@ -1171,10 +1199,20 @@ pub enum ChartKind {
     Area,
     Pie,
     Scatter,
+    /// Blasen: Reihenpaare (Y, Größe) über X-Werten.
+    Bubble,
+    /// Netz (Radar).
+    Radar,
+    /// Kurs: Hoch, Tief, Schluss (mit Eröffnung: Kerzen).
+    Stock,
+    /// Säulen mit der letzten Reihe als Linie.
+    BarLine,
+    /// Ring.
+    Donut,
 }
 
 impl ChartKind {
-    pub const ALL: [ChartKind; 6] = [ChartKind::Bar, ChartKind::HBar, ChartKind::Line, ChartKind::Area, ChartKind::Pie, ChartKind::Scatter];
+    pub const ALL: [ChartKind; 11] = [ChartKind::Bar, ChartKind::HBar, ChartKind::Line, ChartKind::Area, ChartKind::Pie, ChartKind::Scatter, ChartKind::Bubble, ChartKind::Radar, ChartKind::Stock, ChartKind::BarLine, ChartKind::Donut];
     pub fn label(self) -> &'static str {
         match self {
             ChartKind::Bar => "Säulen",
@@ -1183,6 +1221,11 @@ impl ChartKind {
             ChartKind::Area => "Flächen",
             ChartKind::Pie => "Kreis",
             ChartKind::Scatter => "Punkte (XY)",
+            ChartKind::Bubble => "Blasen",
+            ChartKind::Radar => "Netz",
+            ChartKind::Stock => "Kurs (Hoch-Tief-Schluss)",
+            ChartKind::BarLine => "Säule und Linie",
+            ChartKind::Donut => "Ring",
         }
     }
 }
@@ -1203,6 +1246,14 @@ pub enum FrameKind {
     Chart { kind: ChartKind, title: String, data: Vec<Vec<String>>, legend: bool },
     /// Schriftgrafik (Fontwork): Text in Bogen/Welle.
     Fontwork { text: String, font: String, fill: u32, stroke: u32, curve: f32 },
+    /// QR-Code oder Strichcode (Vektorgrafik).
+    Code { kind: super::barcode::CodeKind, content: String, ecc: super::qr::Ecc, quiet: bool, fg: u32, bg: u32, text: bool },
+    /// Signaturzeile.
+    Signature { name: String, title: String, email: String, hint: String },
+    /// Freiform-/Polygon-/Kurvenpfad mit Knoten.
+    Path { nodes: Vec<super::gfx::PathNode>, closed: bool, fill: u32, stroke: u32, sw: f32 },
+    /// Mitgelieferte Vektor-Clipart (`Thema/Name`).
+    Clip { id: String },
 }
 
 /// Rahmen: verankertes Objekt (Bild, Textrahmen, Form, Diagramm, Formel, Zeichnung).
@@ -1234,10 +1285,19 @@ pub struct Frame {
     pub margin: [f32; 4],
     pub borders: Borders,
     pub bg: u32,
+    /// Erweiterte Fläche: bei Formen die Füllung, sonst der Hintergrund (überschreibt `bg`/`fill` der Form).
+    #[serde(skip_serializing_if = "crate::ownwrite::fill::Fill::is_none")]
+    pub fill: crate::ownwrite::fill::Fill,
     /// Drehung in Grad (im Uhrzeigersinn).
     pub rot: f32,
     /// Deckkraft 0..=255.
     pub opacity: u8,
+    /// Ziehpunkt der Form (0..1; `None` = Standard der Form).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adj: Option<f32>,
+    /// Diagrammoptionen (Achsentitel, Skalierung, Gitternetz, Beschriftung, Legende, Farben).
+    #[serde(skip_serializing_if = "super::chart::ChartOpts::is_default")]
+    pub chart: super::chart::ChartOpts,
     /// Alternativtext / Titel (Barrierefreiheit).
     pub alt: String,
     pub title: String,
@@ -1265,6 +1325,26 @@ pub struct Frame {
     pub arrow_start: Arrow,
     #[serde(skip_serializing_if = "Arrow::is_none")]
     pub arrow_end: Arrow,
+    /// Verkettung: Textrahmen, in den der überlaufende Text weiterläuft (0 = keiner). Der Text der ganzen Kette
+    /// steht in der Story des ersten Rahmens ([`super::frames::chain_head`]).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub next: u32,
+    /// Senkrechter Text (von oben nach unten, Zeilen von rechts nach links) im Textrahmen.
+    #[serde(skip_serializing_if = "is_false")]
+    pub vertical: bool,
+    /// Umlauf an der Kontur (Bild-Alpha, Formumriss oder eigenes Polygon) statt am Rechteck.
+    #[serde(skip_serializing_if = "is_false")]
+    pub contour: bool,
+    /// Kontur „nur außen“: Text läuft nicht in Buchten und Löcher der Kontur.
+    #[serde(skip_serializing_if = "is_false")]
+    pub contour_outside: bool,
+    /// Eigene Kontur als Polygon (x, y abwechselnd, relativ zur Rahmengröße 0..1); leer = automatisch.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub contour_pts: Vec<f32>,
+    /// Verknüpfte Rahmenvorlage (leer = keine). Die Werte der Vorlage stehen schon im Rahmen; ändert man die Vorlage,
+    /// folgen die Rahmen, die noch den bisherigen Wert haben (siehe [`super::frames::propagate_styles`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub style: String,
 }
 
 /// Linienart einer Form.
@@ -1335,8 +1415,11 @@ impl Default for Frame {
             margin: [0.0; 4],
             borders: Borders::default(),
             bg: 0,
+            fill: Default::default(),
             rot: 0.0,
             opacity: 255,
+            adj: None,
+            chart: Default::default(),
             alt: String::new(),
             title: String::new(),
             link: String::new(),
@@ -1349,6 +1432,12 @@ impl Default for Frame {
             line: StrokeStyle::Solid,
             arrow_start: Arrow::None,
             arrow_end: Arrow::None,
+            next: 0,
+            vertical: false,
+            contour: false,
+            contour_outside: false,
+            contour_pts: Vec::new(),
+            style: String::new(),
         }
     }
 }
@@ -1372,6 +1461,11 @@ impl Frame {
             FrameKind::Formula { .. } => "Formel",
             FrameKind::Chart { .. } => "Diagramm",
             FrameKind::Fontwork { .. } => "Schriftgrafik",
+            FrameKind::Code { kind, .. } => if kind.is_qr() { "QR-Code" } else { "Strichcode" },
+            FrameKind::Signature { .. } => "Signaturzeile",
+            FrameKind::Path { closed: true, .. } => "Polygon",
+            FrameKind::Path { .. } => "Kurve",
+            FrameKind::Clip { .. } => "Clipart",
         }
     }
 }
@@ -1444,11 +1538,22 @@ pub struct IndexDef {
     /// „E#“ Kapitelnummer, „E“ Eintragstext, „T“ Tabulator (optional mit Füllzeichen: „T.“, „T-“, „T_“, „T “),
     /// „#“ Seitenzahl, „LS“/„LE“ Hyperlink Anfang/Ende, sonstiger Text in Anführungszeichen. Leer = Standard.
     pub structure: Vec<String>,
+    /// Absatzvorlage der Einträge je Ebene (Index 0 = Ebene 1; leer oder fehlend = Standard „Inhaltsverzeichnis N“ usw.).
+    /// Reiter „Vorlagen“ des Verzeichnisdialogs.
+    pub level_styles: Vec<String>,
+    /// Stichwortverzeichnis: gleiche Einträge nicht zu einer Zeile mit Seitenliste zusammenfassen (je Marke eine Zeile).
+    pub no_merge: bool,
+    /// Stichwortverzeichnis: aufeinanderfolgende Seiten als „5 f.“ (zwei) bzw. „5 ff.“ (mehr) schreiben.
+    pub pages_ff: bool,
+    /// Stichwortverzeichnis: Schreibweise der Einträge (0 wie eingegeben, 1 Anfangsbuchstabe groß, 2 alles klein).
+    pub key_case: u8,
+    /// Stichwortverzeichnis: Schlüssel (1./2. Schlüssel) als eigene Einträge mit den Seiten aller Marken darunter.
+    pub keys_as_entries: bool,
 }
 
 impl Default for IndexDef {
     fn default() -> Self {
-        IndexDef { kind: IndexKind::Toc, title: "Inhaltsverzeichnis".into(), levels: 10, from_outline: true, from_marks: true, from_styles: Vec::new(), cat: String::new(), page_numbers: true, leader: '.', links: true, protect: true, name: String::new(), objects: [true; 3], case_sensitive: false, main_bold: true, concordance: String::new(), concordance_name: String::new(), structure: Vec::new() }
+        IndexDef { kind: IndexKind::Toc, title: "Inhaltsverzeichnis".into(), levels: 10, from_outline: true, from_marks: true, from_styles: Vec::new(), cat: String::new(), page_numbers: true, leader: '.', links: true, protect: true, name: String::new(), objects: [true; 3], case_sensitive: false, main_bold: true, concordance: String::new(), concordance_name: String::new(), structure: Vec::new(), level_styles: Vec::new(), no_merge: false, pages_ff: false, key_case: 0, keys_as_entries: false }
     }
 }
 
@@ -1461,6 +1566,8 @@ pub struct Section {
     pub hidden: bool,
     pub protect: bool,
     pub bg: u32,
+    #[serde(skip_serializing_if = "crate::ownwrite::fill::Fill::is_none")]
+    pub fill: crate::ownwrite::fill::Fill,
     /// Einzug vor/hinter dem Bereich (pt).
     pub indent_l: f32,
     pub indent_r: f32,
@@ -1481,6 +1588,13 @@ pub struct Section {
     pub foot_end: bool,
     #[serde(skip_serializing_if = "is_false")]
     pub end_end: bool,
+    /// Textrichtung im Bereich (Vorgabe für Absätze mit „aus der Umgebung“).
+    #[serde(default, skip_serializing_if = "is_inherit")]
+    pub dir: TextDir,
+}
+
+fn is_inherit(d: &TextDir) -> bool {
+    *d == TextDir::Inherit
 }
 
 /// Antwort auf einen Kommentar.
@@ -1562,6 +1676,9 @@ pub struct MergeData {
     pub name: String,
     pub head: Vec<String>,
     pub rows: Vec<Vec<String>>,
+    /// Vom Serienbrief ausgeschlossene Datensätze (Nummern ab 0 in `rows`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skip: Vec<usize>,
 }
 
 /// Dokumenteigenschaften (Datei ▸ Eigenschaften).
@@ -1603,6 +1720,10 @@ pub struct BookmarkProps {
     pub hidden: bool,
     /// Bedingung; leer = `hidden` gilt.
     pub cond: String,
+    /// Kennwort-Hash (leer = ohne Kennwort; gleiches Verfahren wie beim Bereichsschutz): Die Textmarke lässt sich nur mit
+    /// Kennwort löschen, umbenennen oder in den Eigenschaften ändern.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub password: String,
 }
 
 /// Nummernkreis-Einstellung einer Beschriftungskategorie: Zählweise, Kapitelnummer davor (Ebene 0 = keine) und Trenner.
@@ -1654,6 +1775,23 @@ pub struct NoteSettings {
     pub para_style: String,
     pub anchor_style: String,
     pub label_style: String,
+    /// Fußnoten: in jedem Kapitel (Überschrift der Ebene 1) neu zählen.
+    #[serde(default)]
+    pub per_chapter: bool,
+    /// Fußnoten: am Dokumentende sammeln (wie Endnoten) statt am Seitenende.
+    #[serde(default)]
+    pub at_end: bool,
+    /// Fortsetzungshinweise bei Fußnoten, die auf der nächsten Seite weitergehen: an, Hinweis am Ende der Seite,
+    /// Hinweis am Anfang der Folgeseite.
+    #[serde(default)]
+    pub cont_on: bool,
+    #[serde(default)]
+    pub cont_end: String,
+    #[serde(default)]
+    pub cont_start: String,
+    /// Seitenvorlage der Seiten mit gesammelten Noten am Dokumentende (leer = „Endnote“, falls vorhanden).
+    #[serde(default)]
+    pub page_style: String,
 }
 
 /// Dokumentweite Einstellungen.
@@ -1688,7 +1826,17 @@ pub struct Settings {
     pub line_num: LineNumOpts,
     /// Zählweise der Beschriftungskategorien (Nummernkreise); fehlt eine Kategorie, zählt sie 1, 2, 3.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub seq: Vec<SeqDecl>,
+    pub seq: Vec<SeqDecl>,    /// Schreibschutz-Kennwort als Hash (`io::encrypt::modify_hash`, leer = keins): die Datei öffnet schreibgeschützt.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub modify_pw: String,
+    /// Schriften beim Speichern als ODT bzw. DOCX in die Datei einbetten.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub embed_fonts: bool,
+    /// Schriftfamilien, die in der geöffneten Datei eingebettet waren.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub embedded_fonts: Vec<String>,    /// HTML-Dokument (Datei ▸ Neu ▸ HTML-Dokument): öffnet im Weblayout, „Speichern unter“ schlägt HTML vor.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub web_doc: bool,
 }
 
 /// Lage der Zeilennummern.
@@ -1741,8 +1889,8 @@ impl Default for Settings {
             num_recognize: false,
             form: FormSettings::default(),
             watermark: Watermark::default(),
-            footnotes: NoteSettings { num: NumKind::Arabic, start: 1, per_page: false, prefix: String::new(), suffix: String::new(), para_style: "Fußnote".into(), anchor_style: "Fußnotenanker".into(), label_style: "Fußnotenzeichen".into() },
-            endnotes: NoteSettings { num: NumKind::RomanLower, start: 1, per_page: false, prefix: String::new(), suffix: String::new(), para_style: "Endnote".into(), anchor_style: "Endnotenanker".into(), label_style: "Endnotenzeichen".into() },
+            footnotes: NoteSettings { num: NumKind::Arabic, start: 1, per_page: false, prefix: String::new(), suffix: String::new(), para_style: "Fußnote".into(), anchor_style: "Fußnotenanker".into(), label_style: "Fußnotenzeichen".into(), per_chapter: false, at_end: false, cont_on: false, cont_end: "Fortsetzung auf der nächsten Seite".into(), cont_start: "Fortsetzung von der vorigen Seite".into(), page_style: String::new() },
+            endnotes: NoteSettings { num: NumKind::RomanLower, start: 1, per_page: false, prefix: String::new(), suffix: String::new(), para_style: "Endnote".into(), anchor_style: "Endnotenanker".into(), label_style: "Endnotenzeichen".into(), per_chapter: false, at_end: false, cont_on: false, cont_end: "Fortsetzung auf der nächsten Seite".into(), cont_start: "Fortsetzung von der vorigen Seite".into(), page_style: String::new() },
             tab: 35.4,
             line_numbers: false,
             line_numbers_every: 5,
@@ -1750,6 +1898,10 @@ impl Default for Settings {
             outline_list: String::new(),
             line_num: LineNumOpts::default(),
             seq: Vec::new(),
+            modify_pw: String::new(),
+            embed_fonts: false,
+            embedded_fonts: Vec::new(),
+            web_doc: false,
         }
     }
 }
@@ -1796,6 +1948,9 @@ pub struct Doc {
     pub versions: Vec<Version>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub merge: Option<MergeData>,
+    /// Weitere eingebettete Datenquellen neben der aktiven [`Doc::merge`] (Seitenleiste „Datenquellen“).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub data_sources: Vec<MergeData>,
     pub meta: Meta,
     pub set: Settings,
     /// Benutzerfelder.
@@ -1812,7 +1967,7 @@ impl Default for Doc {
     fn default() -> Self {
         let mut stories = BTreeMap::new();
         stories.insert(BODY, Story::default());
-        Doc { v: DOC_VERSION, styles: StyleSheet::default(), stories, frames: BTreeMap::new(), notes: BTreeMap::new(), sections: BTreeMap::new(), comments: Vec::new(), revs: Vec::new(), sources: Vec::new(), versions: Vec::new(), merge: None, meta: Meta::default(), set: Settings::default(), user_fields: Vec::new(), bookmark_props: BTreeMap::new(), next_id: 0 }
+        Doc { v: DOC_VERSION, styles: StyleSheet::default(), stories, frames: BTreeMap::new(), notes: BTreeMap::new(), sections: BTreeMap::new(), comments: Vec::new(), revs: Vec::new(), sources: Vec::new(), versions: Vec::new(), merge: None, data_sources: Vec::new(), meta: Meta::default(), set: Settings::default(), user_fields: Vec::new(), bookmark_props: BTreeMap::new(), next_id: 0 }
     }
 }
 

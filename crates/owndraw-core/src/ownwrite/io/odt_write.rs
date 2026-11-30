@@ -73,6 +73,8 @@ struct W<'a> {
     vars: BTreeSet<String>,
     users: BTreeSet<String>,
     names: HashSet<String>,
+    /// Vergebene Rahmennamen (für Verweise wie `draw:chain-next-name`).
+    fnames: HashMap<u32, String>,
     cur_pid: u32,
     list_seen: HashSet<String>,
     depth: usize,
@@ -109,6 +111,7 @@ fn build(doc: &Doc, imgs: &Images) -> Parts {
         vars: BTreeSet::new(),
         users: BTreeSet::new(),
         names: HashSet::new(),
+        fnames: HashMap::new(),
         cur_pid: 0,
         list_seen: HashSet::new(),
         depth: 0,
@@ -221,6 +224,17 @@ impl<'a> W<'a> {
         }
     }
 
+    /// Name eines Rahmens, einmal vergeben und danach gleich.
+    fn frame_name(&mut self, id: u32) -> String {
+        if let Some(n) = self.fnames.get(&id) {
+            return n.clone();
+        }
+        let base = self.doc.frames.get(&id).map(|f| f.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Frame{id}"));
+        let n = self.unique(&base, id);
+        self.fnames.insert(id, n.clone());
+        n
+    }
+
     fn unique(&mut self, base: &str, id: u32) -> String {
         if self.names.insert(base.to_string()) {
             return base.to_string();
@@ -320,14 +334,20 @@ impl<'a> W<'a> {
         if s.protect {
             props.push_str(&a("style:editable", "false"));
         }
-        if s.bg != 0 {
-            props.push_str(&a("fo:background-color", &hex(s.bg)));
+        if s.bg != 0 || s.fill.is_set() {
+            props.push_str(&a("fo:background-color", &hex(if s.fill.is_set() { s.fill.approx() } else { s.bg })));
+            props.push_str(&fill_attr(&s.fill));
         }
         if s.indent_l != 0.0 {
             props.push_str(&a("fo:margin-left", &cm(s.indent_l)));
         }
         if s.indent_r != 0.0 {
             props.push_str(&a("fo:margin-right", &cm(s.indent_r)));
+        }
+        match s.dir {
+            TextDir::Rtl => props.push_str(&a("style:writing-mode", "rl-tb")),
+            TextDir::Ltr => props.push_str(&a("style:writing-mode", "lr-tb")),
+            TextDir::Inherit => {}
         }
         let cols = columns_xml(&s.cols);
         let sty = self.auto.get("Sect", "section", "", "", &format!("<style:section-properties{props} text:dont-balance-text-columns=\"false\">{cols}</style:section-properties>"));
@@ -398,6 +418,9 @@ impl<'a> W<'a> {
                 if d.main_bold {
                     at.push_str(" text:main-entry-style-name=\"Main_20_index_20_entry\"");
                 }
+                if d.no_merge || d.pages_ff || d.key_case != 0 || d.keys_as_entries {
+                    at.push_str(&format!(" od:index-opts=\"{}{}{}{}\"", d.no_merge as u8, d.pages_ff as u8, d.key_case.min(2), d.keys_as_entries as u8));
+                }
             }
             IndexKind::Objects => {
                 at.push_str(&format!(" text:use-math-objects=\"{}\" text:use-chart-objects=\"{}\" text:use-draw-objects=\"{}\" text:use-spreadsheet-objects=\"false\" text:use-other-objects=\"false\"", d.objects[0], d.objects[1], d.objects[2]));
@@ -413,6 +436,8 @@ impl<'a> W<'a> {
         o.push_str(&format!("<text:index-title-template text:style-name=\"{}\">{}</text:index-title-template>", odf_name(Fam::Para, &format!("{}", de_name_for(head))), esc(&d.title)));
         let leader = if d.leader == ' ' { " ".to_string() } else { d.leader.to_string() };
         let _ = &leader;
+        // Reiter „Vorlagen“: gewählte Absatzvorlage der Ebene statt der Standardvorlage
+        let lvl_style = |l: usize, default: String| -> String { d.level_styles.get(l.wrapping_sub(1)).filter(|s| !s.trim().is_empty()).map(|s| odf_name(Fam::Para, s)).unwrap_or(default) };
         let tpl = |lvl: String, style: String| -> String {
             use crate::ownwrite::index::{structure_for, Token};
             let mut t = format!("<{entry}{} text:style-name=\"{style}\">", if lvl.is_empty() { String::new() } else { format!(" text:outline-level=\"{lvl}\"") });
@@ -433,7 +458,7 @@ impl<'a> W<'a> {
         match d.kind {
             IndexKind::Toc => {
                 for l in 1..=d.levels.clamp(1, 10) {
-                    o.push_str(&tpl(l.to_string(), enc_name(&format!("{estyle}{l}"))));
+                    o.push_str(&tpl(l.to_string(), lvl_style(l as usize, enc_name(&format!("{estyle}{l}")))));
                 }
                 let mut lv: Vec<u8> = d.from_styles.iter().map(|x| x.1).collect();
                 lv.sort();
@@ -447,7 +472,7 @@ impl<'a> W<'a> {
                 }
             }
             IndexKind::Bibliography => {}
-            _ => o.push_str(&tpl(if matches!(d.kind, IndexKind::Alphabetical | IndexKind::User) { "1".into() } else { String::new() }, enc_name(&format!("{estyle}1")))),
+            _ => o.push_str(&tpl(if matches!(d.kind, IndexKind::Alphabetical | IndexKind::User) { "1".into() } else { String::new() }, lvl_style(1, enc_name(&format!("{estyle}1"))))),
         }
         o.push_str(&format!("</{tag}>"));
         o
@@ -707,14 +732,46 @@ impl<'a> W<'a> {
         Some(self.auto.get("T", "text", &cs, "", &inner))
     }
 
-    fn annotation_xml(&self, id: u32) -> String {
-        let Some(c) = self.doc.comments.iter().find(|c| c.id == id) else { return String::new() };
-        let paras = |t: &str| -> String { t.split('\n').map(|l| format!("<text:p text:style-name=\"Standard\">{}</text:p>", self.plain_text(l))).collect() };
+    /// Absatz eines Kommentars mit Marken als `text:p` mit `text:span` (Fett, Kursiv, Unterstrichen als automatische Vorlagen).
+    fn comment_para_xml(&mut self, line: &str) -> String {
+        use crate::ownwrite::richtext;
+        let mut o = String::new();
+        for sp in richtext::parse(line) {
+            let mut prev = true;
+            let t = text_xml(&sp.text, &mut prev);
+            if !(sp.bold || sp.italic || sp.underline) {
+                o.push_str(&t);
+                continue;
+            }
+            let mut inner = String::from("<style:text-properties");
+            if sp.bold {
+                inner.push_str(" fo:font-weight=\"bold\" style:font-weight-asian=\"bold\" style:font-weight-complex=\"bold\"");
+            }
+            if sp.italic {
+                inner.push_str(" fo:font-style=\"italic\" style:font-style-asian=\"italic\" style:font-style-complex=\"italic\"");
+            }
+            if sp.underline {
+                inner.push_str(" style:text-underline-style=\"solid\" style:text-underline-width=\"auto\" style:text-underline-color=\"font-color\"");
+            }
+            inner.push_str("/>");
+            let name = self.auto.get("T", "text", "", "", &inner);
+            o.push_str(&format!("<text:span text:style-name=\"{name}\">{t}</text:span>"));
+        }
+        // Absatzvorlage „Kommentar“ (falls das Dokument sie hat)
+        let sn = if self.doc.styles.para_style("Kommentar").is_some() { odf_name(Fam::Para, "Kommentar") } else { "Standard".to_string() };
+        format!("<text:p text:style-name=\"{sn}\">{o}</text:p>")
+    }
+
+    fn annotation_xml(&mut self, id: u32) -> String {
+        let Some(c) = self.doc.comments.iter().find(|c| c.id == id).cloned() else { return String::new() };
+        let paras = |me: &mut Self, t: &str| -> String { t.split('\n').map(|l| me.comment_para_xml(l)).collect() };
         let name = format!("__Annotation__{id}");
         let date = |t: &str| if t.is_empty() { String::new() } else { format!("<dc:date>{}</dc:date>", esc(&iso_out(t))) };
-        let mut o = format!("<office:annotation office:name=\"{name}\"{}><dc:creator>{}</dc:creator>{}{}</office:annotation>", if c.done { " loext:resolved=\"true\"" } else { "" }, esc(&c.author), date(&c.time), paras(&crate::ownwrite::richtext::plain(&c.text)));
+        let body = paras(self, &c.text);
+        let mut o = format!("<office:annotation office:name=\"{name}\"{}><dc:creator>{}</dc:creator>{}{}</office:annotation>", if c.done { " loext:resolved=\"true\"" } else { "" }, esc(&c.author), date(&c.time), body);
         for (i, r) in c.replies.iter().enumerate() {
-            o.push_str(&format!("<office:annotation office:name=\"{name}_r{i}\" loext:parent=\"{name}\"><dc:creator>{}</dc:creator>{}{}</office:annotation>", esc(&r.author), date(&r.time), paras(&crate::ownwrite::richtext::plain(&r.text))));
+            let body = paras(self, &r.text);
+            o.push_str(&format!("<office:annotation office:name=\"{name}_r{i}\" loext:parent=\"{name}\"><dc:creator>{}</dc:creator>{}{}</office:annotation>", esc(&r.author), date(&r.time), body));
         }
         o
     }
@@ -825,6 +882,7 @@ impl<'a> W<'a> {
             Field::Ref { target, show } => {
                 let fmt = match show {
                     RefShow::Page => "page",
+                    RefShow::PageStyle => "page-style",
                     RefShow::Number => "chapter",
                     RefShow::Text => "text",
                     RefShow::Label => "category-and-value",
@@ -988,6 +1046,13 @@ impl<'a> W<'a> {
         if f.wrap == Wrap::Through {
             o.push_str(&a("style:run-through", if f.behind { "background" } else { "foreground" }));
         }
+        if f.contour && !matches!(f.wrap, Wrap::None | Wrap::Through) {
+            o.push_str(&a("style:wrap-contour", "true"));
+            o.push_str(&a("style:wrap-contour-mode", if f.contour_outside { "outside" } else { "full" }));
+        }
+        if f.vertical && matches!(f.kind, FrameKind::Text { .. }) {
+            o.push_str(&a("style:writing-mode", "tb-rl"));
+        }
         o.push_str(&a(
             "style:horizontal-pos",
             match f.halign {
@@ -1048,6 +1113,14 @@ impl<'a> W<'a> {
                 let (l, t, r, b) = (im.crop[0] * im.nat_w, im.crop[1] * im.nat_h, im.crop[2] * im.nat_w, im.crop[3] * im.nat_h);
                 o.push_str(&a("fo:clip", &format!("rect({}, {}, {}, {})", cm(t), cm(r), cm(b), cm(l))));
             }
+            if !im.map.is_empty() {
+                if let Ok(j) = serde_json::to_string(&im.map) {
+                    o.push_str(&a("od:image-map", &j));
+                }
+            }
+            if !im.src.is_empty() {
+                o.push_str(&a("od:image-src", &im.src));
+            }
             if !im.fx.is_plain() {
                 // Erweiterung: Farbkorrektur, Modus und Filter bleiben beim Speichern erhalten
                 if let Ok(j) = serde_json::to_string(&im.fx) {
@@ -1067,6 +1140,9 @@ impl<'a> W<'a> {
         }
         if f.wrap_first {
             o.push_str(&a("od:wrap-first", "true"));
+        }
+        if !f.style.is_empty() {
+            o.push_str(&a("od:frame-style", &f.style));
         }
         if f.group != 0 {
             o.push_str(&a("od:group", &f.group.to_string()));
@@ -1098,7 +1174,7 @@ impl<'a> W<'a> {
     }
 
     fn frame_inner(&mut self, id: u32, f: &Frame) -> String {
-        let name = self.unique(&if f.name.is_empty() { format!("Frame{id}") } else { f.name.clone() }, id);
+        let name = self.frame_name(id);
         let anchor = match f.anchor {
             Anchor::AsChar => "as-char",
             Anchor::Para => "paragraph",
@@ -1125,11 +1201,14 @@ impl<'a> W<'a> {
             },
             FrameKind::Text { story, cols } => {
                 let body = self.story_xml(*story, "Rahmeninhalt");
-                inner = format!("<draw:text-box>{body}</draw:text-box>");
+                // verkettet: der Text steht im ersten Rahmen, die Folgerahmen sind leer
+                let chain = if f.next != 0 && self.doc.frames.contains_key(&f.next) { a("draw:chain-next-name", &self.frame_name(f.next)) } else { String::new() };
+                inner = format!("<draw:text-box{chain}>{body}</draw:text-box>");
                 let _ = cols;
                 text_box = true;
             }
             FrameKind::Shape { shape: sk, fill, stroke, sw, story } => {
+                let dt_std: String;
                 let dt = match sk {
                     ShapeKind::Rect => "rectangle",
                     ShapeKind::Round => "round-rectangle",
@@ -1151,6 +1230,11 @@ impl<'a> W<'a> {
                     ShapeKind::Plus => "ooxml-plus",
                     ShapeKind::Bracket => "ooxml-leftBracket",
                     ShapeKind::Brace => "ooxml-leftBrace",
+                    ShapeKind::Std(s) if !s.def().ooxml.is_empty() => {
+                        dt_std = format!("ooxml-{}", s.def().ooxml);
+                        dt_std.as_str()
+                    }
+                    ShapeKind::Std(_) => "rectangle",
                 };
                 let mut st = String::new();
                 st.push_str(&a("draw:fill", if *fill == 0 { "none" } else { "solid" }));
@@ -1239,15 +1323,31 @@ impl<'a> W<'a> {
         if !kind_json.is_empty() {
             at.push_str(&a("od:object", &kind_json));
         }
+        if f.fill.is_set() {
+            at.push_str(&a("od:frame-fill", &serde_json::to_string(&f.fill).unwrap_or_default()));
+        }
+        if !f.chart.is_default() {
+            at.push_str(&a("od:chart-opts", &serde_json::to_string(&f.chart).unwrap_or_default()));
+        }
+        if let Some(v) = f.adj.filter(|v| v.is_finite()) {
+            at.push_str(&a("od:shape-adj", &num(v, 4)));
+        }
         let title = if f.title.is_empty() { String::new() } else { format!("<svg:title>{}</svg:title>", esc(&f.title)) };
         let desc = if f.alt.is_empty() { String::new() } else { format!("<svg:desc>{}</svg:desc>", esc(&f.alt)) };
         match (&f.kind, &shape) {
             (FrameKind::Shape { shape: sk, .. }, Some(_)) => {
                 let tag = if *sk == ShapeKind::Line { "draw:line" } else { "draw:custom-shape" };
-                let js = serde_json::to_value(sk).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
-                format!("<{tag}{at} od:shape=\"{js}\">{title}{desc}{inner}</{tag}>")
+                let js = match sk {
+                    ShapeKind::Std(s) => format!("std:{}", s.def().id),
+                    _ => serde_json::to_value(sk).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(),
+                };
+                let poly = contour_polygon_xml(f);
+                format!("<{tag}{at} od:shape=\"{js}\">{title}{desc}{inner}{poly}</{tag}>")
             }
-            _ => format!("<draw:frame{at}>{inner}{title}{desc}</draw:frame>"),
+            _ => {
+                let poly = contour_polygon_xml(f);
+                format!("<draw:frame{at}>{inner}{title}{desc}{poly}</draw:frame>")
+            }
         }
     }
 
@@ -1346,8 +1446,9 @@ impl<'a> W<'a> {
                     continue;
                 }
                 let mut cp = String::new();
-                if c.p.bg != 0 {
-                    cp.push_str(&a("fo:background-color", &hex(c.p.bg)));
+                if c.p.bg != 0 || c.p.fill.is_set() {
+                    cp.push_str(&a("fo:background-color", &hex(if c.p.fill.is_set() { c.p.fill.approx() } else { c.p.bg })));
+                    cp.push_str(&fill_attr(&c.p.fill));
                 }
                 let b = Borders { l: c.p.l, r: c.p.r, t: c.p.t, b: c.p.b, pad: c.p.pad, shadow: 0.0, shadow_color: 0xFF808080 };
                 let mut ba = border_attrs(&b, true);
@@ -1364,6 +1465,11 @@ impl<'a> W<'a> {
                 if c.p.rot == 90 || c.p.rot == 270 {
                     cp.push_str(&a("style:rotation-angle", &c.p.rot.to_string()));
                     cp.push_str(&a("style:rotation-align", "none"));
+                }
+                match c.p.dir {
+                    TextDir::Rtl => cp.push_str(&a("style:writing-mode", "rl-tb")),
+                    TextDir::Ltr => cp.push_str(&a("style:writing-mode", "lr-tb")),
+                    TextDir::Inherit => {}
                 }
                 let cs = self.auto.get("TCell", "table-cell", "", "", &format!("<style:table-cell-properties{cp}/>"));
                 let mut cat = format!(" table:style-name=\"{cs}\"");
@@ -1421,6 +1527,14 @@ impl<'a> W<'a> {
             if !s.next.is_empty() {
                 at.push_str(&a("style:next-style-name", &odf_name(Fam::Para, &s.next)));
             }
+            if s.auto_update {
+                at.push_str(" style:auto-update=\"true\"");
+            }
+            if !s.conds.is_empty() {
+                if let Ok(j) = serde_json::to_string(&s.conds) {
+                    at.push_str(&a("od:conds", &j));
+                }
+            }
             let class = match s.cat {
                 StyleCat::Text => "text",
                 StyleCat::Chapter => "chapter",
@@ -1457,6 +1571,9 @@ impl<'a> W<'a> {
             if !s.parent.is_empty() {
                 at.push_str(&a("style:parent-style-name", &odf_name(Fam::Char, &s.parent)));
             }
+            if s.auto_update {
+                at.push_str(" style:auto-update=\"true\"");
+            }
             let inner = text_props_xml(&s.c, None, &mut self.fonts);
             st.push_str(&if inner.is_empty() { format!("<style:style{at}/>") } else { format!("<style:style{at}>{inner}</style:style>") });
         }
@@ -1471,7 +1588,15 @@ impl<'a> W<'a> {
                 Anchor::Page => "page",
                 Anchor::Frame => "frame",
             };
-            st.push_str(&format!("<style:style style:name=\"{}\"{} style:family=\"graphic\" style:parent-style-name=\"Graphics\"><style:graphic-properties text:anchor-type=\"{anchor}\"{g}/></style:style>", odf_name(Fam::Frame, &s.name), display_attr(Fam::Frame, &s.name)));
+            let mut ext = String::new();
+            if !s.parent.is_empty() {
+                ext.push_str(&a("od:frame-parent", &odf_name(Fam::Frame, &s.parent)));
+                ext.push_str(&a("od:frame-own", &s.own.to_string()));
+            }
+            if s.hidden {
+                ext.push_str(" od:frame-hidden=\"true\"");
+            }
+            st.push_str(&format!("<style:style style:name=\"{}\"{} style:family=\"graphic\" style:parent-style-name=\"Graphics\"{ext}><style:graphic-properties text:anchor-type=\"{anchor}\"{g}/></style:style>", odf_name(Fam::Frame, &s.name), display_attr(Fam::Frame, &s.name)));
         }
         let cname = |n: &str| odf_name(Fam::Char, n);
         for l in &doc.styles.list {
@@ -1495,8 +1620,14 @@ impl<'a> W<'a> {
         }
         for (class, n, foot) in [("footnote", &doc.set.footnotes, true), ("endnote", &doc.set.endnotes, false)] {
             let mut x = format!("<text:notes-configuration text:note-class=\"{class}\" style:num-format=\"{}\" text:start-value=\"{}\"", num_format(&n.num).max("1"), n.start.saturating_sub(1));
+            let at_num = if n.per_page && foot && !n.at_end { "page" } else if n.per_chapter { "chapter" } else { "document" };
             if foot {
-                x.push_str(&format!(" text:footnotes-position=\"page\" text:start-numbering-at=\"{}\"", if n.per_page { "page" } else { "document" }));
+                x.push_str(&format!(" text:footnotes-position=\"{}\" text:start-numbering-at=\"{at_num}\"", if n.at_end { "document" } else { "page" }));
+            } else if n.per_chapter {
+                x.push_str(" text:start-numbering-at=\"chapter\"");
+            }
+            if !n.page_style.is_empty() {
+                x.push_str(&a("text:master-page-name", &odf_name(Fam::Page, &n.page_style)));
             }
             if !n.prefix.is_empty() {
                 x.push_str(&a("style:num-prefix", &n.prefix));
@@ -1513,7 +1644,11 @@ impl<'a> W<'a> {
             if !n.label_style.is_empty() {
                 x.push_str(&a("text:citation-style-name", &cname(&n.label_style)));
             }
-            x.push_str("/>");
+            if foot && n.cont_on {
+                x.push_str(&format!("><text:note-continuation-notice-forward>{}</text:note-continuation-notice-forward><text:note-continuation-notice-backward>{}</text:note-continuation-notice-backward></text:notes-configuration>", esc(&n.cont_end), esc(&n.cont_start)));
+            } else {
+                x.push_str("/>");
+            }
             st.push_str(&x);
         }
         {
@@ -1634,6 +1769,9 @@ impl<'a> W<'a> {
         if let Some(m) = &doc.merge {
             extra.insert("merge".into(), serde_json::to_value(m).unwrap_or_default());
         }
+        if !doc.bookmark_props.is_empty() {
+            extra.insert("bookmark_props".into(), serde_json::to_value(&doc.bookmark_props).unwrap_or_default());
+        }
         if !doc.set.protect.is_empty() {
             extra.insert("protect".into(), serde_json::Value::String(doc.set.protect.clone()));
             extra.insert("protect_mode".into(), serde_json::Value::from(doc.set.protect_mode));
@@ -1730,4 +1868,16 @@ fn value_attrs(v: f64, f: &crate::ownwrite::numfmt::NumFmt) -> String {
         NumCat::Wahrheitswert => format!(" office:value-type=\"boolean\" office:boolean-value=\"{}\"", v != 0.0),
         _ => format!(" office:value-type=\"float\" office:value=\"{v}\""),
     }
+}
+
+/// Eigene Kontur als `draw:contour-polygon` (Anteile × 10000 im viewBox); leer ohne eigene Punkte.
+fn contour_polygon_xml(f: &Frame) -> String {
+    if !f.contour || f.contour_pts.len() < 6 {
+        return String::new();
+    }
+    let pts: Vec<String> = f.contour_pts.chunks_exact(2).filter(|p| p[0].is_finite() && p[1].is_finite()).map(|p| format!("{},{}", (p[0].clamp(-1.0, 2.0) * 10000.0).round() as i32, (p[1].clamp(-1.0, 2.0) * 10000.0).round() as i32)).collect();
+    if pts.len() < 3 {
+        return String::new();
+    }
+    format!("<draw:contour-polygon svg:width=\"{}\" svg:height=\"{}\" svg:viewBox=\"0 0 10000 10000\" draw:points=\"{}\" draw:recreate-on-edit=\"false\"/>", cm(f.w), cm(f.h), pts.join(" "))
 }

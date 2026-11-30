@@ -33,6 +33,8 @@ pub struct Zusatz {
     pub label: String,
     /// Zuletzt gewählte Einstellungen für Export und Druck.
     pub xo: super::files::ExportOpts,
+    /// Kennwörter, Schreibschutz und Speicherziel dieser Sitzung.
+    pub sec: super::files::Sicherheit,
 }
 
 /// Verschiebt eine Zielposition, nachdem `a..b` gelöscht wurde (gleiche Story, Absätze verschmelzen).

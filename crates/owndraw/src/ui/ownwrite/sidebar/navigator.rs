@@ -12,7 +12,7 @@ use crate::app::Shared;
 use crate::style::{self, c, fs, pal, sp};
 use egui::{pos2, vec2, CornerRadius, FontId, Id, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui};
 use owndraw_core::ownwrite::numbering::Numbers;
-use owndraw_core::ownwrite::{edit, fields, frames, index, lists, notes, table, Block, Doc, Field, FrameKind, Owner, Pos, RefShow, RefTarget, BODY, LINE_BREAK, OBJ};
+use owndraw_core::ownwrite::{edit, fields, frames, index, lists, notes, table, Block, Doc, Field, FrameKind, Inline, Owner, Pos, RefShow, RefTarget, BODY, LINE_BREAK, OBJ};
 use std::collections::{BTreeSet, HashMap};
 
 /// Kategorien in der Reihenfolge der Anzeige: Name und Icon.
@@ -121,6 +121,17 @@ pub struct State {
     last_active: Option<(usize, usize)>,
     /// Zeile (Index in der Zeilenliste), die in Sicht gerollt werden soll.
     focus_scroll: Option<usize>,
+    /// Seitenfeld beim nächsten Bild fokussieren (Strg+Umschalt+F5).
+    pub focus_page: bool,
+    /// Ziehmodus: 0 Hyperlink, 1 Verweis, 2 Kopie (siehe `ziehen::Mode`).
+    drag_mode: u8,
+    /// Schreibmarke nicht verfolgen.
+    no_follow: bool,
+    /// Zugeklappte Kapitel (Blockindex der Überschrift): ihre Unterkapitel sind ausgeblendet.
+    closed_chap: BTreeSet<usize>,
+    /// Einträge, auf denen die Schreibmarke gerade steht (Kategorie, Eintrag), und der Stand, für den sie berechnet sind.
+    track: Vec<(usize, usize)>,
+    track_key: Option<(Pos, u64)>,
 }
 
 /// Aktion aus der Oberfläche; wird nach dem Zeichnen ausgeführt (je Bild höchstens eine).
@@ -138,6 +149,12 @@ enum Act {
     Edit(usize, usize),
     Props(usize, usize),
     Page(usize),
+    /// Kapitel zu-/aufklappen: Überschrift (Index in `heads`).
+    Fold(usize),
+    /// Zu diesem geöffneten Textdokument wechseln.
+    Doc(usize),
+    /// Alle Kapitel zuklappen (true) oder aufklappen (false).
+    FoldAll(bool),
 }
 
 /// Zeile der sichtbaren Liste.
@@ -240,7 +257,9 @@ fn build(w: &mut Writer, st: &mut State) {
     collect_tables(d, BODY, 0, &mut tabs);
     for (n, (s, b, r, co)) in tabs.into_iter().enumerate() {
         let p = Pos::new(s, b, 0);
-        cats[C_TABLE].push(mk(Kind::Table(s, b), format!("Tabelle {}", n + 1), format!("{r} Zeilen, {co} Spalten"), 0, p, p));
+        let name = d.table(s, b).map(|t| t.p.name.trim().to_string()).unwrap_or_default();
+        let label = if name.is_empty() { format!("Tabelle {}", n + 1) } else { name };
+        cats[C_TABLE].push(mk(Kind::Table(s, b), label, format!("{r} Zeilen, {co} Spalten"), 0, p, p));
     }
     // Rahmen, Bilder, Objekte, Zeichnungen
     for id in frames::frames_in_order(d) {
@@ -248,7 +267,7 @@ fn build(w: &mut Writer, st: &mut State) {
         let ci = match &f.kind {
             FrameKind::Text { .. } => C_FRAME,
             FrameKind::Image(_) => C_IMAGE,
-            FrameKind::Chart { .. } | FrameKind::Formula { .. } | FrameKind::Fontwork { .. } => C_OBJECT,
+            FrameKind::Chart { .. } | FrameKind::Formula { .. } | FrameKind::Fontwork { .. } | FrameKind::Code { .. } | FrameKind::Signature { .. } | FrameKind::Path { .. } | FrameKind::Clip { .. } => C_OBJECT,
             FrameKind::Shape { .. } | FrameKind::Drawing { .. } => C_DRAW,
         };
         let (label, sub) = if f.name.is_empty() { (f.label().to_string(), String::new()) } else { (f.name.clone(), f.label().to_string()) };
@@ -333,6 +352,7 @@ fn build(w: &mut Writer, st: &mut State) {
             };
             let sub = match show {
                 RefShow::Page => "Seite",
+                RefShow::PageStyle => "Seite (wie Seitenvorlage)",
                 RefShow::Number => "Nummer",
                 RefShow::Text => "Text",
                 RefShow::Label => "Kategorie",
@@ -404,7 +424,7 @@ fn paint_cat(ui: &Ui, rect: Rect, resp: &Response, ci: usize, count: usize, open
 }
 
 /// Malt eine Eintragszeile (`grip` = Ziehgriff rechts).
-fn paint_item(ui: &Ui, rect: Rect, resp: &Response, it: &Item, active: bool, grip: bool) {
+fn paint_item(ui: &Ui, rect: Rect, resp: &Response, it: &Item, active: bool, grip: bool, fold: Option<bool>) {
     let p = pal();
     let pt = ui.painter();
     let rr = CornerRadius::same(style::btn_r());
@@ -416,7 +436,12 @@ fn paint_item(ui: &Ui, rect: Rect, resp: &Response, it: &Item, active: bool, gri
     if resp.has_focus() {
         pt.rect_stroke(rect, rr, Stroke::new(1.5, c(p.accent)), StrokeKind::Inside);
     }
-    let x = rect.left() + 10.0 + if it.level > 0 { it.level.saturating_sub(1).min(6) as f32 * 12.0 } else { 0.0 } + if it.level == 0 { 14.0 } else { 0.0 };
+    let x = rect.left() + 10.0 + if it.level > 0 { 12.0 + it.level.saturating_sub(1).min(6) as f32 * 12.0 } else { 0.0 } + if it.level == 0 { 14.0 } else { 0.0 };
+    if let Some(open) = fold {
+        let m = pos2(x - 8.0, rect.center().y);
+        let pts = if open { vec![m + vec2(-3.5, -2.0), m + vec2(3.5, -2.0), m + vec2(0.0, 2.5)] } else { vec![m + vec2(-2.0, -3.5), m + vec2(-2.0, 3.5), m + vec2(2.5, 0.0)] };
+        pt.add(Shape::convex_polygon(pts, c(p.dim), Stroke::NONE));
+    }
     let mut right = rect.right() - 6.0;
     if grip {
         right -= GRIP_W - 4.0;
@@ -466,6 +491,16 @@ fn item_menu(ui: &mut Ui, ci: usize, i: usize, it: &Item, ro: bool, acts: &mut V
             if menu_item(ui, "Kapitel löschen", !ro) {
                 acts.push(Act::DeleteChapter(i));
             }
+            ui.separator();
+            if menu_item(ui, "Unterkapitel zu-/aufklappen", true) {
+                acts.push(Act::Fold(i));
+            }
+            if menu_item(ui, "Alle Kapitel zuklappen", true) {
+                acts.push(Act::FoldAll(true));
+            }
+            if menu_item(ui, "Alle Kapitel aufklappen", true) {
+                acts.push(Act::FoldAll(false));
+            }
         }
         Kind::Frame(_) => {
             if menu_item(ui, "Umbenennen", !ro) {
@@ -495,6 +530,9 @@ fn item_menu(ui: &mut Ui, ci: usize, i: usize, it: &Item, ro: bool, acts: &mut V
             }
         }
         Kind::Index(_) => {
+            if menu_item(ui, "Umbenennen", !ro) {
+                acts.push(Act::Rename(ci, i));
+            }
             if menu_item(ui, "Aktualisieren", !ro) {
                 acts.push(Act::Update(ci, i));
             }
@@ -511,7 +549,15 @@ fn item_menu(ui: &mut Ui, ci: usize, i: usize, it: &Item, ro: bool, acts: &mut V
             }
         }
         Kind::Page(_) => {}
-        Kind::Table(..) | Kind::Field | Kind::Ref | Kind::Comment(_) | Kind::Note(_) => {
+        Kind::Table(..) => {
+            if menu_item(ui, "Umbenennen", !ro) {
+                acts.push(Act::Rename(ci, i));
+            }
+            if menu_item(ui, "Löschen", !ro) {
+                acts.push(Act::Delete(ci, i));
+            }
+        }
+        Kind::Field | Kind::Ref | Kind::Comment(_) | Kind::Note(_) => {
             if menu_item(ui, "Löschen", !ro) {
                 acts.push(Act::Delete(ci, i));
             }
@@ -529,6 +575,9 @@ fn header(w: &mut Writer, st: &mut State, ui: &mut Ui, ro: bool, cur_h: Option<u
         ui.label(egui::RichText::new("Gehe zu Seite").size(fs::SMALL).color(c(p.dim)));
         let r = ui.allocate_ui(vec2(64.0, 28.0), |ui| widgets::text(ui, &mut st.page, &cur_page.to_string())).inner;
         r.clone().on_hover_text("Seitennummer eingeben und Enter drücken");
+        if std::mem::take(&mut st.focus_page) {
+            r.request_focus();
+        }
         if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             if let Ok(n) = st.page.trim().parse::<usize>() {
                 acts.push(Act::Page(n.clamp(1, npages.max(1)) - 1));
@@ -567,6 +616,27 @@ fn header(w: &mut Writer, st: &mut State, ui: &mut Ui, ro: bool, cur_h: Option<u
             acts.push(Act::Shift(h, 1));
         }
     });
+    // Mehrere Textdokumente: Dokument wechseln
+    if w.cu.docs.len() > 1 {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Dokument").size(fs::SMALL).color(c(p.dim)));
+            let names: Vec<String> = w.cu.docs.clone();
+            let mut cur = names.get(w.cu.doc_at).cloned().unwrap_or_default();
+            if widgets::combo_str(ui, "w-nav-docs", &mut cur, &names, 200.0) {
+                if let Some(n) = names.iter().position(|x| *x == cur) {
+                    acts.push(Act::Doc(n));
+                }
+            }
+        });
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(egui::RichText::new("Ziehen:").size(fs::SMALL).color(c(p.dim)));
+        widgets::combo(ui, "w-nav-dragmode", &mut st.drag_mode, &super::super::ziehen::Mode::ALL);
+        let mut follow = !st.no_follow;
+        if widgets::check(ui, &mut follow, "Schreibmarke folgen") {
+            st.no_follow = !follow;
+        }
+    });
     widgets::text(ui, &mut st.query, "Einträge suchen …");
     ui.add_space(sp::XS);
 }
@@ -597,6 +667,32 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
     let active_h = cb.and_then(|cb| st.heads.iter().rposition(|h| h.0 <= cb && h.1 <= maxlv));
     let sel_frame = w.sel_frame();
     let mut acts: Vec<Act> = Vec::new();
+    // Einträge unter der Schreibmarke (für alle Arten), nur neu berechnen, wenn sich Marke oder Dokument ändern
+    let mut track_changed = false;
+    if !st.no_follow && st.track_key != Some((w.cur, w.rev)) {
+        let t = track_items(w, &st);
+        track_changed = t != st.track;
+        st.track = t;
+        st.track_key = Some((w.cur, w.rev));
+    }
+    let track: Vec<(usize, usize)> = if st.no_follow { Vec::new() } else { st.track.clone() };
+    // Unter zugeklappten Kapiteln ausgeblendete Überschriften
+    let mut hidden = vec![false; st.items[C_HEAD].len()];
+    let mut skip: Option<u8> = None;
+    for (i, it) in st.items[C_HEAD].iter().enumerate() {
+        if let Some(l) = skip {
+            if it.level > l {
+                hidden[i] = true;
+                continue;
+            }
+            skip = None;
+        }
+        if let Kind::Heading(b) = it.kind {
+            if st.closed_chap.contains(&b) {
+                skip = Some(it.level);
+            }
+        }
+    }
 
     header(w, &mut st, ui, ro, cur_h, &mut acts);
 
@@ -607,7 +703,7 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
         if st.only_headings && ci != C_HEAD {
             continue;
         }
-        let hit: Vec<usize> = st.items[ci].iter().enumerate().filter(|(_, it)| (ci != C_HEAD || it.level <= maxlv) && (q.is_empty() || it.key.contains(&q))).map(|(i, _)| i).collect();
+        let hit: Vec<usize> = st.items[ci].iter().enumerate().filter(|(i, it)| (ci != C_HEAD || (it.level <= maxlv && (!q.is_empty() || !hidden.get(*i).copied().unwrap_or(false)))) && (q.is_empty() || it.key.contains(&q))).map(|(i, _)| i).collect();
         if hit.is_empty() {
             continue;
         }
@@ -645,7 +741,7 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
             ids.push(id);
             let active = match line {
                 Line::Item(ci, i) if *ci == C_HEAD => active_now == Some((*ci, *i)),
-                Line::Item(ci, i) => matches!(&items[*ci][*i].kind, Kind::Frame(f) if Some(*f) == sel_frame),
+                Line::Item(ci, i) => matches!(&items[*ci][*i].kind, Kind::Frame(f) if Some(*f) == sel_frame) || track.contains(&(*ci, *i)),
                 _ => false,
             };
             if let Line::Item(ci, i) = line {
@@ -653,7 +749,7 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
                     hrects.push((rect, *i));
                 }
             }
-            if (active && *line_ci(line) == C_HEAD && scroll_active) || scroll_line == Some(li) {
+            if (active && *line_ci(line) == C_HEAD && scroll_active) || scroll_line == Some(li) || (track_changed && active && *line_ci(line) != C_HEAD) {
                 ui.scroll_to_rect(rect, None);
                 if scroll_line == Some(li) {
                     scroll_line = None;
@@ -691,9 +787,27 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
                         }
                         continue;
                     }
-                    let r = ui.interact(rect, id, Sense::click());
+                    let r = ui.interact(rect, id, Sense::click_and_drag());
                     let grip = matches!(it.kind, Kind::Heading(_)) && !ro;
-                    paint_item(ui, rect, &r, it, active, grip);
+                    let kids = ci == C_HEAD && items[C_HEAD].get(i + 1).is_some_and(|n| n.level > it.level);
+                    let closed = matches!(it.kind, Kind::Heading(b) if st.closed_chap.contains(&b));
+                    paint_item(ui, rect, &r, it, active, grip, kids.then_some(!closed));
+                    if kids && q.is_empty() {
+                        let x = rect.left() + 22.0 + it.level.saturating_sub(1).min(6) as f32 * 12.0;
+                        let fr = ui.interact(Rect::from_min_max(pos2(x - 18.0, rect.top()), pos2(x, rect.bottom())), id.with("fold"), Sense::click());
+                        if fr.clicked() {
+                            acts.push(Act::Fold(i));
+                        }
+                        fr.on_hover_text(if closed { "Unterkapitel aufklappen" } else { "Unterkapitel zuklappen" });
+                    }
+                    if r.drag_started() && !r.dragged_by(egui::PointerButton::Secondary) {
+                        let hpos = ui.input(|inp| inp.pointer.press_origin());
+                        let on_grip = grip && hpos.is_some_and(|pp| pp.x >= rect.right() - GRIP_W);
+                        if !on_grip {
+                            let nd = nav_drag(&w.d, &st.heads, it, len);
+                            w.cu.drag = Some(super::super::ziehen::DragJob { label: nd.text.clone(), payload: super::super::ziehen::Payload::Nav(nd), mode: super::super::ziehen::Mode::from_index(st.drag_mode) });
+                        }
+                    }
                     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &it.label));
                     if grip {
                         let gr = ui.interact(Rect::from_min_max(pos2(rect.right() - GRIP_W, rect.top()), rect.max), id.with("grip"), Sense::drag());
@@ -707,7 +821,7 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
                     }
                     if r.double_clicked() && ci == C_HEAD {
                         acts.push(Act::Select(ci, i));
-                    } else if r.clicked() {
+                    } else if r.clicked() && !ui.input(|inp| inp.pointer.press_origin()).is_some_and(|pp| kids && q.is_empty() && pp.x < rect.left() + 22.0 + it.level.saturating_sub(1).min(6) as f32 * 12.0) {
                         acts.push(Act::Go(ci, i));
                     }
                     r.context_menu(|ui| item_menu(ui, ci, i, it, ro, &mut acts));
@@ -789,6 +903,75 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
     w.side.navigator = st;
 }
 
+/// Der gezogene Eintrag für `ziehen`.
+fn nav_drag(d: &Doc, heads: &[(usize, u8)], it: &Item, len: usize) -> super::super::ziehen::NavDrag {
+    use super::super::ziehen::{DKind, NavDrag};
+    let (kind, text) = match &it.kind {
+        Kind::Heading(b) => {
+            let h = heads.iter().position(|x| x.0 == *b).unwrap_or(0);
+            let t = d.para(Pos::body(*b, 0)).map(|p| clip(&p.text(), 80)).filter(|t| !t.is_empty()).unwrap_or_else(|| it.label.clone());
+            (DKind::Heading(*b, chapter_end(heads, h, true, len)), t)
+        }
+        Kind::Table(s, b) => (DKind::Table(*s, *b), it.label.clone()),
+        Kind::Frame(_) => (DKind::Frame, it.label.clone()),
+        Kind::Page(_) => (DKind::Page, it.label.clone()),
+        Kind::Bookmark(n) => (DKind::Bookmark(n.clone()), it.label.clone()),
+        Kind::Section(_) => (DKind::Section, it.label.clone()),
+        Kind::Link => (DKind::Link(d.para(it.pos).map(|p| p.attr_at(it.pos.o + 1).link.clone()).unwrap_or_default()), it.label.clone()),
+        Kind::Field | Kind::Ref => (DKind::Field, it.label.clone()),
+        Kind::Index(_) => (DKind::Index, it.label.clone()),
+        Kind::Comment(_) => (DKind::Comment, it.label.clone()),
+        Kind::Note(id) => (DKind::Note(*id), it.label.clone()),
+    };
+    NavDrag { text, kind, pos: it.pos, end: it.end }
+}
+
+/// Liegt `p` im Bereich `a..=z` (gleiche Story)?
+fn in_range(p: Pos, a: Pos, z: Pos) -> bool {
+    p.s == a.s && a.s == z.s && (p.b, p.o) >= (a.b, a.o) && (p.b, p.o) <= (z.b, z.o)
+}
+
+/// Einträge, auf denen die Schreibmarke steht: je Kategorie höchstens einer (der innerste bzw. genaueste).
+fn track_items(w: &Writer, st: &State) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let cur = w.cur;
+    for (ci, list) in st.items.iter().enumerate() {
+        let found: Option<usize> = match ci {
+            C_TABLE => {
+                // innerste Tabelle um die Schreibmarke
+                let mut s = cur.s;
+                let mut tbl = None;
+                for _ in 0..16 {
+                    match w.d.owner(s) {
+                        Owner::Cell { story, b, .. } => {
+                            tbl = Some((story, b));
+                            break;
+                        }
+                        Owner::Frame(id) => match frames::frame_pos(&w.d, id) {
+                            Some(p) => s = p.s,
+                            None => break,
+                        },
+                        _ => break,
+                    }
+                }
+                tbl.and_then(|(s, b)| list.iter().position(|it| matches!(it.kind, Kind::Table(ts, tb) if ts == s && tb == b)))
+            }
+            C_MARK | C_LINK | C_SECTION | C_INDEX => {
+                // bei mehreren der Eintrag mit dem spätesten Anfang (innerster)
+                list.iter().enumerate().filter(|(_, it)| in_range(cur, it.pos, it.end)).max_by_key(|(_, it)| (it.pos.b, it.pos.o)).map(|(i, _)| i)
+            }
+            C_COMMENT => w.cur_comment().and_then(|id| list.iter().position(|it| matches!(it.kind, Kind::Comment(c) if c == id))),
+            C_FOOT | C_END => w.cur_note().and_then(|id| list.iter().position(|it| matches!(it.kind, Kind::Note(n) if n == id))),
+            C_FIELD | C_REF => w.inline_near().and_then(|(p, inl)| matches!(inl, Inline::Field(_)).then_some(p)).and_then(|p| list.iter().position(|it| it.pos == p)),
+            _ => None,
+        };
+        if let Some(i) = found {
+            out.push((ci, i));
+        }
+    }
+    out
+}
+
 /// Kategorie einer Zeile.
 fn line_ci(l: &Line) -> &usize {
     match l {
@@ -815,6 +998,24 @@ fn run(w: &mut Writer, st: &mut State, sh: &mut Shared, ctx: &egui::Context, a: 
     let ro = w.read_only();
     match a {
         Act::Page(n) => w.goto_page = Some(n),
+        Act::Doc(n) => sh.reqs.push(crate::app::Req::SwitchDoc(n)),
+        Act::Fold(h) => {
+            if let Some(b) = st.heads.get(h).map(|x| x.0) {
+                if !st.closed_chap.remove(&b) {
+                    st.closed_chap.insert(b);
+                }
+            }
+        }
+        Act::FoldAll(close) => {
+            st.closed_chap.clear();
+            if close {
+                for h in 0..st.heads.len() {
+                    if st.heads.get(h + 1).is_some_and(|n| n.1 > st.heads[h].1) {
+                        st.closed_chap.insert(st.heads[h].0);
+                    }
+                }
+            }
+        }
         Act::Go(ci, i) => {
             if let Some(it) = item(st, ci, i) {
                 go(w, &it);
@@ -851,6 +1052,8 @@ fn run(w: &mut Writer, st: &mut State, sh: &mut Shared, ctx: &egui::Context, a: 
             if let (false, Some(it)) = (ro, item(st, ci, i)) {
                 let cur = match &it.kind {
                     Kind::Frame(id) => w.d.frames.get(id).map(|f| f.name.clone()).unwrap_or_default(),
+                    Kind::Table(s, b) => w.d.table(*s, *b).map(|t| t.p.name.clone()).unwrap_or_default(),
+                    Kind::Index(id) => w.d.sections.get(id).and_then(|x| x.index.as_ref()).map(|d| d.title.clone()).unwrap_or_default(),
                     _ => it.label.clone(),
                 };
                 st.rename = Some((ci, i, cur));
@@ -873,9 +1076,31 @@ fn run(w: &mut Writer, st: &mut State, sh: &mut Shared, ctx: &egui::Context, a: 
                     });
                 }
                 Kind::Bookmark(old) => {
-                    if new != old && !w.apply(now, |d| notes::rename_bookmark(d, &old, &new)) {
+                    if notes::bookmark_locked(&w.d, &old) {
+                        sh.toast("Die Textmarke ist durch ein Kennwort geschützt (Einfügen ▸ Textmarke).");
+                    } else if new != old && !w.apply(now, |d| notes::rename_bookmark(d, &old, &new)) {
                         sh.toast("Der Name ist ungültig oder schon vergeben.");
                     }
+                }
+                Kind::Table(s, b) => {
+                    let taken = (0..w.d.stories.len() + 1).count() > 0 && w.d.stories.values().flat_map(|st| st.blocks.iter()).any(|bl| matches!(bl, Block::Table(t) if t.p.name == new));
+                    let same = w.d.table(s, b).is_some_and(|t| t.p.name == new);
+                    if taken && !same {
+                        sh.toast("Diesen Tabellennamen gibt es schon.");
+                    } else {
+                        w.apply(now, |d| {
+                            if let Some(t) = d.table_mut(s, b) {
+                                t.p.name = new.clone();
+                            }
+                        });
+                    }
+                }
+                Kind::Index(id) => {
+                    w.apply(now, |d| {
+                        if let Some(def) = d.sections.get_mut(&id).and_then(|x| x.index.as_mut()) {
+                            def.title = new.clone();
+                        }
+                    });
                 }
                 Kind::Section(id) => {
                     if w.d.sections.iter().any(|(k, s)| *k != id && s.name == new) {
@@ -916,7 +1141,11 @@ fn run(w: &mut Writer, st: &mut State, sh: &mut Shared, ctx: &egui::Context, a: 
                     w.apply(now, |d| frames::remove_frame(d, id))
                 }
                 Kind::Bookmark(n) => {
-                    w.apply(now, |d| notes::remove_bookmark(d, &n));
+                    if notes::bookmark_locked(&w.d, &n) {
+                        sh.toast("Die Textmarke ist durch ein Kennwort geschützt (Einfügen ▸ Textmarke).");
+                    } else {
+                        w.apply(now, |d| notes::remove_bookmark(d, &n));
+                    }
                     None
                 }
                 Kind::Section(id) => {

@@ -6,13 +6,14 @@
 //! Tastenkürzel, Über), `templates` (Neu aus Vorlage, Als Vorlage speichern), `mail` (Seriendruck, Umschlag, Etiketten).
 
 mod access;
-mod customize;
+pub mod customize;
+pub mod dataswap;
 mod druck;
 mod export;
 mod find;
 mod help;
 mod mail;
-mod options;
+pub mod options;
 mod redact;
 mod review;
 mod shortcuts;
@@ -34,6 +35,7 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
         Cmd::WordCount => Box::new(stats::WordCountDlg::default()),
         Cmd::DocProps => Box::new(stats::DocPropsDlg::new(w)),
         Cmd::Spelling => Box::new(spell::SpellDlg::new(w, sh)),
+        Cmd::Thesaurus => Box::new(spell::ThesaurusDlg::new(w)),
         Cmd::Protect => Box::new(review::ProtectDlg::new(w)),
         Cmd::SaveVersion => Box::new(review::SaveVersionDlg::new(w)),
         Cmd::Versions => Box::new(review::VersionsDlg::default()),
@@ -46,6 +48,8 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
         Cmd::ManageTemplates => Box::new(wizard::ManageTemplatesDlg::new()),
         Cmd::LetterWizard => Box::new(wizard::LetterWizardDlg::new(w)),
         Cmd::BusinessCards => Box::new(wizard::CardsDlg::new(w)),
+        Cmd::NewFax => Box::new(wizard::FaxWizardDlg::new(w)),
+        Cmd::NewAgenda => Box::new(wizard::AgendaWizardDlg::new(w)),
         Cmd::TipOfDay => {
             // die Karte vom Start weicht dem Dialog
             w.tip = None;
@@ -60,7 +64,9 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
         Cmd::About => Box::new(export::AboutDlg),
         Cmd::SaveAs => Box::new(export::ExportDlg::new(w, true)),
         Cmd::Export => Box::new(export::ExportDlg::new(w, false)),
-        Cmd::PasteSpecial => Box::new(export::PasteSpecialDlg::new(w)),
+        Cmd::PasteSpecial => Box::new(export::PasteSpecialDlg::new(w, sh)),
+        Cmd::DocConverter => Box::new(export::ConvertDlg::default()),
+        Cmd::EditLinks => Box::new(export::LinksDlg),
         Cmd::NewFromTemplate => Box::new(templates::NewFromTemplateDlg::default()),
         Cmd::SaveAsTemplate => Box::new(templates::SaveAsTemplateDlg::new(sh)),
         Cmd::MergeData => Box::new(mail::MergeDataDlg::new(w)),
@@ -86,7 +92,14 @@ pub(super) fn help_width(ctx: &egui::Context, w: f32) -> f32 {
 
 pub use access::{issue_row, jump};
 pub use help::{explain, tip_card};
+pub use spell::{load_settings as load_spell_settings, save_settings as save_spell_settings, synonyms_at, GrammarInfoDlg};
 pub use wizard::LoadStylesDlg;
+pub use export::ConvertDlg;
+
+/// „Eigenschaften“ auf der Karte „Sicherheit“ (Schreibschutz aufheben).
+pub fn security_dlg(w: &mut Writer) -> impl Dialog {
+    stats::DocPropsDlg::security(w)
+}
 
 /// Nicht abdunkelndes, verschiebbares Fenster für Dialoge, die offen bleiben (Suchen, Zählen, Rechtschreibung …).
 /// Unten steht „Schließen“. Liefert `true`, wenn es geschlossen werden soll (Knopf, Kreuz oder Esc).
@@ -141,22 +154,19 @@ pub(super) fn fmt_time(s: &str) -> String {
         return if s.is_empty() { "–".into() } else { s.to_string() };
     }
     match t.get(..5) {
-        Some(h) => format!("{}.{}.{} {}", p[2], p[1], p[0], h),
-        None => format!("{}.{}.{}", p[2], p[1], p[0]),
+        Some(h) => format!("{} {}", super::super::custom::fmt_date(p[0], p[1], p[2], super::super::custom::locale()), h),
+        None => super::super::custom::fmt_date(p[0], p[1], p[2], super::super::custom::locale()),
     }
 }
 
 /// Ganze Zahl mit Punkt als Tausendertrenner.
 pub(super) fn thousands(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push('.');
-        }
-        out.push(ch);
-    }
-    out
+    super::super::custom::group_digits(n, super::super::custom::locale())
+}
+
+/// Kennwortfeld „Beschriftung – ••••“.
+pub(super) fn pw_field(ui: &mut egui::Ui, label: &str, v: &mut String, hint: &str) -> egui::Response {
+    widgets::row(ui, label, |ui| ui.add(egui::TextEdit::singleline(v).password(true).desired_width(f32::INFINITY).hint_text(hint)))
 }
 
 /// Einzeiliges Feld „Beschriftung – Text“.
@@ -185,8 +195,9 @@ mod tests {
         let base = tempfile::tempdir().unwrap();
         let mut app = App::new(Box::new(crate::platform::stub::StubPlatform::with_base(base.path().to_path_buf())), Settings::default(), None);
         let cmds = [
-            Cmd::Replace, Cmd::WordCount, Cmd::DocProps, Cmd::Spelling, Cmd::Protect, Cmd::SaveVersion, Cmd::Versions, Cmd::TrackManage, Cmd::Shortcuts, Cmd::ManageTemplates, Cmd::LetterWizard, Cmd::BusinessCards, Cmd::CustomizeBars, Cmd::AccessCheck, Cmd::Redact, Cmd::RedactAuto, Cmd::TipOfDay, Cmd::License, Cmd::Feedback, Cmd::CheckUpdate, Cmd::Options, Cmd::About, Cmd::SaveAs, Cmd::Export, Cmd::PasteSpecial, Cmd::NewFromTemplate,
+            Cmd::Replace, Cmd::WordCount, Cmd::DocProps, Cmd::Spelling, Cmd::Thesaurus, Cmd::Protect, Cmd::SaveVersion, Cmd::Versions, Cmd::TrackManage, Cmd::Shortcuts, Cmd::ManageTemplates, Cmd::LetterWizard, Cmd::BusinessCards, Cmd::NewFax, Cmd::NewAgenda, Cmd::CustomizeBars, Cmd::AccessCheck, Cmd::Redact, Cmd::RedactAuto, Cmd::TipOfDay, Cmd::License, Cmd::Feedback, Cmd::CheckUpdate, Cmd::Options, Cmd::About, Cmd::SaveAs, Cmd::Export, Cmd::PasteSpecial, Cmd::NewFromTemplate,
             Cmd::SaveAsTemplate, Cmd::MergeData, Cmd::MergeRun, Cmd::Envelope, Cmd::Labels, Cmd::Print, Cmd::ExportPdf, Cmd::SendMail, Cmd::AutoAbstract, Cmd::HtmlDocs, Cmd::CommentsDeleteBy,
+            Cmd::DocConverter, Cmd::EditLinks,
         ];
         for narrow_screen in [false, true] {
             for cm in cmds {

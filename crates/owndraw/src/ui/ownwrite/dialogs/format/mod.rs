@@ -44,7 +44,7 @@ mod autotext;
 mod chars;
 mod lists;
 mod misc;
-pub use misc::{autocorrect_entries, autocorrect_opts};
+pub use misc::{add_autocorrect, autocorrect_entries, autocorrect_lang_entries, autocorrect_opts};
 pub use autotext::lookup as autotext_lookup;
 mod para;
 mod styles;
@@ -203,13 +203,15 @@ pub struct Names {
     pub chr: Vec<String>,
     pub page: Vec<String>,
     pub list: Vec<String>,
+    /// Bilder des Dokuments (für Bildflächen).
+    pub imgs: std::sync::Arc<owndraw_core::ownwrite::io::Images>,
 }
 
 impl Names {
     /// Liest die Namen aus dem Dokument.
     pub fn of(w: &Writer) -> Names {
         let d = &w.d;
-        Names { para: styleops::names(d, StyleKind::Para), chr: styleops::names(d, StyleKind::Char), page: styleops::names(d, StyleKind::Page), list: styleops::names(d, StyleKind::List) }
+        Names { para: styleops::names(d, StyleKind::Para), chr: styleops::names(d, StyleKind::Char), page: styleops::names(d, StyleKind::Page), list: styleops::names(d, StyleKind::List), imgs: std::sync::Arc::new(w.doc.images.files.clone()) }
     }
 }
 

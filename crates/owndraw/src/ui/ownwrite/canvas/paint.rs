@@ -39,6 +39,8 @@ pub(super) struct Out {
     pub comment: Option<(u32, Option<Cmd>)>,
     /// Kärtchen der Kommentarspalte (für Klicks im nächsten Bild).
     pub cards: Vec<(u32, Rect)>,
+    /// In der Karte bearbeiteter Kommentar wurde gespeichert: Kennung, neuer Text.
+    pub comment_edit: Option<(u32, String)>,
     /// Pfeil neben einer Überschrift angeklickt: Block der Überschrift (Kapitel ein-/ausklappen).
     pub fold_toggle: Option<usize>,
 }
@@ -395,9 +397,66 @@ fn image_mesh(p: &Painter, tex: egui::TextureId, r: Rect, rot: f32, uv: Rect, ti
     p.add(Shape::mesh(m));
 }
 
+/// Fläche (Verlauf, Bild, Muster, Schraffur) als Textur im Rechteck `r` zeichnen; Texturen werden zwischengespeichert.
+fn area(w: &Writer, st: &mut State, p: &Painter, r: Rect, fill: &owndraw_core::ownwrite::Fill, k: f32) {
+    if !r.is_positive() || !r.min.x.is_finite() || !r.min.y.is_finite() {
+        return;
+    }
+    let ppp = p.ctx().pixels_per_point();
+    let (fw, fh) = (r.width() / k.max(0.01), r.height() / k.max(0.01));
+    let mut hs = std::collections::hash_map::DefaultHasher::new();
+    format!("{fill:?}").hash(&mut hs);
+    ((fw * 4.0) as u32, (fh * 4.0) as u32, (k * ppp * 8.0) as u32).hash(&mut hs);
+    w.doc.images.files.get(&fill.image).map(|b| b.len()).hash(&mut hs);
+    let key = hs.finish();
+    if st.fill_tex.len() > 48 && !st.fill_tex.contains_key(&key) {
+        st.fill_tex.clear();
+    }
+    let ctx = p.ctx().clone();
+    let t = match st.fill_tex.get(&key) {
+        Some(t) => Some(t.clone()),
+        None => owndraw_core::ownwrite::fill::render_pixmap(fill, fw, fh, k * ppp, &w.doc.images.files).map(|pm| {
+            let t = pixmap_tex(&ctx, "wfill".into(), &pm);
+            st.fill_tex.insert(key, t.clone());
+            t
+        }),
+    };
+    if let Some(t) = t {
+        p.image(t.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+    }
+}
+
 fn pixmap_tex(ctx: &egui::Context, name: String, pm: &owndraw_core::tiny_skia::Pixmap) -> egui::TextureHandle {
     let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
     ctx.load_texture(name, img, egui::TextureOptions::LINEAR)
+}
+
+/// Gedrehte Gruppe (senkrechter Text in Rahmen und Zellen) als gerasterte, gedrehte Fläche.
+#[allow(clippy::too_many_arguments)]
+fn rot_group(w: &Writer, st: &mut State, p: &Painter, m: Map, pi: usize, zi: usize, z: &wl::RotZone, items: &[Item]) {
+    let ctx = p.ctx().clone();
+    let kp = m.k * ctx.pixels_per_point();
+    let mut hs = std::collections::hash_map::DefaultHasher::new();
+    format!("{:?}", items.get(z.first..=z.last.min(items.len().saturating_sub(1)))).hash(&mut hs);
+    kp.to_bits().hash(&mut hs);
+    let key = hs.finish();
+    let hit = st.rot_tex.get(&(pi, zi)).filter(|(k, _, _)| *k == key).map(|(_, t, r)| (t.clone(), *r));
+    let got = hit.or_else(|| {
+        let lay = w.lay();
+        let (pm, r) = owndraw_core::ownwrite::render::raster_rot_zone(&w.d, lay, pi, zi, kp, &w.doc.images.files)?;
+        let t = pixmap_tex(&ctx, format!("wrot-{pi}-{zi}"), &pm);
+        st.rot_tex.insert((pi, zi), (key, t.clone(), r));
+        Some((t, r))
+    });
+    let Some((tex, r)) = got else { return };
+    let q = [z.fwd(r.x, r.y), z.fwd(r.right(), r.y), z.fwd(r.right(), r.bottom()), z.fwd(r.x, r.bottom())];
+    let uvs = [Pos2::new(0.0, 0.0), Pos2::new(1.0, 0.0), Pos2::new(1.0, 1.0), Pos2::new(0.0, 1.0)];
+    let mut mesh = egui::Mesh::with_texture(tex.id());
+    for i in 0..4 {
+        mesh.vertices.push(egui::epaint::Vertex { pos: m.p(q[i].0, q[i].1), uv: uvs[i], color: Color32::WHITE });
+    }
+    mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+    p.add(Shape::mesh(mesh));
 }
 
 /// Ein Rahmen (Bild, Form, Diagramm, Formel …); Textrahmen haben keinen eigenen Inhalt.
@@ -422,7 +481,7 @@ fn frame(w: &Writer, st: &mut State, p: &Painter, m: Map, fb: &wl::FrameBox) {
     let ctx = p.ctx().clone();
     // Bilder ohne Rand und Schatten direkt als Textur (Zuschnitt und Spiegeln über UV)
     if let FrameKind::Image(im) = &f.kind {
-        if !f.borders.any() && f.borders.shadow <= 0.0 {
+        if !f.borders.any() && f.borders.shadow <= 0.0 && !f.fill.is_set() {
             // Schlüssel enthält die Bildeinstellungen (Farbe, Modus, Filter), damit Änderungen sofort sichtbar werden
             let key = if im.fx.is_plain() { im.file.clone() } else { format!("{}#{}", im.file, serde_json::to_string(&im.fx).unwrap_or_default()) };
             let tex = st.imgs.entry(key.clone()).or_insert_with(|| w.doc.images.files.get(&im.file).and_then(|b| owndraw_core::ownwrite::imgfx::decode_fx(b, &im.fx)).map(|pm| pixmap_tex(&ctx, format!("wimg-{key}"), &pm))).clone();
@@ -513,6 +572,23 @@ fn control(p: &Painter, fs: f32, k: f32, ctl: &owndraw_core::ownwrite::Control, 
         let cp = p.with_clip_rect(Rect::from_min_size(r.min, Vec2::new(rw, r.height())).shrink(1.0).intersect(p.clip_rect()));
         if shown.is_empty() {
             text_at(&cp, r.min.x + 3.0 * k, if multi { r.min.y + (2.0 + asc) * k } else { base }, &ctl.label, fid.clone(), hint);
+        } else if multi && ctl.kind == ControlKind::Rich && !ctl.rich.is_empty() {
+            // formatierter Inhalt: Fett, Kursiv, Unterstrichen
+            for (n, ln) in forms::rich_lines(ctl).iter().enumerate() {
+                let y = r.min.y + (2.0 + asc.min(size) + n as f32 * size * 1.25) * k;
+                if y > r.max.y {
+                    break;
+                }
+                let mut x = r.min.x + 3.0 * k;
+                for sp in ln {
+                    let f = FontKey { fam: Family::Sans, bold: sp.bold, italic: sp.italic };
+                    let wd = text_at(&cp, x, y, &sp.text, super::font_id(f, size * k * fs), ink);
+                    if sp.underline {
+                        cp.line_segment([Pos2::new(x, y + 1.5 * k), Pos2::new(x + wd, y + 1.5 * k)], Stroke::new((0.8 * k).max(1.0), ink));
+                    }
+                    x += wd;
+                }
+            }
         } else if multi {
             for (n, ln) in shown.lines().enumerate() {
                 let y = r.min.y + (2.0 + asc.min(size) + n as f32 * size * 1.25) * k;
@@ -620,6 +696,37 @@ fn control(p: &Painter, fs: f32, k: f32, ctl: &owndraw_core::ownwrite::Control, 
         ControlKind::Label => {
             text_at(&p.with_clip_rect(r.intersect(p.clip_rect())), r.min.x, base, &caption, fid, ink);
         }
+        ControlKind::Table => {
+            boxed();
+            let cols = forms::table_cols(ctl);
+            let rows = forms::table_rows(ctl);
+            let rh = forms::TABLE_ROW_H * k;
+            let cw = r.width() / cols as f32;
+            let ts = size.min(forms::TABLE_ROW_H * 0.72);
+            let grid = Color32::from_rgb(0xD1, 0xD5, 0xDB);
+            let (reg, bold) = (FontKey { fam: Family::Sans, bold: false, italic: false }, FontKey { fam: Family::Sans, bold: true, italic: false });
+            p.rect_filled(Rect::from_min_max(r.min + Vec2::splat(0.5), Pos2::new(r.max.x - 0.5, (r.min.y + rh).min(r.max.y - 0.5))), CornerRadius::ZERO, Color32::from_rgb(0xE5, 0xE7, 0xEB));
+            for ci in 0..cols {
+                let x0 = r.min.x + cw * ci as f32;
+                if ci > 0 {
+                    p.line_segment([Pos2::new(x0, r.min.y + 0.5), Pos2::new(x0, r.max.y - 0.5)], Stroke::new(0.6, grid));
+                }
+                let cp = p.with_clip_rect(Rect::from_min_max(Pos2::new(x0 + 1.0, r.min.y), Pos2::new(x0 + cw - 1.0, r.max.y)).intersect(p.clip_rect()));
+                text_at(&cp, x0 + 3.0 * k, r.min.y + rh * 0.5 + ts * 0.35 * k, &forms::table_col_title(ctl, ci), super::font_id(bold, ts * k * fs), ink);
+            }
+            for (i, row) in rows.iter().enumerate() {
+                let y0 = r.min.y + rh * (i as f32 + 1.0);
+                if y0 + rh * 0.5 > r.max.y {
+                    break;
+                }
+                p.line_segment([Pos2::new(r.min.x + 0.5, y0), Pos2::new(r.max.x - 0.5, y0)], Stroke::new(0.6, grid));
+                for (ci, cell) in row.iter().enumerate() {
+                    let x0 = r.min.x + cw * ci as f32;
+                    let cp = p.with_clip_rect(Rect::from_min_max(Pos2::new(x0 + 1.0, r.min.y), Pos2::new(x0 + cw - 1.0, r.max.y)).intersect(p.clip_rect()));
+                    text_at(&cp, x0 + 3.0 * k, y0 + rh * 0.5 + ts * 0.35 * k, cell, super::font_id(reg, ts * k * fs), ink);
+                }
+            }
+        }
     }
     if ctl.noprint {
         // Hinweis auf dem Bildschirm: wird nicht gedruckt
@@ -631,6 +738,15 @@ fn control(p: &Painter, fs: f32, k: f32, ctl: &owndraw_core::ownwrite::Control, 
         let mut pts = vec![rr.left_top(), rr.right_top(), rr.right_bottom(), rr.left_bottom(), rr.left_top()];
         pts.dedup();
         p.extend(Shape::dashed_line(&pts, Stroke::new(1.0, col), 3.0, 2.0));
+        // Griffe zum Ändern der Größe: rechts, unten, Ecke
+        if !matches!(ctl.kind, ControlKind::Check | ControlKind::Radio) {
+            let hs = 2.5 * k.max(1.0);
+            for c0 in [Pos2::new(rr.max.x, rr.center().y), Pos2::new(rr.center().x, rr.max.y), rr.right_bottom()] {
+                let hr = Rect::from_center_size(c0, Vec2::splat(hs * 2.0));
+                p.rect_filled(hr, CornerRadius::ZERO, Color32::WHITE);
+                p.rect_stroke(hr, CornerRadius::ZERO, Stroke::new(1.0, col), egui::StrokeKind::Inside);
+            }
+        }
     }
 }
 
@@ -763,11 +879,31 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
         }
         base.rect_filled(pr, CornerRadius::ZERO, if pg.bg != 0 { col(pg.bg, 0xFFFFFFFF) } else { Color32::WHITE });
         let pp = base.with_clip_rect(pr.intersect(clip));
+        if pg.bg_fill.is_set() {
+            area(w, st, &pp, full, &pg.bg_fill, k);
+        }
         // Textgitter
         if let Some(g) = pg.text_grid.as_ref().filter(|g| g.show) {
             let gc = { let c = col(g.color, 0xFFB0B0B0); Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 110) };
             for (x0, y0, x1, y1) in g.strokes() {
                 pp.line_segment([m.p(x0, y0), m.p(x1, y1)], Stroke::new(1.0, gc));
+            }
+        }
+        // Raster (Extras ▸ Optionen ▸ Raster)
+        if w.opts.grid_show && !web && w.opts.grid_size >= 2.0 && w.opts.grid_size * k >= 5.0 {
+            let gc = Color32::from_rgba_unmultiplied(120, 140, 170, 70);
+            let step = w.opts.grid_size * k;
+            let (mut x, mut n) = (full.min.x, 0);
+            while x <= full.max.x && n < 400 {
+                pp.vline(x, full.y_range(), Stroke::new(1.0, gc));
+                x += step;
+                n += 1;
+            }
+            let (mut y, mut n) = (full.min.y, 0);
+            while y <= full.max.y && n < 600 {
+                pp.hline(full.x_range(), y, Stroke::new(1.0, gc));
+                y += step;
+                n += 1;
             }
         }
         // Zeilennummern
@@ -799,10 +935,29 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
         // Inhalt
         let mut clips: Vec<Rect> = Vec::new();
         let mut p = pp.clone();
-        for it in &pg.items {
+        let mut skip_to = 0usize;
+        for (ii, it) in pg.items.iter().enumerate() {
+            if ii < skip_to {
+                continue;
+            }
             match it {
+                Item::RotStart { .. } => {
+                    // senkrechter Text: Gruppe ungedreht rastern und gedreht als Fläche zeichnen
+                    if let Some(zi) = pg.rots.iter().position(|z| z.first == ii) {
+                        let z = &pg.rots[zi];
+                        skip_to = z.last + 1;
+                        rot_group(w, st, &p, m, pi, zi, z, &pg.items);
+                    }
+                }
+                Item::RotEnd => {}
                 Item::Fill { r, color } => {
                     p.rect_filled(m.r(r), CornerRadius::ZERO, col(*color, 0));
+                }
+                Item::Area { r, fill } => {
+                    let sr = m.r(r);
+                    if sr.intersects(p.clip_rect()) {
+                        area(w, st, &p, sr, fill, k);
+                    }
                 }
                 Item::Stroke { x0, y0, x1, y1, w: lw, color, style } => stroke_line(&p, m.p(*x0, *y0), m.p(*x1, *y1), lw * k, col(*color, INK), *style),
                 Item::ClipStart(r) => {
@@ -826,10 +981,10 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
                         if s.cmt != 0 {
                             let done = w.d.comments.iter().find(|x| x.id == s.cmt).is_some_and(|x| x.done);
                             if !done {
-                                p.rect_filled(r, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(255, 214, 10, 70));
+                                p.rect_filled(r, CornerRadius::ZERO, if w.opts.col_comment != 0 { alpha(w.opts.col_comment, 90) } else { Color32::from_rgba_unmultiplied(255, 214, 10, 70) });
                             }
                         } else if s.field && w.view.field_shading {
-                            p.rect_filled(r, CornerRadius::ZERO, Color32::from_gray(222));
+                            p.rect_filled(r, CornerRadius::ZERO, if w.opts.col_fields != 0 { col(w.opts.col_fields, 0xFFDEDEDE) } else { Color32::from_gray(222) });
                         }
                     }
                     for s in &l.segs {
@@ -913,7 +1068,7 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
         }
         // Textbegrenzungen
         if w.view.text_bounds && !web {
-            let bc = alpha(pal.dim, 150);
+            let bc = if w.opts.col_bounds != 0 { alpha(w.opts.col_bounds, 190) } else { alpha(pal.dim, 150) };
             let br = m.r(&pg.body);
             let l = 10.0f32.min(br.width() / 4.0);
             for (cn, dx, dy) in [(br.left_top(), -1.0, -1.0), (br.right_top(), 1.0, -1.0), (br.right_bottom(), 1.0, 1.0), (br.left_bottom(), -1.0, 1.0)] {
@@ -958,7 +1113,17 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
     if let Some(cr) = lay.caret(w.cur) {
         if let Some(pr) = w.geo.pages.get(cr.page) {
             let a = Pos2::new(pr.min.x + cr.x * k, pr.min.y + cr.y * k);
-            let r = Rect::from_min_size(a, Vec2::new(1.5, (cr.h * k).max(4.0)));
+            let mut r = Rect::from_min_size(a, Vec2::new(1.5, (cr.h * k).max(4.0)));
+            // senkrechter Text: Schreibmarke mitdrehen
+            let zone = lay.caret_zone(w.cur).map(|(_, z)| z);
+            let rot_pts = zone.as_ref().map(|z| {
+                let (x0, y0) = z.fwd(cr.x, cr.y);
+                let (x1, y1) = z.fwd(cr.x, cr.y + cr.h);
+                (Pos2::new(pr.min.x + x0 * k, pr.min.y + y0 * k), Pos2::new(pr.min.x + x1 * k, pr.min.y + y1 * k))
+            });
+            if let Some((p0, p1)) = rot_pts {
+                r = Rect::from_two_pos(p0, p1).expand(1.0);
+            }
             out.caret = Some(r);
             let cur = (w.cur, w.rev);
             if cur != st.last_cur {
@@ -975,12 +1140,36 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
                         let _ = font;
                         let wd = (fonts::advance(FontKey::default(), ch, cr.h * 0.7) * k).max(4.0);
                         base.rect_filled(Rect::from_min_size(a, Vec2::new(wd, r.height())), CornerRadius::ZERO, Color32::from_rgba_unmultiplied(29, 29, 36, 110));
+                    } else if let Some((p0, p1)) = rot_pts {
+                        base.line_segment([p0, p1], Stroke::new(1.5, c(INK)));
                     } else {
                         base.rect_filled(r, CornerRadius::ZERO, c(INK));
                     }
                 }
                 let wait = if show { 0.53 - t } else { 1.06 - t };
                 ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(wait.max(0.02)));
+            }
+        }
+    }
+    // Verkettete Textrahmen: Verbindungslinie zum Vorgänger und Nachfolger des gewählten Rahmens
+    if let Some(sel) = w.sel_frame() {
+        let fpos = |id: u32, end: bool| -> Option<Pos2> {
+            let (pi, fb) = w.lay().frame_box(id)?;
+            let pr = w.geo.pages.get(pi)?;
+            let m = Map { o: pr.min, k: w.geo.k };
+            let r = m.r(&fb.r);
+            Some(if end { r.right_bottom() } else { r.left_top() })
+        };
+        let ac = c(pal.accent);
+        let prev = owndraw_core::ownwrite::frames::chain_prev(&w.d, sel);
+        let next = w.d.frames.get(&sel).map(|f| f.next).filter(|n| *n != 0);
+        for (a, b) in [(prev, Some(sel)), (Some(sel), next)] {
+            if let (Some(a), Some(b)) = (a, b) {
+                if let (Some(pa), Some(pb)) = (fpos(a, true), fpos(b, false)) {
+                    base.extend(Shape::dashed_line(&[pa, pb], Stroke::new(1.5, ac), 6.0, 3.0));
+                    base.circle_filled(pa, 3.5, ac);
+                    base.circle_filled(pb, 3.5, ac);
+                }
             }
         }
     }
@@ -1083,7 +1272,12 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
     out
 }
 
-/// Rechtschreibung einer Zeile: rote Wellenlinie unter falschen Wörtern.
+thread_local! {
+    /// Grammatikhinweise je Absatz (Story, Block): (Schlüsseltext, Hinweise).
+    static GRAM: std::cell::RefCell<std::collections::HashMap<(u32, usize), (String, Vec<(usize, usize)>)>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Rechtschreibung und Grammatik einer Zeile: rote Wellenlinie unter falschen Wörtern, blaue unter Grammatikhinweisen.
 fn spell_line(w: &Writer, st: &mut State, p: &Painter, m: Map, l: &Line) {
     if l.end <= l.start {
         return;
@@ -1092,29 +1286,53 @@ fn spell_line(w: &Writer, st: &mut State, p: &Painter, m: Map, l: &Line) {
     let Some(para) = w.d.para(pos) else { return };
     let text = para.text();
     let key = (l.story, l.b);
-    let fresh = st.spell.get(&key).is_none_or(|(t, _)| *t != text);
+    // Schlüssel: Text, Sprachbereiche und Einstellungen der Prüfung (ändern sich ohne Textänderung)
+    let spans = lang::doc::para_scopes(&w.d, pos);
+    let sig = format!("{text}\u{1}{}\u{1}{}", lang::doc::signature(&spans), lang::generation());
+    let fresh = st.spell.get(&key).is_none_or(|(t, _)| *t != sig);
     if fresh {
         if st.spell.len() > 4000 {
             st.spell.clear();
         }
-        let bad = lang::misspelled(&text);
-        st.spell.insert(key, (text, bad));
+        let bad = lang::misspelled_in(&text, &|i| lang::doc::scope_in(&spans, i));
+        st.spell.insert(key, (sig.clone(), bad));
+        // Grammatik: Sprache des ersten Buchstabens
+        let first = text.chars().position(|c| c.is_alphabetic()).unwrap_or(0);
+        let gram: Vec<(usize, usize)> = match lang::doc::scope_in(&spans, first) {
+            lang::Scope::Lang(lg) => owndraw_core::ownwrite::grammar::check(&text, lg).into_iter().map(|i| (i.start, i.end.max(i.start + 1))).collect(),
+            _ => Vec::new(),
+        };
+        GRAM.with(|g| {
+            let mut g = g.borrow_mut();
+            if g.len() > 4000 {
+                g.clear();
+            }
+            g.insert(key, (sig, gram));
+        });
     }
-    let Some((_, bad)) = st.spell.get(&key) else { return };
     let typing = (w.cur.s == l.story && w.cur.b == l.b).then_some(w.cur.o);
-    let red = c(style::pal().danger);
-    for &(a, e) in bad {
-        if typing.is_some_and(|o| o >= a && o <= e) {
-            continue;
+    let draw = |bad: &[(usize, usize)], col: Color32| {
+        for &(a, e) in bad {
+            if typing.is_some_and(|o| o >= a && o <= e) {
+                continue;
+            }
+            let (s0, e0) = (a.max(l.start), e.min(l.end));
+            if s0 >= e0 {
+                continue;
+            }
+            let (Some(x0), Some(x1)) = (l.xs.get(s0 - l.start), l.xs.get(e0 - l.start)) else { continue };
+            let y = m.p(0.0, l.base).y + (l.h * 0.12 * m.k).max(2.0);
+            wave(p, m.p(*x0, 0.0).x, m.p(*x1, 0.0).x, y, 1.3, 2.5, Stroke::new(1.0, col));
         }
-        let (s0, e0) = (a.max(l.start), e.min(l.end));
-        if s0 >= e0 {
-            continue;
-        }
-        let (Some(x0), Some(x1)) = (l.xs.get(s0 - l.start), l.xs.get(e0 - l.start)) else { continue };
-        let y = m.p(0.0, l.base).y + (l.h * 0.12 * m.k).max(2.0);
-        wave(p, m.p(*x0, 0.0).x, m.p(*x1, 0.0).x, y, 1.3, 2.5, Stroke::new(1.0, red));
+    };
+    if let Some((_, bad)) = st.spell.get(&key) {
+        draw(bad, c(style::pal().danger));
     }
+    GRAM.with(|g| {
+        if let Some((_, bad)) = g.borrow().get(&key) {
+            draw(bad, Color32::from_rgb(60, 120, 235));
+        }
+    });
 }
 
 /// Formatierungszeichen einer Zeile: · Leerzeichen, Pfeil für Tabulator, ↵ Zeilenumbruch, ¶ Absatzende.
@@ -1272,7 +1490,28 @@ pub(super) fn comments(w: &Writer, ui: &mut egui::Ui, out: &mut Out, gap: f32) {
                     ui.label(egui::RichText::new(&cm.author).strong().size(style::fs::SMALL));
                     ui.label(egui::RichText::new(cm.time.replace('T', " ").chars().take(16).collect::<String>()).size(style::fs::CAPTION).color(c(pal.dim)));
                 });
-                super::super::widgets::rich_label(ui, &cm.text, style::fs::SMALL, ui.visuals().text_color());
+                // Bearbeiten direkt in der Karte: Text liegt zwischen den Bildern im Speicher von egui
+                let eid = egui::Id::unique("w-cmt-edit").with(cm.id);
+                let editing: Option<String> = ui.data(|d| d.get_temp(eid));
+                if let Some(mut t) = editing {
+                    let r = super::super::widgets::text_multi(ui, &mut t, "Dein Kommentar …", 4);
+                    r.request_focus();
+                    let (mut save, mut cancel) = (false, false);
+                    ui.horizontal(|ui| {
+                        save = style::plain_btn(ui, "Speichern", 28.0).clicked();
+                        cancel = style::plain_btn(ui, "Abbrechen", 28.0).clicked();
+                    });
+                    if save && !t.trim().is_empty() {
+                        out.comment_edit = Some((cm.id, t.clone()));
+                    }
+                    if save || cancel {
+                        ui.data_mut(|d| d.remove::<String>(eid));
+                    } else {
+                        ui.data_mut(|d| d.insert_temp(eid, t));
+                    }
+                } else {
+                    super::super::widgets::rich_label(ui, &cm.text, style::fs::SMALL, ui.visuals().text_color());
+                }
                 for r in &cm.replies {
                     ui.add_space(style::sp::XS);
                     ui.label(egui::RichText::new(format!("{}: {}", r.author, owndraw_core::ownwrite::richtext::plain(&r.text))).size(style::fs::CAPTION).color(c(pal.dim)));
@@ -1283,6 +1522,10 @@ pub(super) fn comments(w: &Writer, ui: &mut egui::Ui, out: &mut Out, gap: f32) {
                 ui.add_space(style::sp::XS);
                 let mut act = None;
                 ui.horizontal_wrapped(|ui| {
+                    if style::plain_btn(ui, "Bearbeiten", 28.0).on_hover_text("Kommentartext direkt in der Karte ändern").clicked() {
+                        let eid = egui::Id::unique("w-cmt-edit").with(cm.id);
+                        ui.data_mut(|d| d.insert_temp(eid, cm.text.clone()));
+                    }
                     if style::plain_btn(ui, "Antworten", 28.0).on_hover_text("Auf diesen Kommentar antworten").clicked() {
                         act = Some(Cmd::CommentReply);
                     }

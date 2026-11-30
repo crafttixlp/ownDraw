@@ -6,7 +6,7 @@
 //! Seiten samt Kopf-/Fußzeile und Seitenrahmen) → Endnoten → Seiten abschließen (Fußnoten, Spaltenlinien,
 //! Seitenrand) → [`Layout::finish`].
 
-use super::flow::{box_strokes, col_widths, insets, Excl, Flow, FrameRef, Sink};
+use super::flow::{box_shadow, box_strokes, col_widths, insets, Excl, Flow, FrameRef, Sink};
 use super::flow::Setup;
 use super::para::{fin, is_dark};
 use super::*;
@@ -31,7 +31,7 @@ fn content_bottom(sk: &Sink) -> f32 {
     let mut y = 0.0f32;
     for it in sk.back.iter().chain(sk.main.iter()).chain(sk.front.iter()) {
         let b = match it {
-            Item::Fill { r, .. } => r.bottom(),
+            Item::Fill { r, .. } | Item::Area { r, .. } => r.bottom(),
             Item::Stroke { y0, y1, .. } => y0.max(*y1),
             Item::Line(l) => l.y + l.h,
             Item::Frame(f) => f.r.bottom(),
@@ -158,7 +158,7 @@ impl Engine {
             self.view = view;
         }
         self.cache.gen = self.cache.gen.wrapping_add(1);
-        let nums = Numbers::new(doc);
+        let mut nums = Numbers::new(doc);
         let mut prev = self.prev.clone();
         let mut out = Layout::default();
         for _ in 0..3 {
@@ -167,7 +167,10 @@ impl Engine {
             let used_pages = pass.used_pages.get();
             let used: Vec<RefTarget> = pass.used_targets.take();
             let pv = pass.pv_pages.take();
+            let note_pages = std::mem::take(&mut pass.note_pages);
             drop(pass);
+            // Fußnoten je Seite neu zählen: Nummern aus den Seiten dieses Durchlaufs
+            let renum = doc.set.footnotes.per_page && !doc.set.footnotes.at_end && nums.number_notes_by_page(doc, &note_pages);
             let n = lay.pages.len() as u32;
             let mut targets = HashMap::new();
             for t in &used {
@@ -177,11 +180,12 @@ impl Engine {
                 }
                 if let Some(pos) = find_target(doc, t) {
                     if let Some(p) = lay.pages.get(lay.page_of(pos)) {
+                        targets.insert(format!("{k}#"), p.number.to_string());
                         targets.insert(k, p.label.clone());
                     }
                 }
             }
-            let stable = (!used_pages || prev.pages == n) && used.iter().all(|t| prev.targets.get(&tkey(t)) == targets.get(&tkey(t))) && pass_pv_ok(&prev.pv, &pv);
+            let stable = !renum && (!used_pages || prev.pages == n) && used.iter().all(|t| prev.targets.get(&tkey(t)) == targets.get(&tkey(t))) && pass_pv_ok(&prev.pv, &pv);
             prev = Prev { pages: n, targets, pv };
             out = lay;
             if stable {
@@ -220,6 +224,8 @@ pub(super) struct PB {
     pub has_body: bool,
     /// Fläche der Seitenumrandung.
     pub border_rect: Rect,
+    /// Geteilte Fußnoten: ID → (von, bis) in der Höhe des Notentexts.
+    pub note_cut: HashMap<u32, (f32, f32)>,
 }
 
 /// Ein Satzdurchlauf.
@@ -248,11 +254,23 @@ pub(super) struct Pass<'a> {
     pub pv_pages: RefCell<HashMap<Pos, u32>>,
     /// Bereiche, die ihre Fuß-/Endnoten am Ende sammeln: (Bereich, Fußnoten, Endnoten, gesammelte Noten).
     pub collect: Vec<(u32, bool, bool, Vec<u32>)>,
+    /// Textrichtung der Umgebung für ungepagte Flüsse (Zellen, Rahmen, Kopf-/Fußzeilen): rechts nach links.
+    pub rtl_env: Vec<bool>,
+    /// Nächster ungepagter Fluss beginnt hier (Block, Zeichen) – Fortsetzung in verketteten Rahmen.
+    pub cont_from: Option<(usize, usize)>,
+    /// Schon aufgeteilte Inhalte verketteter Rahmen (Rahmen → Ausgabe, Höhe).
+    pub chain_memo: HashMap<u32, (Sink, f32)>,
+    /// Seite (Index) jeder Fußnote in diesem Durchlauf (für „je Seite neu zählen“).
+    pub note_pages: HashMap<u32, usize>,
+    /// Fußnoten, deren Rest auf der nächsten Seite weitergeht: (ID, schon gesetzte Höhe).
+    pub carry: Vec<(u32, f32)>,
+    /// Unterkante der gerade ausgegebenen Zeile (für Fußnoten, die nicht mehr ganz passen).
+    pub line_bot: f32,
 }
 
 impl<'a> Pass<'a> {
     pub(super) fn new(doc: &'a Doc, cx: &'a Cx, nums: &'a Numbers, cache: &'a mut Cache, prev: &'a Prev) -> Pass<'a> {
-        Pass { doc, cx, nums, cache, prev, pages: Vec::new(), visiting: vec![BODY], hosts: Vec::new(), frame_refs: HashSet::new(), placed: HashSet::new(), endnotes: Vec::new(), end_seen: HashSet::new(), notes_memo: HashMap::new(), used_pages: StdCell::new(false), used_targets: RefCell::new(Vec::new()), pv_pages: RefCell::new(HashMap::new()), collect: Vec::new() }
+        Pass { doc, cx, nums, cache, prev, pages: Vec::new(), visiting: vec![BODY], hosts: Vec::new(), frame_refs: HashSet::new(), placed: HashSet::new(), endnotes: Vec::new(), end_seen: HashSet::new(), notes_memo: HashMap::new(), used_pages: StdCell::new(false), used_targets: RefCell::new(Vec::new()), pv_pages: RefCell::new(HashMap::new()), collect: Vec::new(), rtl_env: Vec::new(), cont_from: None, chain_memo: HashMap::new(), note_pages: HashMap::new(), carry: Vec::new(), line_bot: 0.0 }
     }
 
     /// Ganzer Durchlauf.
@@ -275,6 +293,16 @@ impl<'a> Pass<'a> {
         fl.doc_start = true;
         let n = doc.body().blocks.len();
         self.place_blocks(&mut fl, BODY, 0, n);
+        // geteilte Fußnoten am Dokumentende: Folgeseiten für die Reste
+        let mut guard = 0;
+        while !self.carry.is_empty() && guard < 50 && self.cx.web.is_none() {
+            guard += 1;
+            let before = self.pages.len();
+            self.advance(&mut fl, Break::Page, "", 0);
+            if self.pages.len() == before {
+                self.carry.clear();
+            }
+        }
         self.end_deco(&mut fl);
         self.place_endnotes(&mut fl);
         self.flush(&mut fl);
@@ -315,8 +343,95 @@ impl<'a> Pass<'a> {
             }
             _ => {}
         }
-        let fx = FieldCx { doc: self.doc, nums: self.nums, cx: self.cx, pos, page, page_label: label, pages, page_of: &page_of };
+        let page_no_of = |t: &RefTarget| {
+            self.used_targets.borrow_mut().push(t.clone());
+            self.prev.targets.get(&format!("{}#", tkey(t))).cloned()
+        };
+        let fx = FieldCx { doc: self.doc, nums: self.nums, cx: self.cx, pos, page, page_label: label, pages, page_of: &page_of, page_no_of: &page_no_of };
         fields::field_text(f, &fx)
+    }
+
+    /// Steht die Note am Dokumentende (Endnote oder Fußnote mit „am Dokumentende“)?
+    pub(super) fn at_end(&self, id: u32) -> bool {
+        self.doc.notes.get(&id).is_some_and(|n| n.end || self.doc.set.footnotes.at_end)
+    }
+
+    /// Höhe einer Zeile mit Fortsetzungshinweis (0, wenn die Hinweise aus sind).
+    fn cont_h(&self) -> f32 {
+        let set = &self.doc.set.footnotes;
+        if !set.cont_on {
+            return 0.0;
+        }
+        let cf = self.doc.styles.para_style_char(&set.para_style);
+        let font = crate::ownwrite::fonts::FontKey::new(&cf.font, cf.bold, true);
+        let (a, d) = crate::ownwrite::fonts::metrics(font, (fin(cf.size, 10.0) * 0.85).clamp(4.0, 72.0));
+        (a + d) * 1.15
+    }
+
+    /// Wie `notes_extra`, aber passt eine einzelne Note nicht mehr in `room`, zählt nur ihr erstes teilbares Stück
+    /// (der Rest läuft auf der nächsten Seite weiter).
+    pub(super) fn notes_extra_split(&mut self, fl: &Flow, ids: &[u32], seen: &mut Vec<u32>, room: f32) -> f32 {
+        let fresh: Vec<u32> = ids.iter().copied().filter(|id| !seen.contains(id)).collect();
+        let full = self.notes_extra(fl, ids, seen);
+        if full <= room + 0.01 || fresh.len() != 1 || self.cx.web.is_some() || !fl.paged {
+            return full;
+        }
+        let id = fresh[0];
+        if self.at_end(id) || self.collecting(id).is_some() {
+            return full;
+        }
+        let w = self.note_w(fl);
+        let (pno, label) = (fl.page_no, fl.page_label.clone());
+        let h = self.note_layout(id, w, pno, &label);
+        let Some((_, sk, _)) = self.notes_memo.get(&id) else { return full };
+        let first = sk.breaks.iter().copied().filter(|b| *b > 0.5 && *b < h - 0.5).min_by(|a, b| a.total_cmp(b));
+        match first {
+            Some(b) => (full - h + b + self.cont_h()).min(full),
+            None => full,
+        }
+    }
+
+    /// Größte Schnittstelle einer Note im Bereich `(from, lim]`.
+    fn note_break_below(&self, id: u32, from: f32, lim: f32) -> Option<f32> {
+        let (_, sk, h) = self.notes_memo.get(&id)?;
+        if *h <= lim + 0.01 {
+            return Some(*h);
+        }
+        sk.breaks.iter().copied().filter(|b| *b > from + 0.5 && *b <= lim + 0.01 && *b < *h - 0.01).max_by(|a, b| a.total_cmp(b))
+    }
+
+    /// Fußnotenreste von der vorigen Seite in die aktuelle Spalte übernehmen (nach einem Seitenwechsel).
+    pub(super) fn place_carry(&mut self, fl: &mut Flow) {
+        if self.carry.is_empty() || !fl.paged {
+            return;
+        }
+        let carry = std::mem::take(&mut self.carry);
+        let w = self.note_w(fl);
+        let (pno, label) = (fl.page_no, fl.page_label.clone());
+        let ch = self.cont_h();
+        for (id, from) in carry {
+            let total = self.note_layout(id, w, pno, &label);
+            let first = self.pages.get(fl.page).and_then(|pb| pb.notes.get(fl.col)).is_none_or(|v| v.is_empty());
+            let sep = if first { self.sep_h(fl.page) } else { 0.0 };
+            // höchstens drei Viertel der Spalte für fortgesetzte Noten
+            let room = ((fl.bottom - fl.top) * 0.75 - sep - ch * 2.0).max(10.0);
+            let to = if total - from <= room + 0.01 { total } else { self.note_break_below(id, from, from + room).unwrap_or(total) };
+            let more = to < total - 0.01;
+            let ex = sep + (to - from) + ch + if more { ch } else { 0.0 };
+            let Some(pb) = self.pages.get_mut(fl.page) else { continue };
+            while pb.notes.len() <= fl.col {
+                pb.notes.push(Vec::new());
+                pb.note_h.push(0.0);
+            }
+            pb.notes[fl.col].insert(0, id);
+            pb.note_cut.insert(id, (from, to));
+            pb.note_h[fl.col] += ex;
+            fl.note_h += ex;
+            fl.bottom -= ex;
+            if more {
+                self.carry.push((id, to));
+            }
+        }
     }
 
     /// Sammelt ein Bereich mit „Noten am Bereichsende“ diese Note? Dann wird sie dort gemerkt.
@@ -486,14 +601,18 @@ impl<'a> Pass<'a> {
                 let w = (body.w - fin(hf.margin_l, 0.0).clamp(0.0, body.w) - fin(hf.margin_r, 0.0).clamp(0.0, body.w)).max(20.0);
                 let ins = insets(&hf.borders);
                 let iw = (w - ins[0] - ins[1]).max(20.0);
-                let (mut sk, ch) = if sid != 0 { self.layout_story(sid, iw, sid, 0, is_dark(hf.bg), number, &label, None) } else { (Sink::default(), 0.0) };
+                self.rtl_env.push(p.dir == TextDir::Rtl);
+                let (mut sk, ch) = if sid != 0 { self.layout_story(sid, iw, sid, 0, is_dark(if hf.fill.is_set() { hf.fill.approx() } else { hf.bg }), number, &label, None) } else { (Sink::default(), 0.0) };
+                self.rtl_env.pop();
                 let min_h = fin(hf.height, 14.2).clamp(1.0, 10000.0);
                 let hh = if hf.auto_height { min_h.max(ch + ins[2] + ins[3]) } else { min_h };
                 let y = if head { body.y } else { body.bottom() - hh };
                 let r = Rect::new(x, y, w, hh);
                 sk.translate(x + ins[0], y + ins[2]);
-                if hf.bg != 0 {
-                    sink.back.push(Item::Fill { r, color: hf.bg });
+                let at = sink.back.len();
+                box_shadow(&mut sink.back, at, r, &hf.borders, hf.bg != 0 || hf.fill.is_set());
+                if let Some(it) = Item::area(r, hf.bg, &hf.fill) {
+                    sink.back.push(it);
                 }
                 box_strokes(&mut sink.back, r, &hf.borders, true, true);
                 let clip = ch + ins[2] + ins[3] > hh + 0.5;
@@ -532,8 +651,8 @@ impl<'a> Pass<'a> {
         }
         let ncols = cols.len();
         let col_bottom = cols.iter().map(|c| c.bottom()).collect();
-        let page = Page { w: pw, h: ph, style: ps.name.clone(), number, label, left, body, cols, header, footer, bg: p.bg, items: Vec::new(), regions, grids: Vec::new(), numbers: Vec::new(), text_grid: None };
-        PB { page, sink, props: p.clone(), notes: vec![Vec::new(); ncols], note_h: vec![0.0; ncols], col_bottom, excl: Vec::new(), has_body: false, border_rect }
+        let page = Page { w: pw, h: ph, style: ps.name.clone(), number, label, left, body, cols, header, footer, bg: p.bg, bg_fill: p.fill.clone(), items: Vec::new(), regions, grids: Vec::new(), numbers: Vec::new(), text_grid: None, rots: Vec::new() };
+        PB { page, sink, props: p.clone(), notes: vec![Vec::new(); ncols], note_h: vec![0.0; ncols], col_bottom, excl: Vec::new(), has_body: false, border_rect, note_cut: HashMap::new() }
     }
 
     // ------------------------------------------------------------ Fuß- und Endnoten
@@ -572,7 +691,7 @@ impl<'a> Pass<'a> {
         let (pno, label) = (fl.page_no, fl.page_label.clone());
         let mut sum = 0.0;
         for &id in ids {
-            if self.doc.notes.get(&id).is_none_or(|n| n.end) || seen.contains(&id) || self.collecting(id).is_some() {
+            if self.doc.notes.get(&id).is_none() || self.at_end(id) || seen.contains(&id) || self.collecting(id).is_some() {
                 continue;
             }
             let placed = self.pages.get(fl.page).and_then(|pb| pb.notes.get(fl.col));
@@ -593,8 +712,10 @@ impl<'a> Pass<'a> {
         if self.collect_note(id) {
             return;
         }
-        let Some(n) = self.doc.notes.get(&id) else { return };
-        if n.end {
+        if self.doc.notes.get(&id).is_none() {
+            return;
+        }
+        if self.at_end(id) {
             if self.end_seen.insert(id) {
                 self.endnotes.push(id);
             }
@@ -612,25 +733,63 @@ impl<'a> Pass<'a> {
         if self.collect_note(id) {
             return;
         }
-        if self.doc.notes.get(&id).is_none_or(|n| n.end) {
-            if self.doc.notes.get(&id).is_some_and(|n| n.end) && self.end_seen.insert(id) {
+        if self.doc.notes.get(&id).is_none() || self.at_end(id) {
+            if self.doc.notes.contains_key(&id) && self.end_seen.insert(id) {
                 self.endnotes.push(id);
             }
             return;
         }
+        if fl.paged {
+            self.note_pages.insert(id, fl.page);
+        }
+        if self.pages.get(fl.page).and_then(|pb| pb.notes.get(fl.col)).is_some_and(|v| v.contains(&id)) {
+            return;
+        }
         let ex = self.notes_extra(fl, &[id], &mut Vec::new());
+        // passt die Note nicht mehr ganz unter die Zeile, wird sie geteilt und auf der nächsten Seite fortgesetzt
+        let avail = fl.bottom - self.line_bot.max(fl.y);
+        let mut cut: Option<(f32, f32)> = None;
+        if fl.paged && self.cx.web.is_none() && ex > avail + 0.01 {
+            let first = self.pages.get(fl.page).and_then(|pb| pb.notes.get(fl.col)).is_none_or(|v| v.is_empty());
+            let sep = if first { self.sep_h(fl.page) } else { 0.0 };
+            let ch = self.cont_h();
+            if let Some(b) = self.note_break_below(id, 0.0, avail - sep - ch) {
+                if b < ex - sep - 0.01 {
+                    cut = Some((b, sep + b + ch));
+                }
+            }
+        }
         let Some(pb) = self.pages.get_mut(fl.page) else { return };
         while pb.notes.len() <= fl.col {
             pb.notes.push(Vec::new());
             pb.note_h.push(0.0);
         }
-        if pb.notes[fl.col].contains(&id) {
-            return;
-        }
         pb.notes[fl.col].push(id);
+        let ex = match cut {
+            Some((b, part)) => {
+                pb.note_cut.insert(id, (0.0, b));
+                self.carry.push((id, b));
+                part
+            }
+            None => ex,
+        };
         pb.note_h[fl.col] += ex;
         fl.note_h += ex;
         fl.bottom -= ex;
+    }
+
+    /// Zeile mit einem Fortsetzungshinweis (kursiv, etwas kleiner; `right` = rechtsbündig).
+    fn notice_line(&self, text: &str, x: f32, y: f32, w: f32, h: f32, right: bool) -> Line {
+        let set = &self.doc.set.footnotes;
+        let mut cf = self.doc.styles.para_style_char(&set.para_style);
+        cf.italic = true;
+        cf.size = (fin(cf.size, 10.0) * 0.85).clamp(4.0, 72.0);
+        let sty = super::para::sty_of(self.doc, self.cx, &cf, &Attr::default(), false, false, false, false);
+        let tw = sty.width(text).min(w);
+        let sx = if right { x + w - tw } else { x };
+        let base = y + sty.asc + (h - sty.asc - sty.desc).max(0.0) / 2.0;
+        let seg = sty.seg(sx, tw, text.to_string(), 0, 0);
+        Line { story: u32::MAX, b: 0, root: u32::MAX, start: 0, end: 0, x, y, w, h, base, xs: vec![sx], segs: vec![seg], label: None, first: true, last: true }
     }
 
     /// Endnoten gesammelt am Dokumentende auf neuer Seite.
@@ -639,7 +798,18 @@ impl<'a> Pass<'a> {
             return;
         }
         let doc = self.doc;
-        let style = if doc.styles.page_style("Endnote").is_some() { "Endnote" } else { "" };
+        // Fußnoten am Dokumentende vor den Endnoten
+        let (foot, end): (Vec<u32>, Vec<u32>) = std::mem::take(&mut self.endnotes).into_iter().partition(|id| doc.notes.get(id).is_some_and(|n| !n.end));
+        let first_set = if foot.is_empty() { &doc.set.endnotes } else { &doc.set.footnotes };
+        let style = if !first_set.page_style.is_empty() && doc.styles.page_style(&first_set.page_style).is_some() {
+            first_set.page_style.as_str()
+        } else if doc.styles.page_style("Endnote").is_some() {
+            "Endnote"
+        } else {
+            ""
+        };
+        self.endnotes = foot;
+        self.endnotes.extend(end);
         self.advance(fl, Break::Page, style, 0);
         let mut i = 0;
         while i < self.endnotes.len() && i < 10_000 {
@@ -701,15 +871,37 @@ impl<'a> Pass<'a> {
                 y += fin(fa.sep_gap, 0.0).clamp(0.0, 1000.0);
                 for id in pb.notes[ci].clone() {
                     let Some(n) = self.doc.notes.get(&id) else { continue };
-                    let h = self.note_layout(id, col.w, pb.page.number, &pb.page.label.clone());
+                    let full = self.note_layout(id, col.w, pb.page.number, &pb.page.label.clone());
                     let Some((_, sk, _)) = self.notes_memo.get(&id) else { continue };
                     let mut sk = sk.clone();
+                    let mut h = full;
+                    if let Some(&(a, b)) = pb.note_cut.get(&id) {
+                        // geteilte Note: nur der Teil a..b, mit Fortsetzungshinweisen
+                        let (_, rest) = sk.split(a);
+                        let (mid, _) = rest.split(b);
+                        sk = mid;
+                        sk.translate(0.0, -a);
+                        h = (b - a).max(0.0);
+                        let ch = self.cont_h();
+                        if a > 0.01 && ch > 0.0 {
+                            let t = self.doc.set.footnotes.cont_start.clone();
+                            pb.page.numbers.push(self.notice_line(&t, col.x, y, col.w, ch, false));
+                            y += ch;
+                        }
+                        if b < full - 0.01 && ch > 0.0 {
+                            let t = self.doc.set.footnotes.cont_end.clone();
+                            pb.page.numbers.push(self.notice_line(&t, col.x, y + h, col.w, ch, true));
+                        }
+                    }
                     sk.translate(col.x, y);
                     sk.notes.clear();
                     sk.breaks.clear();
                     pb.sink.regions.push(Region { r: Rect::new(col.x, y, col.w, h), story: n.story, kind: RegionKind::Note(id), depth: 1 });
                     pb.sink.append(sk);
                     y += h;
+                    if pb.note_cut.get(&id).is_some_and(|&(_, b)| b < full - 0.01) {
+                        y += self.cont_h();
+                    }
                 }
             }
             let p = &pb.props;
@@ -724,6 +916,8 @@ impl<'a> Pass<'a> {
             if p.borders.any() {
                 let r = pb.border_rect;
                 box_strokes(&mut pb.sink.back, r, &p.borders, true, true);
+                // Schatten der Seitenumrandung ganz hinten
+                box_shadow(&mut pb.sink.back, 0, r, &p.borders, false);
             }
             let sk = std::mem::take(&mut pb.sink);
             let mut items = Vec::with_capacity(sk.back.len() + sk.main.len() + sk.front.len());
@@ -759,7 +953,7 @@ fn web_shrink(pg: &mut Page) {
     let mut y = pg.body.y;
     for it in &pg.items {
         let b = match it {
-            Item::Fill { r, .. } => r.bottom(),
+            Item::Fill { r, .. } | Item::Area { r, .. } => r.bottom(),
             Item::Stroke { y0, y1, .. } => y0.max(*y1),
             Item::Line(l) => l.y + l.h,
             Item::Frame(f) => f.r.bottom(),
@@ -2088,6 +2282,54 @@ mod tests {
     }
 
     #[test]
+    fn merkmale_ligatur_bruch_und_tabellenziffern() {
+        let seg_text = |cp: CharProps, t: &str| -> (String, f32) {
+            let l = layout(&doc_with(vec![fx_para(cp, t)]), &cx());
+            let ln = l.pages[0].lines().next().unwrap();
+            (ln.segs.iter().map(|s| s.text.as_str()).collect::<String>(), ln.segs.iter().map(|s| s.w).sum())
+        };
+        let (plain, _) = seg_text(CharProps::default(), "fish 1/2 flat");
+        assert_eq!(plain, "fish 1/2 flat");
+        let (t, _) = seg_text(CharProps { feat_liga: Some(true), ..Default::default() }, "fish flat");
+        assert!(t.contains('\u{FB01}') && t.contains('\u{FB02}') && !t.contains("fi"), "{t:?}");
+        let (t, _) = seg_text(CharProps { feat_frac: Some(true), ..Default::default() }, "x 1/2 und 3/4 und 21/2");
+        assert!(t.contains('\u{BD}') && t.contains('\u{BE}') && t.contains("21/2"), "{t:?}");
+        // Tabellenziffern: „111“ und „888“ gleich breit
+        let tab = CharProps { feat_tabular: Some(true), ..Default::default() };
+        let (_, w1) = seg_text(tab.clone(), "111");
+        let (_, w8) = seg_text(tab, "888");
+        assert!((w1 - w8).abs() < 0.01, "{w1} vs {w8}");
+        let (_, p1) = seg_text(CharProps::default(), "111");
+        let (_, p8) = seg_text(CharProps::default(), "888");
+        assert!(p1 <= p8);
+    }
+
+    #[test]
+    fn zweizeiliger_text_steht_halb_gross_uebereinander_mit_klammern() {
+        let norm = layout(&doc_with(vec![Para::with_text("Standard", "ABCDEF")]), &cx());
+        let sw = norm.pages[0].lines().next().unwrap().segs[0].size;
+        let two = CharProps { two_lines: Some(true), two_brackets: Some(1), ..Default::default() };
+        let l = layout(&doc_with(vec![fx_para(two, "ABCDEF")]), &cx());
+        let ln = l.pages[0].lines().next().unwrap();
+        let texts: Vec<&str> = ln.segs.iter().map(|s| s.text.as_str()).collect();
+        assert!(texts.contains(&"ABC") && texts.contains(&"DEF"), "{texts:?}");
+        assert!(texts.contains(&"(") && texts.contains(&")"), "Klammern: {texts:?}");
+        let half = ln.segs.iter().find(|s| s.text == "ABC").unwrap();
+        assert!((half.size - sw / 2.0).abs() < 0.01, "halbe Größe: {} vs {sw}", half.size);
+        let (up, down) = (ln.segs.iter().find(|s| s.text == "ABC").unwrap(), ln.segs.iter().find(|s| s.text == "DEF").unwrap());
+        assert!(up.dy < down.dy, "obere Zeile liegt über der unteren");
+        check_lines(&l);
+        // ohne Klammern, ungerade Länge, kein Absturz bei sehr langem Text
+        let two = CharProps { two_lines: Some(true), ..Default::default() };
+        let l = layout(&doc_with(vec![fx_para(two, "ABCDE")]), &cx());
+        let t: Vec<String> = l.pages[0].lines().next().unwrap().segs.iter().map(|s| s.text.clone()).collect();
+        assert!(t.contains(&"ABC".to_string()) && t.contains(&"DE".to_string()), "{t:?}");
+        let d = doc_with(vec![fx_para(CharProps { two_lines: Some(true), two_brackets: Some(9), ..Default::default() }, &text(200))]);
+        let l = layout(&d, &cx());
+        check_lines(&l);
+    }
+
+    #[test]
     fn absatzumrandung_verbinden_oder_trennen() {
         let mk = |merge: bool| {
             let bd = Borders::all(Border::solid(1.0, 0xFF000000), 2.0);
@@ -2365,10 +2607,222 @@ mod tests {
         p.insert_inline(13, Inline::BookmarkEnd("m".into()), &Attr::default());
         p.insert(14, " Ende", &Attr::default());
         assert!(seg_texts(&layout(&d, &cx()), 0).concat().contains("geheim"));
-        d.bookmark_props.insert("m".into(), BookmarkProps { hidden: true, cond: String::new() });
+        d.bookmark_props.insert("m".into(), BookmarkProps { hidden: true, ..Default::default() });
         let t = seg_texts(&layout(&d, &cx()), 0).concat();
         assert!(!t.contains("geheim") && t.contains("Ende"), "{t}");
-        d.bookmark_props.insert("m".into(), BookmarkProps { hidden: true, cond: "1 == 2".into() });
+        d.bookmark_props.insert("m".into(), BookmarkProps { hidden: true, cond: "1 == 2".into(), ..Default::default() });
         assert!(seg_texts(&layout(&d, &cx()), 0).concat().contains("geheim"));
+    }
+
+    // ---------------------------------------------------------------- Q1: Schreibrichtung, senkrechter Text, Verkettung, Kontur, Schatten, Noten
+
+    fn rtl_para(t: &str) -> Para {
+        let mut p = Para::with_text("Standard", t);
+        p.p.dir = Some(TextDir::Rtl);
+        p
+    }
+
+    #[test]
+    fn absatz_von_rechts_nach_links() {
+        let d = doc_with(vec![rtl_para("שלום עולם"), Para::with_text("Standard", "abc שלום def")]);
+        let l = layout(&d, &cx());
+        let (_, ln) = l.lines_of(BODY, 0)[0];
+        // Absatz rechts-nach-links: erstes Zeichen rechts, am rechten Rand (Ausrichtung „Anfang“)
+        assert!(ln.xs[0] > ln.xs[ln.xs.len() - 1], "{:?}", ln.xs);
+        let body = l.pages[0].body;
+        assert!((ln.xs[0] - body.right()).abs() < 2.0, "Anfang rechts: {} vs {}", ln.xs[0], body.right());
+        assert!(l.line_rtl(Pos::new(BODY, 0, 0)));
+        // optisch nach links = logisch weiter
+        assert_eq!(l.visual_move(Pos::new(BODY, 0, 0), -1), Some(Pos::new(BODY, 0, 1)));
+        // gemischter Text im Links-nach-rechts-Absatz: das hebräische Wort steht umgekehrt
+        let (_, ln) = l.lines_of(BODY, 1)[0];
+        assert!(ln.xs[0] < ln.xs[4], "lateinisch vorn");
+        assert!(ln.xs[4] > ln.xs[7], "hebräisch umgekehrt: {:?}", ln.xs);
+        assert!(ln.xs[9] > ln.xs[4], "lateinisch dahinter");
+        assert!(!l.line_rtl(Pos::new(BODY, 1, 0)));
+        // Auswahl über ein gemischtes Stück liefert Flächen ohne Absturz
+        assert!(!l.sel_rects(Pos::new(BODY, 1, 2), Pos::new(BODY, 1, 6)).is_empty());
+        // Treffer: Klick rechts im RTL-Absatz trifft den Anfang
+        let h = l.hit(0, body.right() - 1.0, ln.y + 2.0).unwrap();
+        let _ = h;
+        // Seitenvorlage rechts-nach-links vererbt sich
+        let mut d = doc_with(vec![Para::with_text("Standard", "שלום")]);
+        let mut ps = d.styles.page_or_default("Standard").clone();
+        ps.p.dir = TextDir::Rtl;
+        if let Some(x) = d.styles.page_style_mut("Standard") {
+            *x = ps;
+        }
+        let l = layout(&d, &cx());
+        let (_, ln) = l.lines_of(BODY, 0)[0];
+        assert!(ln.xs[0] > ln.xs[ln.xs.len() - 1]);
+    }
+
+    #[test]
+    fn senkrechte_zelle_und_textrahmen() {
+        let mut d = doc_with(vec![Para::with_text("Standard", "vor")]);
+        let pos = crate::ownwrite::table::insert_table(&mut d, Pos::new(BODY, 0, 3), 1, 2, &crate::ownwrite::table::TableOpts::default());
+        let tb = (0..d.story(BODY).blocks.len()).find(|b| matches!(d.story(BODY).blocks[*b], Block::Table(_))).unwrap();
+        let cs = {
+            let t = d.table_mut(BODY, tb).unwrap();
+            t.rows[0].cells[0].p.rot = 270;
+            t.rows[0].cells[0].story
+        };
+        d.story_mut(cs).para_mut(0).unwrap().insert(0, "Senkrecht", &Attr::default());
+        let _ = pos;
+        let l = layout(&d, &cx());
+        let pg = &l.pages[0];
+        assert!(!pg.rots.is_empty(), "gedrehte Gruppe");
+        let z = &pg.rots[0];
+        assert!((z.deg - 90.0).abs() < 0.01);
+        assert!(z.r.h > z.r.w, "hochkant: {:?}", z.r);
+        assert!(l.caret_zone(Pos::new(cs, 0, 2)).is_some());
+        // Treffer in der gedrehten Zelle landen in deren Text
+        let (cx0, cy0) = (z.r.x + z.r.w / 2.0, z.r.y + z.r.h / 2.0);
+        let h = l.hit(0, cx0, cy0).unwrap();
+        assert_eq!(h.pos.s, cs);
+        // Textrahmen senkrecht
+        let mut d = doc_with(vec![Para::with_text("Standard", &text(20))]);
+        let fs = d.new_story("Rahmeninhalt");
+        d.story_mut(fs).para_mut(0).unwrap().insert(0, "Oben nach unten", &Attr::default());
+        let f = Frame { kind: FrameKind::Text { story: fs, cols: Columns::default() }, w: 60.0, h: 200.0, anchor: Anchor::Para, vertical: true, ..Default::default() };
+        add_frame(&mut d, 0, 0, f);
+        let l = layout(&d, &cx());
+        assert!(l.pages[0].rots.iter().any(|z| z.story == fs));
+    }
+
+    #[test]
+    fn verkettete_rahmen_fliessen_weiter() {
+        let mut d = doc_with(vec![Para::with_text("Standard", "Text"), Para::with_text("Standard", "mehr")]);
+        let sa = d.new_story("Rahmeninhalt");
+        d.story_mut(sa).para_mut(0).unwrap().insert(0, &text(120), &Attr::default());
+        let sb = d.new_story("Rahmeninhalt");
+        let fa = Frame { kind: FrameKind::Text { story: sa, cols: Columns::default() }, w: 150.0, h: 60.0, anchor: Anchor::Para, wrap: Wrap::None, ..Default::default() };
+        let fb = Frame { kind: FrameKind::Text { story: sb, cols: Columns::default() }, w: 150.0, h: 300.0, anchor: Anchor::Para, wrap: Wrap::None, ..Default::default() };
+        let a = add_frame(&mut d, 0, 0, fa);
+        let b = add_frame(&mut d, 1, 0, fb);
+        assert!(crate::ownwrite::frames::chain(&mut d, a, b));
+        let l = layout(&d, &cx());
+        let (_, ra) = l.frame_box(a).unwrap();
+        let (_, rb) = l.frame_box(b).unwrap();
+        let lines: Vec<&Line> = l.pages.iter().flat_map(|p| p.lines()).filter(|ln| ln.story == sa).collect();
+        assert!(lines.iter().any(|ln| ra.r.contains(ln.x + 1.0, ln.y + 1.0)), "Anfang im ersten Rahmen");
+        assert!(lines.iter().any(|ln| rb.r.contains(ln.x + 1.0, ln.y + 1.0)), "Fortsetzung im zweiten Rahmen");
+        assert!(lines.iter().all(|ln| ln.y + ln.h <= ra.r.bottom() + 0.5 || ln.y >= rb.r.y - 0.5), "nichts übersteht den ersten Rahmen");
+        // ganzer Text gesetzt
+        let ends: Vec<usize> = lines.iter().map(|ln| ln.end).collect();
+        assert_eq!(ends.iter().max().copied(), Some(d.story(sa).para(0).unwrap().len()));
+    }
+
+    #[test]
+    fn umlauf_kontur_gibt_mehr_platz() {
+        let mk = |contour: bool| {
+            let mut d = doc_with(vec![Para::with_text("Standard", &text(300))]);
+            let f = Frame { kind: FrameKind::Shape { shape: ShapeKind::Ellipse, fill: 0xFF000000, stroke: 0, sw: 0.0, story: 0 }, w: 200.0, h: 200.0, anchor: Anchor::Para, wrap: Wrap::Parallel, halign: HAlign::Center, contour, ..Default::default() };
+            let id = add_frame(&mut d, 0, 0, f);
+            let l = layout(&d, &cx());
+            let (_, fb) = l.frame_box(id).unwrap();
+            let r = fb.r;
+            let w: f32 = l.pages[0].lines().filter(|ln| ln.story == BODY && ln.y >= r.y && ln.y + ln.h <= r.y + r.h * 0.25).map(|ln| ln.xs.last().copied().unwrap_or(0.0) - ln.xs[0]).sum();
+            (w, l.pages[0].lines().count())
+        };
+        let (rect, _) = mk(false);
+        let (cont, _) = mk(true);
+        assert!(cont > rect + 1.0, "Kontur {cont} gegen Rechteck {rect}");
+    }
+
+    #[test]
+    fn schatten_der_umrandung() {
+        let mut p = Para::with_text("Standard", "Mit Schatten");
+        let mut bd = Borders::all(Border::solid(1.0, 0xFF000000), 2.0);
+        bd.shadow = 4.0;
+        p.p.borders = Some(bd);
+        let d = doc_with(vec![p]);
+        let l = layout(&d, &cx());
+        assert!(l.pages[0].items.iter().any(|it| matches!(it, Item::Fill { color: 0xFF808080, .. })), "Schattenstreifen");
+        // Seitenumrandung mit Schatten
+        let mut d = doc_with(vec![Para::with_text("Standard", "x")]);
+        if let Some(ps) = d.styles.page_style_mut("Standard") {
+            ps.p.borders = Borders::all(Border::solid(1.0, 0xFF000000), 0.0);
+            ps.p.borders.shadow = 3.0;
+            ps.p.borders.shadow_color = 0xFF112233;
+        }
+        let l = layout(&d, &cx());
+        assert!(l.pages[0].items.iter().any(|it| matches!(it, Item::Fill { color: 0xFF112233, .. })));
+    }
+
+    fn note_labels(l: &Layout, d: &Doc) -> Vec<(usize, String)> {
+        let mut v = Vec::new();
+        for (pi, p) in l.pages.iter().enumerate() {
+            for ln in p.lines() {
+                if d.notes.values().any(|n| n.story == ln.story) && ln.first {
+                    if let Some(lb) = &ln.label {
+                        v.push((pi, lb.text.clone()));
+                    }
+                }
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn fussnoten_je_seite_kapitel_und_dokumentende() {
+        // je Seite neu
+        let mut b = Para::with_text("Standard", "Zweite Seite");
+        b.p.break_before = Some(Break::Page);
+        let mut d = doc_with(vec![Para::with_text("Standard", "Erste Seite"), b]);
+        add_note(&mut d, 0, 0, "eins", false);
+        add_note(&mut d, 0, 0, "zwei", false);
+        add_note(&mut d, 1, 0, "drei", false);
+        d.set.footnotes.per_page = true;
+        let l = layout(&d, &cx());
+        let labs = note_labels(&l, &d);
+        assert!(labs.contains(&(1, "1".to_string())), "{labs:?}");
+        assert!(labs.iter().filter(|x| x.0 == 0).count() == 2);
+        // je Kapitel neu
+        let mut d = doc_with(vec![Para::with_text("Überschrift 1", "Kapitel A"), Para::with_text("Standard", "Text"), Para::with_text("Überschrift 1", "Kapitel B"), Para::with_text("Standard", "Text")]);
+        add_note(&mut d, 1, 0, "a", false);
+        add_note(&mut d, 1, 0, "b", false);
+        add_note(&mut d, 3, 0, "c", false);
+        d.set.footnotes.per_chapter = true;
+        let l = layout(&d, &cx());
+        let labs: Vec<String> = note_labels(&l, &d).into_iter().map(|x| x.1).collect();
+        assert_eq!(labs.iter().filter(|x| *x == "1").count(), 2, "{labs:?}");
+        // am Dokumentende
+        let mut d = doc_with(vec![Para::with_text("Standard", "Text")]);
+        let id = add_note(&mut d, 0, 4, "am Ende", false);
+        d.set.footnotes.at_end = true;
+        let l = layout(&d, &cx());
+        assert_eq!(l.pages.len(), 2);
+        let ns = d.notes[&id].story;
+        assert!(l.pages[1].lines().any(|ln| ln.story == ns));
+        assert!(!l.pages[0].lines().any(|ln| ln.story == ns));
+    }
+
+    #[test]
+    fn lange_fussnote_wird_fortgesetzt() {
+        let mut paras: Vec<Para> = (0..30).map(|i| Para::with_text("Standard", &format!("Zeile {i}"))).collect();
+        paras.push(Para::with_text("Standard", "Ende"));
+        let mut d = doc_with(paras);
+        let id = add_note(&mut d, 20, 0, &text(900), false);
+        d.set.footnotes.cont_on = true;
+        let l = layout(&d, &cx());
+        let ns = d.notes[&id].story;
+        let pages: Vec<usize> = l.pages.iter().enumerate().filter(|(_, p)| p.lines().any(|ln| ln.story == ns)).map(|(i, _)| i).collect();
+        assert!(pages.len() >= 2, "Note auf mehreren Seiten: {pages:?}");
+        let notice = |p: &Page, t: &str| p.numbers.iter().any(|ln| ln.segs.iter().any(|s| s.text.contains(t)));
+        assert!(notice(&l.pages[pages[0]], "Fortsetzung auf"), "Hinweis am Seitenende");
+        assert!(notice(&l.pages[pages[1]], "Fortsetzung von"), "Hinweis auf der Folgeseite");
+        // jede Notenzeile genau einmal
+        let mut seen = std::collections::HashSet::new();
+        for p in &l.pages {
+            for ln in p.lines().filter(|ln| ln.story == ns) {
+                assert!(seen.insert((ln.b, ln.start)), "Zeile doppelt");
+            }
+        }
+        for p in &l.pages {
+            let body_bottom = p.lines().filter(|ln| ln.root == BODY).map(|ln| ln.y + ln.h).fold(0.0, f32::max);
+            let note_top = p.lines().filter(|ln| ln.root != BODY).map(|ln| ln.y).fold(f32::MAX, f32::min);
+            assert!(body_bottom <= note_top + 0.01, "Text überlappt Fußnoten");
+        }
     }
 }

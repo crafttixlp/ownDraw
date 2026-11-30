@@ -5,7 +5,9 @@
 //! kommt aus dem Satz).
 
 use super::fonts::{self, Family, FontKey};
-use super::model::{Arrow, ChartKind, Doc, Frame, FrameKind, Image, ShapeKind, StrokeStyle};
+#[allow(unused_imports)]
+use super::model::{ChartKind};
+use super::model::{Arrow, Doc, Frame, FrameKind, Image, ShapeKind, StrokeStyle};
 use super::props::{BorderStyle, Borders};
 use crate::canvas::{Cap, Canvas, Paint, VOp};
 use tiny_skia::{Path, PathBuilder, Pixmap, Rect as SkRect, Transform};
@@ -114,11 +116,11 @@ fn text_path(s: &str, font: FontKey, size: f32, x: f32, base: f32) -> Option<Pat
     pb.finish()
 }
 
-fn text_w(s: &str, font: FontKey, size: f32) -> f32 {
+pub(super) fn text_w(s: &str, font: FontKey, size: f32) -> f32 {
     fonts::width(font, s, size)
 }
 
-fn put(c: &mut Canvas, s: &str, font: FontKey, size: f32, x: f32, base: f32, color: u32) {
+pub(super) fn put(c: &mut Canvas, s: &str, font: FontKey, size: f32, x: f32, base: f32, color: u32) {
     if let Some(p) = text_path(s, font, size, x, base) {
         c.draw_path(&p, &Paint::fill(color));
     }
@@ -171,8 +173,14 @@ fn arrow(w: f32, h: f32, dir: u8) -> Option<Path> {
 
 /// Umriss einer Form in der Größe `w` × `h` (linke obere Ecke im Ursprung). Linie und Klammern sind offene Pfade.
 pub fn shape_path(kind: ShapeKind, w: f32, h: f32) -> Option<Path> {
+    shape_path_adj(kind, w, h, None)
+}
+
+/// Wie [`shape_path`], mit Ziehpunkt der Form.
+pub fn shape_path_adj(kind: ShapeKind, w: f32, h: f32, adj: Option<f32>) -> Option<Path> {
     let (w, h) = (dimf(w), dimf(h));
     match kind {
+        ShapeKind::Std(s) => super::shapes::std_path(s, w, h, adj),
         ShapeKind::Rect => poly(&[(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)]),
         ShapeKind::Round => crate::canvas::round_rect_path(0.0, 0.0, w, h, w.min(h) * 0.18),
         ShapeKind::Ellipse => {
@@ -356,7 +364,7 @@ fn line_end(c: &mut Canvas, kind: Arrow, x: f32, y: f32, dir: f32, lw: f32, colo
 
 /// Offene Pfade (nur Strich, keine Füllung).
 fn is_open(k: ShapeKind) -> bool {
-    matches!(k, ShapeKind::Line | ShapeKind::Bracket | ShapeKind::Brace)
+    k.is_open()
 }
 
 // ---------------------------------------------------------------- Rahmen
@@ -389,14 +397,22 @@ pub fn frame_ops(doc: &Doc, f: &Frame, w: f32, h: f32, imgs: &Images) -> Vec<VOp
     if b.shadow > 0.0 && (b.any() || f.bg >> 24 != 0) {
         rect_op(&mut ops, b.shadow, b.shadow, w + b.shadow, h + b.shadow, if b.shadow_color >> 24 == 0 { 0xFF808080 } else { b.shadow_color });
     }
-    if f.bg >> 24 != 0 {
+    // Hintergrund; bei Formen übernimmt die erweiterte Fläche die Füllung der Form (siehe unten)
+    let shape_fill = matches!(f.kind, FrameKind::Shape { .. }) && f.fill.is_set();
+    if !shape_fill {
+        if f.fill.is_set() {
+            ops.extend(super::fill::fill_rect_ops(&f.fill, 0.0, 0.0, w, h, imgs));
+        } else if f.bg >> 24 != 0 {
+            rect_op(&mut ops, 0.0, 0.0, w, h, f.bg);
+        }
+    } else if f.bg >> 24 != 0 {
         rect_op(&mut ops, 0.0, 0.0, w, h, f.bg);
     }
     match &f.kind {
         FrameKind::Text { .. } => {}
         FrameKind::Image(im) => image_ops(&mut ops, im, w, h, imgs),
         FrameKind::Shape { shape, fill, stroke, sw, .. } => {
-            if let Some(p) = shape_path(*shape, w, h) {
+            if let Some(p) = shape_path_adj(*shape, w, h, f.adj) {
                 let lw = sw.max(0.5);
                 let dash = stroke_dash(f.line, lw);
                 let st_paint = |color: u32, width: f32| Paint { dash, ..Paint::stroke(color, width, Cap::Round) };
@@ -413,14 +429,14 @@ pub fn frame_ops(doc: &Doc, f: &Frame, w: f32, h: f32, imgs: &Images) -> Vec<VOp
                     }
                 } else {
                     let (fill, stroke, sw) = (*fill, *stroke, *sw);
-                    ops.extend(record(w, h, |c| {
-                        if fill >> 24 != 0 {
-                            c.draw_path(&p, &Paint::fill(fill));
-                        }
-                        if stroke >> 24 != 0 && sw > 0.0 {
-                            c.draw_path(&p, &st_paint(stroke, sw));
-                        }
-                    }));
+                    if f.fill.is_set() {
+                        ops.extend(super::fill::fill_path_ops(&f.fill, &p, imgs));
+                    } else if fill >> 24 != 0 {
+                        ops.extend(record(w, h, |c| c.draw_path(&p, &Paint::fill(fill))));
+                    }
+                    if stroke >> 24 != 0 && sw > 0.0 {
+                        ops.extend(record(w, h, |c| c.draw_path(&p, &st_paint(stroke, sw))));
+                    }
                 }
             }
         }
@@ -455,7 +471,34 @@ pub fn frame_ops(doc: &Doc, f: &Frame, w: f32, h: f32, imgs: &Images) -> Vec<VOp
                 }));
             }
         }
-        FrameKind::Chart { kind, title, data, legend } => ops.extend(record(w, h, |c| chart(c, *kind, title, data, *legend, w, h))),
+        FrameKind::Chart { kind, title, data, legend } => ops.extend(record(w, h, |c| super::chart::draw(c, *kind, title, data, *legend, &f.chart, w, h))),
+        FrameKind::Code { kind, content, ecc, quiet, fg, bg, text } => ops.extend(record(w, h, |c| code_draw(c, *kind, content, *ecc, *quiet, *fg, *bg, *text, w, h))),
+        FrameKind::Signature { name, title, email, hint } => ops.extend(record(w, h, |c| signature_draw(c, name, title, email, hint, w, h))),
+        FrameKind::Path { nodes, closed, fill, stroke, sw } => {
+            if let Some(p) = super::gfx::path_of(nodes, *closed, w, h) {
+                let (fill, stroke, sw) = (*fill, *stroke, *sw);
+                if *closed {
+                    if f.fill.is_set() {
+                        ops.extend(super::fill::fill_path_ops(&f.fill, &p, imgs));
+                    } else if fill >> 24 != 0 {
+                        ops.extend(record(w, h, |c| c.draw_path(&p, &Paint::fill(fill))));
+                    }
+                }
+                let col = if stroke >> 24 != 0 { stroke } else { INK };
+                if (stroke >> 24 != 0 || !*closed) && sw > 0.0 {
+                    let lw = sw.max(0.5);
+                    let dash = stroke_dash(f.line, lw);
+                    ops.extend(record(w, h, |c| c.draw_path(&p, &Paint { dash, ..Paint::stroke(col, lw, Cap::Round) })));
+                }
+            }
+        }
+        FrameKind::Clip { id } => {
+            if let Some((_, m)) = super::clipart::find(id) {
+                ops.extend(super::clipart::motif_ops(m, w, h));
+            } else {
+                rect_op(&mut ops, 0.0, 0.0, w, h, 0xFFE5E7EB);
+            }
+        }
         FrameKind::Fontwork { text, font, fill, stroke, curve } => {
             if let Some(p) = fontwork_path(text, font, *curve, w, h) {
                 let (fill, stroke) = (*fill, *stroke);
@@ -473,6 +516,100 @@ pub fn frame_ops(doc: &Doc, f: &Frame, w: f32, h: f32, imgs: &Images) -> Vec<VOp
     }
     borders_ops(&mut ops, &f.borders, w, h);
     ops
+}
+
+
+/// QR-Code oder Strichcode als Vektorgrafik in den Kasten (0,0)–(w,h).
+#[allow(clippy::too_many_arguments)]
+fn code_draw(c: &mut Canvas, kind: super::barcode::CodeKind, content: &str, ecc: super::qr::Ecc, quiet: bool, fg: u32, bg: u32, text: bool, w: f32, h: f32) {
+    let fg = if fg >> 24 == 0 { INK } else { fg };
+    let bg = if bg >> 24 == 0 { 0xFFFF_FFFF } else { bg };
+    let font = FontKey { fam: Family::Sans, bold: false, italic: false };
+    let rect = |c: &mut Canvas, x: f32, y: f32, rw: f32, rh: f32, col: u32| {
+        if let Some(r) = SkRect::from_xywh(x, y, rw, rh) {
+            c.draw_path(&PathBuilder::from_rect(r), &Paint::fill(col));
+        }
+    };
+    if bg >> 24 != 0 {
+        rect(c, 0.0, 0.0, w, h, bg);
+    }
+    if kind.is_qr() {
+        let Some(qr) = super::qr::encode(content.as_bytes(), ecc, 1) else {
+            put(c, "Zu viele Daten", font, (h / 8.0).clamp(6.0, 12.0), 2.0, h / 2.0, 0xFFB00020);
+            return;
+        };
+        let q = if quiet { 4.0 } else { 0.0 };
+        let n = qr.size as f32 + 2.0 * q;
+        let m = w.min(h) / n;
+        let (ox, oy) = ((w - m * n) / 2.0, (h - m * n) / 2.0);
+        let mut pb = PathBuilder::new();
+        for y in 0..qr.size {
+            for x in 0..qr.size {
+                if qr.get(x, y) {
+                    if let Some(r) = SkRect::from_xywh(ox + (x as f32 + q) * m, oy + (y as f32 + q) * m, m + 0.02, m + 0.02) {
+                        pb.push_rect(r);
+                    }
+                }
+            }
+        }
+        if let Some(p) = pb.finish() {
+            c.draw_path(&p, &Paint::fill(fg));
+        }
+        return;
+    }
+    let bars = match super::barcode::encode(kind, content) {
+        Ok(b) => b,
+        Err(e) => {
+            put(c, &e, font, (h / 6.0).clamp(6.0, 10.0), 2.0, h / 2.0, 0xFFB00020);
+            return;
+        }
+    };
+    let qz = if quiet { 10.0 } else { 0.0 };
+    let n = bars.modules.len() as f32 + 2.0 * qz;
+    let m = w / n;
+    let fs = (h * 0.16).clamp(5.0, 14.0);
+    let bar_h = if text && !bars.text.is_empty() { h - fs * 1.3 } else { h };
+    let mut pb = PathBuilder::new();
+    let mut i = 0;
+    while i < bars.modules.len() {
+        if bars.modules[i] {
+            let j = (i..bars.modules.len()).find(|&j| !bars.modules[j]).unwrap_or(bars.modules.len());
+            if let Some(r) = SkRect::from_xywh((qz + i as f32) * m, 0.0, (j - i) as f32 * m, bar_h.max(1.0)) {
+                pb.push_rect(r);
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    if let Some(p) = pb.finish() {
+        c.draw_path(&p, &Paint::fill(fg));
+    }
+    if text && !bars.text.is_empty() {
+        let tw = text_w(&bars.text, font, fs);
+        put(c, &bars.text, font, fs, ((w - tw) / 2.0).max(0.0), h - fs * 0.25, fg);
+    }
+}
+
+/// Signaturzeile: Kreuz, Linie, darunter Name, Titel und E-Mail; oben der Hinweis in Grau.
+fn signature_draw(c: &mut Canvas, name: &str, title: &str, email: &str, hint: &str, w: f32, h: f32) {
+    let font = FontKey { fam: Family::Sans, bold: false, italic: false };
+    let fs = (h / 7.0).clamp(7.0, 11.0);
+    let ly = h * 0.55;
+    if !hint.trim().is_empty() {
+        put(c, hint, FontKey { italic: true, ..font }, fs * 0.9, 2.0, fs, 0xFF6B7280);
+    }
+    put(c, "X", font, fs * 1.8, 2.0, ly - 3.0, INK);
+    if let Some(r) = SkRect::from_xywh(0.0, ly, w, 0.75) {
+        c.draw_path(&PathBuilder::from_rect(r), &Paint::fill(INK));
+    }
+    let mut y = ly + fs * 1.2;
+    for (i, t) in [name, title, email].into_iter().enumerate() {
+        if !t.trim().is_empty() && y < h + fs {
+            put(c, t, FontKey { bold: i == 0, ..font }, fs, 2.0, y, INK);
+            y += fs * 1.2;
+        }
+    }
 }
 
 /// Bild mit Zuschnitt und Spiegelung.
@@ -604,6 +741,7 @@ pub fn nice_ticks(lo: f32, hi: f32, n: usize) -> (f32, f32, f32) {
     ((lo / step).floor() * step, (hi / step).ceil() * step, step)
 }
 
+#[allow(dead_code)]
 fn tick_values(lo: f32, hi: f32, step: f32) -> Vec<f32> {
     let mut v = Vec::new();
     let mut i = 0;
@@ -618,6 +756,7 @@ fn tick_values(lo: f32, hi: f32, step: f32) -> Vec<f32> {
     v
 }
 
+#[allow(dead_code)]
 fn fmt_tick(v: f32, step: f32) -> String {
     let dec = (-(step.log10().floor())).max(0.0) as usize;
     let s = format!("{v:.dec$}");
@@ -635,197 +774,6 @@ pub fn chart_series(data: &[Vec<String>]) -> (Vec<String>, Vec<(String, Vec<f32>
         series.push((name, vals));
     }
     (labels, series)
-}
-
-fn chart(c: &mut Canvas, kind: ChartKind, title: &str, data: &[Vec<String>], legend: bool, w: f32, h: f32) {
-    let font = FontKey { fam: Family::Sans, bold: false, italic: false };
-    let bold = FontKey { bold: true, ..font };
-    let small = 8.0;
-    let (labels, series) = chart_series(data);
-    let mut top = 8.0;
-    if !title.trim().is_empty() {
-        let tw = text_w(title, bold, 12.0);
-        put(c, title, bold, 12.0, ((w - tw) / 2.0).max(2.0), 18.0, INK);
-        top = 28.0;
-    }
-    // Legende unten
-    let names: Vec<String> = if kind == ChartKind::Pie { labels.clone() } else { series.iter().map(|s| s.0.clone()).collect() };
-    let show_leg = legend && names.iter().any(|n| !n.trim().is_empty());
-    let leg_h = if show_leg { 18.0 } else { 0.0 };
-    if show_leg {
-        let total: f32 = names.iter().map(|n| text_w(n, font, small) + 22.0).sum();
-        let mut x = ((w - total) / 2.0).max(4.0);
-        for (i, n) in names.iter().enumerate() {
-            c.draw_rect(x, h - 13.0, x + 8.0, h - 5.0, &Paint::fill(SERIES[i % SERIES.len()]));
-            put(c, n, font, small, x + 11.0, h - 5.5, 0xFF4A4A55);
-            x += text_w(n, font, small) + 22.0;
-        }
-    }
-    let avail_bottom = h - 6.0 - leg_h;
-    if kind == ChartKind::Pie {
-        let vals: Vec<f32> = series.first().map(|s| s.1.iter().map(|v| v.max(0.0)).collect()).unwrap_or_default();
-        let sum: f32 = vals.iter().sum();
-        if sum <= 0.0 {
-            return;
-        }
-        let r = ((avail_bottom - top) / 2.0).min(w / 2.0 - 8.0).max(4.0);
-        let (cx, cy) = (w / 2.0, top + (avail_bottom - top) / 2.0);
-        let mut a0 = -90.0f32;
-        for (i, v) in vals.iter().enumerate() {
-            let sweep = v / sum * 360.0;
-            if sweep <= 0.0 {
-                continue;
-            }
-            let mut pb = PathBuilder::new();
-            if sweep >= 359.99 {
-                if let Some(rc) = SkRect::from_ltrb(cx - r, cy - r, cx + r, cy + r) {
-                    pb.push_oval(rc);
-                }
-            } else {
-                pb.move_to(cx, cy);
-                crate::canvas::arc_to(&mut pb, cx - r, cy - r, cx + r, cy + r, a0, sweep);
-                pb.close();
-            }
-            if let Some(p) = pb.finish() {
-                c.draw_path(&p, &Paint::fill(SERIES[i % SERIES.len()]));
-                c.draw_path(&p, &Paint::stroke(0xFFFFFFFF, 1.0, Cap::Round));
-            }
-            if v / sum > 0.07 {
-                let am = (a0 + sweep / 2.0).to_radians();
-                let s = format!("{:.0} %", v / sum * 100.0);
-                put(c, &s, bold, small + 1.0, cx + am.cos() * r * 0.64 - text_w(&s, bold, small + 1.0) / 2.0, cy + am.sin() * r * 0.64 + 3.0, 0xFFFFFFFF);
-            }
-            a0 += sweep;
-        }
-        return;
-    }
-    if series.is_empty() || labels.is_empty() && kind != ChartKind::Scatter {
-        return;
-    }
-    let all = || series.iter().flat_map(|s| s.1.iter().copied());
-    let (minv, maxv) = (all().fold(0.0f32, f32::min), all().fold(0.0f32, f32::max));
-    let (vlo, vhi, vstep) = nice_ticks(minv, maxv, 5);
-    let vticks = tick_values(vlo, vhi, vstep);
-    let vlab: Vec<String> = vticks.iter().map(|v| fmt_tick(*v, vstep)).collect();
-    let grid = |major: bool| Paint::stroke(if major { 0xFF9CA3AF } else { 0xFFE5E7EB }, 0.6, Cap::Butt);
-    let n = labels.len().max(1);
-    if kind == ChartKind::HBar {
-        let lw = labels.iter().map(|l| text_w(l, font, small)).fold(0.0, f32::max);
-        let (left, right) = (8.0 + lw + 4.0, w - 14.0);
-        let (pt, pb_) = (top + 2.0, avail_bottom - small - 6.0);
-        let (pw, ph) = ((right - left).max(4.0), (pb_ - pt).max(4.0));
-        let xp = |v: f32| left + pw * (v - vlo) / (vhi - vlo);
-        for (v, s) in vticks.iter().zip(&vlab) {
-            let x = xp(*v);
-            c.draw_line(x, pt, x, pb_, &grid(*v == 0.0));
-            put(c, s, font, small, x - text_w(s, font, small) / 2.0, pb_ + small + 2.0, 0xFF6B7280);
-        }
-        let slot = ph / n as f32;
-        let ns = series.len() as f32;
-        let bh = slot * 0.7 / ns;
-        for (i, l) in labels.iter().enumerate() {
-            put(c, l, font, small, left - 4.0 - text_w(l, font, small), pt + slot * (i as f32 + 0.5) + 3.0, 0xFF4A4A55);
-        }
-        for (si, (_, vals)) in series.iter().enumerate() {
-            for (i, v) in vals.iter().enumerate() {
-                let y = pt + slot * i as f32 + slot * 0.15 + bh * si as f32;
-                c.draw_rect(xp(0.0).min(xp(*v)), y, xp(0.0).max(xp(*v)), y + bh * 0.92, &Paint::fill(SERIES[si % SERIES.len()]));
-            }
-        }
-        return;
-    }
-    let lw = vlab.iter().map(|l| text_w(l, font, small)).fold(0.0, f32::max);
-    let (left, right) = (8.0 + lw + 4.0, w - 10.0);
-    let (pt, pb_) = (top + 2.0, avail_bottom - small - 6.0);
-    let (pw, ph) = ((right - left).max(4.0), (pb_ - pt).max(4.0));
-    let yp = |v: f32| pb_ - ph * (v - vlo) / (vhi - vlo);
-    for (v, s) in vticks.iter().zip(&vlab) {
-        let y = yp(*v);
-        c.draw_line(left, y, right, y, &grid(*v == 0.0));
-        put(c, s, font, small, left - 4.0 - text_w(s, font, small), y + 3.0, 0xFF6B7280);
-    }
-    let slot = pw / n as f32;
-    let color = |si: usize| SERIES[si % SERIES.len()];
-    match kind {
-        ChartKind::Scatter => {
-            let xs: Vec<f32> = {
-                let parsed: Vec<Option<f32>> = labels.iter().map(|l| l.trim().replace(',', ".").parse::<f32>().ok().filter(|x| x.is_finite())).collect();
-                if parsed.iter().all(Option::is_some) { parsed.into_iter().flatten().collect() } else { (1..=labels.len()).map(|i| i as f32).collect() }
-            };
-            let (xmin, xmax) = (xs.iter().copied().fold(f32::MAX, f32::min), xs.iter().copied().fold(f32::MIN, f32::max));
-            let (xlo, xhi, xstep) = if xs.is_empty() { (0.0, 1.0, 0.2) } else { nice_ticks(xmin.min(0.0).max(xmin - (xmax - xmin).abs()), xmax, 5) };
-            let xp = |v: f32| left + pw * (v - xlo) / (xhi - xlo);
-            for v in tick_values(xlo, xhi, xstep) {
-                let s = fmt_tick(v, xstep);
-                put(c, &s, font, small, xp(v) - text_w(&s, font, small) / 2.0, pb_ + small + 2.0, 0xFF4A4A55);
-            }
-            for (si, (_, vals)) in series.iter().enumerate() {
-                for (x, v) in xs.iter().zip(vals) {
-                    c.draw_circle(xp(*x), yp(*v), 3.0, &Paint::fill(color(si)));
-                }
-            }
-            if xs.is_empty() {
-                c.draw_line(left, pb_, right, pb_, &grid(true));
-            }
-        }
-        _ => {
-            for (i, l) in labels.iter().enumerate() {
-                let tw = text_w(l, font, small);
-                put(c, l, font, small, left + slot * (i as f32 + 0.5) - tw / 2.0, pb_ + small + 2.0, 0xFF4A4A55);
-            }
-            match kind {
-                ChartKind::Bar => {
-                    let bw = slot * 0.7 / series.len() as f32;
-                    for (si, (_, vals)) in series.iter().enumerate() {
-                        for (i, v) in vals.iter().enumerate() {
-                            let x = left + slot * i as f32 + slot * 0.15 + bw * si as f32;
-                            c.draw_rect(x, yp(*v).min(yp(0.0)), x + bw * 0.92, yp(*v).max(yp(0.0)), &Paint::fill(color(si)));
-                        }
-                    }
-                }
-                ChartKind::Line | ChartKind::Area => {
-                    for (si, (_, vals)) in series.iter().enumerate() {
-                        let pts: Vec<(f32, f32)> = vals.iter().enumerate().map(|(i, v)| (left + slot * (i as f32 + 0.5), yp(*v))).collect();
-                        if pts.is_empty() {
-                            continue;
-                        }
-                        if kind == ChartKind::Area {
-                            let mut pb = PathBuilder::new();
-                            pb.move_to(pts[0].0, yp(0.0));
-                            for (x, y) in &pts {
-                                pb.line_to(*x, *y);
-                            }
-                            pb.line_to(pts[pts.len() - 1].0, yp(0.0));
-                            pb.close();
-                            if let Some(p) = pb.finish() {
-                                c.draw_path(&p, &Paint::fill((color(si) & 0x00FF_FFFF) | 0x99000000));
-                            }
-                        }
-                        let mut pb = PathBuilder::new();
-                        for (i, (x, y)) in pts.iter().enumerate() {
-                            if i == 0 {
-                                pb.move_to(*x, *y);
-                            } else {
-                                pb.line_to(*x, *y);
-                            }
-                        }
-                        if pts.len() == 1 {
-                            pb.line_to(pts[0].0 + 0.01, pts[0].1);
-                        }
-                        if let Some(p) = pb.finish() {
-                            c.draw_path(&p, &Paint::stroke(color(si), 1.8, Cap::Round));
-                        }
-                        if kind == ChartKind::Line {
-                            for (x, y) in &pts {
-                                c.draw_circle(*x, *y, 2.2, &Paint::fill(color(si)));
-                            }
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
 }
 
 // ---------------------------------------------------------------- Raster

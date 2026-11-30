@@ -282,6 +282,7 @@ impl<'a> Rd<'a> {
         if let Some(sn) = at(n, "style-name") {
             let ch = self.chain("section", sn, "section-properties");
             s.bg = ch.g("background-color").and_then(color).unwrap_or(0);
+            s.fill = fill_from(ch.g("ow-fill"));
             s.indent_l = ch.gl("margin-left").unwrap_or(0.0);
             s.indent_r = ch.gl("margin-right").unwrap_or(0.0);
             if let Some(c) = ch.child("columns") {
@@ -290,6 +291,11 @@ impl<'a> Rd<'a> {
             if ch.g("editable") == Some("false") && at(n, "protected").is_none() {
                 s.protect = true;
             }
+            s.dir = match ch.g("writing-mode") {
+                Some("rl-tb" | "rl") => TextDir::Rtl,
+                Some("lr-tb" | "lr") => TextDir::Ltr,
+                _ => TextDir::Inherit,
+            };
         }
         let id = self.doc.id();
         self.doc.sections.insert(id, s);
@@ -343,6 +349,17 @@ impl<'a> Rd<'a> {
             for tpl in s.children().filter(|c| c.is_element() && ln(*c).ends_with("-entry-template")) {
                 use crate::ownwrite::index::{default_structure, structure_text, Token};
                 let lvl = at_u::<usize>(tpl, "outline-level").unwrap_or(1).clamp(1, 10);
+                // eigene Absatzvorlage der Ebene (nicht die Standardvorlagen „… Verzeichnis N“)
+                if let Some(sn) = at(tpl, "style-name") {
+                    let name = self.map_style(Fam::Para, "paragraph", sn);
+                    let std = name.rsplit_once(' ').is_some_and(|(a, n)| a.to_lowercase().ends_with("verzeichnis") && n.parse::<u8>().is_ok());
+                    if !std && !name.is_empty() {
+                        while def.level_styles.len() < lvl {
+                            def.level_styles.push(String::new());
+                        }
+                        def.level_styles[lvl - 1] = name;
+                    }
+                }
                 let toks: Vec<Token> = tpl
                     .children()
                     .filter(|c| c.is_element())
@@ -365,6 +382,15 @@ impl<'a> Rd<'a> {
                 }
             }
             def.case_sensitive = at(s, "ignore-case") == Some("false");
+            if let Some(o) = at(s, "index-opts") {
+                let b: Vec<u8> = o.bytes().map(|c| c.wrapping_sub(b'0')).collect();
+                if b.len() == 4 {
+                    def.no_merge = b[0] == 1;
+                    def.pages_ff = b[1] == 1;
+                    def.key_case = b[2].min(2);
+                    def.keys_as_entries = b[3] == 1;
+                }
+            }
             if kind == IndexKind::Objects {
                 def.objects = [at(s, "use-math-objects") == Some("true"), at(s, "use-chart-objects") == Some("true"), at(s, "use-draw-objects") == Some("true")];
             }
@@ -377,6 +403,7 @@ impl<'a> Rd<'a> {
         if let Some(sn) = at(n, "style-name") {
             let ch = self.chain("section", sn, "section-properties");
             sec.bg = ch.g("background-color").and_then(color).unwrap_or(0);
+            sec.fill = fill_from(ch.g("ow-fill"));
             if let Some(c) = ch.child("columns") {
                 sec.cols = columns(c);
             }
@@ -761,12 +788,31 @@ impl<'a> Rd<'a> {
         pb.inline(Inline::Note(id), &m);
     }
 
+    /// Absatz eines Kommentars als Text mit Marken (`[b]`, `[i]`, `[u]`): Fett, Kursiv und Unterstrichen bleiben erhalten.
+    fn markup(&mut self, p: N<'a>) -> String {
+        let mut sub = Pb::new();
+        self.inline_children(p, &Attr::default(), &mut sub);
+        let spans: Vec<crate::ownwrite::richtext::Span> = sub
+            .runs
+            .iter()
+            .filter(|r| r.a.inl.is_none())
+            .map(|r| crate::ownwrite::richtext::Span {
+                text: r.t.clone(),
+                bold: r.a.p.bold == Some(true),
+                italic: r.a.p.italic == Some(true),
+                underline: r.a.p.underline.is_some_and(|u| u != crate::ownwrite::LineKind::None),
+            })
+            .collect();
+        crate::ownwrite::richtext::join(&spans)
+    }
+
     fn annotation(&mut self, n: N<'a>, a: &Attr, pb: &mut Pb) {
         let name = at(n, "name").unwrap_or("").to_string();
         let txt = |t: &str| child(n, t).map(|x| x.text().unwrap_or("").trim().to_string()).unwrap_or_default();
         let author = txt("creator");
         let time = iso_in(&txt("date"));
-        let text = n.children().filter(|c| c.is_element() && matches!(ln(*c), "p" | "h")).map(|p| self.plain(p)).collect::<Vec<_>>().join("\n");
+        let paras: Vec<N<'a>> = n.children().filter(|c| c.is_element() && matches!(ln(*c), "p" | "h")).collect();
+        let text = paras.into_iter().map(|p| self.markup(p)).collect::<Vec<_>>().join("\n");
         if let Some(parent) = at(n, "parent").and_then(|p| self.ann_by_name.get(p)).copied() {
             if let Some(c) = self.doc.comments.get_mut(parent) {
                 c.replies.push(Reply { author, time, text });
@@ -852,6 +898,7 @@ impl<'a> Rd<'a> {
     fn ref_show(f: Option<&str>) -> RefShow {
         match f {
             Some("page") => RefShow::Page,
+            Some("page-style") => RefShow::PageStyle,
             Some("value") | Some("number") | Some("number-no-context") | Some("number-all-superior") | Some("chapter") => RefShow::Number,
             Some("category-and-value") => RefShow::Label,
             Some("caption") => RefShow::Caption,
@@ -1207,6 +1254,7 @@ impl<'a> Rd<'a> {
         let cp = self.chain("table-cell", sn, "table-cell-properties");
         let mut p = CellProps::default();
         p.bg = cp.g("background-color").and_then(color).unwrap_or(0);
+        p.fill = fill_from(cp.g("ow-fill"));
         let b = borders(&cp).unwrap_or_default();
         p.l = b.l;
         p.r = b.r;
@@ -1228,6 +1276,11 @@ impl<'a> Rd<'a> {
                 p.rot = a;
             }
         }
+        p.dir = match cp.g("writing-mode") {
+            Some("rl-tb" | "rl") => TextDir::Rtl,
+            Some("lr-tb" | "lr") => TextDir::Ltr,
+            _ => TextDir::Inherit,
+        };
         if let Some(code) = at(c, "numfmt") {
             p.numfmt = crate::ownwrite::numfmt::NumFmt::from_code(code);
         }
@@ -1250,6 +1303,13 @@ impl<'a> Rd<'a> {
             Some("dynamic") => f.wrap = Wrap::Optimal,
             Some("run-through") => f.wrap = Wrap::Through,
             _ => {}
+        }
+        if g.g("wrap-contour") == Some("true") {
+            f.contour = true;
+            f.contour_outside = g.g("wrap-contour-mode") == Some("outside");
+        }
+        if matches!(g.g("writing-mode"), Some("tb-rl" | "tb")) {
+            f.vertical = true;
         }
         match g.g("run-through") {
             Some("background") => {
@@ -1322,6 +1382,7 @@ impl<'a> Rd<'a> {
             _ => None,
         };
         f.wrap_first = g.g("wrap-first") == Some("true");
+        f.style = g.g("frame-style").unwrap_or("").to_string();
         f.group = g.g("group").and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0);
         f.line = match g.g("line-style") {
             Some("dashed") => StrokeStyle::Dashed,
@@ -1364,6 +1425,9 @@ impl<'a> Rd<'a> {
         f.alt = child(n, "desc").map(|t| t.text().unwrap_or("").to_string()).unwrap_or_default();
         f.link = self.cur_link.clone();
         f.keep_ratio = at(n, "keep-ratio") == Some("true");
+        f.fill = at(n, "frame-fill").and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
+        f.chart = at(n, "chart-opts").and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
+        f.adj = at(n, "shape-adj").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite());
         // Größe
         let mut x = at_len(n, "x");
         let mut y = at_len(n, "y");
@@ -1458,10 +1522,13 @@ impl<'a> Rd<'a> {
                             ShapeKindName("rect").kind()
                         }
                     }
-                    "custom-shape" => child(n, "enhanced-geometry").and_then(|e| at(e, "type")).map(|t| shape_of(t).kind()).unwrap_or_default(),
+                    "custom-shape" => child(n, "enhanced-geometry").and_then(|e| at(e, "type")).map(super::rprops::shape_kind_of).unwrap_or_default(),
                     _ => ShapeKindName("rect").kind(),
                 };
-                let shape = at(n, "shape").and_then(|s| serde_json::from_value::<ShapeKind>(serde_json::Value::String(s.to_string())).ok()).unwrap_or(shape);
+                let shape = at(n, "shape").and_then(|s| match s.strip_prefix("std:") {
+                    Some(id) => crate::ownwrite::shapes::StdShape::by_id(id).map(ShapeKind::Std),
+                    None => serde_json::from_value::<ShapeKind>(serde_json::Value::String(s.to_string())).ok(),
+                }).unwrap_or(shape);
                 let fill = match g.g("fill") {
                     Some("none") => 0,
                     _ => g.g("fill-color").and_then(color).unwrap_or(if g.g("fill").is_none() && shape != ShapeKind::Line { 0xFF729FCF } else { 0 }),
@@ -1478,9 +1545,35 @@ impl<'a> Rd<'a> {
             }
         };
         f.kind = kind;
+        if !matches!(f.kind, FrameKind::Text { .. }) {
+            f.vertical = false;
+        }
+        // eigene Kontur (Punkte im viewBox → Anteile)
+        if let Some(cp) = child(n, "contour-polygon") {
+            let vb: Vec<f32> = at(cp, "viewBox").unwrap_or("").split_whitespace().filter_map(|v| v.parse().ok()).collect();
+            if vb.len() == 4 && vb[2] > 0.0 && vb[3] > 0.0 {
+                let mut pts = Vec::new();
+                for pr in at(cp, "points").unwrap_or("").split_whitespace().take(2000) {
+                    let mut it = pr.split(',').filter_map(|v| v.trim().parse::<f32>().ok());
+                    if let (Some(x), Some(y)) = (it.next(), it.next()) {
+                        if x.is_finite() && y.is_finite() {
+                            pts.push(((x - vb[0]) / vb[2]).clamp(-1.0, 2.0));
+                            pts.push(((y - vb[1]) / vb[3]).clamp(-1.0, 2.0));
+                        }
+                    }
+                }
+                if pts.len() >= 6 {
+                    f.contour_pts = pts;
+                }
+            }
+        }
+        let next = tb.and_then(|t| at(t, "chain-next-name")).filter(|x| !x.is_empty()).map(str::to_string);
         let id = self.doc.id();
         let anchor = f.anchor;
         self.doc.frames.insert(id, f);
+        if let Some(nx) = next {
+            self.chains.push((id, nx));
+        }
         Some((id, anchor))
     }
 
@@ -1518,7 +1611,7 @@ impl<'a> Rd<'a> {
         }
         let mirror = g.g("mirror").unwrap_or("");
         let fx = g.g("image-fx").and_then(|j| serde_json::from_str::<ImageFx>(j).ok()).unwrap_or_default();
-        Some(FrameKind::Image(Image { file, crop, nat_w: nw, nat_h: nh, flip_h: mirror.contains("horizontal"), flip_v: mirror.contains("vertical"), fx, ..Default::default() }))
+        Some(FrameKind::Image(Image { file, crop, nat_w: nw, nat_h: nh, flip_h: mirror.contains("horizontal"), flip_v: mirror.contains("vertical"), fx, map: g.g("image-map").and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default(), src: g.g("image-src").unwrap_or("").to_string() }))
     }
 
     fn add_image(&mut self, b: Vec<u8>, key: &str) -> Option<String> {

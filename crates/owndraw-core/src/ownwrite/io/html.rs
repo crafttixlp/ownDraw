@@ -1244,7 +1244,11 @@ fn parse_css(css: &str, rules: &mut Vec<Rule>, page: &mut Vec<(String, String)>)
         let prelude = prelude.rsplit(';').next().unwrap_or(prelude).trim();
         if prelude.starts_with('@') {
             if prelude.starts_with("@page") {
-                page.extend(split_decls(body));
+                // benannte Abschnittsseiten (`@page ow-sec2`, aus .doc-Abschnitten): Schlüssel „name|eigenschaft“
+                match prelude["@page".len()..].trim().strip_prefix("ow-sec") {
+                    Some(n) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => page.extend(split_decls(body).into_iter().map(|(k, v)| (format!("ow-sec{n}|{k}"), v))),
+                    _ => page.extend(split_decls(body)),
+                }
             }
             continue;
         }
@@ -2054,13 +2058,16 @@ struct Imp {
     page_decls: Vec<(String, String)>,
     header: Option<u32>,
     footer: Option<u32>,
+    /// Name der Abschnittsseite (`data-page`) der gerade gelesenen Kopf-/Fußzeile und die fertigen Zuordnungen (Name, Kopfzeile?, Geschichte).
+    hf_name: Option<String>,
+    sec_hf: Vec<(String, bool, u32)>,
     just_pre: bool,
     meta: Vec<(String, String)>,
 }
 
 impl Imp {
     fn new(full: bool) -> Imp {
-        Imp { b: Build::new(), rules: Vec::new(), full, stack: Vec::new(), ctxs: vec![Ctx::new(CK::Body, 0, BODY)], tables: Vec::new(), skip: 0, cap_skip: 0, skip_buf: String::new(), in_head: false, capture_title: false, title_buf: String::new(), pushed: 0, note_keys: HashMap::new(), page_decls: Vec::new(), header: None, footer: None, just_pre: false, meta: Vec::new() }
+        Imp { b: Build::new(), rules: Vec::new(), full, stack: Vec::new(), ctxs: vec![Ctx::new(CK::Body, 0, BODY)], tables: Vec::new(), skip: 0, cap_skip: 0, skip_buf: String::new(), in_head: false, capture_title: false, title_buf: String::new(), pushed: 0, note_keys: HashMap::new(), page_decls: Vec::new(), header: None, footer: None, hf_name: None, sec_hf: Vec::new(), just_pre: false, meta: Vec::new() }
     }
 
     fn attr_now(&self) -> Attr {
@@ -2835,6 +2842,7 @@ impl Imp {
                 let kind = if name == "header" { CK::Header } else { CK::Footer };
                 let style = if name == "header" { "Kopfzeile" } else { "Fußzeile" };
                 let story = self.b.doc.new_story(style);
+                self.hf_name = attr(attrs, "data-page").filter(|n| n.starts_with("ow-sec")).map(str::to_string);
                 e.pstyle = Some(style.into());
                 e.ctx = true;
                 let base = self.stack.len();
@@ -2993,9 +3001,11 @@ impl Imp {
                 let mut story = Story { blocks };
                 story.fix();
                 self.b.doc.stories.insert(c.story, story);
-                match c.kind {
-                    CK::Header => self.header = Some(c.story),
-                    CK::Footer => self.footer = Some(c.story),
+                match (c.kind, self.hf_name.take()) {
+                    (CK::Header, Some(n)) => self.sec_hf.push((n, true, c.story)),
+                    (CK::Footer, Some(n)) => self.sec_hf.push((n, false, c.story)),
+                    (CK::Header, None) => self.header = Some(c.story),
+                    (CK::Footer, None) => self.footer = Some(c.story),
                     _ => {}
                 }
             }
@@ -3183,7 +3193,9 @@ impl Imp {
             }
         }
         if self.full {
-            let decls = std::mem::take(&mut self.page_decls);
+            let mut decls = std::mem::take(&mut self.page_decls);
+            let named: Vec<(String, String)> = decls.iter().filter(|(k, _)| k.contains('|')).cloned().collect();
+            decls.retain(|(k, _)| !k.contains('|'));
             let hdr = self.header;
             let ftr = self.footer;
             if let Some(ps) = self.b.doc.styles.page_style_mut("Standard") {
@@ -3195,6 +3207,27 @@ impl Imp {
                 if let Some(s) = ftr {
                     ps.p.footer.on = true;
                     ps.p.footer.story = s;
+                }
+            }
+            // Abschnittsseiten: eigene Seitenvorlagen „Abschnitt N“ mit eigenem Format und eigenen Kopf-/Fußzeilen
+            let mut names: Vec<String> = Vec::new();
+            for (k, _) in &named {
+                let n = k.split('|').next().unwrap_or("").to_string();
+                if !names.contains(&n) {
+                    names.push(n);
+                }
+            }
+            let base = self.b.doc.styles.page_style("Standard").map(|ps| ps.p.clone());
+            if let Some(base) = base {
+                for n in names {
+                    let mut p = base.clone();
+                    let d: Vec<(String, String)> = named.iter().filter_map(|(k, v)| k.strip_prefix(&format!("{n}|")).map(|k| (k.to_string(), v.clone()))).collect();
+                    apply_page(&mut p, &d);
+                    let find = |hdr: bool| self.sec_hf.iter().find(|(m, h, _)| *m == n && *h == hdr).map(|x| x.2);
+                    (p.header.on, p.header.story) = find(true).map_or((false, 0), |s| (true, s));
+                    (p.footer.on, p.footer.story) = find(false).map_or((false, 0), |s| (true, s));
+                    let name = format!("Abschnitt {}", n.trim_start_matches("ow-sec"));
+                    self.b.doc.styles.page.push(crate::ownwrite::style::PageStyle { name, next: String::new(), p, user: true, hidden: false });
                 }
             }
         }

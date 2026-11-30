@@ -744,3 +744,40 @@ fn schriftgrafik_wird_als_wordart_geschrieben_und_gelesen() {
         assert!((c2 - curve).abs() < 0.01, "Krümmung {curve} -> {c2}");
     }
 }
+
+#[test]
+fn verankerte_formel_wird_als_omath_im_textfeld_geschrieben_und_gelesen() {
+    let doc = doc_with_frame(Frame { kind: FrameKind::Formula { src: "\\frac{a+b}{2}".into() }, w: 80.0, h: 30.0, anchor: Anchor::Para, ..Default::default() });
+    let bytes = export(&doc, &Images::new()).unwrap();
+    let parts = zip_parts(&bytes);
+    let xml = String::from_utf8(parts["word/document.xml"].clone()).unwrap();
+    assert!(xml.contains("<m:oMathPara>") && xml.contains("<wp:anchor"), "kein natives OMML im Anker");
+    assert!(!parts.keys().any(|k| k.starts_with("word/media/")), "Bild statt OMML");
+    roxmltree::Document::parse(&xml).unwrap();
+    let (back, _) = import(&bytes).unwrap();
+    assert!(back.frames.values().any(|f| matches!(&f.kind, FrameKind::Formula { src } if src.contains("frac"))), "Formel nicht zurückgelesen");
+}
+
+#[test]
+fn zeichenrahmen_schatten_rundlauf_in_docx_und_odt() {
+    let mut d = Doc::new();
+    let mut r = plain("Rahmen mit Schatten");
+    r.a.p.char_border = Some(Border::solid(1.0, 0xFF336699));
+    r.a.p.char_border_pad = Some(2.0);
+    r.a.p.char_border_shadow = Some(3.0);
+    r.a.p.char_border_shadow_color = Some(0xFF778899);
+    d.stories.insert(BODY, Story { blocks: vec![Block::para(Para { style: "Standard".into(), runs: vec![r], ..Default::default() })] });
+    d.repair();
+    let (back, _) = import(&export(&d, &Images::new()).unwrap()).unwrap();
+    let p = &all_paras(&back)[0].runs[0].a.p;
+    assert!(p.char_border_shadow.is_some_and(|s| s > 0.0), "Schatten fehlt");
+    assert_eq!(p.char_border_shadow_color, Some(0xFF336699), "Word-Schatten hat die Rahmenfarbe");
+    // ohne Schatten bleibt er aus
+    d.story_mut(BODY).blocks.iter_mut().for_each(|b| {
+        if let Block::Para(p) = b {
+            std::sync::Arc::make_mut(p).runs[0].a.p.char_border_shadow = None;
+        }
+    });
+    let (back, _) = import(&export(&d, &Images::new()).unwrap()).unwrap();
+    assert!(all_paras(&back)[0].runs[0].a.p.char_border_shadow.is_none());
+}

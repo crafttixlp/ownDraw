@@ -1637,8 +1637,8 @@ impl<'a> W<'a> {
             st.push_str(&if inner.is_empty() { format!("<style:style{at}/>") } else { format!("<style:style{at}>{inner}</style:style>") });
         }
         for s in &doc.styles.frame {
-            let mut f = Frame { anchor: s.anchor, wrap: s.wrap, halign: s.halign, valign: s.valign, margin: s.margin, borders: s.borders, bg: s.bg, ..Frame::default() };
-            f.opacity = 255;
+            let mut f = Frame { anchor: s.anchor, wrap: s.wrap, halign: s.halign, valign: s.valign, margin: s.margin, borders: s.borders, bg: if s.fill.is_set() { s.fill.approx() } else { s.bg }, ..Frame::default() };
+            f.opacity = s.opacity();
             let g = self.graphic_attrs(&f, None);
             let anchor = match s.anchor {
                 Anchor::AsChar => "as-char",
@@ -1654,6 +1654,12 @@ impl<'a> W<'a> {
             }
             if s.hidden {
                 ext.push_str(" od:frame-hidden=\"true\"");
+            }
+            if s.fill.is_set() {
+                ext.push_str(&fill_attr(&s.fill).replace("od:ow-fill", "od:frame-fill"));
+            }
+            if !s.w_mode.is_keep() || !s.h_mode.is_keep() {
+                ext.push_str(&a("od:frame-size", &format!("{}:{};{}:{}", s.w_mode.code(), num(s.w, 2), s.h_mode.code(), num(s.h, 2))));
             }
             st.push_str(&format!("<style:style style:name=\"{}\"{} style:family=\"graphic\" style:parent-style-name=\"Graphics\"{ext}><style:graphic-properties text:anchor-type=\"{anchor}\"{g}/></style:style>", odf_name(Fam::Frame, &s.name), display_attr(Fam::Frame, &s.name)));
         }

@@ -292,6 +292,10 @@ pub fn char_attrs(c: &CharProps, f: &mut Fonts) -> String {
         if let Some(p) = c.char_border_pad {
             o.push_str(&a("fo:padding", &pts(p)));
         }
+        if let Some(sh) = c.char_border_shadow.filter(|s| *s > 0.0) {
+            // Erweiterung (kein ODF-Attribut für Zeichen): Versatz und Farbe des Rahmenschattens
+            o.push_str(&a("od:char-border-shadow", &format!("{} {}", hex(c.char_border_shadow_color.unwrap_or(0xFF808080)), pts(sh))));
+        }
     }
     if let Some(t) = c.transparency.filter(|t| *t > 0.0) {
         // Erweiterung (kein ODF-Attribut): bleibt in OwnWrite-Dateien erhalten

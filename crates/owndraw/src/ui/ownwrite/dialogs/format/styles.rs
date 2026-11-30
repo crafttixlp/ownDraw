@@ -8,7 +8,7 @@ use crate::app::Shared;
 use crate::style::{c, fs, pal, sp};
 use crate::ui::ownwrite::widgets::{self, Done};
 use crate::ui::ownwrite::{Cmd, Dialog, Writer};
-use owndraw_core::ownwrite::style::{CondCtx, StyleCat, StyleCond, FS_ALL, FS_ANCHOR, FS_BG, FS_BORDERS, FS_HALIGN, FS_MARGIN, FS_POS, FS_VALIGN, FS_WRAP};
+use owndraw_core::ownwrite::style::{SizeMode, CondCtx, StyleCat, StyleCond, FS_ALL, FS_ANCHOR, FS_BG, FS_BORDERS, FS_HALIGN, FS_MARGIN, FS_FILL, FS_POS, FS_SIZE, FS_TRANS, FS_VALIGN, FS_WRAP};
 use owndraw_core::ownwrite::styleops::{self, StyleKind};
 use owndraw_core::ownwrite::{Anchor, CharFmt, CharProps, HAlign, ListLevel, ParaFmt, ParaProps, VAlignF, Wrap};
 
@@ -197,7 +197,8 @@ impl StyleDlg {
             }
             StyleKind::Char => t.extend(CHAR_TABS),
             StyleKind::List => t.extend(["Position", "Anpassen"]),
-            StyleKind::Frame | StyleKind::Table => t.push("Aussehen"),
+            StyleKind::Frame => t.extend(["Aussehen", "Fläche", "Größe"]),
+            StyleKind::Table => t.push("Aussehen"),
             StyleKind::Page => {}
         }
         t
@@ -287,6 +288,88 @@ impl StyleDlg {
         });
     }
 
+    /// Wert der Basisvorlage zeigen, wenn die Vorlage den Wert nicht selbst festlegt; Rückgabe: ob die Vorlage verknüpft ist.
+    fn frame_inherit(&mut self, w: &Writer, bit: u16) -> bool {
+        let linked = !self.frame.parent.is_empty();
+        if linked && self.frame.own & bit == 0 {
+            if let Some(b) = w.d.styles.frame_style_resolved(&self.frame.parent) {
+                let f = &mut self.frame;
+                match bit {
+                    FS_BG => {
+                        f.bg = b.bg;
+                        f.fill = b.fill.clone();
+                        f.transparency = b.transparency;
+                    }
+                    _ => (f.w_mode, f.w, f.h_mode, f.h) = (b.w_mode, b.w, b.h_mode, b.h),
+                }
+            }
+        }
+        linked
+    }
+
+    fn frame_own_box(&mut self, ui: &mut egui::Ui, linked: bool, bit: u16) {
+        if linked {
+            let mut on = self.frame.own & bit != 0;
+            if widgets::check(ui, &mut on, "Eigener Wert") {
+                if on {
+                    self.frame.own |= bit;
+                } else {
+                    self.frame.own &= !bit;
+                }
+            }
+        }
+    }
+
+    /// Karte „Fläche“ der Rahmenvorlagen: Füllung (einfarbig, Verlauf, Bild, Muster, Schraffur) und Transparenz.
+    fn frame_fill(&mut self, ui: &mut egui::Ui, w: &Writer) {
+        let linked = self.frame_inherit(w, FS_BG);
+        widgets::group(ui, "Fläche", |ui| {
+            self.frame_own_box(ui, linked, FS_BG);
+            // Füllung und Transparenz gehören zusammen: ein gemeinsamer Haken
+            if self.frame.own & FS_BG != 0 {
+                self.frame.own |= FS_FILL | FS_TRANS;
+            } else {
+                self.frame.own &= !(FS_FILL | FS_TRANS);
+            }
+            let on = !linked || self.frame.own & FS_BG != 0;
+            ui.add_enabled_ui(on, |ui| {
+                let f = &mut self.frame;
+                widgets::fill_field(ui, "sd-ffill", &mut f.bg, &mut f.fill);
+                widgets::row(ui, "Transparenz", |ui| {
+                    let mut t = f.transparency as f32;
+                    if widgets::num(ui, &mut t, 0.0..=100.0, 1.0, 0, " %").changed() {
+                        f.transparency = t.round().clamp(0.0, 100.0) as u8;
+                    }
+                });
+            });
+        });
+    }
+
+    /// Karte „Größe“ der Rahmenvorlagen: Breite und Höhe absolut, relativ zum Textbereich oder (Höhe) automatisch.
+    fn frame_size(&mut self, ui: &mut egui::Ui, w: &Writer) {
+        let linked = self.frame_inherit(w, FS_SIZE);
+        widgets::group(ui, "Größe", |ui| {
+            self.frame_own_box(ui, linked, FS_SIZE);
+            let on = !linked || self.frame.own & FS_SIZE != 0;
+            ui.add_enabled_ui(on, |ui| {
+                let f = &mut self.frame;
+                let modes = [(SizeMode::Keep, "Unverändert"), (SizeMode::Abs, "Absolut"), (SizeMode::Rel, "Relativ")];
+                widgets::row(ui, "Breite", |ui| widgets::combo(ui, "sd-fwm", &mut f.w_mode, &modes));
+                if matches!(f.w_mode, SizeMode::Abs | SizeMode::Rel) {
+                    let rel = f.w_mode == SizeMode::Rel;
+                    widgets::row(ui, if rel { "Breite in % des Textbereichs" } else { "Breite" }, |ui| if rel { widgets::num(ui, &mut f.w, 1.0..=1000.0, 1.0, 0, " %").changed() } else { widgets::len(ui, &mut f.w, 1.0..=5000.0).changed() });
+                }
+                let hmodes = [(SizeMode::Keep, "Unverändert"), (SizeMode::Abs, "Absolut"), (SizeMode::Rel, "Relativ"), (SizeMode::Auto, "Automatisch (nach Inhalt)")];
+                widgets::row(ui, "Höhe", |ui| widgets::combo(ui, "sd-fhm", &mut f.h_mode, &hmodes));
+                if matches!(f.h_mode, SizeMode::Abs | SizeMode::Rel) {
+                    let rel = f.h_mode == SizeMode::Rel;
+                    widgets::row(ui, if rel { "Höhe in % des Textbereichs" } else { "Höhe" }, |ui| if rel { widgets::num(ui, &mut f.h, 1.0..=1000.0, 1.0, 0, " %").changed() } else { widgets::len(ui, &mut f.h, 1.0..=5000.0).changed() });
+                }
+            });
+            widgets::hint(ui, "Die Größe gilt beim Anwenden der Vorlage auf einen Rahmen. „Unverändert“ lässt die Größe des Rahmens, wie sie ist.");
+        });
+    }
+
     /// Karte „Aussehen“ der Rahmen- und Tabellenvorlagen.
     fn look(&mut self, ui: &mut egui::Ui, w: &Writer) {
         if self.kind == StyleKind::Frame {
@@ -336,6 +419,15 @@ impl StyleDlg {
                 if o & FS_BG == 0 {
                     f.bg = b.bg;
                 }
+                if o & FS_FILL == 0 {
+                    f.fill = b.fill.clone();
+                }
+                if o & FS_TRANS == 0 {
+                    f.transparency = b.transparency;
+                }
+                if o & FS_SIZE == 0 {
+                    (f.w_mode, f.w, f.h_mode, f.h) = (b.w_mode, b.w, b.h_mode, b.h);
+                }
             }
             let own_box = |ui: &mut egui::Ui, own: &mut u16, bit: u16| {
                 if linked {
@@ -381,10 +473,6 @@ impl StyleDlg {
                 own_box(ui, &mut own_edit, FS_WRAP);
                 ui.add_enabled_ui(enabled(FS_WRAP), |ui| {
                     widgets::row(ui, "Textumlauf", |ui| widgets::combo(ui, "sd-wrap", &mut self.frame.wrap, &[(Wrap::None, "Kein"), (Wrap::Before, "Davor"), (Wrap::After, "Dahinter"), (Wrap::Parallel, "Parallel"), (Wrap::Optimal, "Dynamisch"), (Wrap::Through, "Durchlauf")]));
-                });
-                own_box(ui, &mut own_edit, FS_BG);
-                ui.add_enabled_ui(enabled(FS_BG), |ui| {
-                    widgets::row(ui, "Füllung", |ui| super::color0(ui, "sd-fbg", &mut self.frame.bg, "Keine"));
                 });
                 own_box(ui, &mut own_edit, FS_MARGIN);
                 ui.add_enabled_ui(enabled(FS_MARGIN), |ui| {
@@ -542,6 +630,8 @@ impl Dialog for StyleDlg {
                     level_pick(ui, &mut self.lvl, &mut self.all, "sd-lvl2");
                     level_custom(ui, &mut self.levels, self.lvl, self.all, &self.names.chr);
                 }
+                (StyleKind::Frame, 2) => self.frame_fill(ui, w),
+                (StyleKind::Frame, 3) => self.frame_size(ui, w),
                 _ => self.look(ui, w),
             }
             if !self.err.is_empty() {

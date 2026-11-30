@@ -3406,6 +3406,51 @@
             "ownwrite:Adressbuch verknüpfen",
             "ownwrite:Adressbuch aktualisieren"
           ]
+        },
+        {
+          "id": "tx-rahmenvorlage-flaeche-groesse",
+          "title": "Rahmenvorlagen: Fläche, Transparenz und Größe",
+          "text": "Rahmenvorlagen legen auch fest, womit ein Rahmen gefüllt ist und wie groß er wird. Die Werte gelten beim Anwenden der Vorlage und bei neuen Textrahmen; ändert sich die Vorlage, folgen verknüpfte Rahmen.",
+          "how": [
+            "Format ▸ Rahmenvorlage bearbeiten ▸ Karte „Fläche“: einfarbig, Verlauf, Bild, Muster oder Schraffur, dazu die Transparenz in Prozent.",
+            "Karte „Größe“: Breite und Höhe absolut (pt), relativ zum Textbereich (Prozent) oder die Höhe automatisch nach dem Inhalt. „Unverändert“ lässt das Maß des Rahmens, wie es ist.",
+            "Bei verknüpften Vorlagen gilt auch hier der Haken „Eigener Wert“. ODT-Dateien behalten Fläche, Transparenz und Größe der Vorlage."
+          ],
+          "covers": [
+            "extra:rahmenvorlage-flaeche-groesse"
+          ]
+        },
+        {
+          "id": "tx-zeichenrahmen-schatten",
+          "title": "Schatten am Zeichenrahmen in ODT und DOCX",
+          "text": "Der Schatten eines Zeichenrahmens (Format ▸ Zeichen ▸ Umrandung, Versatz und Farbe) bleibt in OwnWrite-ODT-Dateien mit Versatz und Farbe erhalten. In DOCX gibt es nur „Schatten ja oder nein“; beim Lesen nimmt der Schatten die Farbe des Rahmens an.",
+          "covers": [
+            "extra:zeichenrahmen-schatten"
+          ]
+        },
+        {
+          "id": "tx-formel-verankert-docx",
+          "title": "Formeln in DOCX auch im Rahmen",
+          "text": "Formeln, die nicht „als Zeichen“ verankert sind, erscheinen in Word jetzt als echte, bearbeitbare Formel in einem durchsichtigen Textfeld (nicht mehr als Bild). Beim Wiederöffnen in OwnWrite bleibt die Formel eine Formel.",
+          "covers": [
+            "extra:formel-verankert-docx"
+          ]
+        },
+        {
+          "id": "tx-doc-abschnitte",
+          "title": "Word-97-Dateien mit mehreren Abschnitten",
+          "text": "Beim Öffnen einer .doc-Datei bekommt jeder Abschnitt mit eigenem Seitenformat, eigener Kopf- oder Fußzeile eine eigene Seitenvorlage („Abschnitt 1“, „Abschnitt 2“ …) und beginnt auf einer neuen Seite. Abschnitte ohne eigene Kopf- oder Fußzeile erben sie vom vorigen, gleiche Abschnitte bleiben zusammen.",
+          "covers": [
+            "extra:doc-abschnitte"
+          ]
+        },
+        {
+          "id": "tx-fremdformate-pages",
+          "title": "Pages-Dateien: Tabellen und Bilder",
+          "text": "Beim Öffnen von Pages-Dateien übernimmt OwnWrite neben dem Text auch Tabellen (Pages ’09) und die eingebetteten Bilder, soweit sie sich aus dem Paket lesen lassen; Vorschaubilder bleiben außen vor. WordPerfect-Dateien liefern weiterhin Text und Zeichenformate, Works-Dateien nur Text; Tabellen und Kopfzeilen fehlen dort.",
+          "covers": [
+            "extra:fremdformate-pages"
+          ]
         }
       ]
     },

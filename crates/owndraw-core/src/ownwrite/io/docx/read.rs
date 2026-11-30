@@ -561,7 +561,11 @@ impl<'a> R<'a> {
                         p.char_border = Some(b);
                         p.char_border_pad = Some(space);
                         if wa(c, "shadow").is_some_and(|s| truthy(Some(s))) {
-                            p.char_border_shadow = Some(2.0);
+                            // Word kennt nur „Schatten ja/nein“ (Versatz fest, Farbe = Rahmenfarbe)
+                            p.char_border_shadow = Some((b.w.max(0.5) * 2.0).clamp(1.0, 4.0));
+                            if (b.color >> 24) != 0 {
+                                p.char_border_shadow_color = Some(b.color);
+                            }
                         }
                     }
                 }

@@ -10,7 +10,7 @@ use owndraw_core::ownwrite::fields::{self, DATE_FORMATS, SENDER_PARTS, TIME_FORM
 use owndraw_core::ownwrite::{ChapterShow, Field, Info, Inline, PlaceholderKind, Pos, Stat, UserField};
 
 const DOC: [&str; 11] = ["Seitennummer", "Seitenanzahl", "Datum", "Uhrzeit", "Autor", "Dateiname", "Kapitel", "Statistik", "Formel", "Absender", "Vorlage"];
-const FUNC: [&str; 7] = ["Versteckter Text", "Eingabefeld", "Platzhalter", "Bedingter Text", "Versteckter Absatz", "Eingabeliste", "Kombinierte Zeichen"];
+const FUNC: [&str; 8] = ["Versteckter Text", "Eingabefeld", "Platzhalter", "Bedingter Text", "Versteckter Absatz", "Eingabeliste", "Kombinierte Zeichen", "Makro ausführen"];
 const INFO: [(Info, &str); 10] = [
     (Info::Title, "Titel"),
     (Info::Subject, "Thema"),
@@ -81,6 +81,10 @@ pub struct FieldsDlg {
     db_sel: Option<usize>,
     rec_cond: String,
     rec_num: i32,
+    /// Makro ausführen: Name, Befehlsfolge (Kopie) und angezeigter Text.
+    mac_name: String,
+    mac_cmds: Vec<String>,
+    mac_text: String,
 }
 
 impl FieldsDlg {
@@ -135,6 +139,9 @@ impl FieldsDlg {
             db_sel: None,
             rec_cond: String::new(),
             rec_num: 1,
+            mac_name: w.opts.custom.macros.first().map(|m| m.name.clone()).unwrap_or_default(),
+            mac_cmds: w.opts.custom.macros.first().map(|m| m.cmds.clone()).unwrap_or_default(),
+            mac_text: String::new(),
         };
         if edit {
             if let Some((p, Inline::Field(f))) = w.inline_near() {
@@ -280,6 +287,12 @@ impl FieldsDlg {
                 self.rec_num = (*num as i32).max(1);
             }
             Field::DbName => t(self, 5, 4),
+            Field::Macro { name, cmds, text } => {
+                t(self, 2, 7);
+                self.mac_name = name.clone();
+                self.mac_cmds = cmds.clone();
+                self.mac_text = text.clone();
+            }
             Field::Cite { .. } => self.cite = true,
         }
     }
@@ -317,7 +330,13 @@ impl FieldsDlg {
                     let value = if items.contains(&self.dd_value) { self.dd_value.clone() } else { items[0].clone() };
                     Field::DropDown { name: self.dd_name.trim().into(), items, value }
                 }
-                _ => Field::Combined { text: self.comb.chars().take(6).collect() },
+                6 => Field::Combined { text: self.comb.chars().take(6).collect() },
+                _ => {
+                    if self.mac_name.trim().is_empty() && self.mac_cmds.is_empty() {
+                        return None;
+                    }
+                    Field::Macro { name: self.mac_name.trim().into(), cmds: self.mac_cmds.clone(), text: self.mac_text.clone() }
+                }
             },
             3 if s(3) >= INFO_CUSTOM => {
                 if self.custom.trim().is_empty() {
@@ -355,6 +374,7 @@ impl FieldsDlg {
             1 => self.pick.has_target(),
             2 if self.sel[2] == 5 => !dd_list(&self.dd_items).is_empty(),
             2 if self.sel[2] == 6 => !self.comb.trim().is_empty(),
+            2 if self.sel[2] == 7 => !self.mac_name.trim().is_empty() || !self.mac_cmds.is_empty(),
             3 if self.sel[3] >= INFO_CUSTOM => !self.custom.trim().is_empty(),
             4 => match self.sel[4] {
                 0 | 1 | 3 => !self.var_name.trim().is_empty(),
@@ -521,6 +541,25 @@ impl Dialog for FieldsDlg {
                                 widgets::row(ui, "Ausgewählt", |ui| widgets::combo_str(ui, "w-f-ddval", &mut self.dd_value, &items, 220.0));
                             }
                             caption(ui, "Ein Klick auf das Feld im Text öffnet die Auswahl. Mit Namen gilt die Auswahl als Variable.");
+                        }),
+                        7 => widgets::group(ui, "Makro ausführen", |ui| {
+                            let names: Vec<String> = w.opts.custom.macros.iter().map(|m| m.name.clone()).collect();
+                            if names.is_empty() {
+                                widgets::hint(ui, "Es gibt noch keine Makros. Zeichne eins auf unter Extras ▸ Makros ▸ Befehle aufzeichnen.");
+                            } else {
+                                let before = self.mac_name.clone();
+                                widgets::row(ui, "Makro", |ui| widgets::combo_str(ui, "w-f-macro", &mut self.mac_name, &names, 240.0));
+                                if self.mac_name != before || self.mac_cmds.is_empty() {
+                                    if let Some(m) = w.opts.custom.macro_by(&self.mac_name) {
+                                        self.mac_cmds = m.cmds.clone();
+                                    }
+                                }
+                            }
+                            widgets::row(ui, "Angezeigter Text", |ui| widgets::text(ui, &mut self.mac_text, "leer = Makroname"));
+                            if !self.mac_cmds.is_empty() {
+                                caption(ui, &format!("Befehle: {}", self.mac_cmds.join(" › ")));
+                            }
+                            caption(ui, "Doppelklick auf das Feld (bzw. Strg+Klick, im Lesemodus Klick) führt die Befehlsfolge aus. Sie wird ins Dokument kopiert und läuft so auch auf anderen Geräten.");
                         }),
                         _ => widgets::group(ui, "Kombinierte Zeichen", |ui| {
                             widgets::row(ui, "Zeichen", |ui| widgets::text(ui, &mut self.comb, "bis zu 6 Zeichen"));

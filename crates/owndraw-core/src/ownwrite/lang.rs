@@ -81,7 +81,7 @@ impl Lang {
 
     /// Hat die Sprache ein vollständiges Wörterbuch (sonst nur Grundwortliste und Regeln)?
     pub fn has_dictionary(self) -> bool {
-        matches!(self, Lang::De | Lang::En)
+        matches!(self, Lang::De | Lang::En) || has_imported(self)
     }
 }
 
@@ -245,6 +245,52 @@ fn dicts() -> &'static Dicts {
         let blocked: HashSet<&str> = TYPOS.iter().map(|t| t.0).collect();
         Dicts { de: Dict::load(DE_GZ, &blocked), en: Dict::load(EN_GZ, &blocked) }
     })
+}
+
+// ---------------------------------------------------------------- Importierte Wörterbücher (Hunspell)
+
+type ImportMap = HashMap<Lang, &'static Dict>;
+
+fn imported() -> &'static Mutex<ImportMap> {
+    static M: OnceLock<Mutex<ImportMap>> = OnceLock::new();
+    M.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Setzt das vom Benutzer importierte Wörterbuch einer Sprache (`None` = entfernen). Die Wörter müssen klein
+/// geschrieben sein (siehe [`super::userdict::parse_hunspell`]).
+pub fn set_imported(l: Lang, words: Option<&[String]>) {
+    let mut m = imported().lock().unwrap_or_else(|e| e.into_inner());
+    match words {
+        Some(w) if !w.is_empty() => {
+            let text: &'static str = Box::leak(w.join("\n").into_boxed_str());
+            m.insert(l, Box::leak(Box::new(Dict::from_text(text, &HashSet::new()))));
+        }
+        _ => {
+            m.remove(&l);
+        }
+    }
+    drop(m);
+    bump_generation();
+}
+
+/// Strenge Prüfung mit importiertem Wörterbuch: Wort in der Grundwortliste oder im Import (bei Apostroph jeder Teil).
+fn strict_known(lc: &str, base: &Dict, imp: &Dict) -> bool {
+    let ok = |t: &str| imp.contains(t) || base.contains(t);
+    ok(lc) || (lc.contains('\'') && lc.split('\'').filter(|t| !t.is_empty()).all(|t| t.chars().count() <= 2 || ok(t)))
+}
+
+fn imported_dict(l: Lang) -> Option<&'static Dict> {
+    imported().lock().unwrap_or_else(|e| e.into_inner()).get(&l).copied()
+}
+
+/// Hat die Sprache ein importiertes Wörterbuch?
+pub fn has_imported(l: Lang) -> bool {
+    imported_dict(l).is_some()
+}
+
+/// Anzahl der Wörter des importierten Wörterbuchs (0 = keines).
+pub fn imported_count(l: Lang) -> usize {
+    imported_dict(l).map_or(0, |d| d.spans.len())
 }
 
 // ---------------------------------------------------------------- Benutzerwörter, Ausnahmen, ignorierte Wörter
@@ -429,10 +475,18 @@ fn check_single_in(p: &str, sc: Scope) -> bool {
     let (use_de, use_en) = match sc {
         Scope::Lang(Lang::De) => (true, false),
         Scope::Lang(Lang::En) => (false, true),
-        Scope::Lang(l) => return small::known(&lc, l),
+        Scope::Lang(l) => {
+            // mit importiertem Wörterbuch streng prüfen (Grundwortliste und Import), sonst nur auf Plausibilität
+            return match imported_dict(l) {
+                Some(imp) => strict_known(&lc, small::dict(l), imp),
+                None => small::known(&lc, l),
+            };
+        }
         _ => (true, true),
     };
-    let known = |t: &str| (use_de && d.de.contains(t)) || (use_en && d.en.contains(t));
+    let imp_de = imported_dict(Lang::De).filter(|_| use_de);
+    let imp_en = imported_dict(Lang::En).filter(|_| use_en);
+    let known = |t: &str| (use_de && d.de.contains(t)) || (use_en && d.en.contains(t)) || imp_de.is_some_and(|x| x.contains(t)) || imp_en.is_some_and(|x| x.contains(t));
     if known(&lc) {
         return true;
     }
@@ -624,11 +678,11 @@ pub fn suggest_in(word: &str, n: usize, sc: Scope) -> Vec<String> {
     let list: Vec<&Dict> = match sc {
         Scope::Skip => return Vec::new(),
         Scope::Auto => vec![&d.de, &d.en],
-        Scope::Lang(Lang::De) => vec![&d.de],
-        Scope::Lang(Lang::En) => vec![&d.en],
+        Scope::Lang(Lang::De) => [Some(&d.de), imported_dict(Lang::De)].into_iter().flatten().collect(),
+        Scope::Lang(Lang::En) => [Some(&d.en), imported_dict(Lang::En)].into_iter().flatten().collect(),
         Scope::Lang(l) => {
             small_d = small::dict(l);
-            vec![small_d]
+            [Some(small_d), imported_dict(l)].into_iter().flatten().collect()
         }
     };
     // (Distanz, Rang, Wort)
@@ -1243,5 +1297,18 @@ mod tests {
         assert_eq!(t, "Das ist „gut“ – ja. Neuer Satz");
         assert!(autocorrect_text("", &AcOpts::default()).is_empty());
         assert!(autocorrect_text("Alles gut.", &AcOpts::default()).is_empty());
+    }
+
+    #[test]
+    fn importiertes_woerterbuch_prueft_streng() {
+        let e = super::super::userdict::parse_hunspell("SFX S Y 1\nSFX S 0 s .\n", "2\nchat/S\nl'ami\n").unwrap();
+        let text: &'static str = Box::leak(e.words.join("\n").into_boxed_str());
+        let imp = Dict::from_text(text, &HashSet::new());
+        let base = Dict::from_text("", &HashSet::new());
+        assert!(strict_known("chats", &base, &imp));
+        assert!(strict_known("chat", &base, &imp));
+        // lautlich möglich, aber nicht im Wörterbuch: mit Import ein Fehler
+        assert!(!strict_known("chien", &base, &imp));
+        assert!(strict_known("l'chat", &base, &imp));
     }
 }

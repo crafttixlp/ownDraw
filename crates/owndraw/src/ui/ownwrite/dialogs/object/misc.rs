@@ -381,7 +381,7 @@ impl Dialog for GalleryDlg {
 
 // ------------------------------------------------------------------------------------------------ Steuerelement
 
-const KINDS: [(ControlKind, &str); 21] = ControlKind::ALLE;
+const KINDS: [(ControlKind, &str); 22] = ControlKind::ALLE;
 
 /// Ändert das Steuerelement an `pos` (das Zeichen muss eins sein).
 fn put_control(d: &mut Doc, pos: Pos, ctl: Control) {
@@ -406,6 +406,8 @@ pub struct ControlDlg {
     orig: Control,
     items_text: String,
     others: Vec<String>,
+    /// Namen der Datenquellen (für die Datenbindung).
+    sources: Vec<String>,
     /// Bild wurde im Fenster entfernt.
     img_removed: bool,
 }
@@ -427,7 +429,8 @@ impl ControlDlg {
             _ => before()?,
         };
         let others = notes::inlines_in_order(&w.d).into_iter().filter(|(p, _)| *p != pos).filter_map(|(_, i)| if let Inline::Control(c) = i { Some(c.name) } else { None }).collect();
-        Some(ControlDlg { pos, items_text: ctl.items.join("\n"), orig: ctl.clone(), ctl, others, img_removed: false })
+        let sources = w.d.merge.iter().chain(w.d.data_sources.iter()).map(|m| m.name.clone()).filter(|n| !n.is_empty()).collect();
+        Some(ControlDlg { pos, items_text: ctl.items.join("\n"), orig: ctl.clone(), ctl, others, sources, img_removed: false })
     }
 }
 
@@ -435,6 +438,7 @@ impl Dialog for ControlDlg {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
         let pos = self.pos;
         let mut pick: Option<crate::ui::ownwrite::files::Pick> = None;
+        let bind_keys = owndraw_core::ownwrite::xforms::bind_keys(&w.d);
         let r = wd::Dlg::new("w-control", "Steuerelement-Eigenschaften").width(dw(ctx, 560.0)).extra(&["Zurücksetzen"]).enter_ok(false).show(ctx, |ui| {
             let k = self.ctl.kind;
             wd::group(ui, "Allgemein", |ui| {
@@ -492,6 +496,19 @@ impl Dialog for ControlDlg {
                 ControlKind::Table => wd::group(ui, "Spalten", |ui| {
                     wd::text_multi(ui, &mut self.items_text, "Ein Spaltentitel pro Zeile (höchstens 12)", 4);
                     wd::hint(ui, "Beim Ausfüllen trägt man in das Raster Zeilen ein und fügt mit „Zeile hinzufügen“ weitere an.");
+                    wd::check(ui, &mut self.ctl.db_bind, "An eine Datenquelle binden");
+                    if self.ctl.db_bind {
+                        wd::row(ui, "Datenquelle", |ui| {
+                            let mut idx = self.sources.iter().position(|n| *n == self.ctl.bind_src).map_or(0, |i| i + 1);
+                            let mut items: Vec<(usize, String)> = vec![(0, "Aktive Datenquelle".to_string())];
+                            items.extend(self.sources.iter().enumerate().map(|(i, n)| (i + 1, n.clone())));
+                            let refs: Vec<(usize, &str)> = items.iter().map(|(i, n)| (*i, n.as_str())).collect();
+                            if wd::combo(ui, "w-ctl-bind", &mut idx, &refs) {
+                                self.ctl.bind_src = if idx == 0 { String::new() } else { self.sources.get(idx - 1).cloned().unwrap_or_default() };
+                            }
+                        });
+                        wd::hint(ui, "Spalten sind die Felder der Datenquelle, Zeilen die Datensätze (höchstens 200). Änderungen im Raster gehen zurück in die Datenquelle. Die Spaltentitel oben werden dabei von der Datenquelle bestimmt.");
+                    }
                 }),
                 ControlKind::Rich => wd::group(ui, "Vorgabe", |ui| {
                     wd::hint(ui, "Der Inhalt (mit Fett, Kursiv, Unterstrichen) wird beim Ausfüllen im Dokument eingegeben.");
@@ -578,6 +595,12 @@ impl Dialog for ControlDlg {
                 wd::row(ui, "Hilfetext", |ui| {
                     wd::text(ui, &mut self.ctl.help, "erscheint als Tipp");
                 });
+                if !bind_keys.is_empty() || !self.ctl.bind.is_empty() {
+                    wd::row(ui, "Bindung (XML-Formular)", |ui| {
+                        wd::combo_edit(ui, "w-ctl-bind", &mut self.ctl.bind, &bind_keys, 220.0);
+                    });
+                    ui.label(egui::RichText::new("Der Wert wird in die Instanz geschrieben; Pflicht und Schreibschutz kommen von der Bindung (Datennavigator).").size(fs::SMALL).color(c(pal().dim)));
+                }
                 wd::row(ui, "Reihenfolge", |ui| {
                     let mut t = self.ctl.tab as i32;
                     if wd::int(ui, &mut t, 0..=999).changed() {
@@ -626,7 +649,13 @@ impl Dialog for ControlDlg {
                 if ctl.value != self.orig.value {
                     ctl.init = ctl.value.clone();
                 }
-                w.apply(sh.now, |d| put_control(d, pos, ctl));
+                let bound = ctl.db_bind && ctl.kind == ControlKind::Table;
+                w.apply(sh.now, |d| {
+                    put_control(d, pos, ctl);
+                    if bound {
+                        owndraw_core::ownwrite::forms::sync_bound(d);
+                    }
+                });
                 false
             }
             Done::Extra(_) => {

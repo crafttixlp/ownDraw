@@ -29,7 +29,7 @@ pub fn locked(c: Cmd) -> bool {
 /// Befehle, die das Dokument nicht ändern (auch bei Schreibschutz möglich).
 fn passive(c: Cmd) -> bool {
     use Cmd::*;
-    super::extra::passive(c) || super::custom::passive(c) || matches!(
+    super::extra::passive(c) || super::custom::passive(c) || super::globaldok::passive(c) || super::signatur::passive(c) || matches!(
         c,
         NewDoc | NewFromTemplate | Open | Close | Save | SaveAs | SaveCopy | SaveAsTemplate | Export | ExportPdf | ExportDocx | ExportOdt | Share | PrintPreview | Print | DocProps | Copy | SelectAll | SelMode(_) | Find | GotoPage | TrackShow | TrackNext | TrackPrev | TrackManage | EditMode | ViewNormal | ViewWeb | BarStandard | BarFormat | BarTable | BarFrame | BarDraw | BarTrack | BarForm | StatusBar | Rulers | RulerV | TextBounds | TableBounds | ShowImages | ShowComments | Marks | FieldShading | FieldNames | HiddenParas | Sidebar | DeckProps | DeckStyles | DeckGallery | DeckNavigator | DeckPage | DeckInspector | FullScreen | ZoomPage | ZoomWidth | ZoomOptimal | Zoom(_) | ZoomIn | ZoomOut | ZoomDialog | PageView(_) | SaveImage | SelCell | SelRow | SelCol | SelTable | AutoSpell | WordCount | AutoCorrect | MergePreview | Protect | Shortcuts | Palette | Help | WhatsThis | About | Back | NextPage | PrevPage | GotoHeader | GotoFooter | GotoNoteAnchor | FindNext | FindPrev | ManageStyles | Versions | Rename | Spelling | Reload | OpenRecent(_) | PreviewBrowser | SendMail | OutlineClip | AutoAbstract | HtmlDocs | ViewHideWhitespace | CalcSel | ViewBookmarks | UserData | Thesaurus | AutoGrammar | DocConverter | NewHtml | OutlinePptx | PdfDirect
     )
@@ -223,7 +223,7 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
         // Schutz aufheben und Bearbeitungsmodus bleiben erreichbar
         return false;
     }
-    if let Some(b) = super::extra::enabled(w, c).or_else(|| super::custom::enabled(w, c)) {
+    if let Some(b) = super::extra::enabled(w, c).or_else(|| super::custom::enabled(w, c)).or_else(|| super::globaldok::enabled(w, c)).or_else(|| super::signatur::enabled(w, c)) {
         return b;
     }
     let tbl = || w.table_ctx().is_some();
@@ -288,7 +288,7 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
 /// Zustand eines Schalters (Haken im Menü, eingerasteter Knopf).
 pub fn checked(w: &Writer, c: Cmd) -> bool {
     use Cmd::*;
-    if let Some(b) = super::extra::checked(w, c).or_else(|| super::custom::checked(w, c)) {
+    if let Some(b) = super::extra::checked(w, c).or_else(|| super::custom::checked(w, c)).or_else(|| super::globaldok::checked(w, c)) {
         return b;
     }
     let v = &w.view;
@@ -384,6 +384,7 @@ pub fn checked(w: &Writer, c: Cmd) -> bool {
         WrapOutside => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.contour && f.contour_outside),
         ParaLtr => w.fmt().pa.dir == Some(TextDir::Ltr),
         ParaRtl => w.fmt().pa.dir == Some(TextDir::Rtl),
+        ParaTtb => w.fmt().pa.dir == Some(TextDir::Ttb),
         RepeatHeader => w.table_ctx().and_then(|t| w.d.table(t.0, t.1)).is_some_and(|t| t.p.header_rows > 0),
         RowSplit => w.table_ctx().and_then(|t| w.d.table(t.0, t.1)).is_some_and(|t| t.p.row_split),
         CellVAlign(n) => w.table_ctx().and_then(|t| w.d.table(t.0, t.1).and_then(|tb| tb.cell(t.2, t.3))).is_some_and(|cl| cl.p.valign == valign(n)),
@@ -525,6 +526,11 @@ fn run_inner(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) {
         sh.toast(crate::locks::HINT);
         return;
     }
+    // Teilen und einladen ändert das Dokument nicht (auch mit Leserecht)
+    if c == Cmd::LiveShare {
+        super::live::share_cmd(w, sh);
+        return;
+    }
     if w.protect_mode() == Some(2) && matches!(c, Cmd::TrackRecord | Cmd::TrackAccept | Cmd::TrackReject | Cmd::TrackAcceptAll | Cmd::TrackRejectAll) {
         sh.toast("Das Dokument ist geschützt: Änderungen werden immer aufgezeichnet und können nur ohne Schutz angenommen werden.");
         return;
@@ -557,7 +563,7 @@ fn view(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool {
     use Cmd::*;
     let now = sh.now;
     let tog = |b: &mut bool| *b = !*b;
-    if super::custom::run(w, c, sh, ctx) {
+    if super::custom::run(w, c, sh, ctx) || super::globaldok::run(w, c, sh, ctx) || super::signatur::run(w, c, sh, ctx) {
         return true;
     }
     match c {
@@ -1117,6 +1123,7 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
                     ctl.w = 270.0;
                     ctl.h = 74.0;
                 }
+                ControlKind::NavBar => ctl.w = 230.0,
                 ControlKind::Text => ctl.w = 120.0,
             }
             ctl.init = if k == ControlKind::Table { String::new() } else { ctl.value.clone() };
@@ -1333,6 +1340,7 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
             return true;
         }
         FormRecords => {
+            w.form_inline = false;
             if w.form_rec.is_some() {
                 w.form_rec = None;
             } else if w.d.merge.as_ref().is_some_and(|m| !m.rows.is_empty()) {
@@ -1497,6 +1505,7 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
         WrapOutside => w.edit_frame(now, |f| f.contour_outside = !f.contour_outside),
         ParaLtr => w.set_para(&ParaProps { dir: Some(TextDir::Ltr), ..ParaProps::default() }, now),
         ParaRtl => w.set_para(&ParaProps { dir: Some(TextDir::Rtl), ..ParaProps::default() }, now),
+        ParaTtb => w.set_para(&ParaProps { dir: Some(TextDir::Ttb), ..ParaProps::default() }, now),
         _ => return false,
     }
     let _ = (ctx, Break::None);
@@ -1551,7 +1560,7 @@ mod tests {
                 w.demo(&[lage]);
                 let c = i.cmd;
                 w.layout();
-                if matches!(c, Cmd::Close | Cmd::Print | Cmd::Share) {
+                if matches!(c, Cmd::Close | Cmd::Print | Cmd::Share | Cmd::LiveShare) {
                     any = true;
                     continue;
                 }

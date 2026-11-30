@@ -7,7 +7,7 @@ use crate::ui::ownwrite::opts::{Opts, BASE_FONTS};
 /// Karte „Benutzerdaten“.
 pub const USER_PAGE: usize = 8;
 
-const PAGES: [&str; 16] = ["Ansicht", "Formatierungshilfen", "Grundschriften", "Drucken", "Tabelle", "Änderungen", "Vergleichen", "AutoKorrektur", "Benutzerdaten", "Laden und Speichern", "Raster", "Farben", "Kompatibilität", "Sicherheit", "Barrierefreiheit", "Sprache"];
+const PAGES: [&str; 17] = ["Ansicht", "Formatierungshilfen", "Grundschriften", "Drucken", "Tabelle", "Änderungen", "Vergleichen", "AutoKorrektur", "Benutzerdaten", "Laden und Speichern", "Raster", "Farben", "Kompatibilität", "Sicherheit", "Barrierefreiheit", "Sprache", "Schriftarten"];
 
 /// Sprachen für Dokumente und Gebietsschemas.
 const LANGS: [(&str, &str); 8] = [("de-DE", "Deutsch (Deutschland)"), ("de-AT", "Deutsch (Österreich)"), ("de-CH", "Deutsch (Schweiz)"), ("en-GB", "Englisch (Vereinigtes Königreich)"), ("en-US", "Englisch (USA)"), ("fr-FR", "Französisch"), ("es-ES", "Spanisch"), ("it-IT", "Italienisch")];
@@ -28,6 +28,8 @@ pub struct OptionsDlg {
     cols: [Option<u32>; 3],
     /// Sprache auch auf dieses Dokument anwenden.
     apply_lang: bool,
+    /// Dialog, der aus einer Karte heraus geöffnet werden soll (Neues Zertifikat); die Optionen werden vorher übernommen.
+    next: Option<Box<dyn Dialog>>,
 }
 
 impl OptionsDlg {
@@ -35,7 +37,7 @@ impl OptionsDlg {
         let o = w.opts.clone();
         let track_col = (o.track_color != 0).then_some(o.track_color);
         let cols = [(o.col_bounds != 0).then_some(o.col_bounds), (o.col_fields != 0).then_some(o.col_fields), (o.col_comment != 0).then_some(o.col_comment)];
-        OptionsDlg { o, page: 0, apply_fonts: false, open_ac: false, track_col, cols, apply_lang: false }
+        OptionsDlg { o, page: 0, apply_fonts: false, open_ac: false, track_col, cols, apply_lang: false, next: None }
     }
 
     /// Mit dieser Karte öffnen.
@@ -186,11 +188,15 @@ impl Dialog for OptionsDlg {
                     widgets::check(ui, &mut o.compat.top_spacing, "Abstand über dem ersten Absatz einer Seite behalten");
                     widgets::hint(ui, "Die Schalter ändern den Satz aller Dokumente auf diesem Gerät, auch beim Drucken und Exportieren.");
                 }),
-                13 => widgets::group(ui, "Sicherheit", |ui| {
-                    widgets::check(ui, &mut o.warn_save, "Vor dem Speichern warnen, wenn Änderungen oder Kommentare enthalten sind");
-                    widgets::check(ui, &mut o.strip_personal, "Beim Speichern persönliche Daten entfernen (Autor, Namen in Kommentaren und Änderungen)");
-                    widgets::hint(ui, "Die Namen werden durch „Autor“ ersetzt. Das geschieht beim Speichern, Speichern unter und Exportieren.");
-                }),
+                13 => {
+                    widgets::group(ui, "Sicherheit", |ui| {
+                        widgets::check(ui, &mut o.warn_save, "Vor dem Speichern warnen, wenn Änderungen oder Kommentare enthalten sind");
+                        widgets::check(ui, &mut o.strip_personal, "Beim Speichern persönliche Daten entfernen (Autor, Namen in Kommentaren und Änderungen)");
+                        widgets::hint(ui, "Die Namen werden durch „Autor“ ersetzt. Das geschieht beim Speichern, Speichern unter und Exportieren.");
+                    });
+                    // Zertifikate für digitale Signaturen (Laden, Neues Zertifikat, Exportieren, Entfernen)
+                    self.next = crate::ui::ownwrite::signatur::certs_ui(ui, w, sh).or(self.next.take());
+                }
                 14 => widgets::group(ui, "Barrierefreiheit", |ui| {
                     widgets::check(ui, &mut o.a11y_check, "Beim Speichern und Exportieren die Barrierefreiheit prüfen");
                     widgets::check(ui, &mut o.a11y_hints, "Hinweis mit der Zahl der Probleme anzeigen");
@@ -210,6 +216,7 @@ impl Dialog for OptionsDlg {
                         widgets::hint(ui, "Gilt für Zahlen und Datum in Statistik, Eigenschaften, Versionen und anderen Anzeigen.");
                     });
                 }
+                16 => super::dicts::fonts_page(ui, w, sh),
                 _ => {
                     widgets::group(ui, "Speichern unter", |ui| {
                         widgets::radio(ui, &mut o.save_fmt, 0, "OwnDraw-Dokument (.owndraw)");
@@ -223,6 +230,8 @@ impl Dialog for OptionsDlg {
                 }
             }
         });
+        // Neues Zertifikat aus der Karte Sicherheit: Optionen übernehmen und den Dialog öffnen
+        let done = if self.next.is_some() { widgets::Done::Ok } else { done };
         match done {
             widgets::Done::Ok => {
                 let mut o = self.o.clone();
@@ -248,6 +257,9 @@ impl Dialog for OptionsDlg {
                 }
                 if self.open_ac {
                     w.run(Cmd::AutoCorrectDialog, sh, ctx);
+                }
+                if let Some(n) = self.next.take() {
+                    w.dlg = Some(n);
                 }
                 false
             }
@@ -286,6 +298,58 @@ impl Dialog for ResetOptionsDlg {
                 w.opts.save(sh);
                 w.apply_opts(sh, ctx);
                 sh.toast("Optionen zurückgesetzt.");
+                false
+            }
+            widgets::Done::Cancel => false,
+            _ => true,
+        }
+    }
+}
+
+/// Hilfe ▸ Im abgesicherten Modus neu starten: Die Einstellungen der Textverarbeitung (Optionen, Leisten, Menüs,
+/// Tastenkürzel) gelten vorübergehend als Vorgabe; gespeichert wird dabei nichts. Beim Wiederherstellen kehren die
+/// bisherigen Einstellungen zurück, „Dauerhaft zurücksetzen“ verwirft sie.
+pub struct SafeModeDlg;
+
+impl Dialog for SafeModeDlg {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        let active = w.opts.safe.is_some();
+        let dlg = widgets::Dlg::new("w-opt-safe", "Abgesicherter Modus").width(dw(ctx, 460.0));
+        let r = if active {
+            dlg.ok("Wiederherstellen").cancel("Im abgesicherten Modus bleiben").extra(&["Dauerhaft zurücksetzen"]).show(ctx, |ui| {
+                ui.label("OwnWrite läuft gerade im abgesicherten Modus: Optionen, Leisten, Menüs und Tastenkürzel zeigen die Vorgaben. Änderungen daran werden nicht gespeichert.");
+                ui.label("„Wiederherstellen“ bringt Ihre bisherigen Einstellungen zurück. „Dauerhaft zurücksetzen“ ersetzt sie endgültig durch die Vorgaben; Benutzerdaten bleiben erhalten.");
+            })
+        } else {
+            dlg.ok("Neu starten").show(ctx, |ui| {
+                ui.label("Die Einstellungen der Textverarbeitung werden vorübergehend auf die Vorgaben gesetzt, ohne Ihre gespeicherten Einstellungen zu ändern. So lässt sich prüfen, ob ein Problem an Ihren Anpassungen liegt.");
+                ui.label("Über Hilfe ▸ Im abgesicherten Modus neu starten stellen Sie die bisherigen Einstellungen wieder her oder setzen sie dauerhaft zurück.");
+            })
+        };
+        match r {
+            widgets::Done::Ok if !active => {
+                let real = w.opts.clone();
+                let mut safe = Opts { user: real.user.clone(), ..Opts::default() };
+                safe.safe = Some(Box::new(real));
+                w.opts = safe;
+                w.apply_opts(sh, ctx);
+                sh.toast("Abgesicherter Modus: Standardeinstellungen aktiv.");
+                false
+            }
+            widgets::Done::Ok => {
+                if let Some(real) = w.opts.safe.take() {
+                    w.opts = *real;
+                }
+                w.apply_opts(sh, ctx);
+                sh.toast("Einstellungen wiederhergestellt.");
+                false
+            }
+            widgets::Done::Extra(_) => {
+                let user = w.opts.user.clone();
+                w.opts = Opts { user, ..Opts::default() };
+                w.opts.save(sh);
+                w.apply_opts(sh, ctx);
+                sh.toast("Einstellungen zurückgesetzt.");
                 false
             }
             widgets::Done::Cancel => false,

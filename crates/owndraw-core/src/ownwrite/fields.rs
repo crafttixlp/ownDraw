@@ -419,6 +419,23 @@ pub fn field_text(f: &Field, fx: &FieldCx) -> String {
             Some(_) => "Datenquelle".into(),
             None => "«Datenbankname»".into(),
         },
+        Field::Macro { .. } => macro_label(f),
+    }
+}
+
+/// Angezeigter Text eines Makrofelds: eigener Text, sonst der Makroname, sonst „Makro“.
+pub fn macro_label(f: &Field) -> String {
+    match f {
+        Field::Macro { name, text, .. } => {
+            if !text.trim().is_empty() {
+                text.clone()
+            } else if !name.trim().is_empty() {
+                name.trim().to_string()
+            } else {
+                "Makro".into()
+            }
+        }
+        _ => String::new(),
     }
 }
 
@@ -624,6 +641,7 @@ pub fn field_name(f: &Field) -> &'static str {
         Field::NextRecord { .. } => "Nächster Datensatz",
         Field::AnyRecord { .. } => "Beliebiger Datensatz",
         Field::DbName => "Datenbankname",
+        Field::Macro { .. } => "Makro ausführen",
     }
 }
 
@@ -639,6 +657,7 @@ pub fn field_tip(f: &Field) -> String {
         Field::Formula { expr, .. } => expr.clone(),
         Field::Cond { cond, .. } | Field::HiddenPara { cond } | Field::NextRecord { cond } => cond.clone(),
         Field::Hidden { cond, .. } => cond.clone(),
+        Field::Macro { name, .. } => name.clone(),
         Field::Sender { part } => SENDER_PARTS.iter().find(|(k, _)| k == part).map(|(_, l)| l.to_string()).unwrap_or_else(|| part.clone()),
         _ => String::new(),
     };
@@ -676,6 +695,7 @@ pub fn static_text(doc: &Doc, f: &Field) -> Option<String> {
         Field::User { name } => user_field_text(doc, name),
         Field::RecordNumber => "1".into(),
         Field::DbName => doc.merge.as_ref().map(|d| d.name.clone()).unwrap_or_default(),
+        Field::Macro { .. } => macro_label(f),
         Field::HiddenPara { .. } | Field::PageVarSet { .. } | Field::PageVarGet | Field::NextRecord { .. } | Field::AnyRecord { .. } | Field::Sender { .. } => String::new(),
         _ => return None,
     })

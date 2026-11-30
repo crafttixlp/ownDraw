@@ -206,12 +206,14 @@ props! {
         /// (höchstens 24 Zeichen am Stück); Klammern: 0 keine, 1 rund, 2 eckig, 3 spitz, 4 geschweift.
         two_lines: bool = false,
         two_brackets: u8 = 0,
-        /// Merkmale („Merkmale…“): Ligaturen (fi, fl), Brüche (1/2, 1/4, 3/4 → ½ ¼ ¾), Tabellenziffern (alle Ziffern gleich
-        /// breit). Der Satz erzeugt sie aus den vorhandenen Zeichen der Schrift (die mitgelieferten Schriften haben
-        /// keine OpenType-Merkmalstabellen).
+        /// Merkmale („Merkmale…“): Ligaturen, Brüche, Tabellenziffern – aus der GSUB-Tabelle der Schrift, sonst bildet
+        /// der Satz sie aus vorhandenen Zeichen nach (fi, fl; 1/2, 1/4, 3/4 → ½ ¼ ¾; gleich breite Ziffern).
         feat_liga: bool = false,
         feat_frac: bool = false,
         feat_tabular: bool = false,
+        /// Weitere OpenType-Merkmale („smcp&liga=0&ss01“, siehe [`super::otl`]); sie wirken über die GSUB-Tabelle der
+        /// Schrift, fehlende Ligaturen, Brüche, Tabellenziffern, Kapitälchen und Hoch-/Tiefstellung bildet der Satz nach.
+        font_features: String = String::new(),
     }
 }
 
@@ -248,15 +250,24 @@ pub enum TextDir {
     Ltr,
     /// Rechts nach links (Arabisch, Hebräisch).
     Rtl,
+    /// Senkrecht, oben nach unten; die Spalten laufen von rechts nach links (ODT `tb-rl`, DOCX `tbRl`). Wirkt im Satz
+    /// des Haupttextes: die Zeilen stehen um 90° gedreht.
+    Ttb,
 }
 
 impl TextDir {
+    /// Ist der Text senkrecht (oben nach unten)?
+    pub fn vertical(self) -> bool {
+        self == TextDir::Ttb
+    }
+
     /// Aufgelöste Richtung: `true` = rechts nach links; `env` = Richtung der Umgebung.
     pub fn rtl(self, env: bool) -> bool {
         match self {
             TextDir::Inherit => env,
             TextDir::Ltr => false,
             TextDir::Rtl => true,
+            TextDir::Ttb => false,
         }
     }
 }

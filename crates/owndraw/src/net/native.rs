@@ -341,6 +341,32 @@ pub fn request(method: &'static str, path: String, body: Option<Body>, headers: 
     }
 }
 
+/// Sendet Daten an eine beliebige Adresse (ohne Sitzungs-Cookie), z. B. beim Übermitteln eines XML-Formulars.
+pub fn post_url(url: String, method: &'static str, content_type: String, body: Vec<u8>, done: Box<dyn FnOnce(Result<Resp, String>)>) {
+    let (id, tx) = PENDING.with(|p| {
+        let mut p = p.borrow_mut();
+        let id = p.next;
+        p.next += 1;
+        p.callbacks.insert(id, done);
+        (id, p.tx.clone())
+    });
+    let t2 = tx.clone();
+    let spawned = std::thread::Builder::new().name("owndraw-http".into()).spawn(move || {
+        let r = (|| -> Result<Resp, String> {
+            let rb = ureq::http::Request::builder().method(method).uri(url.as_str()).header("Content-Type", content_type.as_str());
+            let mut resp = agent().run(rb.body(body).map_err(|_| "Ungültige Adresse".to_string())?).map_err(net_error)?;
+            let status = resp.status().as_u16();
+            let body = resp.body_mut().with_config().limit(16 * 1024 * 1024).read_to_vec().map_err(net_error)?;
+            Ok(Resp { status, version: None, body })
+        })();
+        let _ = t2.send((id, r));
+        wake();
+    });
+    if spawned.is_err() {
+        let _ = tx.send((id, Err("Netzwerk-Thread konnte nicht gestartet werden".into())));
+    }
+}
+
 /// Pro Frame im UI-Thread: fertige Antworten ausliefern.
 pub fn pump() {
     let mut ran = false;

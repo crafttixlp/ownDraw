@@ -7,7 +7,7 @@
 
 use super::lang::{apply_case, Lang};
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 const DE: &str = include_str!("../../assets/lang/thes-de.txt");
 const EN: &str = include_str!("../../assets/lang/thes-en.txt");
@@ -64,6 +64,49 @@ fn load(text: &str) -> Thes {
     Thes { groups, index }
 }
 
+impl Thes {
+    fn from_groups(groups: Vec<(String, Vec<String>)>) -> Thes {
+        let mut index: HashMap<String, Vec<usize>> = HashMap::new();
+        for (gi, (_, words)) in groups.iter().enumerate() {
+            for w in words {
+                let e = index.entry(w.to_lowercase()).or_default();
+                if !e.contains(&gi) {
+                    e.push(gi);
+                }
+            }
+        }
+        Thes { groups, index }
+    }
+}
+
+fn imported() -> &'static Mutex<HashMap<Lang, &'static Thes>> {
+    static M: OnceLock<Mutex<HashMap<Lang, &'static Thes>>> = OnceLock::new();
+    M.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn imported_thes(l: Lang) -> Option<&'static Thes> {
+    imported().lock().unwrap_or_else(|e| e.into_inner()).get(&l).copied()
+}
+
+/// Setzt den vom Benutzer importierten Thesaurus einer Sprache (Gruppen aus [`super::userdict::parse_thesaurus`]);
+/// `None` entfernt ihn. Er ergänzt den eingebauten Thesaurus von Deutsch und Englisch.
+pub fn set_imported(l: Lang, groups: Option<Vec<(String, Vec<String>)>>) {
+    let mut m = imported().lock().unwrap_or_else(|e| e.into_inner());
+    match groups {
+        Some(g) if !g.is_empty() => {
+            m.insert(l, Box::leak(Box::new(Thes::from_groups(g))));
+        }
+        _ => {
+            m.remove(&l);
+        }
+    }
+}
+
+/// Anzahl der Bedeutungsgruppen des importierten Thesaurus (0 = keiner).
+pub fn imported_count(l: Lang) -> usize {
+    imported_thes(l).map_or(0, |t| t.groups.len())
+}
+
 fn thes(l: Lang) -> Option<&'static Thes> {
     static D: OnceLock<Thes> = OnceLock::new();
     static E: OnceLock<Thes> = OnceLock::new();
@@ -76,7 +119,7 @@ fn thes(l: Lang) -> Option<&'static Thes> {
 
 /// Gibt es für die Sprache einen Thesaurus?
 pub fn available(l: Lang) -> bool {
-    matches!(l, Lang::De | Lang::En)
+    matches!(l, Lang::De | Lang::En) || imported_thes(l).is_some()
 }
 
 /// Mögliche Grundformen eines gebeugten Wortes (kleingeschrieben), das Wort selbst zuerst.
@@ -84,7 +127,8 @@ fn candidates(lc: &str, l: Lang) -> Vec<String> {
     let mut v = vec![lc.to_string()];
     let ends: &[&str] = match l {
         Lang::De => &["en", "er", "es", "em", "e", "n", "s", "st", "t", "te", "ten", "et", "ung"],
-        _ => &["ing", "ed", "es", "s", "ly", "er", "est", "d"],
+        Lang::En => &["ing", "ed", "es", "s", "ly", "er", "est", "d"],
+        _ => &[],
     };
     for e in ends {
         if let Some(st) = lc.strip_suffix(e) {
@@ -96,7 +140,7 @@ fn candidates(lc: &str, l: Lang) -> Vec<String> {
                         v.push(format!("{st}n"));
                         v.push(format!("{st}e"));
                     }
-                    _ => {
+                    Lang::En => {
                         v.push(format!("{st}e"));
                         // verdoppelter Endkonsonant: „running“ -> „run“
                         let c: Vec<char> = st.chars().collect();
@@ -107,6 +151,7 @@ fn candidates(lc: &str, l: Lang) -> Vec<String> {
                             v.push(format!("{y}y"));
                         }
                     }
+                    _ => {}
                 }
             }
         }
@@ -122,23 +167,28 @@ fn candidates(lc: &str, l: Lang) -> Vec<String> {
 /// Schlägt `word` nach. Gebeugte Formen werden auf eine bekannte Grundform zurückgeführt. `None`, wenn nichts
 /// gefunden wurde oder die Sprache keinen Thesaurus hat.
 pub fn lookup(word: &str, l: Lang) -> Option<Entry> {
-    let t = thes(l)?;
+    let sources: Vec<&'static Thes> = [thes(l), imported_thes(l)].into_iter().flatten().collect();
+    if sources.is_empty() {
+        return None;
+    }
     let lc = word.trim().trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
     if lc.is_empty() || lc.chars().count() > 60 {
         return None;
     }
     for cand in candidates(&lc, l) {
-        let Some(ids) = t.index.get(&cand) else { continue };
         let mut groups = Vec::new();
         let mut lemma = cand.clone();
-        for &gi in ids {
-            let (label, words) = &t.groups[gi];
-            if let Some(w) = words.iter().find(|w| w.to_lowercase() == cand) {
-                lemma = w.clone();
-            }
-            let rest: Vec<String> = words.iter().filter(|w| w.to_lowercase() != cand).cloned().collect();
-            if !rest.is_empty() {
-                groups.push(Group { meaning: label.clone(), words: rest });
+        for t in &sources {
+            let Some(ids) = t.index.get(&cand) else { continue };
+            for &gi in ids {
+                let (label, words) = &t.groups[gi];
+                if let Some(w) = words.iter().find(|w| w.to_lowercase() == cand) {
+                    lemma = w.clone();
+                }
+                let rest: Vec<String> = words.iter().filter(|w| w.to_lowercase() != cand).cloned().collect();
+                if !rest.is_empty() {
+                    groups.push(Group { meaning: label.clone(), words: rest });
+                }
             }
         }
         if !groups.is_empty() {
@@ -192,6 +242,19 @@ mod tests {
         assert!(lookup("schnell", Lang::Fr).is_none());
         assert!(!available(Lang::Es) && available(Lang::En));
         assert!(lookup(&"x".repeat(500), Lang::De).is_none());
+    }
+
+    #[test]
+    fn importierter_thesaurus_fuer_franzoesisch() {
+        let g = super::super::userdict::parse_thesaurus("UTF-8\nrapide|1\n(adj)|vite|véloce\n").unwrap();
+        assert!(lookup("rapide", Lang::Fr).is_none());
+        set_imported(Lang::Fr, Some(g));
+        assert!(available(Lang::Fr));
+        let e = lookup("Rapide", Lang::Fr).unwrap();
+        assert_eq!(e.groups[0].words, vec!["vite".to_string(), "véloce".to_string()]);
+        assert_eq!(imported_count(Lang::Fr), 1);
+        set_imported(Lang::Fr, None);
+        assert!(!available(Lang::Fr) && lookup("rapide", Lang::Fr).is_none());
     }
 
     #[test]

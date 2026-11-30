@@ -130,6 +130,8 @@ fn build(doc: &Doc, imgs: &Images) -> Parts {
 /// Medientyp normaler Textdokumente und der Vorlagen.
 pub(super) const MIME_TEXT: &str = "application/vnd.oasis.opendocument.text";
 pub(super) const MIME_TEMPLATE: &str = "application/vnd.oasis.opendocument.text-template";
+/// Medientyp des Globaldokuments (.odm).
+pub(super) const MIME_MASTER: &str = "application/vnd.oasis.opendocument.text-master";
 
 /// Schreibt das Paket.
 pub(super) fn run(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
@@ -141,7 +143,8 @@ pub(super) fn run_as(doc: &Doc, imgs: &Images, mime: &str) -> Result<Vec<u8>, St
     let Parts { styles, content, meta, settings, pics } = build(doc, imgs);
     let mut manifest = format!(r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="{mime}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="settings.xml" manifest:media-type="text/xml"/>"#);
     for (n, b) in &pics {
-        manifest.push_str(&format!(r#"<manifest:file-entry manifest:full-path="{}" manifest:media-type="{}"/>"#, esc(n), sniff(b).0));
+        let mt = if n.starts_with("Media/") { crate::ownwrite::media::mime_of(n) } else { sniff(b).0 };
+        manifest.push_str(&format!(r#"<manifest:file-entry manifest:full-path="{}" manifest:media-type="{}"/>"#, esc(n), mt));
     }
     manifest.push_str("</manifest:manifest>");
     let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -256,6 +259,9 @@ impl<'a> W<'a> {
         let blocks: Vec<Block> = self.doc.body().blocks.clone();
         body.push_str(&self.blocks_xml(&blocks, true));
         let mut decls = String::new();
+        if !self.doc.xforms.is_empty() {
+            decls.push_str(&format!("<office:forms>{}</office:forms>", crate::ownwrite::xforms::to_odf(&self.doc.xforms)));
+        }
         if !self.regions.is_empty() || self.doc.set.track {
             decls.push_str(&format!("<text:tracked-changes text:track-changes=\"{}\">{}</text:tracked-changes>", self.doc.set.track, self.regions));
         }
@@ -347,6 +353,7 @@ impl<'a> W<'a> {
         match s.dir {
             TextDir::Rtl => props.push_str(&a("style:writing-mode", "rl-tb")),
             TextDir::Ltr => props.push_str(&a("style:writing-mode", "lr-tb")),
+            TextDir::Ttb => props.push_str(&a("style:writing-mode", "tb-rl")),
             TextDir::Inherit => {}
         }
         let cols = columns_xml(&s.cols);
@@ -1008,6 +1015,10 @@ impl<'a> W<'a> {
             Field::RecordNumber => "<text:database-row-number text:table-name=\"\" text:database-name=\"\" style:num-format=\"1\" text:value=\"1\">1</text:database-row-number>".into(),
             Field::NextRecord { cond } => format!("<text:database-next text:table-name=\"\" text:database-name=\"\" text:condition=\"{}\"/>", esc(&if cond.trim().is_empty() { String::new() } else { format!("ooow:{}", cond.trim()) })),
             Field::AnyRecord { cond, num } => format!("<text:database-row-select text:table-name=\"\" text:database-name=\"\" text:condition=\"{}\" text:row-number=\"{num}\"/>", esc(&if cond.trim().is_empty() { String::new() } else { format!("ooow:{}", cond.trim()) })),
+            Field::Macro { name, cmds, .. } => {
+                let j = if cmds.is_empty() { String::new() } else { format!(" od:cmds=\"{}\"", esc(&serde_json::to_string(cmds).unwrap_or_default())) };
+                format!("<text:execute-macro text:name=\"{}\"{j}>{}</text:execute-macro>", esc(name), esc(&crate::ownwrite::fields::macro_label(f)))
+            }
             Field::DbName => format!("<text:database-name text:table-name=\"\" text:database-name=\"{0}\">{0}</text:database-name>", esc(self.doc.merge.as_ref().map(|m| m.name.as_str()).unwrap_or(""))),
         }
     }
@@ -1253,6 +1264,37 @@ impl<'a> W<'a> {
                 shape = Some(st);
                 inner = format!("{inner}{}", if *sk == ShapeKind::Line { String::new() } else { format!("<draw:enhanced-geometry svg:viewBox=\"0 0 21600 21600\" draw:type=\"{dt}\"/>") });
             }
+            FrameKind::Floating { src, name: fname, .. } => {
+                kind_json = serde_json::to_string(&f.kind).unwrap_or_default();
+                let nm = if fname.trim().is_empty() { String::new() } else { a("draw:frame-name", fname) };
+                inner = format!("<draw:floating-frame xlink:href=\"{}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"{nm}/>", esc(src));
+            }
+            FrameKind::Media { file, src, mime, name, .. } => {
+                let mut jk = f.kind.clone();
+                let href = if !file.is_empty() && self.imgs.contains_key(file) {
+                    let ext = crate::ownwrite::media::ext_for_mime(mime);
+                    let path = format!("Media/media{}.{}", self.pics.len() + 1, if ext == "bin" { crate::ownwrite::media::ext_of_name(name) } else { ext.to_string() });
+                    if let Some(b) = self.imgs.get(file) {
+                        self.pics.push((path.clone(), b.clone()));
+                    }
+                    path
+                } else {
+                    if let FrameKind::Media { file, .. } = &mut jk {
+                        file.clear();
+                    }
+                    src.clone()
+                };
+                kind_json = serde_json::to_string(&jk).unwrap_or_default();
+                let plugin = format!("<draw:plugin xlink:href=\"{}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\" draw:mime-type=\"{}\"/>", esc(&href), esc(mime));
+                match object_png(self.doc, f, self.imgs) {
+                    Some(png) => {
+                        let path = format!("Pictures/obj{}.png", self.pics.len() + 1);
+                        self.pics.push((path.clone(), png));
+                        inner = format!("{plugin}<draw:image xlink:href=\"{path}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/>");
+                    }
+                    None => inner = plugin,
+                }
+            }
             other => {
                 kind_json = serde_json::to_string(other).unwrap_or_default();
                 match object_png(self.doc, f, self.imgs) {
@@ -1279,6 +1321,18 @@ impl<'a> W<'a> {
             if let Some(st) = &shape {
                 gattrs = gattrs.replace(" fo:background-color=\"transparent\"", "");
                 gattrs.push_str(st);
+            }
+            if let FrameKind::Floating { scroll, border, space, .. } = &f.kind {
+                if *scroll != 0 {
+                    gattrs.push_str(&a("draw:frame-display-scrollbar", if *scroll == 1 { "true" } else { "false" }));
+                }
+                if *border != 0 {
+                    gattrs.push_str(&a("draw:frame-display-border", if *border == 1 { "true" } else { "false" }));
+                }
+                if let Some([mw, mh]) = space {
+                    gattrs.push_str(&a("draw:frame-margin-horizontal", &format!("{}px", mw.max(0.0).round() as i64)));
+                    gattrs.push_str(&a("draw:frame-margin-vertical", &format!("{}px", mh.max(0.0).round() as i64)));
+                }
             }
             self.auto.get("fr", "graphic", "", "", &format!("<style:graphic-properties{gattrs}>{kids}</style:graphic-properties>"))
         };
@@ -1326,6 +1380,9 @@ impl<'a> W<'a> {
         if f.fill.is_set() {
             at.push_str(&a("od:frame-fill", &serde_json::to_string(&f.fill).unwrap_or_default()));
         }
+        if !f.fw.is_plain() {
+            at.push_str(&a("od:fw", f.fw.id()));
+        }
         if !f.chart.is_default() {
             at.push_str(&a("od:chart-opts", &serde_json::to_string(&f.chart).unwrap_or_default()));
         }
@@ -1346,7 +1403,8 @@ impl<'a> W<'a> {
             }
             _ => {
                 let poly = contour_polygon_xml(f);
-                format!("<draw:frame{at}>{inner}{title}{desc}{poly}</draw:frame>")
+                let ev = events_xml(&f.events);
+                format!("<draw:frame{at}>{inner}{title}{desc}{poly}{ev}</draw:frame>")
             }
         }
     }
@@ -1469,6 +1527,7 @@ impl<'a> W<'a> {
                 match c.p.dir {
                     TextDir::Rtl => cp.push_str(&a("style:writing-mode", "rl-tb")),
                     TextDir::Ltr => cp.push_str(&a("style:writing-mode", "lr-tb")),
+                    TextDir::Ttb => cp.push_str(&a("style:writing-mode", "tb-rl")),
                     TextDir::Inherit => {}
                 }
                 let cs = self.auto.get("TCell", "table-cell", "", "", &format!("<style:table-cell-properties{cp}/>"));
@@ -1578,8 +1637,8 @@ impl<'a> W<'a> {
             st.push_str(&if inner.is_empty() { format!("<style:style{at}/>") } else { format!("<style:style{at}>{inner}</style:style>") });
         }
         for s in &doc.styles.frame {
-            let mut f = Frame { anchor: s.anchor, wrap: s.wrap, halign: s.halign, valign: s.valign, margin: s.margin, borders: s.borders, bg: s.bg, ..Frame::default() };
-            f.opacity = 255;
+            let mut f = Frame { anchor: s.anchor, wrap: s.wrap, halign: s.halign, valign: s.valign, margin: s.margin, borders: s.borders, bg: if s.fill.is_set() { s.fill.approx() } else { s.bg }, ..Frame::default() };
+            f.opacity = s.opacity();
             let g = self.graphic_attrs(&f, None);
             let anchor = match s.anchor {
                 Anchor::AsChar => "as-char",
@@ -1595,6 +1654,12 @@ impl<'a> W<'a> {
             }
             if s.hidden {
                 ext.push_str(" od:frame-hidden=\"true\"");
+            }
+            if s.fill.is_set() {
+                ext.push_str(&fill_attr(&s.fill).replace("od:ow-fill", "od:frame-fill"));
+            }
+            if !s.w_mode.is_keep() || !s.h_mode.is_keep() {
+                ext.push_str(&a("od:frame-size", &format!("{}:{};{}:{}", s.w_mode.code(), num(s.w, 2), s.h_mode.code(), num(s.h, 2))));
             }
             st.push_str(&format!("<style:style style:name=\"{}\"{} style:family=\"graphic\" style:parent-style-name=\"Graphics\"{ext}><style:graphic-properties text:anchor-type=\"{anchor}\"{g}/></style:style>", odf_name(Fam::Frame, &s.name), display_attr(Fam::Frame, &s.name)));
         }
@@ -1788,6 +1853,27 @@ impl<'a> W<'a> {
         }
         format!("{HEAD}<office:document-settings {NS} office:version=\"1.3\"><office:settings><config:config-item-set config:name=\"ooo:configuration-settings\">{items}</config:config-item-set></office:settings></office:document-settings>")
     }
+}
+
+/// Makros an Ereignissen eines Rahmens als `office:event-listeners` (Sprache „ownwrite:befehle“, Befehlsfolge als JSON).
+fn events_xml(ev: &FrameEvents) -> String {
+    if ev.is_empty() {
+        return String::new();
+    }
+    let mut o = String::from("<office:event-listeners>");
+    for (i, (_, odf)) in FrameEvents::ALL.iter().enumerate() {
+        let m = ev.get(i);
+        if m.is_empty() {
+            continue;
+        }
+        o.push_str(&format!(
+            "<script:event-listener xmlns:script=\"urn:oasis:names:tc:opendocument:xmlns:script:1.0\" script:language=\"ownwrite:befehle\" script:event-name=\"{odf}\" script:macro-name=\"{}\" od:cmds=\"{}\"/>",
+            esc(&m.name),
+            esc(&serde_json::to_string(&m.cmds).unwrap_or_default())
+        ));
+    }
+    o.push_str("</office:event-listeners>");
+    o
 }
 
 /// Deutscher Name der Überschriftsvorlage zu einem ODT-Standardnamen.

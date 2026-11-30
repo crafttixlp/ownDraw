@@ -128,6 +128,7 @@ pub(super) fn run(bytes: &[u8]) -> Result<(Doc, Images), String> {
     let setdoc = settings.as_deref().and_then(|s| parse_xml(s).ok());
     let mut rd = Rd::new(zip);
     let mroot = main.root_element();
+    let xf = crate::ownwrite::xforms::read_odf(mroot);
     if let Some(sd) = &sdoc {
         rd.load_fonts(sd.root_element());
         rd.load_styles(sd.root_element(), 0);
@@ -152,7 +153,9 @@ pub(super) fn run(bytes: &[u8]) -> Result<(Doc, Images), String> {
     rd.scope = 1;
     rd.scan(mroot);
     rd.body(mroot);
-    Ok(rd.finish())
+    let (mut d, imgs) = rd.finish();
+    d.xforms = xf;
+    Ok((d, imgs))
 }
 
 impl<'a> Rd<'a> {
@@ -445,7 +448,17 @@ impl<'a> Rd<'a> {
                     let mut f = Frame::default();
                     f.anchor = Anchor::Para;
                     self.graphic_props(&ch, &mut f);
-                    let st = FrameStyle { name: name.clone(), anchor: f.anchor, wrap: f.wrap, halign: f.halign, valign: f.valign, margin: f.margin, borders: f.borders, bg: f.bg, user: builtin().frame_style(&name).is_none(), x: f.x, y: f.y, parent: at(node, "frame-parent").map(|x| self.map_style(Fam::Frame, "graphic", x)).filter(|x| *x != name).unwrap_or_default(), own: at(node, "frame-own").and_then(|v| v.parse::<u16>().ok()).unwrap_or(0).min(FS_ALL), hidden: at(node, "frame-hidden") == Some("true") };
+                    // Größe der Vorlage („Art:Wert;Art:Wert“, Erweiterung)
+                    let sm = {
+                        let v = at(node, "frame-size").unwrap_or("");
+                        let mut it = v.split(';').map(|p| {
+                            let (m, x) = p.split_once(':').unwrap_or(("0", "0"));
+                            (SizeMode::from_code(m.trim().parse().unwrap_or(0)), x.trim().parse::<f32>().ok().filter(|x| x.is_finite()).unwrap_or(0.0).clamp(0.0, 5000.0))
+                        });
+                        let (a, b) = (it.next().unwrap_or_default(), it.next().unwrap_or_default());
+                        (a.0, a.1, b.0, b.1)
+                    };
+                    let st = FrameStyle { name: name.clone(), anchor: f.anchor, wrap: f.wrap, halign: f.halign, valign: f.valign, margin: f.margin, borders: f.borders, bg: f.bg, user: builtin().frame_style(&name).is_none(), x: f.x, y: f.y, parent: at(node, "frame-parent").map(|x| self.map_style(Fam::Frame, "graphic", x)).filter(|x| *x != name).unwrap_or_default(), own: at(node, "frame-own").and_then(|v| v.parse::<u16>().ok()).unwrap_or(0).min(FS_ALL), hidden: at(node, "frame-hidden") == Some("true"), fill: fill_from(at(node, "frame-fill")), transparency: (100.0 - f.opacity as f32 / 2.55).round().clamp(0.0, 100.0) as u8, w_mode: sm.0, w: sm.1, h_mode: sm.2, h: sm.3 };
                     match self.doc.styles.frame.iter().position(|s| s.name == name) {
                         Some(i) => self.doc.styles.frame[i] = st,
                         None => self.doc.styles.frame.push(st),
@@ -724,8 +737,10 @@ impl<'a> Rd<'a> {
                 if let Some(h) = at_len(pl, "footnote-max-height") {
                     p.footnote.max_h = h;
                 }
-                if matches!(at(pl, "writing-mode"), Some("rl-tb" | "rl")) {
-                    p.dir = TextDir::Rtl;
+                match at(pl, "writing-mode") {
+                    Some("rl-tb" | "rl") => p.dir = TextDir::Rtl,
+                    Some("tb-rl" | "tb-lr" | "tb") => p.dir = TextDir::Ttb,
+                    _ => {}
                 }
                 if let Some(r) = at(pl, "register-truth-ref-style-name") {
                     p.register = true;

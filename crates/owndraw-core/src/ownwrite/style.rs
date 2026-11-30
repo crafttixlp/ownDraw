@@ -184,6 +184,76 @@ pub struct FrameStyle {
     /// Aus der Liste ausgeblendet.
     #[serde(skip_serializing_if = "is_false_b")]
     pub hidden: bool,
+    /// Erweiterte Fläche (Verlauf, Bild, Muster, Schraffur); ersetzt `bg`, wenn gesetzt.
+    #[serde(skip_serializing_if = "crate::ownwrite::fill::Fill::is_none")]
+    pub fill: crate::ownwrite::fill::Fill,
+    /// Transparenz der Fläche in Prozent (0 = deckend).
+    #[serde(skip_serializing_if = "is_zero_u8")]
+    pub transparency: u8,
+    /// Breite und Höhe: Art (unverändert, absolut, relativ, automatisch) und Wert (pt bzw. Prozent).
+    #[serde(skip_serializing_if = "SizeMode::is_keep")]
+    pub w_mode: SizeMode,
+    #[serde(skip_serializing_if = "is_zero_f")]
+    pub w: f32,
+    #[serde(skip_serializing_if = "SizeMode::is_keep")]
+    pub h_mode: SizeMode,
+    #[serde(skip_serializing_if = "is_zero_f")]
+    pub h: f32,
+}
+
+/// Art einer Größenangabe der Rahmenvorlage.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SizeMode {
+    /// Die Vorlage bestimmt die Größe nicht.
+    #[default]
+    Keep,
+    /// Feste Größe in pt.
+    Abs,
+    /// Prozent der Breite bzw. Höhe des Textbereichs.
+    Rel,
+    /// Automatisch: die Höhe richtet sich nach dem Inhalt (bei der Breite wie „unverändert“).
+    Auto,
+}
+
+impl SizeMode {
+    pub fn is_keep(&self) -> bool {
+        *self == SizeMode::Keep
+    }
+    pub fn code(self) -> u8 {
+        self as u8
+    }
+    pub fn from_code(c: u8) -> SizeMode {
+        match c {
+            1 => SizeMode::Abs,
+            2 => SizeMode::Rel,
+            3 => SizeMode::Auto,
+            _ => SizeMode::Keep,
+        }
+    }
+}
+
+fn is_zero_u8(v: &u8) -> bool {
+    *v == 0
+}
+
+impl FrameStyle {
+    /// Größe, die die Vorlage vorgibt: Breite und Höhe in pt (`None` = unverändert) und ob die Höhe automatisch ist.
+    /// `tw`/`th` sind Breite und Höhe des Textbereichs für relative Angaben.
+    pub fn size_for(&self, tw: f32, th: f32) -> (Option<f32>, Option<f32>, bool) {
+        let one = |m: SizeMode, v: f32, base: f32| -> Option<f32> {
+            let v = if v.is_finite() { v } else { 0.0 };
+            match m {
+                SizeMode::Abs if v > 0.0 => Some(v.clamp(1.0, 5000.0)),
+                SizeMode::Rel if v > 0.0 && base > 0.0 => Some((base * v / 100.0).clamp(1.0, 5000.0)),
+                _ => None,
+            }
+        };
+        (one(self.w_mode, self.w, tw), one(self.h_mode, self.h, th), self.h_mode == SizeMode::Auto)
+    }
+    /// Deckkraft (0..=255) aus der Transparenz.
+    pub fn opacity(&self) -> u8 {
+        (255.0 - self.transparency.min(100) as f32 * 2.55).round().clamp(0.0, 255.0) as u8
+    }
 }
 
 fn is_zero_u16(v: &u16) -> bool {
@@ -199,7 +269,10 @@ pub const FS_MARGIN: u16 = 16;
 pub const FS_BORDERS: u16 = 32;
 pub const FS_BG: u16 = 64;
 pub const FS_POS: u16 = 128;
-pub const FS_ALL: u16 = 255;
+pub const FS_FILL: u16 = 256;
+pub const FS_TRANS: u16 = 512;
+pub const FS_SIZE: u16 = 1024;
+pub const FS_ALL: u16 = 2047;
 
 /// Format eines Tabellenteils in einer Tabellenvorlage.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -332,6 +405,15 @@ impl StyleSheet {
             }
             if s.own & FS_BG != 0 {
                 out.bg = s.bg;
+            }
+            if s.own & FS_FILL != 0 {
+                out.fill = s.fill.clone();
+            }
+            if s.own & FS_TRANS != 0 {
+                out.transparency = s.transparency;
+            }
+            if s.own & FS_SIZE != 0 {
+                (out.w_mode, out.w, out.h_mode, out.h) = (s.w_mode, s.w, s.h_mode, s.h);
             }
             if s.own & FS_POS != 0 {
                 out.x = s.x;
@@ -650,7 +732,7 @@ pub fn builtin() -> StyleSheet {
         list("Gliederung 1.1.1", &|l| ListLevel { show_levels: l + 1, ..lvl(NumKind::Arabic, "", l) }),
         list(LIST_OUTLINE, &|l| ListLevel { show_levels: l + 1, label_at: 0.0, text_at: 0.0, follow: Follow::Space, ..lvl(NumKind::Arabic, "", l) }),
     ];
-    let fr = |name: &str, anchor: Anchor, wrap: Wrap, halign: HAlign| FrameStyle { name: name.into(), anchor, wrap, halign, valign: VAlignF::Top, margin: [0.0; 4], borders: Borders::default(), bg: 0, user: false, x: 0.0, y: 0.0, parent: String::new(), own: 0, hidden: false };
+    let fr = |name: &str, anchor: Anchor, wrap: Wrap, halign: HAlign| FrameStyle { name: name.into(), anchor, wrap, halign, valign: VAlignF::Top, margin: [0.0; 4], borders: Borders::default(), bg: 0, user: false, x: 0.0, y: 0.0, parent: String::new(), own: 0, hidden: false, ..Default::default() };
     let frame = vec![
         FrameStyle { borders: Borders::all(Border::solid(0.5, 0xFF000000), 4.25), margin: [5.67; 4], ..fr("Rahmen", Anchor::Para, Wrap::Parallel, HAlign::Center) },
         fr("Bild", Anchor::Para, Wrap::None, HAlign::Center),

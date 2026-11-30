@@ -457,7 +457,7 @@ fn ungueltige_eingaben_fuehren_zu_fehlern_nicht_zu_abstuerzen() {
 fn objekte_ohne_bild_werden_als_bild_geschrieben() {
     let mut doc = Doc::new();
     let id = doc.id();
-    doc.frames.insert(id, Frame { kind: FrameKind::Formula { src: "x^2".into() }, w: 60.0, h: 30.0, anchor: Anchor::AsChar, ..Default::default() });
+    doc.frames.insert(id, Frame { kind: FrameKind::Drawing { strokes: vec![Stroke { color: 0xFFFF0000, w: 3.0, pts: vec![0.1, 0.1, 0.9, 0.9, 0.9, 0.2] }] }, w: 60.0, h: 30.0, anchor: Anchor::AsChar, ..Default::default() });
     doc.stories.insert(BODY, Story { blocks: vec![Block::para(Para { style: "Standard".into(), runs: vec![plain("vor "), inl(Inline::Frame(id)), plain(" nach")], ..Default::default() })] });
     doc.repair();
     let bytes = export(&doc, &Images::new()).unwrap();
@@ -615,4 +615,192 @@ fn zweizeilig_mit_klammern_rundreise() {
     let (back, _) = import(&bytes).unwrap();
     let rc = &back.story(BODY).para(0).unwrap().runs[0].a.p;
     assert_eq!((rc.two_lines, rc.two_brackets), (Some(true), Some(3)));
+}
+
+fn doc_with_frame(fr: Frame) -> Doc {
+    let mut doc = Doc::new();
+    let id = doc.id();
+    doc.frames.insert(id, fr);
+    doc.stories.insert(BODY, Story { blocks: vec![Block::para(Para { style: "Standard".into(), runs: vec![plain("vor "), inl(Inline::Frame(id)), plain(" nach")], ..Default::default() })] });
+    doc.repair();
+    doc
+}
+
+fn first_frame(d: &Doc) -> &Frame {
+    d.frames.values().next().expect("Rahmen")
+}
+
+#[test]
+fn diagramm_wird_als_c_chart_mit_tabelle_geschrieben_und_gelesen() {
+    use crate::ownwrite::chart::{ChartOpts, DataLabel, LegendPos, Stack};
+    let data: Vec<Vec<String>> = vec![
+        vec!["".into(), "Nord".into(), "Süd".into()],
+        vec!["Q1".into(), "10".into(), "7,5".into()],
+        vec!["Q2".into(), "12".into(), "9".into()],
+        vec!["Q3".into(), "8".into(), "11".into()],
+    ];
+    let mut opts = ChartOpts::default();
+    opts.stack = Stack::Stacked;
+    opts.x_title = "Quartal".into();
+    opts.y_title = "Umsatz".into();
+    opts.y_min = Some(0.0);
+    opts.y_max = Some(30.0);
+    opts.legend_pos = LegendPos::Right;
+    opts.labels = DataLabel::Value;
+    opts.colors = vec![0xFFAA0000, 0xFF00AA00];
+    let kinds = [ChartKind::Bar, ChartKind::HBar, ChartKind::Line, ChartKind::Area, ChartKind::Pie, ChartKind::Donut, ChartKind::Scatter, ChartKind::Bubble, ChartKind::Radar, ChartKind::Stock, ChartKind::BarLine];
+    for kind in kinds {
+        let fr = Frame { kind: FrameKind::Chart { kind, title: "Umsatz je Quartal".into(), data: data.clone(), legend: true }, chart: opts.clone(), w: 300.0, h: 180.0, anchor: Anchor::AsChar, ..Default::default() };
+        let doc = doc_with_frame(fr);
+        let bytes = export(&doc, &Images::new()).unwrap();
+        let parts = zip_parts(&bytes);
+        assert!(parts.contains_key("word/charts/chart1.xml"), "{kind:?}: chart1.xml fehlt");
+        assert!(parts.keys().any(|k| k.starts_with("word/embeddings/") && k.ends_with(".xlsx")), "{kind:?}: Tabelle fehlt");
+        assert!(parts.contains_key("word/charts/_rels/chart1.xml.rels"));
+        assert!(!parts.keys().any(|k| k.starts_with("word/media/")), "{kind:?}: kein Bild erwartet");
+        let xml = String::from_utf8(parts["word/charts/chart1.xml"].clone()).unwrap();
+        roxmltree::Document::parse(&xml).unwrap_or_else(|e| panic!("{kind:?}: {e}\n{xml}"));
+        let ct = String::from_utf8(parts["[Content_Types].xml"].clone()).unwrap();
+        assert!(ct.contains("drawingml.chart+xml") && ct.contains("Extension=\"xlsx\""), "{ct}");
+        let docx = String::from_utf8(parts["word/document.xml"].clone()).unwrap();
+        assert!(docx.contains("c:chart"), "{kind:?}");
+        // Tabelle ist eine gültige ZIP-Datei
+        let xl = parts.iter().find(|(k, _)| k.ends_with(".xlsx")).unwrap().1;
+        assert!(zip::ZipArchive::new(Cursor::new(xl.as_slice())).is_ok());
+        // zurücklesen
+        let (back, _) = import(&bytes).unwrap();
+        let f = first_frame(&back);
+        match &f.kind {
+            FrameKind::Chart { kind: k, title, data: d, legend } => {
+                assert_eq!(*k, kind, "Art");
+                assert_eq!(title, "Umsatz je Quartal");
+                assert!(*legend);
+                assert!(d.len() >= 4, "{kind:?}: {d:?}");
+                if !matches!(kind, ChartKind::Bubble | ChartKind::Scatter | ChartKind::Pie | ChartKind::Donut) {
+                    assert_eq!(d[1][0], "Q1");
+                }
+                assert_eq!(d[1][1], "10");
+            }
+            other => panic!("{kind:?}: {other:?}"),
+        }
+        if matches!(kind, ChartKind::Bar | ChartKind::Line | ChartKind::Area | ChartKind::HBar) {
+            assert_eq!(f.chart.stack, Stack::Stacked, "{kind:?}");
+            assert_eq!(f.chart.y_title, "Umsatz");
+            assert_eq!(f.chart.x_title, "Quartal");
+            assert_eq!(f.chart.y_max, Some(30.0));
+            assert_eq!(f.chart.legend_pos, LegendPos::Right);
+            assert_eq!(f.chart.colors.first().copied(), Some(0xFFAA0000));
+        }
+        if kind == ChartKind::Pie {
+            assert_eq!(f.chart.colors.get(1).copied(), Some(0xFF00AA00), "Kreis: Farbe je Stück");
+        }
+        let _ = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).unwrap();
+    }
+}
+
+#[test]
+fn formel_wird_als_omml_geschrieben_und_gelesen() {
+    for src in ["\\frac{a+b}{2}", "x^{2}+y_{i}", "\\sqrt{x}", "\\sqrt[3]{x+1}", "\\sum_{i=1}^{n} x_{i}", "\\left( a+b \\right)", "\\int_{0}^{1} f", "\\lim_{n} a", "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}", "\\alpha+\\beta", "\\vec{v}+\\bar{w}"] {
+        let doc = doc_with_frame(Frame { kind: FrameKind::Formula { src: src.into() }, w: 80.0, h: 30.0, anchor: Anchor::AsChar, ..Default::default() });
+        let bytes = export(&doc, &Images::new()).unwrap();
+        let parts = zip_parts(&bytes);
+        let xml = String::from_utf8(parts["word/document.xml"].clone()).unwrap();
+        assert!(xml.contains("<m:oMath>"), "{src}: kein OMML");
+        assert!(!parts.keys().any(|k| k.starts_with("word/media/")), "{src}: Bild statt OMML");
+        roxmltree::Document::parse(&xml).unwrap_or_else(|e| panic!("{src}: {e}"));
+        let (back, _) = import(&bytes).unwrap();
+        let f = first_frame(&back);
+        let FrameKind::Formula { src: s2 } = &f.kind else { panic!("{src}: {:?}", f.kind) };
+        // gleiche Struktur: erneut geparst und gesetzt ergibt gleich große Formeln
+        let (a, b) = (crate::math::layout(src, 12.0), crate::math::layout(s2, 12.0));
+        assert!((a.w - b.w).abs() < 0.6 && (a.h - b.h).abs() < 0.6, "{src} -> {s2}: {}x{} gegen {}x{}", a.w, a.h, b.w, b.h);
+        assert!(crate::math::parse(s2).errors.is_empty(), "{src} -> {s2}");
+    }
+    // Text im Absatz bleibt erhalten
+    let doc = doc_with_frame(Frame { kind: FrameKind::Formula { src: "x^2".into() }, w: 60.0, h: 30.0, anchor: Anchor::AsChar, ..Default::default() });
+    let (back, _) = import(&export(&doc, &Images::new()).unwrap()).unwrap();
+    assert!(all_text(&back).contains("vor") && all_text(&back).contains("nach"));
+    // leere Formel: kein Absturz
+    let doc = doc_with_frame(Frame { kind: FrameKind::Formula { src: "".into() }, w: 60.0, h: 30.0, anchor: Anchor::AsChar, ..Default::default() });
+    assert!(export(&doc, &Images::new()).is_ok());
+}
+
+#[test]
+fn schriftgrafik_wird_als_wordart_geschrieben_und_gelesen() {
+    for curve in [0.0f32, 0.5, 1.0, -0.6] {
+        let doc = doc_with_frame(Frame { kind: FrameKind::Fontwork { text: "Hallo Welt".into(), font: "OwnDraw Serif".into(), fill: 0xFF3050A0, stroke: 0xFF102030, curve }, w: 200.0, h: 80.0, anchor: Anchor::AsChar, ..Default::default() });
+        let bytes = export(&doc, &Images::new()).unwrap();
+        let parts = zip_parts(&bytes);
+        let xml = String::from_utf8(parts["word/document.xml"].clone()).unwrap();
+        assert!(xml.contains("prstTxWarp"), "keine Textverformung");
+        assert!(!parts.keys().any(|k| k.starts_with("word/media/")), "Bild statt WordArt");
+        roxmltree::Document::parse(&xml).unwrap();
+        let (back, _) = import(&bytes).unwrap();
+        let f = first_frame(&back);
+        let FrameKind::Fontwork { text, fill, stroke, curve: c2, .. } = &f.kind else { panic!("{:?}", f.kind) };
+        assert_eq!(text, "Hallo Welt");
+        assert_eq!(*fill, 0xFF3050A0);
+        assert_eq!(*stroke, 0xFF102030);
+        assert!((c2 - curve).abs() < 0.01, "Krümmung {curve} -> {c2}");
+    }
+}
+
+#[test]
+fn verankerte_formel_wird_als_omath_im_textfeld_geschrieben_und_gelesen() {
+    let doc = doc_with_frame(Frame { kind: FrameKind::Formula { src: "\\frac{a+b}{2}".into() }, w: 80.0, h: 30.0, anchor: Anchor::Para, ..Default::default() });
+    let bytes = export(&doc, &Images::new()).unwrap();
+    let parts = zip_parts(&bytes);
+    let xml = String::from_utf8(parts["word/document.xml"].clone()).unwrap();
+    assert!(xml.contains("<m:oMathPara>") && xml.contains("<wp:anchor"), "kein natives OMML im Anker");
+    assert!(!parts.keys().any(|k| k.starts_with("word/media/")), "Bild statt OMML");
+    roxmltree::Document::parse(&xml).unwrap();
+    let (back, _) = import(&bytes).unwrap();
+    assert!(back.frames.values().any(|f| matches!(&f.kind, FrameKind::Formula { src } if src.contains("frac"))), "Formel nicht zurückgelesen");
+}
+
+#[test]
+fn zeichenrahmen_schatten_rundlauf_in_docx_und_odt() {
+    let mut d = Doc::new();
+    let mut r = plain("Rahmen mit Schatten");
+    r.a.p.char_border = Some(Border::solid(1.0, 0xFF336699));
+    r.a.p.char_border_pad = Some(2.0);
+    r.a.p.char_border_shadow = Some(3.0);
+    r.a.p.char_border_shadow_color = Some(0xFF778899);
+    d.stories.insert(BODY, Story { blocks: vec![Block::para(Para { style: "Standard".into(), runs: vec![r], ..Default::default() })] });
+    d.repair();
+    let (back, _) = import(&export(&d, &Images::new()).unwrap()).unwrap();
+    let p = &all_paras(&back)[0].runs[0].a.p;
+    assert!(p.char_border_shadow.is_some_and(|s| s > 0.0), "Schatten fehlt");
+    assert_eq!(p.char_border_shadow_color, Some(0xFF336699), "Word-Schatten hat die Rahmenfarbe");
+    // ohne Schatten bleibt er aus
+    d.story_mut(BODY).blocks.iter_mut().for_each(|b| {
+        if let Block::Para(p) = b {
+            std::sync::Arc::make_mut(p).runs[0].a.p.char_border_shadow = None;
+        }
+    });
+    let (back, _) = import(&export(&d, &Images::new()).unwrap()).unwrap();
+    assert!(all_paras(&back)[0].runs[0].a.p.char_border_shadow.is_none());
+}
+
+#[test]
+fn opentype_merkmale_rundreise() {
+    let mut doc = Doc::new();
+    let mut p = Para::with_text("Standard", "Office 2024");
+    p.runs[0].a.p.font = Some("OwnDraw Office:dlig".into());
+    p.runs[0].a.p.feat_liga = Some(true);
+    p.runs[0].a.p.feat_tabular = Some(true);
+    p.runs[0].a.p.font_features = Some("onum&ss03".into());
+    doc.story_mut(BODY).blocks = vec![Block::para(p)];
+    let bytes = export(&doc, &Images::new()).unwrap();
+    let parts = zip_parts(&bytes);
+    let xml = String::from_utf8_lossy(&parts["word/document.xml"]).to_string();
+    assert!(xml.contains(r#"w14:ligatures w14:val="standardDiscretional""#) && xml.contains("oldStyle") && xml.contains("tabular") && xml.contains(r#"w14:id="3""#), "{xml}");
+    assert!(!xml.contains(":dlig"), "Schriftname ohne Merkmale");
+    let (back, _) = import(&bytes).unwrap();
+    let rc = &back.story(BODY).para(0).unwrap().runs[0].a.p;
+    assert_eq!((rc.feat_liga, rc.feat_tabular), (Some(true), Some(true)));
+    let v = crate::ownwrite::otl::of_props(rc);
+    for t in ["dlig", "onum", "ss03"] {
+        assert_eq!(crate::ownwrite::otl::get(&v, t), Some(1), "{t}");
+    }
 }

@@ -226,6 +226,7 @@ const STANDARD: &[It] = &[
     C(Cmd::Copy),
     M(&PASTE),
     C(Cmd::CloneFormat),
+    C(Cmd::ClearFormat),
     Sep,
     Xi(X::History(false)),
     Xi(X::History(true)),
@@ -458,6 +459,8 @@ const FORMDESIGN: &[It] = &[
 ];
 
 const REDACT: &[It] = &[C(Cmd::Redact), C(Cmd::RedactAuto), Sep, C(Cmd::TrackShow), C(Cmd::Find)];
+
+const MEDIA: &[It] = &[C(Cmd::MediaAudio), C(Cmd::MediaVideo), Sep, C(Cmd::MediaPlay), C(Cmd::MediaPause), C(Cmd::MediaStop), C(Cmd::MediaLoop), Sep, C(Cmd::MediaProps)];
 
 const NAV: &[It] = &[Xi(X::Nav)];
 
@@ -721,6 +724,7 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
         (Bar::Fontwork, "w-bar-fwk", "Schriftgrafik", FONTWORK),
         (Bar::FormDesign, "w-bar-fdn", "Formularentwurf", FORMDESIGN),
         (Bar::Redact, "w-bar-red", "Schwärzen", REDACT),
+        (Bar::Media, "w-bar-med", "Medienwiedergabe", MEDIA),
     ] {
         if w.view.bar(b) {
             place(w, ui, sh, id, name, Some(b), items);
@@ -958,6 +962,7 @@ pub fn bar_of(id: &str) -> Option<Bar> {
         "w-bar-fwk" => Bar::Fontwork,
         "w-bar-fdn" => Bar::FormDesign,
         "w-bar-red" => Bar::Redact,
+        "w-bar-med" => Bar::Media,
         _ => return None,
     })
 }
@@ -1075,6 +1080,7 @@ fn base_items(id: &str) -> Option<&'static [It]> {
         "w-bar-fwk" => FONTWORK,
         "w-bar-fdn" => FORMDESIGN,
         "w-bar-red" => REDACT,
+        "w-bar-med" => MEDIA,
         "w-bar-compact" => COMPACT,
         _ => return None,
     })
@@ -1139,6 +1145,7 @@ pub fn bar_list() -> Vec<(&'static str, &'static str, Vec<(String, String)>)> {
         ("w-bar-fwk", "Schriftgrafik", list(FONTWORK)),
         ("w-bar-fdn", "Formularentwurf", list(FORMDESIGN)),
         ("w-bar-red", "Schwärzen", list(REDACT)),
+        ("w-bar-med", "Medienwiedergabe", list(MEDIA)),
         ("w-bar-compact", "Kompakte Leiste", list(COMPACT)),
     ];
     let all: Vec<It> = RIBBON.iter().flat_map(|(_, g)| g.iter().flat_map(|(_, i)| i.iter().copied())).collect();
@@ -1161,6 +1168,15 @@ fn visible(w: &Writer, it: &It) -> bool {
             _ => true,
         },
     }
+}
+
+/// Vom Benutzer gewähltes Symbolbild eines Knopfes (Extras ▸ Anpassen ▸ Symbolleisten).
+fn bar_icon(w: &Writer, bar: &str, it: &It) -> Option<Icon> {
+    let cfg = w.opts.custom.cfg(bar)?;
+    if cfg.icons.is_empty() {
+        return None;
+    }
+    cfg.icon_of(&item_key(it)?)
 }
 
 /// Zeichnet die Einträge einer Leiste (ohne gesperrte, ohne doppelte oder überstehende Trennlinien).
@@ -1186,8 +1202,14 @@ fn items_row(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, bar: &str, items: &[I
                     sep(ui)
                 }
             }
-            It::C(cmd) => cmd_btn(w, ui, sh, cmd, None),
-            It::I(cmd, icon) => cmd_btn(w, ui, sh, cmd, Some(icon)),
+            It::C(cmd) => {
+                let own = bar_icon(w, bar, &it);
+                cmd_btn(w, ui, sh, cmd, own)
+            }
+            It::I(cmd, icon) => {
+                let own = bar_icon(w, bar, &it);
+                cmd_btn(w, ui, sh, cmd, Some(own.unwrap_or(icon)))
+            }
             It::Shape(k) => shape_btn(w, ui, sh, k),
             It::M(m) => menu(w, ui, sh, m),
             It::X(x) => match x {
@@ -1227,7 +1249,7 @@ fn items_row(w: &mut Writer, ui: &mut Ui, sh: &mut Shared, bar: &str, items: &[I
 // ------------------------------------------------------------------------------------------------ Navigation
 
 /// Arten der Navigationsleiste.
-const NAV_KINDS: [(usize, &str); 10] = [(0, "Seite"), (1, "Überschrift"), (2, "Tabelle"), (3, "Rahmen"), (4, "Bild"), (5, "Textmarke"), (6, "Kommentar"), (7, "Feld"), (8, "Änderung"), (9, "Fußnote")];
+const NAV_KINDS: [(usize, &str); 16] = [(0, "Seite"), (1, "Überschrift"), (2, "Tabelle"), (3, "Rahmen"), (4, "Bild"), (5, "Textmarke"), (6, "Kommentar"), (7, "Feld"), (8, "Änderung"), (9, "Fußnote"), (10, "Endnote"), (11, "Bereich"), (12, "Hyperlink"), (13, "Verzeichnis"), (14, "Zeichnung"), (15, "Querverweis")];
 
 /// Befehl „vorherige/nächste“ der Art `kind` (Index in [`NAV_KINDS`]).
 fn nav_cmd(kind: usize, dir: i32) -> Cmd {
@@ -1242,14 +1264,20 @@ fn nav_cmd(kind: usize, dir: i32) -> Cmd {
         6 => Cmd::Nav(K::Comment, dir),
         7 => Cmd::Nav(K::Field, dir),
         8 => if dir > 0 { Cmd::TrackNext } else { Cmd::TrackPrev },
-        _ => Cmd::Nav(K::Footnote, dir),
+        9 => Cmd::Nav(K::Footnote, dir),
+        10 => Cmd::Nav(K::Endnote, dir),
+        11 => Cmd::Nav(K::Section, dir),
+        12 => Cmd::Nav(K::Link, dir),
+        13 => Cmd::Nav(K::Index, dir),
+        14 => Cmd::Nav(K::Drawing, dir),
+        _ => Cmd::Nav(K::CrossRef, dir),
     }
 }
 
 /// Art wählen und mit zwei Knöpfen zum vorherigen oder nächsten Element springen.
 fn nav_pick(w: &mut Writer, ui: &mut Ui, sh: &mut Shared) {
     let id = egui::Id::unique("w-nav-kind");
-    let mut k: usize = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(1).min(9);
+    let mut k: usize = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(1).min(NAV_KINDS.len() - 1);
     if widgets::combo(ui, "w-nav-kind-combo", &mut k, &NAV_KINDS) {
         ui.ctx().data_mut(|d| d.insert_temp(id, k));
     }

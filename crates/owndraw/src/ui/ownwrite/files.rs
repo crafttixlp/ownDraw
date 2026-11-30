@@ -48,11 +48,23 @@ pub enum TextFmt {
     Wiki,
     /// Gliederung als Präsentation (Überschrift 1 = Folie).
     Pptx,
+    /// OpenDocument-Globaldokument (Teildokumente als verknüpfte Bereiche).
+    Odm,
+    /// Word-Dokument mit Makros (.docm; Makroteil aus einer geöffneten Datei bleibt erhalten).
+    Docm,
+    /// Word-Vorlage mit Makros (.dotm).
+    Dotm,
+    /// WordPerfect (.wpd, nur Öffnen).
+    Wpd,
+    /// Microsoft Works (.wps, nur Öffnen).
+    Works,
+    /// Apple Pages (.pages, nur Öffnen).
+    Pages,
 }
 
 impl TextFmt {
     /// Formate für „Speichern unter“ und „Exportieren“.
-    pub const ALL: [TextFmt; 18] = [
+    pub const ALL: [TextFmt; 21] = [
         TextFmt::Odt,
         TextFmt::Docx,
         TextFmt::Pdf,
@@ -71,16 +83,19 @@ impl TextFmt {
         TextFmt::DocBook,
         TextFmt::Word2003,
         TextFmt::Wiki,
+        TextFmt::Odm,
+        TextFmt::Docm,
+        TextFmt::Dotm,
     ];
     /// Formate, die geöffnet und eingefügt werden können (PDF nur über „Einfügen ▸ Text aus Datei“ und den
     /// Dokumentkonverter, denn PDFs öffnet die Startseite zum Beschriften).
-    pub const IMPORT: [TextFmt; 9] = [TextFmt::Odt, TextFmt::Docx, TextFmt::Rtf, TextFmt::Html, TextFmt::Md, TextFmt::Txt, TextFmt::Doc, TextFmt::Epub, TextFmt::DocBook];
+    pub const IMPORT: [TextFmt; 12] = [TextFmt::Odt, TextFmt::Docx, TextFmt::Rtf, TextFmt::Html, TextFmt::Md, TextFmt::Txt, TextFmt::Doc, TextFmt::Epub, TextFmt::DocBook, TextFmt::Wpd, TextFmt::Works, TextFmt::Pages];
     /// Zielformate des Dokumentkonverters.
     pub const CONVERT: [TextFmt; 12] = [TextFmt::Odt, TextFmt::Docx, TextFmt::Pdf, TextFmt::Rtf, TextFmt::Html, TextFmt::Xhtml, TextFmt::Md, TextFmt::Txt, TextFmt::Epub, TextFmt::DocBook, TextFmt::Word2003, TextFmt::Wiki];
 
     /// Formate, in die nach „Speichern unter“ weitergespeichert werden kann (das Dokument bleibt darin bearbeitbar).
     pub fn editable(self) -> bool {
-        matches!(self, TextFmt::Odt | TextFmt::Ott | TextFmt::Fodt | TextFmt::Docx | TextFmt::Dotx | TextFmt::Rtf | TextFmt::Html | TextFmt::Xhtml | TextFmt::Md | TextFmt::Txt | TextFmt::Word2003 | TextFmt::DocBook)
+        matches!(self, TextFmt::Odt | TextFmt::Odm | TextFmt::Ott | TextFmt::Fodt | TextFmt::Docx | TextFmt::Dotx | TextFmt::Docm | TextFmt::Dotm | TextFmt::Rtf | TextFmt::Html | TextFmt::Xhtml | TextFmt::Md | TextFmt::Txt | TextFmt::Word2003 | TextFmt::DocBook)
     }
 
     pub fn ext(self) -> &'static str {
@@ -105,6 +120,12 @@ impl TextFmt {
             TextFmt::Word2003 => "xml",
             TextFmt::Wiki => "wiki",
             TextFmt::Pptx => "pptx",
+            TextFmt::Odm => "odm",
+            TextFmt::Docm => "docm",
+            TextFmt::Dotm => "dotm",
+            TextFmt::Wpd => "wpd",
+            TextFmt::Works => "wps",
+            TextFmt::Pages => "pages",
         }
     }
 
@@ -117,9 +138,9 @@ impl TextFmt {
             TextFmt::Html => "Webseite (.html)",
             TextFmt::Md => "Markdown (.md)",
             TextFmt::Txt => "Reiner Text (.txt)",
-            TextFmt::Png => "Bild der aktuellen Seite (.png)",
-            TextFmt::Jpg => "Bild der aktuellen Seite (.jpg)",
-            TextFmt::Svg => "Vektorbild der aktuellen Seite (.svg)",
+            TextFmt::Png => "Bild einer oder mehrerer Seiten (.png)",
+            TextFmt::Jpg => "Bild einer oder mehrerer Seiten (.jpg)",
+            TextFmt::Svg => "Vektorbild einer oder mehrerer Seiten (.svg)",
             TextFmt::Ott => "OpenDocument-Vorlage (.ott)",
             TextFmt::Fodt => "Flaches OpenDocument (.fodt)",
             TextFmt::Dotx => "Word-Vorlage (.dotx)",
@@ -130,6 +151,12 @@ impl TextFmt {
             TextFmt::Word2003 => "Word-2003-XML (.xml)",
             TextFmt::Wiki => "MediaWiki (.wiki)",
             TextFmt::Pptx => "Präsentation aus der Gliederung (.pptx)",
+            TextFmt::Odm => "OpenDocument-Globaldokument (.odm)",
+            TextFmt::Docm => "Word-Dokument mit Makros (.docm)",
+            TextFmt::Dotm => "Word-Vorlage mit Makros (.dotm)",
+            TextFmt::Wpd => "WordPerfect (.wpd)",
+            TextFmt::Works => "Microsoft Works (.wps)",
+            TextFmt::Pages => "Apple Pages (.pages)",
         }
     }
 
@@ -143,9 +170,9 @@ impl TextFmt {
             TextFmt::Html => "Als Webseite in einer Datei.",
             TextFmt::Md => "Schlichter Text mit Auszeichnung, z. B. für Wikis.",
             TextFmt::Txt => "Nur der Text, ohne Formate.",
-            TextFmt::Png => "Die Seite, auf der die Schreibmarke steht, als Bild.",
-            TextFmt::Jpg => "Die Seite, auf der die Schreibmarke steht, als JPEG (kleiner, mit einstellbarer Qualität).",
-            TextFmt::Svg => "Die Seite, auf der die Schreibmarke steht, als Vektorgrafik.",
+            TextFmt::Png => "Die gewählte Seite (oder ein Seitenbereich bzw. alle Seiten als ZIP) als Bild.",
+            TextFmt::Jpg => "Seiten als JPEG (kleiner, mit einstellbarer Qualität); mehrere Seiten als ZIP.",
+            TextFmt::Svg => "Seiten als Vektorgrafik; mehrere Seiten als ZIP.",
             TextFmt::Ott => "Als Vorlage für neue OpenDocument-Texte.",
             TextFmt::Fodt => "Alles in einer lesbaren XML-Datei, gut für Versionsverwaltung.",
             TextFmt::Dotx => "Als Vorlage für neue Word-Dokumente.",
@@ -156,13 +183,22 @@ impl TextFmt {
             TextFmt::Word2003 => "Word-Dokument als eine XML-Datei (Office 2003).",
             TextFmt::Wiki => "Quelltext zum Einfügen in ein Wiki (Überschriften, Listen, Tabellen, Fußnoten).",
             TextFmt::Pptx => "Jede Überschrift 1 wird eine Folie, die Unterüberschriften werden Aufzählungspunkte.",
+            TextFmt::Odm => "Globaldokument: Teildokumente bleiben mit ihren Dateien verknüpft.",
+            TextFmt::Docm => "Wie .docx; ein Makroteil aus einer geöffneten .docm-Datei wird unverändert mitgeschrieben (OwnWrite führt keine Makros aus).",
+            TextFmt::Dotm => "Wie .dotx, als Vorlage mit unverändert durchgereichtem Makroteil.",
+            TextFmt::Wpd => "Älteres WordPerfect-Format (5.x, 6+); wird nur gelesen (Text, Formate, Tabellen, Kopf-/Fußzeilen, Fußnoten, Seitenformat).",
+            TextFmt::Works => "Älteres Works-Format (4–9); wird nur gelesen (Text, Zeichen- und Absatzformate, Tabellen, Kopf-/Fußzeilen bei Works 4).",
+            TextFmt::Pages => "Apple-Pages-Dokument; wird nur gelesen (Text oder Vorschau).",
         }
     }
 
     pub fn from_ext(e: &str) -> Option<TextFmt> {
         match e.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
-            "odt" | "ott" | "fodt" => Some(TextFmt::Odt),
+            "odt" | "ott" | "fodt" | "odm" => Some(TextFmt::Odt),
             "docx" | "dotx" | "docm" | "dotm" => Some(TextFmt::Docx),
+            "wpd" | "wp" | "wp5" | "wp6" => Some(TextFmt::Wpd),
+            "wps" => Some(TextFmt::Works),
+            "pages" => Some(TextFmt::Pages),
             "doc" | "dot" => Some(TextFmt::Doc),
             "epub" => Some(TextFmt::Epub),
             "xml" | "dbk" => Some(TextFmt::DocBook),
@@ -181,7 +217,7 @@ impl TextFmt {
     pub fn locked(self) -> bool {
         use owndraw_core::features as f;
         match self {
-            TextFmt::Docx | TextFmt::Dotx | TextFmt::Doc | TextFmt::Word2003 => crate::locks::locked(f::OFFICE_WORD),
+            TextFmt::Docx | TextFmt::Dotx | TextFmt::Docm | TextFmt::Dotm | TextFmt::Doc | TextFmt::Word2003 => crate::locks::locked(f::OFFICE_WORD),
             TextFmt::Pdf | TextFmt::Png | TextFmt::Jpg | TextFmt::Svg => false,
             _ => crate::locks::locked(f::OFFICE_FORMATS),
         }
@@ -190,7 +226,7 @@ impl TextFmt {
     fn kind(self) -> FileKind {
         match self {
             TextFmt::Pdf => FileKind::Export(Fmt::Pdf),
-            TextFmt::Docx => FileKind::Export(Fmt::Docx),
+            TextFmt::Docx | TextFmt::Docm => FileKind::Export(Fmt::Docx),
             TextFmt::Png => FileKind::Png,
             TextFmt::Jpg => FileKind::Export(Fmt::Jpeg),
             TextFmt::Svg => FileKind::Export(Fmt::Svg),
@@ -270,10 +306,32 @@ pub enum Pick {
     SaveAs(TextFmt),
     /// Datei für den Dokumentkonverter hinzufügen.
     ConvertAdd,
+    /// Wörterbuchdatei (.aff, .dic, .dat) für „Wörterbücher verwalten“.
+    DictFile,
+    /// Schriftdatei für Extras ▸ Optionen ▸ Schriftarten.
+    UserFont,
     /// ZIP mit den umgewandelten Dateien.
     ConvertZip,
     /// Bild eines Rahmens mit dieser Datei verknüpfen (Dialog „Verknüpfungen“).
     ImageLink(u32),
+    /// Globaldokument, XML-Formular (Paket R1).
+    R1(super::globaldok::PickR1),
+    /// Audio- oder Videodatei einfügen (Art als Vorgabe, die Datei entscheidet).
+    MediaInsert(owndraw_core::ownwrite::media::MediaKind),
+    /// Literatur (BibTeX, RIS) in die Literaturdatenbank des Dokuments laden bzw. dorthin speichern (`true` = RIS).
+    SourcesImport,
+    SourcesExport(bool),
+    /// Dasselbe für die globale Literaturdatenbank.
+    GlobalSourcesImport,
+    GlobalSourcesExport(bool),
+    /// AutoText-Bausteine aus Datei laden (JSON oder .docx) bzw. speichern (`true` = .docx).
+    AutoTextImport,
+    AutoTextExport(bool),
+    /// Adressbuch dauerhaft verknüpfen: eine vCard-Datei bzw. ein Ordner mit vCard-Dateien.
+    AddressFile,
+    AddressFolder,
+    /// Digitale Signaturen (Paket R6).
+    R6(super::signatur::PickR6),
 }
 
 /// Zuletzt gewählte Einstellungen für Export und Druck.
@@ -286,11 +344,13 @@ pub struct ExportOpts {
     pub eol: Eol,
     /// JPEG-Qualität der Seitenbilder (1–100).
     pub jpg: u8,
+    /// Seitenbereich für PNG/JPG/SVG („1-3,5“, „alle“); leer = nur die aktuelle Seite. Mehrere Seiten gehen als ZIP.
+    pub img_range: String,
 }
 
 impl Default for ExportOpts {
     fn default() -> Self {
-        ExportOpts { pdf: PdfExport::default(), pdf_range: String::new(), enc: Encoding::Utf8, eol: Eol::Lf, jpg: 85 }
+        ExportOpts { pdf: PdfExport::default(), pdf_range: String::new(), enc: Encoding::Utf8, eol: Eol::Lf, jpg: 85, img_range: String::new() }
     }
 }
 
@@ -305,6 +365,8 @@ pub struct PrintJob {
     pub placeholders: bool,
     /// Endfassung: alle Änderungen angenommen, ohne Markierungen (Vorgabe aus den Optionen).
     pub final_draft: bool,
+    /// Drucker und Druckereigenschaften (Papierschacht kommt aus der Seitenvorlage).
+    pub props: owndraw_core::ownwrite::printers::PrintProps,
 }
 
 /// Datei-Befehle. `true` = erledigt.
@@ -426,12 +488,41 @@ pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool
 }
 
 /// Fragt nach dem Speicherort für ein fremdes Format.
-pub fn pick_export(w: &Writer, sh: &mut Shared, f: TextFmt) {
+pub fn pick_export(w: &mut Writer, sh: &mut Shared, f: TextFmt) {
     if f.locked() {
         sh.toast(crate::locks::HINT);
         return;
     }
+    if image_multi(w, f) {
+        sh.reqs.push(Req::PickSave { purpose: PickPurpose::Writer(Pick::Export(f)), name: format!("{} (Seitenbilder).zip", crate::app::safe_file_name(w.name())), kind: FileKind::Zip });
+        return;
+    }
     sh.reqs.push(Req::PickSave { purpose: PickPurpose::Writer(Pick::Export(f)), name: format!("{}.{}", crate::app::safe_file_name(w.name()), f.ext()), kind: f.kind() });
+}
+
+/// Seiten (ab 0) für den Bildexport: leerer Bereich = aktuelle Seite, „alle“ = alle Seiten.
+pub fn image_pages(range: &str, total: usize, cur: usize) -> Result<Vec<usize>, String> {
+    let r = range.trim();
+    if r.is_empty() {
+        return Ok(vec![cur.min(total.saturating_sub(1))]);
+    }
+    if r.eq_ignore_ascii_case("alle") || r == "*" {
+        return Ok((0..total).collect());
+    }
+    let v = printing::parse_pages(r, total)?;
+    if v.is_empty() {
+        return Err("Der Seitenbereich enthält keine Seite.".into());
+    }
+    Ok(v)
+}
+
+/// Gibt der Bildexport (PNG/JPG/SVG) mit den aktuellen Einstellungen mehrere Seiten aus (dann als ZIP)?
+pub fn image_multi(w: &mut Writer, f: TextFmt) -> bool {
+    if !matches!(f, TextFmt::Png | TextFmt::Jpg | TextFmt::Svg) || w.zu.xo.img_range.trim().is_empty() {
+        return false;
+    }
+    let total = w.print_layout().pages.len();
+    image_pages(&w.zu.xo.img_range, total, 0).is_ok_and(|v| v.len() > 1)
 }
 
 /// „Speichern unter“ in einem Format: fragt nach dem Speicherort; danach wird (wo möglich) dorthin weitergespeichert.
@@ -519,6 +610,7 @@ fn add_source(w: &mut Writer, sh: &mut Shared, f: &FileRef, book: bool) -> Resul
         } else {
             d.data_sources.push(data);
         }
+        owndraw_core::ownwrite::forms::sync_bound(d);
     });
     Ok(format!("Datenquelle geladen: {rows} Datensätze, {cols} Felder"))
 }
@@ -546,7 +638,15 @@ pub fn print_pdf_bytes(w: &mut Writer, job: &PrintJob) -> Vec<u8> {
 pub fn print_job(w: &mut Writer, sh: &mut Shared, job: &PrintJob) {
     let name = format!("{}.pdf", crate::app::safe_file_name(w.name()));
     let pdf = print_pdf_bytes(w, job);
-    match sh.platform.print_pdf(&name, &pdf) {
+    let mut props = job.props.clone();
+    // Papierschacht der Seitenvorlage der ersten gedruckten Seite
+    let first = job.plan.pages.first().copied().unwrap_or(0);
+    let style = w.layout().pages.get(first).map(|p| p.style.clone()).unwrap_or_default();
+    if let Some(ps) = w.d.styles.page_style(&style) {
+        props.tray = ps.p.tray.clone();
+    }
+    let res = if sh.platform.can_pick_printer() { sh.platform.print_pdf_with(&name, &pdf, &props) } else { sh.platform.print_pdf(&name, &pdf) };
+    match res {
         Ok(m) => {
             // „Gedruckt am“ für das Dokumentinfo-Feld merken
             w.d.meta.printed = session::rfc3339_now().chars().take(10).collect();
@@ -674,13 +774,33 @@ pub fn export_bytes(w: &mut Writer, f: TextFmt) -> Result<Vec<u8>, String> {
             let plan = Plan { pages, ..Plan::default() };
             Ok(owndraw_core::ownwrite::pdfout::render_pdf(&w.d, &lay, &name, imgs, &xo.pdf, Some(&plan), CommentPrint::None))
         }
-        TextFmt::Png => render::page_png(&w.d, &lay, page, 2.0, imgs).ok_or_else(|| "Die Seite konnte nicht gezeichnet werden".to_string()),
-        TextFmt::Jpg => render::page_jpg(&w.d, &lay, page, 2.0, imgs, xo.jpg).ok_or_else(|| "Die Seite konnte nicht gezeichnet werden".to_string()),
-        TextFmt::Svg => {
-            if page >= lay.pages.len() {
-                return Err("Die Seite konnte nicht gezeichnet werden".to_string());
+        TextFmt::Png | TextFmt::Jpg | TextFmt::Svg => {
+            let pages = image_pages(&xo.img_range, lay.pages.len(), page)?;
+            let one = |p: usize| -> Result<Vec<u8>, String> {
+                if p >= lay.pages.len() {
+                    return Err("Die Seite konnte nicht gezeichnet werden".to_string());
+                }
+                match f {
+                    TextFmt::Png => render::page_png(&w.d, &lay, p, 2.0, imgs),
+                    TextFmt::Jpg => render::page_jpg(&w.d, &lay, p, 2.0, imgs, xo.jpg),
+                    _ => Some(render::svg_page(&w.d, &lay, p, imgs).into_bytes()),
+                }
+                .ok_or_else(|| "Die Seite konnte nicht gezeichnet werden".to_string())
+            };
+            if pages.len() == 1 {
+                return one(pages[0]);
             }
-            Ok(render::svg_page(&w.d, &lay, page, imgs).into_bytes())
+            use std::io::Write;
+            let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            let opt = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            let stem = crate::app::safe_file_name(&name);
+            let digits = lay.pages.len().to_string().len();
+            for p in pages {
+                let b = one(p)?;
+                z.start_file(format!("{stem}-{:0digits$}.{}", p + 1, f.ext()), opt).map_err(|e| e.to_string())?;
+                z.write_all(&b).map_err(|e| e.to_string())?;
+            }
+            z.finish().map(|c| c.into_inner()).map_err(|e| e.to_string())
         }
         _ => encode_doc(&w.d, imgs, f, &name, &xo, &pw),
     }
@@ -692,9 +812,12 @@ pub fn encode_doc(d: &Doc, imgs: &Images, f: TextFmt, name: &str, xo: &ExportOpt
     let b = match f {
         TextFmt::Odt => io::odt::export(d, imgs)?,
         TextFmt::Ott => io::odt::export_template(d, imgs)?,
+        TextFmt::Odm => io::odt::export_master(d, imgs)?,
         TextFmt::Fodt => io::odt::export_flat(d, imgs)?,
         TextFmt::Docx => io::docx::export(d, imgs)?,
         TextFmt::Dotx => io::docx::export_template(d, imgs)?,
+        TextFmt::Docm => io::docx::export_macro(d, imgs, false)?,
+        TextFmt::Dotm => io::docx::export_macro(d, imgs, true)?,
         TextFmt::Rtf => io::rtf::export(d, imgs),
         TextFmt::Html => io::html::export(d, imgs, name).into_bytes(),
         TextFmt::Xhtml => web::export_xhtml(d, imgs, name).into_bytes(),
@@ -719,13 +842,14 @@ pub fn encode_doc(d: &Doc, imgs: &Images, f: TextFmt, name: &str, xo: &ExportOpt
             .ok_or_else(|| "Die Seite konnte nicht gezeichnet werden".to_string())?
         }
         TextFmt::Doc => return Err("Das alte Word-Format (.doc) kann OwnWrite nur lesen. Bitte als .docx speichern.".into()),
+        TextFmt::Wpd | TextFmt::Works | TextFmt::Pages => return Err(format!("Das Format „.{}“ kann OwnWrite nur lesen. Bitte als .odt oder .docx speichern.", f.ext())),
     };
     if pw.is_empty() {
         return Ok(b);
     }
     match f {
-        TextFmt::Odt | TextFmt::Ott => io::encrypt::odf_encrypt(&b, pw),
-        TextFmt::Docx | TextFmt::Dotx => Ok(io::encrypt::ooxml_encrypt(&b, pw)),
+        TextFmt::Odt | TextFmt::Ott | TextFmt::Odm => io::encrypt::odf_encrypt(&b, pw),
+        TextFmt::Docx | TextFmt::Dotx | TextFmt::Docm | TextFmt::Dotm => Ok(io::encrypt::ooxml_encrypt(&b, pw)),
         _ => Ok(b),
     }
 }
@@ -760,6 +884,15 @@ pub fn import_bytes_pw(bytes: &[u8], ext: &str, pw: &str) -> Result<(Doc, Images
         if io::doc97::is_doc(bytes) {
             return io::doc97::import(bytes);
         }
+        if ext.trim_start_matches('.').eq_ignore_ascii_case("wps") {
+            return io::fremd::import_works(bytes);
+        }
+    }
+    if io::fremd::is_wpd(bytes) {
+        return io::fremd::import_wpd(bytes);
+    }
+    if io::fremd::is_pages(bytes) {
+        return io::fremd::import_pages(bytes);
     }
     let ext_l = ext.trim_start_matches('.').to_ascii_lowercase();
     if bytes.starts_with(b"%PDF") || ext_l == "pdf" {
@@ -776,6 +909,9 @@ pub fn import_bytes_pw(bytes: &[u8], ext: &str, pw: &str) -> Result<(Doc, Images
         Some(TextFmt::Md) => Ok((io::text::import_markdown(&io::text::decode_text(bytes)), Images::new())),
         Some(TextFmt::Txt) => Ok((io::text::import_text(&io::text::decode_text(bytes)), Images::new())),
         Some(TextFmt::Doc) => Err("Das ist keine Word-97-Datei.".into()),
+        Some(TextFmt::Works) => io::fremd::import_works(bytes),
+        Some(TextFmt::Wpd) => Err("Das ist keine WordPerfect-Datei.".into()),
+        Some(TextFmt::Pages) => Err("Das ist keine gültige Pages-Datei.".into()),
         Some(TextFmt::Epub) => Err("Das ist kein gültiges E-Book (EPUB).".into()),
         Some(TextFmt::DocBook) => {
             let t = io::text::decode_text(bytes);
@@ -789,7 +925,7 @@ pub fn import_bytes_pw(bytes: &[u8], ext: &str, pw: &str) -> Result<(Doc, Images
                 Err("Diese XML-Datei ist weder DocBook noch Word-2003-XML.".into())
             }
         }
-        _ => Err(format!("Das Format „.{ext}“ kann nicht geöffnet werden (geht: odt, docx, doc, rtf, html, md, txt, epub, xml, pdf).")),
+        _ => Err(format!("Das Format „.{ext}“ kann nicht geöffnet werden (geht: odt, docx, docm, doc, rtf, html, md, txt, epub, xml, wpd, wps, pages, pdf).")),
     }
 }
 
@@ -807,6 +943,12 @@ pub fn doc_from_bytes(bytes: &[u8], name: &str, ext: &str) -> Result<Document, S
 pub fn doc_from_bytes_pw(bytes: &[u8], name: &str, ext: &str, pw: &str) -> Result<Document, String> {
     let (d, imgs) = import_bytes_pw(bytes, ext, pw)?;
     Ok(document(d, imgs, name))
+}
+
+/// Textdokument aus einer einfachen Textdatei mit gewählter Kodierung und Zeilenende.
+pub fn doc_from_text_enc(bytes: &[u8], name: &str, enc: io::textenc::ReadEnc, eol: io::textenc::ReadEol) -> Document {
+    let t = io::textenc::decode_with(bytes, enc, eol);
+    document(io::text::import_text(&t), Images::new(), name)
 }
 
 /// Format, in dem eine geöffnete verschlüsselte Datei weitergespeichert wird.
@@ -884,7 +1026,7 @@ pub fn replace_base(w: &mut Writer, other: Doc, imgs: Images, now: f64) {
 }
 
 /// Liest ein Textdokument beliebigen Formats (auch `.owndraw`).
-fn read_any(sh: &Shared, f: &FileRef) -> Result<(Doc, Images), String> {
+pub(crate) fn read_any(sh: &Shared, f: &FileRef) -> Result<(Doc, Images), String> {
     let name = f.display_name();
     let ext = ext_of(&name);
     let bytes = sh.platform.read(f).map_err(|e| format!("Datei konnte nicht gelesen werden: {e}"))?;
@@ -897,7 +1039,7 @@ fn read_any(sh: &Shared, f: &FileRef) -> Result<(Doc, Images), String> {
 }
 
 /// Verknüpfung eines Bereichs als Text: Pfad oder Adresse der Datei.
-fn link_of(f: &FileRef) -> String {
+pub(crate) fn link_of(f: &FileRef) -> String {
     match f {
         FileRef::Path(p) => p.to_string_lossy().into_owned(),
         FileRef::Uri(u) => u.clone(),
@@ -910,7 +1052,7 @@ pub fn update_section_link(w: &mut Writer, sh: &mut Shared, id: u32) -> Result<(
     if link.is_empty() {
         return Err("Der Bereich ist mit keiner Datei verknüpft.".into());
     }
-    let f = if link.contains("://") || link.starts_with("content:") || link.starts_with("srv:") { FileRef::Uri(link) } else { FileRef::Path(link.into()) };
+    let f = super::globaldok::resolve_link(w, &link);
     let (src, _) = read_any(sh, &f).map_err(|e| format!("{e} – auf diesem Gerät lässt sich die Datei nur über „Datei wählen …“ neu verknüpfen."))?;
     w.prot_ok = true;
     w.apply(sh.now, |d| notes::replace_section_content(d, id, &src));
@@ -953,6 +1095,13 @@ pub fn update_all_links(w: &mut Writer, sh: &mut Shared) -> (usize, Vec<String>)
     for id in imgs {
         match update_image_link(w, sh, id) {
             Ok(()) => ok += 1,
+            Err(e) => errs.push(e),
+        }
+    }
+    // Verknüpfte Adressbücher neu einlesen
+    for r in super::objekte::refresh_address(w, sh) {
+        match r {
+            Ok(_) => ok += 1,
             Err(e) => errs.push(e),
         }
     }
@@ -1020,6 +1169,9 @@ pub fn apply_pick(w: &mut Writer, sh: &mut Shared, purpose: PickPurpose, f: File
                     format!("Gespeichert als {}", tf.ext().to_uppercase())
                 }
             }),
+            Pick::R1(p) => super::globaldok::apply_pick(w, sh, p, &f),
+            Pick::MediaInsert(_) | Pick::SourcesImport | Pick::SourcesExport(_) | Pick::GlobalSourcesImport | Pick::GlobalSourcesExport(_) | Pick::AutoTextImport | Pick::AutoTextExport(_) | Pick::AddressFile | Pick::AddressFolder => super::objekte::apply_pick(w, sh, p, &f),
+            Pick::R6(p) => super::signatur::apply_pick(w, sh, p, &f),
             Pick::ConvertAdd => {
                 if !w.zu.sec.convert.contains(&f) {
                     w.zu.sec.convert.push(f.clone());
@@ -1196,6 +1348,8 @@ pub fn apply_pick(w: &mut Writer, sh: &mut Shared, purpose: PickPurpose, f: File
                 replace_base(w, d, imgs, now);
                 "Ausgangsdokument übernommen – die Datenquelle bleibt erhalten".into()
             }),
+            Pick::DictFile => super::dialogs::tools::dicts::import_file(sh, &f),
+            Pick::UserFont => super::dialogs::tools::dicts::import_font(sh, &f),
             Pick::MergeData => sh.platform.read(&f).map_err(|e| e.to_string()).map(|b| {
                 let data = owndraw_core::ownwrite::MergeData::from_csv(&io::text::decode_text(&b));
                 let (rows, cols) = (data.rows.len(), data.head.len());
@@ -1206,6 +1360,7 @@ pub fn apply_pick(w: &mut Writer, sh: &mut Shared, purpose: PickPurpose, f: File
         _ => return,
     };
     match res {
+        Ok(m) if m.is_empty() => {}
         Ok(m) => sh.toast(&m),
         Err(e) => sh.toast_for(&format!("Fehlgeschlagen: {e}"), 4.5),
     }

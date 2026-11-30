@@ -9,9 +9,15 @@
 //! | OwnDraw Office  | Carlito          | Calibri           |
 //! | OwnDraw Antiqua | Caladea          | Cambria           |
 //!
+//! Die Teilmengen behalten Unterschneidung (GPOS) und die OpenType-Merkmale (GSUB, ausgewertet in [`super::otl`]);
+//! erzeugt werden sie mit `tools/schriften/teilmenge.py`.
+//!
 //! Im Dokument steht der Schriftname als Text ([`super::props::CharProps::font`]); unbekannte Namen (aus Word- oder
 //! ODT-Dateien) bleiben erhalten und werden über [`family_of`] auf die passende Familie abgebildet.
-//! Fehlende Zeichen (Emoji, andere Schriftsysteme) kommen aus der Ausweichschrift von [`crate::text`].
+//! Fehlende Zeichen kommen zuerst aus den eingebauten Schriftschnitten für Hebräisch (Noto Sans Hebrew) und Arabisch
+//! (Noto Sans Arabic, mit den Präsentationsformen U+FB50–U+FEFF, die [`super::bidi`] erzeugt), beide normal und fett
+//! (Teilmengen unter SIL OFL 1.1, siehe `fonts/OFL.txt`), dann aus den vom Benutzer geladenen Schriften (Extras ▸
+//! Optionen ▸ Schriftarten), zuletzt aus der Ausweichschrift von [`crate::text`] (Emoji u. a.).
 
 use tiny_skia::PathBuilder;
 use ttf_parser::{Face, GlyphId, OutlineBuilder};
@@ -75,6 +81,8 @@ pub fn names() -> [&'static str; 5] {
 
 /// Bildet einen beliebigen Schriftnamen auf eine eingebettete Familie ab.
 pub fn family_of(name: &str) -> Family {
+    // angehängte OpenType-Merkmale („Carlito:smcp“) gehören nicht zum Namen
+    let name = super::otl::split_font(name).0;
     let n = name.trim().trim_matches(|c| c == '\'' || c == '"').to_lowercase();
     for f in Family::ALL {
         if n == f.name().to_lowercase() || n == f.export_name().to_lowercase() {
@@ -165,25 +173,179 @@ thread_local! {
     static FACES: Vec<Option<Face<'static>>> = DATA.iter().map(|d| Face::parse(d, 0).ok()).collect();
 }
 
-fn with_face<R>(k: FontKey, f: impl FnOnce(Option<&Face<'static>>) -> R) -> R {
+// ---------------------------------------------------------------- Eingebaute Ausweichschriften (Hebräisch, Arabisch)
+
+/// Rohdaten der Ausweichschriften: Hebräisch normal/fett, Arabisch normal/fett.
+const SCRIPT_DATA: [&[u8]; 4] = [
+    include_bytes!("../../fonts/NotoSansHebrew-Regular.ttf"),
+    include_bytes!("../../fonts/NotoSansHebrew-Bold.ttf"),
+    include_bytes!("../../fonts/NotoSansArabic-Regular.ttf"),
+    include_bytes!("../../fonts/NotoSansArabic-Bold.ttf"),
+];
+const SCRIPT_IDS: [&str; 4] = ["od-hebrew", "od-hebrew-b", "od-arabic", "od-arabic-b"];
+
+thread_local! {
+    static SCRIPT_FACES: Vec<Option<Face<'static>>> = SCRIPT_DATA.iter().map(|d| Face::parse(d, 0).ok()).collect();
+}
+
+/// Eine eingebaute Ausweichschrift (Hebräisch oder Arabisch, normal oder fett).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ScriptFont(u8);
+
+impl ScriptFont {
+    /// Alle vier Ausweichschriften.
+    pub fn all() -> [ScriptFont; 4] {
+        [ScriptFont(0), ScriptFont(1), ScriptFont(2), ScriptFont(3)]
+    }
+    /// Rohdaten (für Bildschirm und PDF-Einbettung).
+    pub fn data(self) -> &'static [u8] {
+        SCRIPT_DATA[self.0 as usize & 3]
+    }
+    /// Stabiler Name (z. B. als egui-Schriftname).
+    pub fn id(self) -> &'static str {
+        SCRIPT_IDS[self.0 as usize & 3]
+    }
+    /// Fetter Schnitt?
+    pub fn bold(self) -> bool {
+        self.0 & 1 == 1
+    }
+}
+
+/// Ausweichschrift für `ch` passend zum Schnitt von `k` (fett → fette Ausweichschrift), falls eine das Zeichen hat.
+pub fn script_font(k: FontKey, ch: char) -> Option<ScriptFont> {
+    if (ch as u32) < 0x0590 {
+        return None;
+    }
+    let order: [u8; 4] = if k.bold { [1, 3, 0, 2] } else { [0, 2, 1, 3] };
+    SCRIPT_FACES.with(|v| order.into_iter().find(|&i| v.get(i as usize).and_then(Option::as_ref).is_some_and(|f| f.glyph_index(ch).is_some())).map(ScriptFont))
+}
+
+/// Schrift, mit der `ch` tatsächlich gesetzt wird, als Rohdaten: eingebaute Schrift oder Ausweichschrift für Hebräisch
+/// bzw. Arabisch. `None` = das Zeichen kommt aus einer geladenen Schrift oder der allgemeinen Ausweichschrift.
+pub fn face_data_for(k: FontKey, ch: char) -> Option<(&'static str, &'static [u8])> {
+    if has(k, ch) {
+        return Some((k.id(), k.data()));
+    }
+    script_font(k, ch).map(|s| (s.id(), s.data()))
+}
+
+fn with_script_face<R>(s: ScriptFont, f: impl FnOnce(&Face<'static>) -> R) -> Option<R> {
+    SCRIPT_FACES.with(|v| v.get(s.0 as usize).and_then(Option::as_ref).map(f))
+}
+
+// ---------------------------------------------------------------- Vom Benutzer geladene Schriften
+
+/// Eine geladene Schrift: Anzeigename und Dateiinhalt.
+struct UserFont {
+    name: String,
+    data: &'static [u8],
+}
+
+static USER: std::sync::RwLock<Vec<UserFont>> = std::sync::RwLock::new(Vec::new());
+static USER_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+thread_local! {
+    /// Je Faden zerlegte Benutzerschriften, zusammen mit der Fassung, für die sie gelten.
+    static USER_FACES: std::cell::RefCell<(u64, Vec<Face<'static>>)> = const { std::cell::RefCell::new((0, Vec::new())) };
+}
+
+/// Größtmögliche Schriftdatei (Byte).
+pub const MAX_USER_FONT: usize = 12 << 20;
+
+/// Zählt jede Änderung der Benutzerschriften (Oberfläche und Zwischenspeicher gleichen sich damit ab).
+pub fn user_generation() -> u64 {
+    USER_GEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Lädt eine Schrift (TrueType/OpenType). Fehler, wenn die Datei keine lesbare Schrift ist. Gibt den Namen zurück.
+pub fn add_user_font(file_name: &str, data: Vec<u8>) -> Result<String, String> {
+    if data.len() > MAX_USER_FONT {
+        return Err("Die Schriftdatei ist zu groß (höchstens 12 MB).".into());
+    }
+    let data: &'static [u8] = Box::leak(data.into_boxed_slice());
+    let face = Face::parse(data, 0).map_err(|_| "Das ist keine lesbare Schriftdatei (TrueType oder OpenType).".to_string())?;
+    let fam = face.names().into_iter().find(|n| n.name_id == ttf_parser::name_id::FULL_NAME || n.name_id == ttf_parser::name_id::FAMILY).and_then(|n| n.to_string());
+    let name = fam.unwrap_or_else(|| file_name.rsplit_once('.').map_or(file_name, |x| x.0).to_string());
+    let mut v = USER.write().unwrap_or_else(|e| e.into_inner());
+    if v.iter().any(|f| f.name == name) {
+        return Err(format!("Die Schrift „{name}“ ist schon geladen."));
+    }
+    v.push(UserFont { name: name.clone(), data });
+    drop(v);
+    USER_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Ok(name)
+}
+
+/// Entfernt eine geladene Schrift.
+pub fn remove_user_font(name: &str) -> bool {
+    let mut v = USER.write().unwrap_or_else(|e| e.into_inner());
+    let n = v.len();
+    v.retain(|f| f.name != name);
+    let gone = v.len() != n;
+    drop(v);
+    if gone {
+        USER_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    gone
+}
+
+/// Namen und Rohdaten der geladenen Schriften.
+pub fn user_fonts() -> Vec<(String, &'static [u8])> {
+    USER.read().unwrap_or_else(|e| e.into_inner()).iter().map(|f| (f.name.clone(), f.data)).collect()
+}
+
+fn with_user_faces<R>(f: impl FnOnce(&[Face<'static>]) -> R) -> R {
+    let gen = user_generation();
+    USER_FACES.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.0 != gen {
+            c.1 = USER.read().unwrap_or_else(|e| e.into_inner()).iter().filter_map(|u| Face::parse(u.data, 0).ok()).collect();
+            c.0 = gen;
+        }
+        f(&c.1)
+    })
+}
+
+/// Erste geladene Schrift, die `ch` enthält: Vorschub (pt) bei Größe `size`.
+fn user_advance(ch: char, size: f32) -> Option<f32> {
+    with_user_faces(|v| v.iter().find_map(|f| f.glyph_index(ch).map(|g| f.glyph_hor_advance(g).unwrap_or(0) as f32 * size / f.units_per_em() as f32)))
+}
+
+/// Gibt es für `ch` irgendwo eine Glyphe (eingebaute Schrift, geladene Schriften oder Ausweichschrift)? Sonst zeichnet
+/// der Satz nur einen Platzhalter.
+pub fn has_glyph(k: FontKey, ch: char) -> bool {
+    has(k, ch) || script_font(k, ch).is_some() || with_user_faces(|v| v.iter().any(|f| f.glyph_index(ch).is_some())) || crate::text::has_glyph(ch)
+}
+
+pub(crate) fn with_face<R>(k: FontKey, f: impl FnOnce(Option<&Face<'static>>) -> R) -> R {
     FACES.with(|v| f(v.get(k.idx()).and_then(Option::as_ref)))
+}
+
+/// Glyphe für `ch` in `f`: über die cmap, sonst – für Ersatz-Glyphen der OpenType-Merkmale im Privatbereich
+/// ([`super::otl::glyph_char`]) – direkt über die Glyphennummer.
+pub fn glyph_id(f: &Face<'_>, ch: char) -> Option<u16> {
+    f.glyph_index(ch).map(|g| g.0).or_else(|| super::otl::char_glyph(ch).filter(|&g| g < f.number_of_glyphs()))
 }
 
 /// Hat die Schrift ein eigenes Zeichen für `ch`?
 pub fn has(k: FontKey, ch: char) -> bool {
-    with_face(k, |f| f.and_then(|f| f.glyph_index(ch)).is_some())
+    with_face(k, |f| f.and_then(|f| glyph_id(f, ch)).is_some())
 }
 
 /// Vorschub eines Zeichens in pt bei Größe `size`.
 pub fn advance(k: FontKey, ch: char, size: f32) -> f32 {
     with_face(k, |f| {
         if let Some(f) = f {
-            if let Some(g) = f.glyph_index(ch) {
+            if let Some(g) = glyph_id(f, ch).map(GlyphId) {
                 return f.glyph_hor_advance(g).unwrap_or(0) as f32 * size / f.units_per_em() as f32;
             }
         }
         if ch.is_control() {
             0.0
+        } else if let Some(a) = script_font(k, ch).and_then(|s| with_script_face(s, |f| f.glyph_index(ch).map(|g| f.glyph_hor_advance(g).unwrap_or(0) as f32 * size / f.units_per_em() as f32)).flatten()) {
+            a
+        } else if let Some(a) = user_advance(ch, size) {
+            a
         } else {
             crate::text::measure(&ch.to_string(), size)
         }
@@ -193,7 +355,7 @@ pub fn advance(k: FontKey, ch: char, size: f32) -> f32 {
 /// Unterschneidungswerte einer Schrift aus der GPOS-Tabelle (Merkmal „kern“) bzw. der alten kern-Tabelle, in
 /// Schrifteinheiten; zwischengespeichert je Zeichenpaar.
 fn kern_units(f: &Face<'static>, a: char, b: char) -> i32 {
-    let (Some(ga), Some(gb)) = (f.glyph_index(a), f.glyph_index(b)) else { return 0 };
+    let (Some(ga), Some(gb)) = (glyph_id(f, a).map(GlyphId), glyph_id(f, b).map(GlyphId)) else { return 0 };
     if let Some(gpos) = f.tables().gpos {
         use ttf_parser::gpos::{PairAdjustment, PositioningSubtable};
         let mut lookups: Vec<u16> = Vec::new();
@@ -336,12 +498,32 @@ impl OutlineBuilder for Sink<'_> {
 pub fn outline(pb: &mut PathBuilder, k: FontKey, ch: char, x: f32, y: f32, size: f32) {
     let done = with_face(k, |f| {
         let Some(f) = f else { return false };
-        let Some(g) = f.glyph_index(ch) else { return false };
+        let Some(g) = glyph_id(f, ch).map(GlyphId) else { return false };
         let mut sink = Sink { pb, k: size / f.units_per_em() as f32, ox: x, oy: y };
         let _ = f.outline_glyph(GlyphId(g.0), &mut sink);
         true
     });
-    if !done && !ch.is_whitespace() && !ch.is_control() {
+    if done || ch.is_whitespace() || ch.is_control() {
+        return;
+    }
+    if let Some(sf) = script_font(k, ch) {
+        let ok = with_script_face(sf, |f| {
+            let Some(g) = f.glyph_index(ch) else { return false };
+            let mut sink = Sink { pb: &mut *pb, k: size / f.units_per_em() as f32, ox: x, oy: y };
+            let _ = f.outline_glyph(GlyphId(g.0), &mut sink);
+            true
+        });
+        if ok == Some(true) {
+            return;
+        }
+    }
+    let user = with_user_faces(|v| {
+        let Some((f, g)) = v.iter().find_map(|f| f.glyph_index(ch).map(|g| (f, g))) else { return false };
+        let mut sink = Sink { pb, k: size / f.units_per_em() as f32, ox: x, oy: y };
+        let _ = f.outline_glyph(GlyphId(g.0), &mut sink);
+        true
+    });
+    if !user {
         crate::text::append_text(pb, &ch.to_string(), x, y, size);
     }
 }
@@ -364,6 +546,53 @@ mod tests {
         assert_eq!(family_of("OwnDraw Mono"), Family::Mono);
         let m = FontKey { fam: Family::Mono, bold: false, italic: false };
         assert_eq!(advance(m, 'i', 10.0), advance(m, 'W', 10.0));
+    }
+
+    #[test]
+    fn benutzerschrift_laden_und_fuer_fehlende_zeichen_nutzen() {
+        assert!(add_user_font("kaputt.ttf", vec![1, 2, 3]).is_err());
+        // eine Schrift mit Zeichen, die die eingebauten nicht haben (Emoji)
+        let emoji = epaint_default_fonts::NOTO_EMOJI_REGULAR.to_vec();
+        let name = add_user_font("emoji.ttf", emoji.clone()).expect("lesbar");
+        assert!(add_user_font("emoji.ttf", emoji).is_err(), "doppelt");
+        assert!(user_fonts().iter().any(|f| f.0 == name));
+        let k = FontKey::default();
+        assert!(!has(k, '😀'));
+        assert!(user_advance('😀', 10.0).is_some_and(|a| a > 1.0));
+        assert!(has_glyph(k, '😀'));
+        let mut pb = PathBuilder::new();
+        outline(&mut pb, k, '😀', 0.0, 10.0, 10.0);
+        assert!(pb.finish().is_some());
+        assert!(remove_user_font(&name));
+        assert!(!remove_user_font(&name));
+        // ein Zeichen ohne jede Glyphe (Privatbereich)
+        assert!(!has_glyph(k, '\u{F8FF}'));
+    }
+
+    #[test]
+    fn hebraeisch_und_arabisch_aus_den_ausweichschriften() {
+        for k in FontKey::all() {
+            // Hebräisch (Alef, Schin, Punkt), Arabisch (Grundbuchstaben und Präsentationsformen, Lam-Alef)
+            for ch in ['א', 'ש', '\u{05B0}', 'ب', 'ع', '\u{FE8F}', '\u{FE91}', '\u{FEFB}', '\u{FB56}', '٣'] {
+                assert!(!has(k, ch), "{ch} in {}", k.id());
+                let sf = script_font(k, ch).unwrap_or_else(|| panic!("keine Ausweichschrift für {ch:?}"));
+                assert_eq!(sf.bold(), k.bold, "Schnitt passt zu {}", k.id());
+                assert!(has_glyph(k, ch));
+                if !ch.is_ascii() && ch != '\u{05B0}' {
+                    assert!(advance(k, ch, 12.0) > 1.0, "{ch:?}");
+                    let mut pb = PathBuilder::new();
+                    outline(&mut pb, k, ch, 0.0, 12.0, 12.0);
+                    assert!(pb.finish().is_some(), "Umriss {ch:?}");
+                }
+                assert_eq!(face_data_for(k, ch).map(|x| x.0), Some(sf.id()));
+            }
+            assert!(script_font(k, 'a').is_none() && script_font(k, '\u{10FFFF}').is_none());
+        }
+        for s in ScriptFont::all() {
+            assert!(Face::parse(s.data(), 0).is_ok(), "{}", s.id());
+        }
+        let total: usize = ScriptFont::all().iter().map(|s| s.data().len()).sum();
+        assert!(total < 1 << 20, "Ausweichschriften zusammen unter 1 MB: {total}");
     }
 
     #[test]

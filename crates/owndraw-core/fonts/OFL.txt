@@ -12,6 +12,12 @@ OwnDraw Office: Teilmenge von Carlito, umbenannt. Copyright 2013 The Carlito Pro
 OwnDraw Antiqua: Teilmenge von Caladea, umbenannt. Copyright 2012 The Caladea Project Authors
 (https://github.com/huertatipografica/Caladea).
 
+Noto Sans Hebrew (NotoSansHebrew-Regular/-Bold.ttf): Teilmenge (Hebräisch, Präsentationsformen) ohne Hinting.
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/hebrew).
+Noto Sans Arabic (NotoSansArabic-Regular/-Bold.ttf): Teilmenge (Arabisch, Arabisch-Ergänzung, Präsentationsformen
+A und B) ohne Hinting. Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic).
+Beide ohne Reserved Font Name; als Ausweichschriften für Hebräisch und Arabisch eingebunden.
+
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
 
 PREAMBLE The goals of the Open Font License (OFL) are to stimulate

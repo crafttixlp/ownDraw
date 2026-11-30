@@ -35,6 +35,8 @@ pub struct Zusatz {
     pub xo: super::files::ExportOpts,
     /// Kennwörter, Schreibschutz und Speicherziel dieser Sitzung.
     pub sec: super::files::Sicherheit,
+    /// Digitale Signaturen des Dokuments (Prüfergebnis, Zustand).
+    pub sig: super::signatur::SigState,
 }
 
 /// Verschiebt eine Zielposition, nachdem `a..b` gelöscht wurde (gleiche Story, Absätze verschmelzen).

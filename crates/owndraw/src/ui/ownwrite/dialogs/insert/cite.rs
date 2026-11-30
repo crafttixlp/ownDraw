@@ -121,7 +121,40 @@ impl Dialog for SourcesDlg {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
         let narrow = super::super::super::narrow(ctx);
         let labels: Vec<String> = self.list.iter().map(source_label).collect();
+        w.objekt.src_dlg = true;
+        if let Some(inc) = w.objekt.src_in.take() {
+            let n = inc.len();
+            let mut inc = inc;
+            for s in inc.iter_mut() {
+                s.id = w.d.id();
+            }
+            let (a, r) = owndraw_core::ownwrite::bib::merge(&mut self.list, inc);
+            sh.toast(&format!("Literatur übernommen: {a} neu, {r} ersetzt (von {n})"));
+            if self.sel.is_none() && !self.list.is_empty() {
+                self.sel = Some(0);
+            }
+        }
+        let mut exch = 0u8;
         let r = widgets::Dlg::new("w-sources", "Literaturdatenbank").width(width(ctx, 760.0)).extra(&["Neue Quelle", "Löschen", "Zurücksetzen"]).enter_ok(false).show(ctx, |ui| {
+            widgets::group(ui, "Austausch", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if crate::style::outline_btn(ui, "Importieren (BibTeX, RIS) …", 28.0).clicked() {
+                        exch = 1;
+                    }
+                    if crate::style::outline_btn(ui, "Als BibTeX …", 28.0).clicked() {
+                        exch = 2;
+                    }
+                    if crate::style::outline_btn(ui, "Als RIS …", 28.0).clicked() {
+                        exch = 3;
+                    }
+                    if crate::style::outline_btn(ui, "Aus globaler Datenbank …", 28.0).clicked() {
+                        exch = 4;
+                    }
+                    if crate::style::outline_btn(ui, "In globale Datenbank", 28.0).clicked() {
+                        exch = 5;
+                    }
+                });
+            });
             let left = |ui: &mut egui::Ui, this: &mut SourcesDlg| {
                 pick_list(ui, "w-sources-list", &labels, &mut this.sel, &mut this.filter, if narrow { 140.0 } else { 330.0 });
             };
@@ -144,6 +177,39 @@ impl Dialog for SourcesDlg {
                 });
             }
         });
+        match exch {
+            1 => sh.reqs.push(crate::app::Req::PickOpen { purpose: crate::app::PickPurpose::Writer(crate::ui::ownwrite::files::Pick::SourcesImport), kinds: vec![crate::platform::FileKind::Any] }),
+            2 | 3 => {
+                w.objekt.src_out = Some(self.list.clone());
+                crate::ui::ownwrite::objekte::sources_export(sh, false, exch == 3);
+            }
+            4 => {
+                let g = crate::ui::ownwrite::objekte::global_sources(sh);
+                if g.is_empty() {
+                    sh.toast("Die globale Literaturdatenbank ist leer (Extras ▸ Globale Literaturdatenbank).");
+                } else {
+                    let n = g.len();
+                    let mut g = g;
+                    for s in g.iter_mut() {
+                        s.id = w.d.id();
+                    }
+                    let (a, r) = owndraw_core::ownwrite::bib::merge(&mut self.list, g);
+                    sh.toast(&format!("Aus der globalen Datenbank: {a} neu, {r} ersetzt (von {n})"));
+                }
+            }
+            5 => {
+                let mut g = crate::ui::ownwrite::objekte::global_sources(sh);
+                let (a, r) = owndraw_core::ownwrite::bib::merge(&mut g, self.list.clone());
+                match crate::ui::ownwrite::objekte::save_global_sources(sh, &g) {
+                    Ok(()) => sh.toast(&format!("In die globale Datenbank: {a} neu, {r} ersetzt")),
+                    Err(e) => sh.toast_for(&format!("Nicht gespeichert: {e}"), 4.0),
+                }
+            }
+            _ => {}
+        }
+        if matches!(r, Done::Ok | Done::Cancel) {
+            w.objekt.src_dlg = false;
+        }
         match r {
             Done::Ok => {
                 let list = self.list.clone();
@@ -239,6 +305,119 @@ impl Dialog for EditCiteDlg {
             }
             Done::Cancel => false,
             _ => true,
+        }
+    }
+}
+
+
+/// Dialog „Globale Literaturdatenbank“: Quellen für alle Dokumente (in den Einstellungen gespeichert).
+pub struct GlobalSourcesDlg {
+    list: Vec<Source>,
+    sel: Option<usize>,
+    filter: String,
+}
+
+impl GlobalSourcesDlg {
+    pub fn new(sh: &Shared) -> GlobalSourcesDlg {
+        let list = crate::ui::ownwrite::objekte::global_sources(sh);
+        GlobalSourcesDlg { sel: if list.is_empty() { None } else { Some(0) }, list, filter: String::new() }
+    }
+}
+
+impl Dialog for GlobalSourcesDlg {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
+        w.objekt.glob_dlg = true;
+        if let Some(inc) = w.objekt.glob_in.take() {
+            let n = inc.len();
+            let (a, r) = owndraw_core::ownwrite::bib::merge(&mut self.list, inc);
+            sh.toast(&format!("Literatur übernommen: {a} neu, {r} ersetzt (von {n})"));
+            if self.sel.is_none() && !self.list.is_empty() {
+                self.sel = Some(0);
+            }
+        }
+        let labels: Vec<String> = self.list.iter().map(source_label).collect();
+        let mut act = 0u8;
+        let r = widgets::Dlg::new("w-sources-global", "Globale Literaturdatenbank").width(width(ctx, 780.0)).ok("Speichern").extra(&["Neue Quelle", "Löschen"]).enter_ok(false).show(ctx, |ui| {
+            widgets::hint(ui, "Diese Quellen gehören nicht zu einem Dokument, sondern zu deinem Programm. Übernimm sie in das Dokument, um sie dort zu zitieren.");
+            widgets::group(ui, "Austausch", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (i, t) in ["Importieren (BibTeX, RIS) …", "Als BibTeX …", "Als RIS …", "Gewählte ins Dokument", "Alle ins Dokument", "Aus Dokument hinzufügen"].iter().enumerate() {
+                        if crate::style::outline_btn(ui, t, 28.0).clicked() {
+                            act = i as u8 + 1;
+                        }
+                    }
+                });
+            });
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui(egui::vec2(250.0, 380.0), |ui| {
+                    ui.set_width(250.0);
+                    super::pick_list(ui, "w-sources-global-list", &labels, &mut self.sel, &mut self.filter, 330.0);
+                });
+                ui.vertical(|ui| match self.sel.and_then(|i| self.list.get_mut(i)) {
+                    Some(s) => source_form(ui, s),
+                    None => widgets::hint(ui, "Lege mit „Neue Quelle“ eine Quelle an oder importiere eine Datei."),
+                });
+            });
+        });
+        let adopt = |w: &mut Writer, sh: &mut Shared, which: Vec<Source>| {
+            if which.is_empty() {
+                sh.toast("Es gibt nichts zu übernehmen.");
+                return;
+            }
+            let (a, r) = w.apply(sh.now, |d| {
+                let mut which = which;
+                for s in which.iter_mut() {
+                    s.id = d.id();
+                }
+                owndraw_core::ownwrite::bib::merge(&mut d.sources, which)
+            });
+            sh.toast(&format!("Ins Dokument übernommen: {a} neu, {r} ersetzt"));
+        };
+        match act {
+            1 => sh.reqs.push(crate::app::Req::PickOpen { purpose: crate::app::PickPurpose::Writer(crate::ui::ownwrite::files::Pick::GlobalSourcesImport), kinds: vec![crate::platform::FileKind::Any] }),
+            2 | 3 => {
+                // erst speichern, damit der Export den Stand zeigt
+                let _ = crate::ui::ownwrite::objekte::save_global_sources(sh, &self.list);
+                crate::ui::ownwrite::objekte::sources_export(sh, true, act == 3);
+            }
+            4 => {
+                let one: Vec<Source> = self.sel.and_then(|i| self.list.get(i)).cloned().into_iter().collect();
+                adopt(w, sh, one);
+            }
+            5 => adopt(w, sh, self.list.clone()),
+            6 => {
+                let (a, r) = owndraw_core::ownwrite::bib::merge(&mut self.list, w.d.sources.clone());
+                sh.toast(&format!("Aus dem Dokument: {a} neu, {r} ersetzt"));
+            }
+            _ => {}
+        }
+        match r {
+            Done::Ok => {
+                w.objekt.glob_dlg = false;
+                if let Err(e) = crate::ui::ownwrite::objekte::save_global_sources(sh, &self.list) {
+                    sh.toast_for(&format!("Nicht gespeichert: {e}"), 4.0);
+                }
+                false
+            }
+            Done::Extra(0) => {
+                let n = self.list.len() + 1;
+                self.list.push(Source { id: n as u32, key: format!("Q{n}"), kind: KINDS[0].into(), ..Source::default() });
+                self.sel = Some(self.list.len() - 1);
+                self.filter.clear();
+                true
+            }
+            Done::Extra(_) => {
+                if let Some(i) = self.sel.filter(|i| *i < self.list.len()) {
+                    self.list.remove(i);
+                    self.sel = if self.list.is_empty() { None } else { Some(i.min(self.list.len() - 1)) };
+                }
+                true
+            }
+            Done::Cancel => {
+                w.objekt.glob_dlg = false;
+                false
+            }
+            Done::Open => true,
         }
     }
 }

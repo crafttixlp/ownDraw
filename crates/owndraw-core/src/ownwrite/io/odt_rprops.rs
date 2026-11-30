@@ -136,9 +136,15 @@ fn line_color(n: N, p: &str) -> Option<u32> {
 pub fn char_props(n: N, fonts: &HashMap<String, String>) -> CharProps {
     let mut c = CharProps::default();
     if let Some(f) = at(n, "font-name").map(|f| fonts.get(f).cloned().unwrap_or_else(|| f.to_string())).or_else(|| at(n, "font-family").map(str::to_string)) {
-        let f = canon_font(&f);
+        // OpenType-Merkmale am Schriftnamen („Carlito:smcp&onum“)
+        let (name, feats) = crate::ownwrite::otl::split_font(&f);
+        let feats = crate::ownwrite::otl::parse(feats);
+        let f = canon_font(name);
         if !f.is_empty() {
             c.font = Some(f);
+        }
+        if !feats.is_empty() {
+            crate::ownwrite::otl::put_props(&mut c, &feats);
         }
     }
     if let Some(s) = at_len(n, "font-size") {
@@ -274,10 +280,12 @@ pub fn char_props(n: N, fonts: &HashMap<String, String>) -> CharProps {
         }
     }
     if let Some(f) = at(n, "font-features") {
-        let on = |k: &str| f.split(',').any(|x| x.trim() == k);
+        let v = crate::ownwrite::otl::parse(f);
+        let on = |k: &str| crate::ownwrite::otl::get(&v, k).is_some_and(|x| x > 0);
         c.feat_liga = Some(on("liga"));
         c.feat_frac = Some(on("frac"));
         c.feat_tabular = Some(on("tnum"));
+        crate::ownwrite::otl::put_props(&mut c, &v);
     }
     if let Some(tc) = at(n, "text-combine") {
         let on = tc == "lines";
@@ -297,6 +305,19 @@ pub fn char_props(n: N, fonts: &HashMap<String, String>) -> CharProps {
             c.char_border = Some(b);
             if let Some(p) = at_len(n, "padding") {
                 c.char_border_pad = Some(p);
+            }
+            if let Some(sh) = at(n, "char-border-shadow") {
+                let mut off = 0.0f32;
+                for t in sh.split_whitespace() {
+                    if let Some(col) = color(t) {
+                        c.char_border_shadow_color = Some(col);
+                    } else if let Some(l) = len_pt(t) {
+                        off = off.max(l.abs());
+                    }
+                }
+                if off > 0.0 {
+                    c.char_border_shadow = Some(off.min(50.0));
+                }
             }
         }
     }
@@ -400,6 +421,7 @@ pub fn para_props(n: N, text_n: Option<N>) -> ParaProps {
         p.dir = match wm {
             "rl-tb" | "rl" => Some(TextDir::Rtl),
             "lr-tb" | "lr" => Some(TextDir::Ltr),
+            "tb-rl" | "tb-lr" | "tb" => Some(TextDir::Ttb),
             "page" => Some(TextDir::Inherit),
             _ => None,
         };

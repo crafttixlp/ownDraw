@@ -100,10 +100,18 @@ pub(super) struct W<'a> {
     /// Läufe, die der nächste Absatz an den Anfang bekommt (Wasserzeichen, Notenzeichen, Seitenrahmen).
     pub lead_runs: Option<String>,
     pub depth: usize,
+    /// Eigene Objekte (Medien, Tabellendokumente) für die Begleitdatei `customXml/ownwrite-objekte.json`.
+    pub owobj: Vec<serde_json::Value>,
+    /// Zusätzliche Paketteile: (Pfad, Medientyp, Inhalt).
+    pub extra_parts: Vec<(String, String, Vec<u8>)>,
+    /// Verknüpfung für die nächste Zeichnung (Beziehungs-ID).
+    pub hlink: Option<String>,
 }
 
 /// Schriftname für Word: eigene Schriften auf die maßgleichen verbreiteten abbilden, fremde Namen behalten.
 pub(super) fn font_word(name: &str) -> String {
+    // Merkmale am Namen („…:smcp“) schreibt Word als eigene Elemente
+    let name = crate::ownwrite::otl::split_font(name).0;
     if fonts::names().iter().any(|n| n.eq_ignore_ascii_case(name.trim())) {
         fonts::family_of(name).export_name().to_string()
     } else {
@@ -172,6 +180,9 @@ impl<'a> W<'a> {
             pending_break: Break::None,
             lead_runs: None,
             depth: 0,
+            owobj: Vec::new(),
+            extra_parts: Vec::new(),
+            hlink: None,
         };
         // Vorlagen-IDs eindeutig vergeben
         let mut used: HashSet<String> = HashSet::new();
@@ -655,6 +666,9 @@ impl<'a> W<'a> {
         if title_pg {
             o.push_str("<w:titlePg/>");
         }
+        if p.dir == TextDir::Ttb {
+            o.push_str(r#"<w:textDirection w:val="tbRl"/>"#);
+        }
         if p.grid.mode != GridMode::None {
             let body_h = (p.h - p.mt - p.mb).max(20.0);
             let pitch = body_h / p.grid.lines.max(1) as f32;
@@ -892,6 +906,23 @@ impl<'a> W<'a> {
         Some(o)
     }
 
+    /// Legt ein Diagramm (`word/charts/chartN.xml`) samt eingebetteter Tabelle an; liefert die Beziehungs-ID im aktuellen Teil.
+    pub(super) fn add_chart(&mut self, build: impl FnOnce(bool) -> String, xlsx: Vec<u8>) -> String {
+        let n = self.parts.iter().filter(|p| p.path.starts_with("word/charts/chart")).count() + 1;
+        let with_data = !xlsx.is_empty();
+        let xml = build(with_data);
+        let mut rels = None;
+        if with_data {
+            let file = format!("Microsoft_Excel_Sheet{n}.xlsx");
+            let mut r = Rels::default();
+            r.add(&format!("{RT}package"), &format!("../embeddings/{file}"), false);
+            rels = Some(r);
+            self.parts.push(Part { path: format!("word/embeddings/{file}"), ct: None, data: xlsx, rels: None });
+        }
+        self.parts.push(Part { path: format!("word/charts/chart{n}.xml"), ct: Some("application/vnd.openxmlformats-officedocument.drawingml.chart+xml".to_string()), data: xml.into_bytes(), rels });
+        self.rels.add(&format!("{RT}chart"), &format!("charts/chart{n}.xml"), false)
+    }
+
     fn add_part(&mut self, path: &str, ct: Option<&str>, data: String) {
         self.parts.push(Part { path: path.to_string(), ct: ct.map(String::from), data: data.into_bytes(), rels: None });
     }
@@ -950,6 +981,13 @@ impl<'a> W<'a> {
                 p.rels = Some(r);
             }
         }
+        if !self.owobj.is_empty() {
+            let json = serde_json::to_string(&self.owobj).unwrap_or_default();
+            self.add_part("customXml/ownwrite-objekte.json", Some("application/json"), json);
+            for (path, ct, data) in std::mem::take(&mut self.extra_parts) {
+                self.parts.push(Part { path, ct: Some(ct), data, rels: None });
+            }
+        }
         // Inhaltstypen
         let mut ct = format!(r#"{XML_HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>"#);
         let mut exts: Vec<String> = Vec::new();
@@ -969,6 +1007,9 @@ impl<'a> W<'a> {
                 _ => "application/octet-stream",
             };
             ct.push_str(&format!(r#"<Default Extension="{e}" ContentType="{m}"/>"#));
+        }
+        if self.parts.iter().any(|p| p.path.ends_with(".xlsx")) {
+            ct.push_str(r#"<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/>"#);
         }
         for p in &self.parts {
             if let Some(c) = &p.ct {
@@ -1139,6 +1180,8 @@ pub(super) fn rpr_inner(p: &CharProps) -> String {
         };
         s.push_str(&format!(r#"<w:eastAsianLayout w:id="1" w:combine="1" w:combineBrackets="{br}"/>"#));
     }
+    // OpenType-Merkmale (Word 2010)
+    s.push_str(&crate::ownwrite::otl::docx_rpr(&crate::ownwrite::otl::of_props(p)));
     s
 }
 

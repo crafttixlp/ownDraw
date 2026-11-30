@@ -24,6 +24,9 @@ fn prefix_of(k: &FrameKind) -> &'static str {
         FrameKind::Signature { .. } => "Signaturzeile",
         FrameKind::Path { .. } => "Pfad",
         FrameKind::Clip { .. } => "Clipart",
+        FrameKind::Floating { .. } => "SchwebenderRahmen",
+        FrameKind::Media { kind, .. } => kind.label(),
+        FrameKind::Sheet { .. } => "Tabellendokument",
     }
 }
 
@@ -71,13 +74,24 @@ pub fn insert_image(doc: &mut Doc, pos: Pos, file: &str, nat_w: f32, nat_h: f32,
     insert_frame(doc, pos, Frame { kind: FrameKind::Image(img), w, h, keep_ratio: true, anchor: Anchor::AsChar, ..Default::default() })
 }
 
+/// Breite und Höhe des Textbereichs der Standardseite (Bezug für relative Größen der Rahmenvorlagen).
+pub fn text_area(doc: &Doc) -> (f32, f32) {
+    let p = doc.styles.page_or_default("Standard").p;
+    (p.content_w(), (p.h - p.mt - p.mb).max(36.0))
+}
+
 /// Fügt einen Textrahmen ein (Vorgaben der Rahmenvorlage „Rahmen“).
 pub fn insert_textbox(doc: &mut Doc, pos: Pos, w: f32, h: f32) -> u32 {
-    let fs = doc.styles.frame_style("Rahmen").cloned().unwrap_or_default();
+    let fs = doc.styles.frame_style_resolved("Rahmen").unwrap_or_default();
+    let (tw, th) = text_area(doc);
+    let (sw, sh, auto) = fs.size_for(tw, th);
     let f = Frame {
         kind: FrameKind::Text { story: 0, cols: Columns::default() },
-        w: if w > 0.0 { w } else { 113.4 },
-        h: if h > 0.0 { h } else { 56.7 },
+        w: if w > 0.0 { w } else { sw.unwrap_or(113.4) },
+        h: if h > 0.0 { h } else { sh.unwrap_or(56.7) },
+        auto_h: auto,
+        fill: fs.fill.clone(),
+        opacity: fs.opacity(),
         anchor: fs.anchor,
         wrap: fs.wrap,
         halign: fs.halign,
@@ -123,7 +137,7 @@ pub fn insert_code(doc: &mut Doc, pos: Pos, kind: super::barcode::CodeKind, cont
 
 /// Fügt eine Signaturzeile ein.
 pub fn insert_signature(doc: &mut Doc, pos: Pos, name: &str, title: &str, email: &str, hint: &str) -> u32 {
-    let k = FrameKind::Signature { name: name.into(), title: title.into(), email: email.into(), hint: hint.into() };
+    let k = FrameKind::Signature { name: name.into(), title: title.into(), email: email.into(), hint: hint.into(), signed: String::new() };
     insert_frame(doc, pos, Frame { kind: k, w: 220.0, h: 70.0, anchor: Anchor::AsChar, alt: "Signaturzeile".into(), ..Default::default() })
 }
 
@@ -145,6 +159,14 @@ pub fn insert_clip(doc: &mut Doc, pos: Pos, id: &str) -> u32 {
         return 0;
     }
     insert_frame(doc, pos, Frame { kind: FrameKind::Clip { id: id.into() }, w: 80.0, h: 80.0, keep_ratio: true, anchor: Anchor::AsChar, alt: id.rsplit('/').next().unwrap_or(id).into(), ..Default::default() })
+}
+
+/// Fügt einen schwebenden Rahmen (iframe) ein, der `src` zeigt (Adresse oder Datei). Rückgabe: Rahmennummer.
+pub fn insert_floating(doc: &mut Doc, pos: Pos, src: &str, name: &str, w: f32, h: f32) -> u32 {
+    let kind = FrameKind::Floating { src: src.trim().to_string(), name: name.trim().to_string(), scroll: 0, border: 0, space: None, preview: String::new() };
+    let w = if w.is_finite() { w.clamp(20.0, 2000.0) } else { 340.0 };
+    let h = if h.is_finite() { h.clamp(20.0, 2000.0) } else { 200.0 };
+    insert_frame(doc, pos, Frame { kind, w, h, anchor: Anchor::Para, wrap: Wrap::None, alt: name.trim().to_string(), ..Default::default() })
 }
 
 /// Fügt ein Diagramm mit Beispieldaten ein (wie im alten Editor).
@@ -928,7 +950,9 @@ pub fn contour_from_alpha(pm: &tiny_skia::Pixmap, crop: [f32; 4], flip_h: bool, 
 /// Verknüpft den Rahmen mit der Rahmenvorlage `name` (leer = Verknüpfung lösen) und übernimmt deren Werte
 /// (einschließlich der geerbten). Rückgabe: ob sich etwas geändert hat; unbekannte Vorlagen werden abgelehnt.
 pub fn link_style(doc: &mut Doc, id: u32, name: &str) -> bool {
-    let Some(f) = doc.frames.get(&id) else { return false };
+    if !doc.frames.contains_key(&id) {
+        return false;
+    }
     if name.is_empty() {
         let f = doc.frames.get_mut(&id).unwrap();
         let had = !f.style.is_empty();
@@ -936,7 +960,10 @@ pub fn link_style(doc: &mut Doc, id: u32, name: &str) -> bool {
         return had;
     }
     let Some(st) = doc.styles.frame_style_resolved(name) else { return false };
-    if f.style == name && f.anchor == st.anchor && f.wrap == st.wrap && f.halign == st.halign && f.valign == st.valign && f.margin == st.margin && f.borders == st.borders && f.bg == st.bg && f.x == st.x && f.y == st.y {
+    let (tw, th) = text_area(doc);
+    let sz = st.size_for(tw, th);
+    let Some(f) = doc.frames.get(&id) else { return false };
+    if f.style == name && f.anchor == st.anchor && f.wrap == st.wrap && f.halign == st.halign && f.valign == st.valign && f.margin == st.margin && f.borders == st.borders && f.bg == st.bg && f.x == st.x && f.y == st.y && f.fill == st.fill && f.opacity == st.opacity() && sz.0.is_none_or(|w| f.w == w) && sz.1.is_none_or(|h| f.h == h) && (!sz.2 || f.auto_h) {
         return false;
     }
     let f = doc.frames.get_mut(&id).unwrap();
@@ -950,7 +977,30 @@ pub fn link_style(doc: &mut Doc, id: u32, name: &str) -> bool {
     f.bg = st.bg;
     f.x = st.x;
     f.y = st.y;
+    f.fill = st.fill.clone();
+    f.opacity = st.opacity();
+    apply_style_size(f, sz);
     true
+}
+
+/// Größe aus der Vorlage übernehmen (Bilder behalten bei fester Breite das Seitenverhältnis).
+fn apply_style_size(f: &mut Frame, sz: (Option<f32>, Option<f32>, bool)) {
+    let (w0, h0) = (f.w, f.h);
+    if let Some(w) = sz.0 {
+        f.w = w;
+        if sz.1.is_none() && f.keep_ratio && w0 > 0.0 {
+            f.h = (h0 * w / w0).clamp(1.0, 5000.0);
+        }
+    }
+    if let Some(h) = sz.1 {
+        f.h = h;
+        if sz.0.is_none() && f.keep_ratio && h0 > 0.0 {
+            f.w = (w0 * h / h0).clamp(1.0, 5000.0);
+        }
+    }
+    if sz.2 {
+        f.auto_h = true;
+    }
 }
 
 /// Die aufgelösten Rahmenvorlagen (mit geerbten Werten), um nach einer Änderung [`propagate_styles`] zu füttern.
@@ -962,6 +1012,7 @@ pub fn style_snapshot(doc: &Doc) -> Vec<FrameStyle> {
 /// den bisherigen Wert (`before`) haben; bewusst abweichende Werte bleiben. Rückgabe: Anzahl geänderter Rahmen.
 pub fn propagate_styles(doc: &mut Doc, before: &[FrameStyle]) -> usize {
     let mut n = 0;
+    let (tw, th) = text_area(doc);
     let ids: Vec<u32> = doc.frames.iter().filter(|(_, f)| !f.style.is_empty()).map(|(i, _)| *i).collect();
     for id in ids {
         let Some(name) = doc.frames.get(&id).map(|f| f.style.clone()) else { continue };
@@ -995,6 +1046,28 @@ pub fn propagate_styles(doc: &mut Doc, before: &[FrameStyle]) -> usize {
         if f.bg == old.bg && old.bg != new.bg {
             f.bg = new.bg;
             ch = true;
+        }
+        if f.fill == old.fill && old.fill != new.fill {
+            f.fill = new.fill.clone();
+            ch = true;
+        }
+        if f.opacity == old.opacity() && old.opacity() != new.opacity() {
+            f.opacity = new.opacity();
+            ch = true;
+        }
+        let (so, sn) = (old.size_for(tw, th), new.size_for(tw, th));
+        if so != sn {
+            let mut sz = sn;
+            // nur Werte übernehmen, die der Rahmen noch von der alten Vorlage hat
+            if so.0.is_some_and(|w| f.w != w) {
+                sz.0 = None;
+            }
+            if so.1.is_some_and(|h| f.h != h) {
+                sz.1 = None;
+            }
+            let before = (f.w, f.h, f.auto_h);
+            apply_style_size(f, sz);
+            ch |= before != (f.w, f.h, f.auto_h);
         }
         if f.x == old.x && old.x != new.x {
             f.x = new.x;
@@ -1420,6 +1493,60 @@ mod tests {
         assert!(xs.iter().all(|x| *x >= 0.24 && *x <= 0.76), "{xs:?}");
         assert!(contour_from_alpha(&tiny_skia::Pixmap::new(4, 4).unwrap(), [0.0; 4], true, true).is_empty());
         assert_eq!(merge_spans(vec![(0.0, 1.0), (0.5, 2.0), (3.0, 4.0)]), vec![(0.0, 2.0), (3.0, 4.0)]);
+    }
+
+    #[test]
+    fn rahmenvorlage_mit_flaeche_transparenz_und_groesse() {
+        use crate::ownwrite::fill::{Fill, FillKind};
+        use crate::ownwrite::style::{SizeMode, FS_FILL, FS_SIZE, FS_TRANS};
+        let mut d = Doc::new();
+        d.stories.insert(BODY, Story::from_paras(vec![Para::with_text("Standard", "Text")]));
+        let id = insert_textbox(&mut d, Pos::body(0, 0), 100.0, 50.0);
+        let (tw, th) = text_area(&d);
+        // Vorlage: Verlauf, 40 % Transparenz, Breite 50 % des Textbereichs, Höhe automatisch
+        let fill = Fill { kind: FillKind::Gradient, color: 0xFF112233, color2: 0xFF445566, ..Default::default() };
+        {
+            let st = d.styles.frame.iter_mut().find(|s| s.name == "Rahmen").unwrap();
+            st.fill = fill.clone();
+            st.transparency = 40;
+            st.w_mode = SizeMode::Rel;
+            st.w = 50.0;
+            st.h_mode = SizeMode::Auto;
+        }
+        assert!(link_style(&mut d, id, "Rahmen"));
+        let f = &d.frames[&id];
+        assert_eq!(f.fill, fill);
+        assert_eq!(f.opacity, 153);
+        assert!((f.w - tw * 0.5).abs() < 0.01 && f.auto_h, "{} {}", f.w, tw);
+        assert_eq!(f.h, 50.0, "Höhe bleibt, nur automatisch");
+        // neuer Textrahmen übernimmt die Vorgaben
+        let n = insert_textbox(&mut d, Pos::body(0, 0), 0.0, 0.0);
+        let g = &d.frames[&n];
+        assert_eq!((g.fill.clone(), g.opacity, g.auto_h), (fill.clone(), 153, true));
+        assert!((g.w - tw * 0.5).abs() < 0.01);
+        // absolute Höhe; Änderung der Vorlage folgt dem verknüpften Rahmen
+        let snap = style_snapshot(&d);
+        {
+            let st = d.styles.frame.iter_mut().find(|s| s.name == "Rahmen").unwrap();
+            st.h_mode = SizeMode::Abs;
+            st.h = 80.0;
+            st.transparency = 0;
+        }
+        assert!(propagate_styles(&mut d, &snap) >= 1);
+        let f = &d.frames[&id];
+        assert_eq!((f.h, f.opacity), (80.0, 255));
+        assert!(th > 36.0 - 1.0);
+        // Kindvorlage erbt, solange sie die Werte nicht selbst setzt
+        crate::ownwrite::styleops::new_style(&mut d, crate::ownwrite::styleops::StyleKind::Frame, "Kind", "Rahmen").unwrap();
+        {
+            let k = d.styles.frame.iter_mut().find(|s| s.name == "Kind").unwrap();
+            k.own = FS_FILL;
+            k.fill = Fill::default();
+        }
+        let r = d.styles.frame_style_resolved("Kind").unwrap();
+        assert!(r.fill.is_none() && r.h == 80.0 && r.transparency == 0);
+        d.styles.frame.iter_mut().find(|s| s.name == "Kind").unwrap().own = FS_TRANS | FS_SIZE;
+        assert_eq!(d.styles.frame_style_resolved("Kind").unwrap().fill, fill);
     }
 
     #[test]

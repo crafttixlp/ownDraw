@@ -286,6 +286,9 @@ impl W<'_> {
         if let Some(a) = pp.align {
             s.push_str(&format!(r#"<w:jc w:val="{}"/>"#, jc_word(a)));
         }
+        if pp.dir == Some(TextDir::Ttb) {
+            s.push_str(r#"<w:textDirection w:val="tbRl"/>"#);
+        }
         if let Some(l) = pp.outline_level {
             s.push_str(&format!(r#"<w:outlineLvl w:val="{}"/>"#, if l == 0 { 9 } else { (l - 1).min(8) }));
         }
@@ -755,7 +758,45 @@ impl W<'_> {
 
     // ------------------------------------------------------------ Steuerelemente
 
+    /// Altes Formularfeld (FORMTEXT, FORMCHECKBOX, FORMDROPDOWN) als komplexes Feld mit `w:ffData`.
+    fn legacy_control(&self, c: &Control, rpr: &str) -> Option<String> {
+        let (cmd, data, shown) = match c.kind {
+            ControlKind::Check => {
+                let on = matches!(c.value.as_str(), "1" | "true" | "ja");
+                let init = matches!(c.init.as_str(), "1" | "true" | "ja");
+                ("FORMCHECKBOX", format!(r#"<w:checkBox><w:sizeAuto/><w:default w:val="{}"/><w:checked w:val="{}"/></w:checkBox>"#, init as u8, on as u8), String::new())
+            }
+            ControlKind::List | ControlKind::Combo => {
+                let sel = c.items.iter().position(|i| *i == c.value).unwrap_or(0);
+                let mut d = format!(r#"<w:ddList><w:result w:val="{sel}"/>"#);
+                for it in &c.items {
+                    d.push_str(&format!(r#"<w:listEntry w:val="{}"/>"#, esc(it)));
+                }
+                d.push_str("</w:ddList>");
+                ("FORMDROPDOWN", d, c.items.get(sel).cloned().unwrap_or_default())
+            }
+            ControlKind::Text | ControlKind::Rich | ControlKind::Number | ControlKind::Date | ControlKind::Time | ControlKind::Currency | ControlKind::Formatted | ControlKind::Pattern => {
+                let def = if c.init.is_empty() { String::new() } else { format!(r#"<w:default w:val="{}"/>"#, esc(&c.init)) };
+                ("FORMTEXT", format!("<w:textInput>{def}</w:textInput>"), if c.value.is_empty() { "\u{2002}".repeat(5) } else { c.value.clone() })
+            }
+            _ => return None,
+        };
+        let name = if c.name.is_empty() { String::new() } else { format!(r#"<w:name w:val="{}"/>"#, esc(&c.name)) };
+        let help = if c.help.is_empty() { String::new() } else { format!(r#"<w:helpText w:type="text" w:val="{}"/>"#, esc(&c.help)) };
+        let enabled = if c.readonly { r#"<w:enabled w:val="0"/>"# } else { "<w:enabled/>" };
+        let mut out = format!(r#"<w:r>{rpr}<w:fldChar w:fldCharType="begin"><w:ffData>{name}{enabled}<w:calcOnExit w:val="0"/>{help}{data}</w:ffData></w:fldChar></w:r>"#);
+        out.push_str(&format!(r#"<w:r>{rpr}<w:instrText xml:space="preserve"> {cmd} </w:instrText></w:r><w:r>{rpr}<w:fldChar w:fldCharType="separate"/></w:r>"#));
+        out.push_str(&text_xml(&shown, rpr, false));
+        out.push_str(&format!(r#"<w:r>{rpr}<w:fldChar w:fldCharType="end"/></w:r>"#));
+        Some(out)
+    }
+
     fn control(&mut self, c: &Control, rpr: &str) -> String {
+        if c.legacy {
+            if let Some(x) = self.legacy_control(c, rpr) {
+                return x;
+            }
+        }
         self.sdt += 1;
         let id = self.sdt;
         let mut pr = String::new();
@@ -905,7 +946,8 @@ impl W<'_> {
         let cy = emu(fr.h.max(1.0));
         let descr = if fr.alt.is_empty() { String::new() } else { format!(r#" descr="{}""#, esc(&fr.alt)) };
         let title = if fr.title.is_empty() { String::new() } else { format!(r#" title="{}""#, esc(&fr.title)) };
-        let docpr = format!(r#"<wp:docPr id="{n}" name="{}"{descr}{title}/><wp:cNvGraphicFramePr/>"#, esc(name));
+        let link = self.hlink.as_ref().map(|r| format!(r#"<a:hlinkClick r:id="{r}"/>"#)).unwrap_or_default();
+        let docpr = if link.is_empty() { format!(r#"<wp:docPr id="{n}" name="{}"{descr}{title}/><wp:cNvGraphicFramePr/>"#, esc(name)) } else { format!(r#"<wp:docPr id="{n}" name="{}"{descr}{title}>{link}</wp:docPr><wp:cNvGraphicFramePr/>"#, esc(name)) };
         if fr.anchor == Anchor::AsChar {
             return format!(r#"<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{cx}" cy="{cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>{docpr}{graphic}</wp:inline></w:drawing>"#);
         }
@@ -963,7 +1005,30 @@ impl W<'_> {
         }
         self.docpr += 1;
         let n = self.docpr;
-        let name = if fr.name.is_empty() { format!("{} {n}", fr.label()) } else { fr.name.clone() };
+        let mut name = if fr.name.is_empty() { format!("{} {n}", fr.label()) } else { fr.name.clone() };
+        self.hlink = None;
+        if let FrameKind::Media { .. } | FrameKind::Sheet { .. } = &fr.kind {
+            // Bild mit eigenen Daten: Die Daten stehen in der Begleitdatei, das Bild trägt die Kennung.
+            let tag = format!("OWOBJ{n}");
+            let mut kind = fr.kind.clone();
+            if let FrameKind::Media { file, src, mime, name: mname, .. } = &mut kind {
+                if !file.is_empty() {
+                    if let Some(b) = self.imgs.get(file.as_str()) {
+                        let ext = crate::ownwrite::media::ext_of_name(mname);
+                        let path = format!("customXml/medien/m{}.{ext}", self.extra_parts.len() + 1);
+                        self.extra_parts.push((path.clone(), mime.clone(), b.clone()));
+                        *file = path;
+                    } else {
+                        file.clear();
+                    }
+                } else if !src.is_empty() {
+                    // verknüpfte Datei: Bild mit Link
+                    self.hlink = Some(self.rels.add(&format!("{RT}hyperlink"), src, true));
+                }
+            }
+            self.owobj.push(serde_json::json!({ "id": tag, "name": fr.name, "kind": kind }));
+            name = tag;
+        }
         let graphic = match &fr.kind {
             FrameKind::Image(im) => match self.add_media(&im.file) {
                 Some(rid) => self.pic_graphic(fr, &rid, n, &name, im.crop),
@@ -981,6 +1046,34 @@ impl W<'_> {
                 let line = ln_xml(*stroke, *sw, BorderStyle::Solid);
                 self.wsp(fr, prst_of(*shape), *fill, &line, *story, *story != 0, 1, None)
             }
+            FrameKind::Chart { kind, title, data, legend } => {
+                let (kind, title, legend) = (*kind, title.clone(), *legend);
+                let opts = fr.chart.clone();
+                let d2 = data.clone();
+                let rid = self.add_chart(|wd| super::wnative::chart_xml(kind, &title, &d2, legend, &opts, wd), super::wnative::chart_xlsx(data));
+                format!(r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="{rid}"/></a:graphicData></a:graphic>"#)
+            }
+            FrameKind::Formula { src } => {
+                if let Some(m) = super::wnative::formula_omml(src) {
+                    if fr.anchor == Anchor::AsChar {
+                        return m;
+                    }
+                    // verankerte Formel: durchsichtiges Textfeld mit `m:oMathPara`, damit Word sie nativ bearbeiten kann
+                    let g = self.wsp(fr, "rect", 0, r#"<a:ln><a:noFill/></a:ln>"#, 0, true, 1, None);
+                    let txt = format!(r#"<wps:txbx><w:txbxContent><w:p><w:pPr><w:jc w:val="center"/></w:pPr><m:oMathPara>{m}</m:oMathPara></w:p></w:txbxContent></wps:txbx>"#);
+                    let graphic = g.replacen("<wps:bodyPr", &format!("{txt}<wps:bodyPr"), 1);
+                    let d = self.wrap_drawing(fr, n, &name, &graphic);
+                    return format!("<w:r>{rpr}{d}</w:r>");
+                }
+                match super::object_png(doc, fr, self.imgs) {
+                    Some(png) => {
+                        let rid = self.add_media_png(png);
+                        self.pic_graphic(fr, &rid, n, &name, [0.0; 4])
+                    }
+                    None => self.placeholder(fr),
+                }
+            }
+            FrameKind::Fontwork { text, font, fill, stroke, curve } if !text.trim().is_empty() => self.wordart(fr, text, font, *fill, *stroke, *curve),
             _ => match super::object_png(doc, fr, self.imgs) {
                 Some(png) => {
                     let rid = self.add_media_png(png);
@@ -991,6 +1084,25 @@ impl W<'_> {
         };
         let d = self.wrap_drawing(fr, n, &name, &graphic);
         format!("<w:r>{rpr}{d}</w:r>")
+    }
+
+    /// Schriftgrafik als WordArt: Textfeld mit Textverformung (`a:prstTxWarp`), Füllung und Umriss als `w14:textFill`/`w14:textOutline`.
+    fn wordart(&mut self, fr: &Frame, text: &str, font: &str, fill: u32, stroke: u32, curve: f32) -> String {
+        let (prst, adj) = super::wnative::warp_of(curve);
+        let fnt = if font.trim().is_empty() { String::new() } else { format!(r#"<w:rFonts w:ascii="{0}" w:hAnsi="{0}" w:cs="{0}"/>"#, esc(&super::write::font_word(font))) };
+        let col = |c: u32| format!(r#"<w14:solidFill><w14:srgbClr w14:val="{}"/></w14:solidFill>"#, hex6(c));
+        let outline = if (stroke >> 24) != 0 { format!(r#"<w14:textOutline w14:w="12700" w14:cap="flat" w14:cmpd="sng" w14:algn="ctr">{}<w14:prstDash w14:val="solid"/><w14:round/></w14:textOutline>"#, col(stroke)) } else { String::new() };
+        let filx = if (fill >> 24) != 0 { format!("<w14:textFill>{}</w14:textFill>", col(fill)) } else { String::new() };
+        let rpr = format!(r#"<w:rPr>{fnt}<w:b/><w:sz w:val="72"/><w:szCs w:val="72"/>{outline}{filx}</w:rPr>"#);
+        let mut paras = String::new();
+        for l in text.split('\n') {
+            paras.push_str(&format!(r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r>{rpr}<w:t xml:space="preserve">{}</w:t></w:r></w:p>"#, esc(l)));
+        }
+        let gd = if adj > 0 { format!(r#"<a:gd name="adj" fmla="val {adj}"/>"#) } else { String::new() };
+        format!(
+            r#"<a:graphic><a:graphicData uri="{URI_WPS}"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr>{}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr><wps:txbx><w:txbxContent>{paras}</w:txbxContent></wps:txbx><wps:bodyPr rot="0" vert="horz" wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr" anchorCtr="0" fromWordArt="1"><a:prstTxWarp prst="{prst}"><a:avLst>{gd}</a:avLst></a:prstTxWarp><a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic>"#,
+            Self::xfrm(fr, false)
+        )
     }
 
     /// Graues Rechteck für Objekte ohne Bild.

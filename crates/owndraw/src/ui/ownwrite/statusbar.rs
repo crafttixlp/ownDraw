@@ -261,6 +261,8 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
     let mut zoom_to: Option<f32> = None;
     let mut lang_pick: Option<String> = None;
     let modified = w.autosave.is_dirty();
+    let live = super::live::status(w);
+    let (sig_txt, sig_tip, sig_kind) = super::signatur::status(w);
 
     egui::Panel::bottom("w-status").exact_size(H).frame(egui::Frame::new().fill(c(p.card))).show(ui, |ui| {
         let full = ui.max_rect();
@@ -337,6 +339,27 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
                 if r.clicked() {
                     run = Some(Cmd::ZoomDialog);
                 }
+                // Live-Zusammenarbeit: Teilnehmer als farbige Kreise, Klick öffnet „Teilen und einladen“
+                if let Some((t, col, tip, peers)) = &live {
+                    ui.add_space(sp::S);
+                    for (name, pc, role) in peers.iter().take(if nar { 2 } else { 6 }).rev() {
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(22.0, H), Sense::hover());
+                        ui.painter().circle_filled(rect.center(), 8.5, *pc);
+                        let ch: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, ch, FontId::proportional(10.5), Color32::WHITE);
+                        let role = match role.as_str() {
+                            "owner" => "Besitzer",
+                            "edit" => "bearbeiten",
+                            _ => "ansehen",
+                        };
+                        resp.on_hover_text(format!("{name} ({role})"));
+                    }
+                    if field(ui, t, tip, false).clicked() {
+                        run = Some(Cmd::LiveShare);
+                    }
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(12.0, H), Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 4.0, c(*col));
+                }
                 if !nar {
                     if step_btn(ui, true, "Vergrößern").clicked() {
                         zoom_to = Some((zoom_pct + 10.0).min(400.0));
@@ -355,6 +378,22 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
                         if icon_btn(ui, ic, tip, page_view == i as i32).clicked() {
                             run = Some(Cmd::PageView(i as i32));
                         }
+                    }
+                    // Feld „Signatur“: Siegel und Zustand, Klick zeigt die Signaturen
+                    ui.add_space(sp::S);
+                    let g = ui.painter().layout_no_wrap(sig_txt.clone(), FontId::proportional(fs::SMALL), c(p.dim));
+                    let tw = if sig_txt.is_empty() { 0.0 } else { g.size().x + sp::XS };
+                    let (rect, r) = ui.allocate_exact_size(Vec2::new(24.0 + tw, H), Sense::click());
+                    let r = r.on_hover_text(sig_tip.as_str());
+                    if r.hovered() {
+                        ui.painter().rect_filled(rect.shrink2(Vec2::new(1.0, 3.0)), crate::style::btn_r(), c(p.hover));
+                    }
+                    super::signatur::paint_seal(ui.painter(), Rect::from_center_size(Pos2::new(rect.left() + 12.0, rect.center().y), Vec2::splat(15.0)), sig_kind);
+                    if !sig_txt.is_empty() {
+                        ui.painter().galley(Pos2::new(rect.left() + 22.0, rect.center().y - g.size().y / 2.0), g, c(if r.hovered() { p.text } else { p.dim }));
+                    }
+                    if r.clicked() {
+                        run = Some(Cmd::SigShow);
                     }
                     if let Some(e) = &err {
                         ui.add_space(sp::S);

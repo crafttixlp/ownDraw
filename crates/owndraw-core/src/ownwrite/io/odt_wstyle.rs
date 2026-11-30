@@ -25,13 +25,14 @@ impl Fonts {
     pub fn decls(&self) -> String {
         let mut o = String::from("<office:font-face-decls>");
         for f in &self.0 {
-            let generic = match f.as_str() {
+            let generic = match crate::ownwrite::otl::split_font(f).0 {
                 "Liberation Sans" | "Carlito" => "swiss",
                 "Liberation Mono" => "modern",
                 _ => "roman",
             };
-            let pitch = if f == "Liberation Mono" { "fixed" } else { "variable" };
-            o.push_str(&format!("<style:font-face style:name=\"{f}\" svg:font-family=\"'{f}'\" style:font-family-generic=\"{generic}\" style:font-pitch=\"{pitch}\"/>"));
+            let pitch = if crate::ownwrite::otl::split_font(f).0 == "Liberation Mono" { "fixed" } else { "variable" };
+            let fe = super::util::esc(f);
+            o.push_str(&format!("<style:font-face style:name=\"{fe}\" svg:font-family=\"'{fe}'\" style:font-family-generic=\"{generic}\" style:font-pitch=\"{pitch}\"/>"));
         }
         o.push_str("</office:font-face-decls>");
         o
@@ -143,7 +144,13 @@ fn lang_parts(l: &str) -> (String, Option<String>, Option<String>) {
 pub fn char_attrs(c: &CharProps, f: &mut Fonts) -> String {
     let mut o = String::new();
     if let Some(n) = &c.font {
-        let e = f.use_font(n);
+        let mut e = f.use_font(n);
+        // OpenType-Merkmale am Schriftnamen („Carlito:smcp&onum“, wie es andere Textverarbeitungen lesen)
+        let feats = crate::ownwrite::otl::format(&crate::ownwrite::otl::of_props(c).into_iter().filter(|x| x.val > 0).collect::<Vec<_>>());
+        if !feats.is_empty() {
+            e = format!("{e}:{feats}");
+            f.0.insert(e.clone());
+        }
         o.push_str(&a("style:font-name", &e));
         o.push_str(&a("fo:font-family", &format!("'{e}'")));
     }
@@ -261,14 +268,10 @@ pub fn char_attrs(c: &CharProps, f: &mut Fonts) -> String {
             o.push_str(&a("style:text-rotation-scale", if fit { "line-height" } else { "fixed" }));
         }
     }
-    if c.feat_liga.is_some() || c.feat_frac.is_some() || c.feat_tabular.is_some() {
-        // Erweiterung: „Merkmale…“ (liga = Ligaturen, frac = Brüche, tnum = Tabellenziffern)
-        let mut f: Vec<&str> = Vec::new();
-        for (v, n) in [(c.feat_liga, "liga"), (c.feat_frac, "frac"), (c.feat_tabular, "tnum")] {
-            if v == Some(true) {
-                f.push(n);
-            }
-        }
+    if c.feat_liga.is_some() || c.feat_frac.is_some() || c.feat_tabular.is_some() || c.font_features.is_some() {
+        // Erweiterung: „Merkmale…“ als OpenType-Kennungen („liga,smcp,salt=2,dlig=0“); dazu stehen sie am Schriftnamen
+        let v = crate::ownwrite::otl::of_props(c);
+        let f: Vec<String> = v.iter().filter(|f| f.val > 0 || !matches!(f.name().as_str(), "liga" | "frac" | "tnum")).map(|f| if f.val == 1 { f.name() } else { format!("{}={}", f.name(), f.val) }).collect();
         o.push_str(&a("od:font-features", &f.join(",")));
     }
     if let Some(tl) = c.two_lines {
@@ -291,6 +294,10 @@ pub fn char_attrs(c: &CharProps, f: &mut Fonts) -> String {
         o.push_str(&a("fo:border", &border_str(b)));
         if let Some(p) = c.char_border_pad {
             o.push_str(&a("fo:padding", &pts(p)));
+        }
+        if let Some(sh) = c.char_border_shadow.filter(|s| *s > 0.0) {
+            // Erweiterung (kein ODF-Attribut für Zeichen): Versatz und Farbe des Rahmenschattens
+            o.push_str(&a("od:char-border-shadow", &format!("{} {}", hex(c.char_border_shadow_color.unwrap_or(0xFF808080)), pts(sh))));
         }
     }
     if let Some(t) = c.transparency.filter(|t| *t > 0.0) {
@@ -415,6 +422,7 @@ pub fn para_props_xml(p: &ParaProps) -> String {
     match p.dir {
         Some(TextDir::Rtl) => o.push_str(&a("style:writing-mode", "rl-tb")),
         Some(TextDir::Ltr) => o.push_str(&a("style:writing-mode", "lr-tb")),
+        Some(TextDir::Ttb) => o.push_str(&a("style:writing-mode", "tb-rl")),
         Some(TextDir::Inherit) => o.push_str(&a("style:writing-mode", "page")),
         None => {}
     }
@@ -663,7 +671,7 @@ pub fn page_layout_xml(name: &str, p: &PageProps) -> String {
         at.push_str(&fill_attr(&p.fill));
     }
     at.push_str(&border_attrs(&p.borders, true));
-    at.push_str(&a("style:writing-mode", if p.dir == TextDir::Rtl { "rl-tb" } else { "lr-tb" }));
+    at.push_str(&a("style:writing-mode", match p.dir { TextDir::Rtl => "rl-tb", TextDir::Ttb => "tb-rl", _ => "lr-tb" }));
     at.push_str(&a("style:footnote-max-height", &cm(p.footnote.max_h)));
     if p.register && !p.register_style.is_empty() {
         at.push_str(&a("style:register-truth-ref-style-name", &odf_name(Fam::Para, &p.register_style)));

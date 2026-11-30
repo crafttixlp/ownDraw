@@ -49,6 +49,11 @@ fn advance(faces: &[Face<'static>], ch: char, size: f32) -> f32 {
     }
 }
 
+/// Hat eine der Ausweichschriften (Ubuntu Light, Emoji) ein Zeichen für `ch`?
+pub fn has_glyph(ch: char) -> bool {
+    FACES.with(|faces| glyph(faces, ch).is_some())
+}
+
 /// Breite einer Textzeile bei Schriftgroesse size.
 pub fn measure(s: &str, size: f32) -> f32 {
     FACES.with(|faces| s.chars().map(|c| advance(faces, c, size)).sum())

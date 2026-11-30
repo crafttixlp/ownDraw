@@ -541,6 +541,62 @@ fn liest_flaches_fodt() {
 }
 
 #[test]
+fn fremdes_diagramm_und_formel_aus_draw_object() {
+    let chart_xml = r##"<?xml version="1.0"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:chart="urn:oasis:names:tc:opendocument:xmlns:chart:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">
+<office:automatic-styles>
+ <style:style style:name="ch1" style:family="chart"><style:chart-properties chart:stacked="true"/></style:style>
+ <style:style style:name="ch2" style:family="chart"><style:chart-properties chart:minimum="0" chart:maximum="50" chart:interval-major="10"/></style:style>
+ <style:style style:name="ch3" style:family="chart"><style:graphic-properties draw:fill-color="#ff0000"/><style:chart-properties chart:data-label-number="value"/></style:style>
+ <style:style style:name="ch4" style:family="chart"><style:graphic-properties draw:fill-color="#00ff00"/></style:style>
+</office:automatic-styles>
+<office:body><office:chart><chart:chart chart:class="chart:bar">
+ <chart:title><text:p>Umsatz</text:p></chart:title>
+ <chart:legend chart:legend-position="top"/>
+ <chart:plot-area chart:style-name="ch1">
+  <chart:axis chart:dimension="x" chart:name="primary-x"><chart:title><text:p>Quartal</text:p></chart:title></chart:axis>
+  <chart:axis chart:dimension="y" chart:name="primary-y" chart:style-name="ch2"><chart:title><text:p>Euro</text:p></chart:title><chart:grid chart:class="major"/></chart:axis>
+  <chart:series chart:values-cell-range-address="local-table.$B$2:.$B$4" chart:label-cell-address="local-table.$B$1" chart:style-name="ch3"/>
+  <chart:series chart:values-cell-range-address="local-table.$C$2:.$C$4" chart:label-cell-address="local-table.$C$1" chart:style-name="ch4"/>
+ </chart:plot-area></chart:chart>
+ <table:table table:name="local-table">
+  <table:table-header-rows><table:table-row><table:table-cell><text:p/></table:table-cell><table:table-cell office:value-type="string"><text:p>Nord</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>Süd</text:p></table:table-cell></table:table-row></table:table-header-rows>
+  <table:table-rows>
+   <table:table-row><table:table-cell office:value-type="string"><text:p>Q1</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="10"><text:p>10</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="7.5"><text:p>7,5</text:p></table:table-cell></table:table-row>
+   <table:table-row><table:table-cell office:value-type="string"><text:p>Q2</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="12"><text:p>12</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="9"><text:p>9</text:p></table:table-cell></table:table-row>
+   <table:table-row><table:table-cell office:value-type="string"><text:p>Q3</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="8"><text:p>8</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="11"><text:p>11</text:p></table:table-cell></table:table-row>
+  </table:table-rows></table:table>
+</office:chart></office:body></office:document-content>"##;
+    let math = "<?xml version=\"1.0\"?><math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mfrac><mi>a</mi><mn>2</mn></mfrac></math>";
+    let content = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document-content {NS} office:version=\"1.3\"><office:body><office:text>\
+<text:p>Diagramm: <draw:frame draw:name=\"D1\" text:anchor-type=\"as-char\" svg:width=\"8cm\" svg:height=\"5cm\"><draw:object xlink:href=\"./Object 1\" xlink:type=\"simple\"/><draw:image xlink:href=\"ObjectReplacements/Object 1\"/></draw:frame></text:p>\
+<text:p>Formel: <draw:frame draw:name=\"F1\" text:anchor-type=\"as-char\" svg:width=\"2cm\" svg:height=\"1cm\"><draw:object xlink:href=\"./Object 2\" xlink:type=\"simple\"/></draw:frame></text:p>\
+</office:text></office:body></office:document-content>"
+    );
+    let z = make_zip(&[
+        ("mimetype", "application/vnd.oasis.opendocument.text"),
+        ("content.xml", &content),
+        ("Object 1/content.xml", chart_xml),
+        ("Object 2/content.xml", math),
+    ]);
+    let (d, _) = import(&z).unwrap();
+    let frames: Vec<&Frame> = d.frames.values().collect();
+    assert_eq!(frames.len(), 2, "{frames:?}");
+    let c = frames.iter().find(|f| matches!(f.kind, FrameKind::Chart { .. })).expect("Diagramm statt Vorschaubild");
+    match &c.kind {
+        FrameKind::Chart { kind, title, data, .. } => {
+            assert_eq!(*kind, ChartKind::Bar);
+            assert_eq!(title, "Umsatz");
+            assert_eq!(data[1][0], "Q1");
+        }
+        _ => unreachable!(),
+    }
+    assert_eq!(c.chart.stack, crate::ownwrite::chart::Stack::Stacked);
+    let f = frames.iter().find(|f| matches!(f.kind, FrameKind::Formula { .. })).expect("Formel");
+    assert!(matches!(&f.kind, FrameKind::Formula { src } if src == "\\frac{a}{2}"), "{:?}", f.kind);
+}
+
+#[test]
 fn robust_gegen_muell() {
     assert!(import(b"").is_err());
     assert!(import(b"PK\x03\x04kaputt").is_err());
@@ -676,6 +732,8 @@ fn rundreise_zeicheneffekte_absatzextras_und_objekte() {
     c.rotate_fit = Some(true);
     c.char_border = Some(Border::solid(1.0, 0xFF112233));
     c.char_border_pad = Some(2.0);
+    c.char_border_shadow = Some(3.0);
+    c.char_border_shadow_color = Some(0xFF334455);
     c.strike_color = Some(0xFFAA0000);
     c.overline_color = Some(0xFF00AA00);
     c.overline = Some(LineKind::Single);
@@ -711,6 +769,8 @@ fn rundreise_zeicheneffekte_absatzextras_und_objekte() {
     assert_eq!(rc.rotate, Some(90));
     assert_eq!(rc.rotate_fit, Some(true));
     assert_eq!(rc.char_border.map(|b| b.color), Some(0xFF112233));
+    assert_eq!(rc.char_border_shadow, Some(3.0));
+    assert_eq!(rc.char_border_shadow_color, Some(0xFF334455));
     assert_eq!(rc.strike_color, Some(0xFFAA0000));
     assert_eq!(rc.overline_color, Some(0xFF00AA00));
     assert_eq!(rc.transparency, Some(40.0));
@@ -890,4 +950,105 @@ fn rundreise_merkmale() {
     let (r, _) = import(&bytes).unwrap();
     let c = &r.story(BODY).para(0).unwrap().runs[0].a.p;
     assert_eq!((c.feat_liga, c.feat_frac, c.feat_tabular), (Some(true), Some(true), Some(true)));
+}
+
+#[test]
+fn globaldokument_xforms_makro_und_schwebender_rahmen_rundreise() {
+    use crate::ownwrite::{frames, master, xforms};
+    let mut d = master::new_document();
+    let mut sub = Doc::new();
+    sub.story_mut(BODY).blocks = vec![Block::para(Para::with_text("Standard", "Kapitel"))];
+    let n = d.body().blocks.len();
+    master::insert_sub(&mut d, n, "teil1.odt", &sub);
+    let mut m = xforms::XModel::new(1);
+    m.add_field("name");
+    m.set("name", "Anna");
+    d.xforms.push(m);
+    let p = Pos::new(BODY, 0, 0);
+    if let Some(q) = d.para_mut(p) {
+        q.runs = vec![Run::inline(Inline::Field(Field::Macro { name: "Fett".into(), cmds: vec!["Fett".into()], text: "Los".into() }), Attr::default())];
+    }
+    let id = frames::insert_floating(&mut d, Pos::new(BODY, 0, 1), "https://example.org/", "Rahmen1", 200.0, 100.0);
+    if let Some(f) = d.frames.get_mut(&id) {
+        f.events.click = MacroRef { name: "Fett".into(), cmds: vec!["Fett".into()] };
+        if let FrameKind::Floating { scroll, border, space, .. } = &mut f.kind {
+            *scroll = 2;
+            *border = 1;
+            *space = Some([4.0, 6.0]);
+        }
+    }
+    d.repair();
+    let b = super::export_master(&d, &Images::new()).unwrap();
+    assert!(super::is_master(&b));
+    let (r, _) = import(&b).unwrap();
+    assert!(r.set.master);
+    assert_eq!(master::sub_count(&r), 1);
+    assert_eq!(r.xforms.len(), 1);
+    assert_eq!(r.xforms[0].get("name").as_deref(), Some("Anna"));
+    assert!(r.xforms[0].bind("name").is_some());
+    let has_macro = all_paras(&r).iter().any(|p| p.inlines().iter().any(|(_, i)| matches!(i, Inline::Field(Field::Macro { name, text, .. }) if name == "Fett" && text == "Los")));
+    assert!(has_macro);
+    let f = r.frames.values().find(|f| matches!(f.kind, FrameKind::Floating { .. })).expect("schwebender Rahmen");
+    assert_eq!(f.events.click.cmds, vec!["Fett".to_string()]);
+    assert!(matches!(&f.kind, FrameKind::Floating { src, scroll: 2, border: 1, space: Some(_), .. } if src == "https://example.org/"));
+    // Normales ODT ist kein Globaldokument
+    let b2 = export(&master::merge(&r), &Images::new()).unwrap();
+    assert!(!super::is_master(&b2));
+    // Inhalt: floating-frame und event-listeners stehen im XML
+    let mut z = zip::ZipArchive::new(Cursor::new(&b)).unwrap();
+    let mut c = String::new();
+    z.by_name("content.xml").unwrap().read_to_string(&mut c).unwrap();
+    assert!(c.contains("<draw:floating-frame") && c.contains("script:event-name=\"dom:click\"") && c.contains("<xforms:model") && c.contains("text:section-source"));
+}
+
+#[test]
+fn rahmenvorlage_flaeche_transparenz_groesse_rundlauf() {
+    use crate::ownwrite::fill::{Fill, FillKind};
+    let mut d = Doc::new();
+    d.story_mut(BODY).blocks = vec![Block::para(Para::with_text("Textkörper", "Text"))];
+    d.styles.frame.push(FrameStyle {
+        name: "Meine Vorlage".into(),
+        user: true,
+        fill: Fill { kind: FillKind::Gradient, color: 0xFF102030, color2: 0xFF405060, angle: 45.0, ..Default::default() },
+        transparency: 25,
+        w_mode: SizeMode::Rel,
+        w: 60.0,
+        h_mode: SizeMode::Auto,
+        ..Default::default()
+    });
+    d.styles.frame.push(FrameStyle { name: "Absolut".into(), user: true, parent: "Meine Vorlage".into(), own: FS_SIZE, w_mode: SizeMode::Abs, w: 200.0, h_mode: SizeMode::Abs, h: 90.0, ..Default::default() });
+    let bytes = export(&d, &Images::new()).unwrap();
+    let (r, _) = import(&bytes).unwrap();
+    let s = r.styles.frame_style("Meine Vorlage").expect("Rahmenvorlage");
+    assert_eq!(s.fill.kind, FillKind::Gradient);
+    assert_eq!(s.fill.color2, 0xFF405060);
+    assert_eq!(s.transparency, 25);
+    assert_eq!((s.w_mode, s.w, s.h_mode), (SizeMode::Rel, 60.0, SizeMode::Auto));
+    let a = r.styles.frame_style("Absolut").expect("Rahmenvorlage");
+    assert_eq!((a.w_mode, a.w, a.h_mode, a.h, a.own), (SizeMode::Abs, 200.0, SizeMode::Abs, 90.0, FS_SIZE));
+}
+
+#[test]
+fn rundreise_opentype_merkmale_und_schriftname_mit_merkmalen() {
+    let mut d = Doc::new();
+    let mut p = Para::with_text("Textkörper", "Ziffern 2024");
+    p.runs[0].a.p.font = Some("OwnDraw Office".into());
+    p.runs[0].a.p.font_features = Some("smcp&onum&ss02&salt=2".into());
+    p.runs[0].a.p.feat_liga = Some(false);
+    d.story_mut(BODY).blocks = vec![Block::para(p)];
+    let bytes = export(&d, &Images::default()).unwrap();
+    let (r, _) = import(&bytes).unwrap();
+    let c = &r.story(BODY).para(0).unwrap().runs[0].a.p;
+    assert_eq!(c.font.as_deref(), Some("OwnDraw Office"));
+    assert_eq!(c.feat_liga, Some(false));
+    let v = crate::ownwrite::otl::parse(c.font_features.as_deref().unwrap_or(""));
+    for (t, x) in [("smcp", 1), ("onum", 1), ("ss02", 1), ("salt", 2)] {
+        assert_eq!(crate::ownwrite::otl::get(&v, t), Some(x), "{t}");
+    }
+    // Merkmale am Schriftnamen aus anderen Programmen
+    let x = roxmltree::Document::parse(r#"<t xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" style:font-name="Carlito:smcp&amp;onum&amp;liga=0"/>"#).unwrap();
+    let c = super::rprops::char_props(x.root_element(), &std::collections::HashMap::new());
+    assert_eq!(c.font.as_deref(), Some("OwnDraw Office"));
+    assert_eq!(c.feat_liga, Some(false));
+    assert_eq!(c.font_features.as_deref(), Some("smcp&onum"));
 }

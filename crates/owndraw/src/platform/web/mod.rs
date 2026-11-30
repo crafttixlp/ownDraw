@@ -317,6 +317,26 @@ impl Store {
 
 // ---------------------------------------------------------------- Plattform
 
+thread_local! {
+    /// Laufende Medienwiedergaben (Schlüssel → `<audio>`/`<video>`-Element).
+    static MEDIA: RefCell<HashMap<String, JsValue>> = RefCell::new(HashMap::new());
+}
+
+fn js_prop_get(o: &JsValue, k: &str) -> JsValue {
+    js_sys::Reflect::get(o, &JsValue::from_str(k)).unwrap_or(JsValue::UNDEFINED)
+}
+
+fn js_prop_set(o: &JsValue, k: &str, v: &JsValue) {
+    let _ = js_sys::Reflect::set(o, &JsValue::from_str(k), v);
+}
+
+fn js_call0(o: &JsValue, k: &str) -> JsValue {
+    match js_prop_get(o, k).dyn_into::<js_sys::Function>() {
+        Ok(f) => f.call0(o).unwrap_or(JsValue::UNDEFINED),
+        Err(_) => JsValue::UNDEFINED,
+    }
+}
+
 #[derive(Default)]
 struct Inner {
     files: HashMap<String, Vec<u8>>,
@@ -697,6 +717,83 @@ impl Platform for WebPlatform {
             let _ = JsFuture::from(p).await;
         });
         Ok(())
+    }
+
+    fn media_inline(&self) -> bool {
+        true
+    }
+
+    /// Audio/Video über ein HTML-Element (`<audio>` ohne Anzeige, `<video>` unten rechts mit eigener Leiste).
+    fn media_play(&self, key: &str, _name: &str, mime: &str, data: &[u8], video: bool, volume: f32, repeat: bool) -> Result<(), String> {
+        let fail = |e: &str| format!("Abspielen fehlgeschlagen: {e}");
+        let existing = MEDIA.with(|m| m.borrow().get(key).cloned());
+        let el = match existing {
+            Some(e) => e,
+            None => {
+                let doc = document().ok_or_else(|| fail("kein document"))?;
+                let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(data));
+                let opts = web_sys::BlobPropertyBag::new();
+                opts.set_type(mime);
+                let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &opts).map_err(|_| fail("Blob"))?;
+                let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(|_| fail("URL"))?;
+                let el = doc.create_element(if video { "video" } else { "audio" }).map_err(|_| fail("Element"))?;
+                let _ = el.set_attribute("src", &url);
+                if video {
+                    let _ = el.set_attribute("controls", "");
+                    let _ = el.set_attribute("style", "position:fixed;right:12px;bottom:12px;width:360px;max-width:90vw;z-index:99999;background:#000;border-radius:6px");
+                    if let Some(b) = doc.body() {
+                        let _ = b.append_child(&el);
+                    }
+                }
+                let v: JsValue = el.into();
+                MEDIA.with(|m| m.borrow_mut().insert(key.to_string(), v.clone()));
+                v
+            }
+        };
+        js_prop_set(&el, "volume", &JsValue::from_f64(volume.clamp(0.0, 1.0) as f64));
+        js_prop_set(&el, "loop", &JsValue::from_bool(repeat));
+        let p = js_call0(&el, "play");
+        if let Ok(p) = p.dyn_into::<js_sys::Promise>() {
+            spawn_local(async move {
+                let _ = JsFuture::from(p).await;
+            });
+        }
+        Ok(())
+    }
+
+    fn media_pause(&self, key: &str) {
+        if let Some(el) = MEDIA.with(|m| m.borrow().get(key).cloned()) {
+            js_call0(&el, "pause");
+        }
+    }
+
+    fn media_stop(&self, key: &str) {
+        if let Some(el) = MEDIA.with(|m| m.borrow_mut().remove(key)) {
+            js_call0(&el, "pause");
+            js_prop_set(&el, "currentTime", &JsValue::from_f64(0.0));
+            js_call0(&el, "remove");
+        }
+    }
+
+    fn media_config(&self, key: &str, volume: f32, repeat: bool) {
+        if let Some(el) = MEDIA.with(|m| m.borrow().get(key).cloned()) {
+            js_prop_set(&el, "volume", &JsValue::from_f64(volume.clamp(0.0, 1.0) as f64));
+            js_prop_set(&el, "loop", &JsValue::from_bool(repeat));
+        }
+    }
+
+    fn media_seek(&self, key: &str, pos: f32) {
+        if let Some(el) = MEDIA.with(|m| m.borrow().get(key).cloned()) {
+            js_prop_set(&el, "currentTime", &JsValue::from_f64(if pos.is_finite() { pos.max(0.0) as f64 } else { 0.0 }));
+        }
+    }
+
+    fn media_status(&self, key: &str) -> Option<crate::platform::MediaStatus> {
+        let el = MEDIA.with(|m| m.borrow().get(key).cloned())?;
+        let num = |k: &str| js_prop_get(&el, k).as_f64().filter(|v| v.is_finite()).unwrap_or(0.0) as f32;
+        let paused = js_prop_get(&el, "paused").as_bool().unwrap_or(true);
+        let ended = js_prop_get(&el, "ended").as_bool().unwrap_or(false);
+        Some(crate::platform::MediaStatus { playing: !paused && !ended, pos: num("currentTime"), dur: num("duration") })
     }
 
     /// Drucken: PDF in einem unsichtbaren iframe laden und dessen Druckdialog öffnen.

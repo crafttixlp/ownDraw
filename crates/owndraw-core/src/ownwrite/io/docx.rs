@@ -16,6 +16,7 @@ mod rdraw;
 mod read;
 mod rfields;
 mod util;
+mod wnative;
 mod wpara;
 mod write;
 
@@ -37,6 +38,13 @@ pub fn export(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
 /// Schreibt ein Textdokument als Word-Dokumentvorlage (.dotx).
 pub fn export_template(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
     super::package::docx_finish(write::export_template(doc, imgs)?, doc)
+}
+
+/// Schreibt ein Textdokument als Word-Datei mit Makros (`.docm`, `template` = Vorlage `.dotm`). Ein Makroteil aus einer
+/// geöffneten Datei bleibt unverändert erhalten; ohne Makroteil entsteht eine makrofreie Datei dieses Typs.
+pub fn export_macro(doc: &Doc, imgs: &Images, template: bool) -> Result<Vec<u8>, String> {
+    let base = if template { export_template(doc, imgs)? } else { export(doc, imgs)? };
+    super::package::macro_finish(base, doc, template)
 }
 
 /// Zeichnet ein Objekt ohne Bilddatei (Diagramm, Formel, Zeichnung, Schriftgrafik) als PNG für den Export.

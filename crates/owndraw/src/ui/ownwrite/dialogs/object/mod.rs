@@ -12,7 +12,7 @@ mod form;
 mod grafik;
 mod formula;
 mod misc;
-mod props;
+pub(crate) mod props;
 
 #[allow(unused_imports)]
 pub use misc::{gallery_items, insert_gallery_shape, paint_shape};
@@ -128,6 +128,11 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
                 Some(FrameKind::Fontwork { .. }) => Some(Box::new(draw::FontworkDlg::new(w))),
                 Some(FrameKind::Code { .. }) => Some(Box::new(grafik::CodeDlg::new(w))),
                 Some(FrameKind::Signature { .. }) => Some(Box::new(grafik::SignatureDlg::new(w))),
+                Some(FrameKind::Sheet { .. }) => Some(Box::new(super::super::objekte::SheetDlg::new(w, id))),
+                Some(FrameKind::Media { .. }) => {
+                    super::super::objekte::open_media(w, sh);
+                    None
+                }
                 Some(_) => Some(Box::new(props::FramePropsDlg::edit(w, id))),
                 None => None,
             }

@@ -386,3 +386,106 @@ async fn wartungsmodus_trennt_live_nutzer() {
     req.headers_mut().insert("cookie", a.parse().unwrap());
     assert!(tokio_tungstenite::connect_async(req).await.is_err());
 }
+
+// ---------- Textdokumente ----------
+
+fn text_ops(d0: &owndraw_core::ownwrite::Doc, f: impl FnOnce(&mut owndraw_core::ownwrite::Doc)) -> Value {
+    let mut d = d0.clone();
+    f(&mut d);
+    owndraw_core::ownwrite::collab::ops_to_json(&owndraw_core::ownwrite::collab::diff(d0, &d))
+}
+
+fn body_text(v: &Value) -> String {
+    let d = owndraw_core::ownwrite::Doc::from_json(v);
+    d.body().plain()
+}
+
+#[tokio::test]
+async fn textdokument_zwei_schreiben_gleichzeitig() {
+    use owndraw_core::ownwrite::{Attr, Doc, Para, Story, BODY};
+    let srv = Srv::start().await;
+    let admin = srv.admin().await;
+    let a = srv.register("a@example.org", "Anna").await;
+    let b = srv.register("b@example.org", "Ben").await;
+    let v = srv.register("v@example.org", "Vera").await;
+    srv.license(&admin, &a).await;
+    let mut d = Document::new_text("Brief");
+    let mut td = Doc::new();
+    td.stories.insert(BODY, Story::from_paras(vec![Para::with_text("Standard", "Hallo Welt")]));
+    d.text = Some(td.to_json());
+    let (s, _, body) = srv.req(Method::POST, "/api/boards", Some(&a), &[("content-type", "application/octet-stream"), ("x-board-name", "Brief")], Body::from(write_owndraw(&d).unwrap())).await;
+    assert_eq!(s, StatusCode::OK);
+    let id = serde_json::from_slice::<Value>(&body).unwrap()["id"].as_str().unwrap().to_string();
+    srv.json(Method::POST, &format!("/api/boards/{id}/members"), Some(&a), json!({"email": "b@example.org", "role": "edit"})).await;
+    srv.json(Method::POST, &format!("/api/boards/{id}/members"), Some(&a), json!({"email": "v@example.org", "role": "view"})).await;
+
+    let mut wa = srv.ws(&id, &a).await;
+    let ha = recv_t(&mut wa, "hello").await;
+    assert_eq!(ha["kind"], "text");
+    assert!(ha.get("board").is_none());
+    assert_eq!(body_text(&ha["text"]), "Hallo Welt");
+    let mut wb = srv.ws(&id, &b).await;
+    let hb = recv_t(&mut wb, "hello").await;
+    assert_ne!(ha["id_base"], hb["id_base"], "jeder Teilnehmer bekommt eigene Kennungen");
+    let base = Doc::from_json(&ha["text"]);
+
+    // beide auf Stand 0: A fügt vorne ein, B hängt hinten an
+    let oa = text_ops(&base, |d| d.story_mut(BODY).para_mut(0).unwrap().insert(0, "Oh, ", &Attr::default()));
+    let ob = text_ops(&base, |d| d.story_mut(BODY).para_mut(0).unwrap().insert(10, "!", &Attr::default()));
+    send(&mut wa, json!({"t": "tops", "cid": 1, "base": 0, "key": "a-1", "ops": oa})).await;
+    send(&mut wb, json!({"t": "tops", "cid": 1, "base": 0, "key": "b-1", "ops": ob})).await;
+    let m1 = recv_t(&mut wa, "tops").await;
+    let m2 = recv_t(&mut wa, "tops").await;
+    assert_eq!((m1["seq"].clone(), m2["seq"].clone()), (json!(1), json!(2)));
+    // Clientseitig nachvollziehen: Server-Stand nach beiden
+    let mut d2 = base.clone();
+    for m in [&m1, &m2] {
+        owndraw_core::ownwrite::collab::apply(&mut d2, &owndraw_core::ownwrite::collab::ops_from_json(&m["ops"]).unwrap());
+    }
+    assert_eq!(d2.body().plain(), "Oh, Hallo Welt!");
+
+    // Schreibmarke geht an die anderen
+    send(&mut wb, json!({"t": "tcursor", "cur": {"s": 0, "b": 0, "o": 3}, "anchor": {"s": 0, "b": 0, "o": 1}})).await;
+    let c = recv_t(&mut wa, "tcursor").await;
+    assert_eq!((c["cur"]["o"].clone(), c["anchor"]["o"].clone(), c["peer"].clone()), (json!(3), json!(1), hb["you"]["peer"].clone()));
+
+    // Leserecht: abgelehnt; zu neuer Stand: neu verbinden; Board-Operation: abgelehnt
+    let mut wv = srv.ws(&id, &v).await;
+    recv_t(&mut wv, "hello").await;
+    send(&mut wv, json!({"t": "tops", "cid": 4, "base": 2, "ops": []})).await;
+    assert_eq!(recv_t(&mut wv, "nack").await["code"], "forbidden");
+    send(&mut wb, json!({"t": "tops", "cid": 2, "base": 99, "ops": []})).await;
+    assert_eq!(recv_t(&mut wb, "nack").await["code"], "resync");
+    let (_, ops) = upsert(1.0);
+    send(&mut wb, json!({"t": "ops", "cid": 3, "ops": ops})).await;
+    assert_eq!(recv_t(&mut wb, "nack").await["code"], "invalid");
+    // Neu verbunden: Hello kennt die angewendeten Gruppen
+    let mut wa2 = srv.ws(&id, &a).await;
+    let h2 = recv_t(&mut wa2, "hello").await;
+    assert_eq!(h2["seq"], 2);
+    assert!(h2["cids"].as_array().unwrap().contains(&json!("a-1")));
+    assert_eq!(body_text(&h2["text"]), "Oh, Hallo Welt!");
+
+    for w in [&mut wa, &mut wb, &mut wv, &mut wa2] {
+        w.close(None).await.unwrap();
+    }
+    let mut saved = None;
+    for _ in 0..80 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let (_, h, bytes) = srv.req(Method::GET, &format!("/api/boards/{id}"), Some(&a), &[], Body::empty()).await;
+        if h.get("x-board-version").unwrap().to_str().unwrap() != "1" && !srv.state.hub.is_active(&id) {
+            saved = Some(read_owndraw(&bytes).unwrap());
+            break;
+        }
+    }
+    let saved = saved.expect("nicht gespeichert");
+    assert!(saved.is_text());
+    assert_eq!(body_text(saved.text.as_ref().unwrap()), "Oh, Hallo Welt!");
+    assert!(saved.thumb.is_some(), "Vorschaubild der ersten Seite");
+
+    // Admin schaltet Live im Textdokument aus: Verbindung wird mit Fehler beendet
+    let (s, _, _) = srv.json(Method::PUT, "/api/admin/features", Some(&admin), json!({"off": ["office_live"]})).await;
+    assert_eq!(s, StatusCode::OK);
+    let mut wb = srv.ws(&id, &b).await;
+    assert_eq!(recv_t(&mut wb, "error").await["code"], "feature_off");
+}

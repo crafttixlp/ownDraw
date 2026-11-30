@@ -336,6 +336,46 @@ pub fn read_extras(pkg: &[u8], doc: &mut Doc) {
         doc.set.embed_fonts = true;
         doc.set.embedded_fonts = fonts;
     }
+    // Makros einer .docm/.dotm: unverändert merken
+    if let Some((_, d)) = e.iter().find(|(n, _)| n == "word/vbaProject.bin") {
+        if !d.is_empty() && d.len() < 32 << 20 {
+            doc.meta.vba = b64_enc(d);
+        }
+    }
+}
+
+/// Macht aus einem fertigen DOCX/DOTX-Paket eine `.docm`/`.dotm`: Inhaltstyp des Hauptteils, Makroteil (falls das
+/// Dokument aus einer Datei mit Makros stammt) samt Beziehung und Typangabe.
+pub fn macro_finish(pkg: Vec<u8>, doc: &Doc, template: bool) -> Result<Vec<u8>, String> {
+    let mut e = zip_entries(&pkg)?;
+    let (from, to) = if template {
+        ("application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml", "application/vnd.ms-word.template.macroEnabledTemplate.main+xml")
+    } else {
+        ("application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml", "application/vnd.ms-word.document.macroEnabled.main+xml")
+    };
+    let vba = if doc.meta.vba.is_empty() { None } else { b64_dec(&doc.meta.vba) };
+    if let Some(mut ct) = text_of(&e, "[Content_Types].xml") {
+        ct = ct.replace(from, to);
+        if vba.is_some() && !ct.contains("Extension=\"bin\"") {
+            if let Some(p) = ct.rfind("</Types>") {
+                ct.insert_str(p, r#"<Default Extension="bin" ContentType="application/vnd.ms-office.vbaProject"/>"#);
+            }
+        }
+        set_text(&mut e, "[Content_Types].xml", ct);
+    }
+    if let Some(v) = vba {
+        e.retain(|(n, _)| n != "word/vbaProject.bin");
+        e.push(("word/vbaProject.bin".to_string(), v));
+        if let Some(mut r) = text_of(&e, "word/_rels/document.xml.rels") {
+            if !r.contains("vbaProject") {
+                if let Some(p) = r.rfind("</Relationships>") {
+                    r.insert_str(p, r#"<Relationship Id="rIdVba" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" Target="vbaProject.bin"/>"#);
+                }
+            }
+            set_text(&mut e, "word/_rels/document.xml.rels", r);
+        }
+    }
+    pack(e)
 }
 
 #[cfg(test)]
@@ -425,5 +465,26 @@ mod tests {
         d.set.embed_fonts = true;
         assert!(odt_finish(b"kein zip".to_vec(), &d).is_err());
         assert!(docx_finish(b"kein zip".to_vec(), &d).is_err());
+    }
+
+    #[test]
+    fn docm_reicht_den_makroteil_unveraendert_durch() {
+        let (mut d, imgs) = rich_doc();
+        d.meta.vba = b64_enc(b"VBA-BINAER\x00\x01");
+        let b = crate::ownwrite::io::docx::export_macro(&d, &imgs, false).unwrap();
+        let e = zip_entries(&b).unwrap();
+        assert!(e.iter().any(|(n, x)| n == "word/vbaProject.bin" && x == b"VBA-BINAER\x00\x01"));
+        let ct = text_of(&e, "[Content_Types].xml").unwrap();
+        assert!(ct.contains("macroEnabled.main+xml") && ct.contains("vbaProject"), "{ct}");
+        assert!(text_of(&e, "word/_rels/document.xml.rels").unwrap().contains("vbaProject.bin"));
+        let (d2, _) = crate::ownwrite::io::docx::import(&b).unwrap();
+        assert_eq!(b64_dec(&d2.meta.vba).unwrap(), b"VBA-BINAER\x00\x01");
+        // Vorlage ohne Makroteil
+        d.meta.vba.clear();
+        let t = crate::ownwrite::io::docx::export_macro(&d, &imgs, true).unwrap();
+        let e = zip_entries(&t).unwrap();
+        assert!(!e.iter().any(|(n, _)| n == "word/vbaProject.bin"));
+        assert!(text_of(&e, "[Content_Types].xml").unwrap().contains("macroEnabledTemplate.main+xml"));
+        assert!(crate::ownwrite::io::docx::import(&t).is_ok());
     }
 }

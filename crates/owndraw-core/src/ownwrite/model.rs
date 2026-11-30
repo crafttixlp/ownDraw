@@ -238,6 +238,15 @@ pub enum Field {
     AnyRecord { cond: String, num: u32 },
     /// Name der Datenquelle des Seriendrucks.
     DbName,
+    /// Makro ausführen: zeigt `text` (leer = Makroname); Doppelklick (bzw. Strg+Klick, im Lesemodus Klick) führt die
+    /// Befehlsfolge aus. `cmds` ist eine Kopie der Befehlsnamen, damit das Dokument das Makro mitnimmt.
+    Macro {
+        name: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        cmds: Vec<String>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        text: String,
+    },
 }
 
 /// Art eines Platzhalters: was ein Klick darauf einfügt.
@@ -306,11 +315,13 @@ pub enum ControlKind {
     Rich,
     /// Tabellen-Steuerelement: Raster aus Spalten ([`Control::items`] = Spaltentitel), Zeilen als Tabulator-Text in `value`.
     Table,
+    /// Navigationsleiste für die Datensätze der Datenquelle (erster, vorheriger, nächster, letzter Datensatz).
+    NavBar,
 }
 
 impl ControlKind {
     /// Alle Arten mit deutscher Bezeichnung.
-    pub const ALLE: [(ControlKind, &'static str); 21] = [
+    pub const ALLE: [(ControlKind, &'static str); 22] = [
         (ControlKind::Text, "Textfeld"),
         (ControlKind::Check, "Markierfeld"),
         (ControlKind::Radio, "Optionsfeld"),
@@ -332,6 +343,7 @@ impl ControlKind {
         (ControlKind::File, "Dateiauswahl"),
         (ControlKind::Rich, "Rich-Text-Inhaltssteuerelement"),
         (ControlKind::Table, "Tabellen-Steuerelement"),
+        (ControlKind::NavBar, "Navigationsleiste"),
     ];
 
     /// Bezeichnung der Art.
@@ -427,6 +439,19 @@ pub struct Control {
     pub init: String,
     /// Rich-Text-Inhaltssteuerelement: formatierter Inhalt mit Marken (siehe `richtext`); `value` hält den Text ohne Marken.
     pub rich: String,
+    /// XML-Formular: Kennung der Bindung ([`super::xforms::XBind::id`], wahlweise „Modell/Bindung“); der Wert wird in
+    /// die Instanz geschrieben.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub bind: String,
+    /// Altes Formularfeld (Word-Formularfeld: FORMTEXT, FORMCHECKBOX, FORMDROPDOWN) statt Inhaltssteuerelement.
+    #[serde(skip_serializing_if = "is_false")]
+    pub legacy: bool,
+    /// Tabellen-Steuerelement an eine Datenquelle gebunden: Spalten = Felder, Zeilen = Datensätze.
+    #[serde(skip_serializing_if = "is_false")]
+    pub db_bind: bool,
+    /// Name der gebundenen Datenquelle (leer = aktive Datenquelle).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub bind_src: String,
 }
 
 /// Eingebettetes Element; steht im Text als ein Zeichen [`OBJ`].
@@ -1248,12 +1273,105 @@ pub enum FrameKind {
     Fontwork { text: String, font: String, fill: u32, stroke: u32, curve: f32 },
     /// QR-Code oder Strichcode (Vektorgrafik).
     Code { kind: super::barcode::CodeKind, content: String, ecc: super::qr::Ecc, quiet: bool, fg: u32, bg: u32, text: bool },
-    /// Signaturzeile.
-    Signature { name: String, title: String, email: String, hint: String },
+    /// Signaturzeile. `signed`: Vermerk der verknüpften digitalen Signatur („Digital signiert von … am …“), leer = offen.
+    Signature {
+        name: String,
+        title: String,
+        email: String,
+        hint: String,
+        #[serde(default)]
+        signed: String,
+    },
     /// Freiform-/Polygon-/Kurvenpfad mit Knoten.
     Path { nodes: Vec<super::gfx::PathNode>, closed: bool, fill: u32, stroke: u32, sw: f32 },
     /// Mitgelieferte Vektor-Clipart (`Thema/Name`).
     Clip { id: String },
+    /// Schwebender Rahmen (iframe): zeigt eine andere Datei bzw. Webseite. `scroll`/`border`: 0 automatisch, 1 ein,
+    /// 2 aus; `space` = Abstand des Inhalts zum Rand (Breite, Höhe in pt; `None` = Standard); `preview` = zuletzt
+    /// gelesener Textanfang der Datei (Vorschau im Satz).
+    Floating {
+        src: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        name: String,
+        #[serde(default)]
+        scroll: u8,
+        #[serde(default)]
+        border: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        space: Option<[f32; 2]>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        preview: String,
+    },
+    /// Audio oder Video: Datei eingebettet (`file` = Schlüssel im Dateispeicher) oder verknüpft (`src` = Pfad/Adresse).
+    Media { kind: super::media::MediaKind, file: String, src: String, name: String, mime: String, dur: f32, opts: super::media::MediaOpts },
+    /// Eingebettetes Tabellendokument (Zellraster mit Formeln).
+    Sheet { sheet: super::sheet::Sheet },
+}
+
+/// Form der Schriftgrafik (Fontwork). `Plain` und `Arc` folgen dem Wert „Bogen“ der Schriftgrafik.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FwShape {
+    /// Bogen nach Wert „Bogen“ (0 = gerade).
+    #[default]
+    Plain,
+    /// Bogen unten (Text folgt der Unterseite eines Kreises).
+    ArcDown,
+    /// Voller Kreis.
+    Circle,
+    Wave,
+    DoubleWave,
+    /// Wölbung: Mitte höher.
+    Inflate,
+    /// Einbuchtung: Mitte niedriger.
+    Deflate,
+    TriangleUp,
+    TriangleDown,
+    /// Wird nach rechts kleiner.
+    FadeRight,
+    /// Steigt nach rechts an.
+    SlantUp,
+}
+
+impl FwShape {
+    pub const ALL: [FwShape; 11] = [FwShape::Plain, FwShape::ArcDown, FwShape::Circle, FwShape::Wave, FwShape::DoubleWave, FwShape::Inflate, FwShape::Deflate, FwShape::TriangleUp, FwShape::TriangleDown, FwShape::FadeRight, FwShape::SlantUp];
+    pub fn is_plain(&self) -> bool {
+        *self == FwShape::Plain
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            FwShape::Plain => "Gerade / Bogen oben",
+            FwShape::ArcDown => "Bogen unten",
+            FwShape::Circle => "Kreis",
+            FwShape::Wave => "Welle",
+            FwShape::DoubleWave => "Doppelwelle",
+            FwShape::Inflate => "Wölbung",
+            FwShape::Deflate => "Einbuchtung",
+            FwShape::TriangleUp => "Dreieck oben",
+            FwShape::TriangleDown => "Dreieck unten",
+            FwShape::FadeRight => "Abnehmend",
+            FwShape::SlantUp => "Ansteigend",
+        }
+    }
+    /// Kennung für Dateiformate.
+    pub fn id(self) -> &'static str {
+        match self {
+            FwShape::Plain => "plain",
+            FwShape::ArcDown => "arcdown",
+            FwShape::Circle => "circle",
+            FwShape::Wave => "wave",
+            FwShape::DoubleWave => "wave2",
+            FwShape::Inflate => "inflate",
+            FwShape::Deflate => "deflate",
+            FwShape::TriangleUp => "triup",
+            FwShape::TriangleDown => "tridown",
+            FwShape::FadeRight => "fade",
+            FwShape::SlantUp => "slant",
+        }
+    }
+    pub fn by_id(s: &str) -> FwShape {
+        FwShape::ALL.into_iter().find(|f| f.id() == s).unwrap_or_default()
+    }
 }
 
 /// Rahmen: verankertes Objekt (Bild, Textrahmen, Form, Diagramm, Formel, Zeichnung).
@@ -1298,6 +1416,9 @@ pub struct Frame {
     /// Diagrammoptionen (Achsentitel, Skalierung, Gitternetz, Beschriftung, Legende, Farben).
     #[serde(skip_serializing_if = "super::chart::ChartOpts::is_default")]
     pub chart: super::chart::ChartOpts,
+    /// Form der Schriftgrafik (nur bei [`FrameKind::Fontwork`]).
+    #[serde(skip_serializing_if = "FwShape::is_plain")]
+    pub fw: FwShape,
     /// Alternativtext / Titel (Barrierefreiheit).
     pub alt: String,
     pub title: String,
@@ -1345,6 +1466,64 @@ pub struct Frame {
     /// folgen die Rahmen, die noch den bisherigen Wert haben (siehe [`super::frames::propagate_styles`]).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub style: String,
+    /// Makros an Ereignissen (Klick, Maus darüber, Maus verlässt, Laden).
+    #[serde(skip_serializing_if = "FrameEvents::is_empty")]
+    pub events: FrameEvents,
+}
+
+/// Verweis auf ein Makro: Name (Extras ▸ Makros) und Kopie der Befehlsfolge (Befehlsnamen), damit das Dokument das
+/// Makro auch auf anderen Geräten ausführen kann.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MacroRef {
+    pub name: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cmds: Vec<String>,
+}
+
+impl MacroRef {
+    pub fn is_empty(&self) -> bool {
+        self.name.trim().is_empty() && self.cmds.is_empty()
+    }
+}
+
+/// Makros eines Rahmens (Bild, Objekt, Textrahmen) je Ereignis.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FrameEvents {
+    #[serde(skip_serializing_if = "MacroRef::is_empty")]
+    pub click: MacroRef,
+    #[serde(skip_serializing_if = "MacroRef::is_empty")]
+    pub over: MacroRef,
+    #[serde(skip_serializing_if = "MacroRef::is_empty")]
+    pub out: MacroRef,
+    #[serde(skip_serializing_if = "MacroRef::is_empty")]
+    pub load: MacroRef,
+}
+
+impl FrameEvents {
+    /// Ereignisse mit deutscher Bezeichnung und ODF-Namen (`script:event-name`).
+    pub const ALL: [(&'static str, &'static str); 4] = [("Klick auf Objekt", "dom:click"), ("Maus über Objekt", "dom:mouseover"), ("Maus verlässt Objekt", "dom:mouseout"), ("Objekt geladen", "dom:load")];
+    pub fn is_empty(&self) -> bool {
+        self.click.is_empty() && self.over.is_empty() && self.out.is_empty() && self.load.is_empty()
+    }
+    /// Makro zum Ereignis `i` (Reihenfolge wie [`FrameEvents::ALL`]).
+    pub fn get(&self, i: usize) -> &MacroRef {
+        match i {
+            0 => &self.click,
+            1 => &self.over,
+            2 => &self.out,
+            _ => &self.load,
+        }
+    }
+    pub fn get_mut(&mut self, i: usize) -> &mut MacroRef {
+        match i {
+            0 => &mut self.click,
+            1 => &mut self.over,
+            2 => &mut self.out,
+            _ => &mut self.load,
+        }
+    }
 }
 
 /// Linienart einer Form.
@@ -1420,6 +1599,7 @@ impl Default for Frame {
             opacity: 255,
             adj: None,
             chart: Default::default(),
+            fw: FwShape::Plain,
             alt: String::new(),
             title: String::new(),
             link: String::new(),
@@ -1438,6 +1618,7 @@ impl Default for Frame {
             contour_outside: false,
             contour_pts: Vec::new(),
             style: String::new(),
+            events: FrameEvents::default(),
         }
     }
 }
@@ -1466,6 +1647,9 @@ impl Frame {
             FrameKind::Path { closed: true, .. } => "Polygon",
             FrameKind::Path { .. } => "Kurve",
             FrameKind::Clip { .. } => "Clipart",
+            FrameKind::Floating { .. } => "Schwebender Rahmen",
+            FrameKind::Media { kind, .. } => kind.label(),
+            FrameKind::Sheet { .. } => "Tabellendokument",
         }
     }
 }
@@ -1700,6 +1884,10 @@ pub struct Meta {
     pub printed: String,
     pub revision: u32,
     pub template: String,
+    /// Makroteil (`vbaProject.bin`, Base64) einer geöffneten `.docm`/`.dotm`; wird beim Speichern als `.docm`/`.dotm`
+    /// unverändert zurückgeschrieben. OwnWrite führt keine Makros aus.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub vba: String,
 }
 
 /// Benutzerfeld (Feldbefehle ▸ Variablen ▸ Benutzerfeld): dokumentweit ein Wert je Name.
@@ -1837,6 +2025,9 @@ pub struct Settings {
     pub embedded_fonts: Vec<String>,    /// HTML-Dokument (Datei ▸ Neu ▸ HTML-Dokument): öffnet im Weblayout, „Speichern unter“ schlägt HTML vor.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub web_doc: bool,
+    /// Globaldokument (Datei ▸ Neu ▸ Globaldokument): Teildokumente sind verknüpfte Bereiche ([`super::master`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub master: bool,
 }
 
 /// Lage der Zeilennummern.
@@ -1902,6 +2093,7 @@ impl Default for Settings {
             embed_fonts: false,
             embedded_fonts: Vec::new(),
             web_doc: false,
+            master: false,
         }
     }
 }
@@ -1945,6 +2137,9 @@ pub struct Doc {
     pub comments: Vec<Comment>,
     pub revs: Vec<Rev>,
     pub sources: Vec<Source>,
+    /// Verknüpfungen zu Adressbüchern (vCard-Datei oder -Ordner) mit Feldzuordnung.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub address_links: Vec<super::vcard::AddressLink>,
     pub versions: Vec<Version>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub merge: Option<MergeData>,
@@ -1961,13 +2156,16 @@ pub struct Doc {
     pub bookmark_props: BTreeMap<String, BookmarkProps>,
     /// Zuletzt vergebene ID (Stories, Rahmen, Noten, Bereiche, Kommentare, Änderungen, Absätze teilen sich den Zähler).
     pub next_id: u32,
+    /// XML-Formular (XForms): Datenmodelle mit Instanzen, Bindungen und Übermittlungen ([`super::xforms`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub xforms: Vec<super::xforms::XModel>,
 }
 
 impl Default for Doc {
     fn default() -> Self {
         let mut stories = BTreeMap::new();
         stories.insert(BODY, Story::default());
-        Doc { v: DOC_VERSION, styles: StyleSheet::default(), stories, frames: BTreeMap::new(), notes: BTreeMap::new(), sections: BTreeMap::new(), comments: Vec::new(), revs: Vec::new(), sources: Vec::new(), versions: Vec::new(), merge: None, data_sources: Vec::new(), meta: Meta::default(), set: Settings::default(), user_fields: Vec::new(), bookmark_props: BTreeMap::new(), next_id: 0 }
+        Doc { v: DOC_VERSION, styles: StyleSheet::default(), stories, frames: BTreeMap::new(), notes: BTreeMap::new(), sections: BTreeMap::new(), comments: Vec::new(), revs: Vec::new(), sources: Vec::new(), address_links: Vec::new(), versions: Vec::new(), merge: None, data_sources: Vec::new(), meta: Meta::default(), set: Settings::default(), user_fields: Vec::new(), bookmark_props: BTreeMap::new(), next_id: 0, xforms: Vec::new() }
     }
 }
 

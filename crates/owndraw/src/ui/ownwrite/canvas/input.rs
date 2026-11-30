@@ -464,6 +464,11 @@ fn pointer(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Shared, r
         Some(Drag::Text { .. }) => Some(CursorIcon::Text),
         _ => None,
     };
+    // Lesemodus: Makros „Maus über/verlässt Objekt“
+    if ro && !st.touch && st.drag.is_none() {
+        let fid = if resp.hovered() { resp.hover_pos().and_then(|p| hit_at(w, p)).and_then(|(_, _, _, h)| h.frame) } else { None };
+        super::super::globaldok::frame_hover(w, sh, &ctx, fid);
+    }
     if let Some(cu) = cursor {
         ctx.set_cursor_icon(cu);
     } else if resp.hovered() && !st.touch {
@@ -602,6 +607,10 @@ fn press(w: &mut Writer, st: &mut State, sh: &mut Shared, ctx: &egui::Context, p
             let d = (x - r.x).abs().min((x - r.right()).abs()).min((y - r.y).abs()).min((y - r.bottom()).abs());
             d < 5.0 / k
         });
+        // Makro am Objekt: Strg+Klick (bzw. Klick beim Lesen) führt es aus
+        if !text && count == 1 && (mods.command || ro) && super::super::globaldok::frame_click(w, sh, ctx, fid) {
+            return;
+        }
         // Objekt mit Hyperlink: Strg+Klick (bzw. Klick beim Lesen) öffnet ihn
         let mut flink = w.d.frames.get(&fid).map(|f| f.link.trim().to_string()).unwrap_or_default();
         // ImageMap: ein Bereich des Bilds hat Vorrang vor dem Link des ganzen Bilds
@@ -650,6 +659,10 @@ fn press(w: &mut Writer, st: &mut State, sh: &mut Shared, ctx: &egui::Context, p
             open_link(w, sh, &url);
             return;
         }
+    }
+    // Makrofeld: Doppelklick (Strg+Klick, beim Lesen Klick) führt das Makro aus
+    if h.on_text && !mods.shift && (count == 2 || (count == 1 && (mods.command || ro))) && super::super::globaldok::field_click(w, sh, ctx, h.pos) {
+        return;
     }
     // Eingabeliste, Platzhalter, Schaltfläche mit Link
     if count == 1 && h.on_text && !mods.shift && click_field(w, sh, ctx, h.pos, p, ro) {

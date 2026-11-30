@@ -473,7 +473,7 @@ pub fn frame_ops(doc: &Doc, f: &Frame, w: f32, h: f32, imgs: &Images) -> Vec<VOp
         }
         FrameKind::Chart { kind, title, data, legend } => ops.extend(record(w, h, |c| super::chart::draw(c, *kind, title, data, *legend, &f.chart, w, h))),
         FrameKind::Code { kind, content, ecc, quiet, fg, bg, text } => ops.extend(record(w, h, |c| code_draw(c, *kind, content, *ecc, *quiet, *fg, *bg, *text, w, h))),
-        FrameKind::Signature { name, title, email, hint } => ops.extend(record(w, h, |c| signature_draw(c, name, title, email, hint, w, h))),
+        FrameKind::Signature { name, title, email, hint, signed } => ops.extend(record(w, h, |c| signature_draw(c, name, title, email, hint, signed, w, h))),
         FrameKind::Path { nodes, closed, fill, stroke, sw } => {
             if let Some(p) = super::gfx::path_of(nodes, *closed, w, h) {
                 let (fill, stroke, sw) = (*fill, *stroke, *sw);
@@ -492,6 +492,7 @@ pub fn frame_ops(doc: &Doc, f: &Frame, w: f32, h: f32, imgs: &Images) -> Vec<VOp
                 }
             }
         }
+        FrameKind::Floating { src, name, border, preview, scroll, .. } => ops.extend(record(w, h, |c| floating_draw(c, src, name, *border, *scroll, preview, w, h))),
         FrameKind::Clip { id } => {
             if let Some((_, m)) = super::clipart::find(id) {
                 ops.extend(super::clipart::motif_ops(m, w, h));
@@ -499,8 +500,10 @@ pub fn frame_ops(doc: &Doc, f: &Frame, w: f32, h: f32, imgs: &Images) -> Vec<VOp
                 rect_op(&mut ops, 0.0, 0.0, w, h, 0xFFE5E7EB);
             }
         }
+        FrameKind::Media { kind, name, dur, src, .. } => ops.extend(record(w, h, |c| media_draw(c, *kind, name, src, *dur, w, h))),
+        FrameKind::Sheet { sheet } => ops.extend(record(w, h, |c| sheet_draw(c, sheet, w, h))),
         FrameKind::Fontwork { text, font, fill, stroke, curve } => {
-            if let Some(p) = fontwork_path(text, font, *curve, w, h) {
+            if let Some(p) = fontwork_path(text, font, *curve, f.fw, w, h) {
                 let (fill, stroke) = (*fill, *stroke);
                 let none = fill >> 24 == 0 && stroke >> 24 == 0;
                 ops.extend(record(w, h, |c| {
@@ -591,15 +594,25 @@ fn code_draw(c: &mut Canvas, kind: super::barcode::CodeKind, content: &str, ecc:
     }
 }
 
-/// Signaturzeile: Kreuz, Linie, darunter Name, Titel und E-Mail; oben der Hinweis in Grau.
-fn signature_draw(c: &mut Canvas, name: &str, title: &str, email: &str, hint: &str, w: f32, h: f32) {
+/// Signaturzeile: Kreuz, Linie, darunter Name, Titel und E-Mail; oben der Hinweis in Grau. Mit verknüpfter digitaler
+/// Signatur steht statt Hinweis und Kreuz der Signaturvermerk in Grün über der Linie.
+#[allow(clippy::too_many_arguments)]
+fn signature_draw(c: &mut Canvas, name: &str, title: &str, email: &str, hint: &str, signed: &str, w: f32, h: f32) {
     let font = FontKey { fam: Family::Sans, bold: false, italic: false };
     let fs = (h / 7.0).clamp(7.0, 11.0);
     let ly = h * 0.55;
-    if !hint.trim().is_empty() {
-        put(c, hint, FontKey { italic: true, ..font }, fs * 0.9, 2.0, fs, 0xFF6B7280);
+    if !signed.trim().is_empty() {
+        let mut y = fs;
+        for line in signed.lines().take(3) {
+            put(c, line, FontKey { bold: y == fs, ..font }, fs * 0.95, 2.0, y.min(ly - 2.0), 0xFF15803D);
+            y += fs * 1.15;
+        }
+    } else {
+        if !hint.trim().is_empty() {
+            put(c, hint, FontKey { italic: true, ..font }, fs * 0.9, 2.0, fs, 0xFF6B7280);
+        }
+        put(c, "X", font, fs * 1.8, 2.0, ly - 3.0, INK);
     }
-    put(c, "X", font, fs * 1.8, 2.0, ly - 3.0, INK);
     if let Some(r) = SkRect::from_xywh(0.0, ly, w, 0.75) {
         c.draw_path(&PathBuilder::from_rect(r), &Paint::fill(INK));
     }
@@ -608,6 +621,59 @@ fn signature_draw(c: &mut Canvas, name: &str, title: &str, email: &str, hint: &s
         if !t.trim().is_empty() && y < h + fs {
             put(c, t, FontKey { bold: i == 0, ..font }, fs, 2.0, y, INK);
             y += fs * 1.2;
+        }
+    }
+}
+
+/// Schwebender Rahmen: Rand, Kopfzeile mit Name und Adresse, darunter die Vorschau (Textanfang der Datei) bzw. ein
+/// Platzhalter; bei „Rollbalken ein“ ein angedeuteter Rollbalken rechts.
+#[allow(clippy::too_many_arguments)]
+fn floating_draw(c: &mut Canvas, src: &str, name: &str, border: u8, scroll: u8, preview: &str, w: f32, h: f32) {
+    let font = FontKey { fam: Family::Sans, bold: false, italic: false };
+    if let Some(r) = SkRect::from_xywh(0.0, 0.0, w, h) {
+        c.draw_path(&PathBuilder::from_rect(r), &Paint::fill(0xFFFFFFFF));
+    }
+    let fs = (h / 12.0).clamp(6.0, 10.0);
+    let bar = (fs * 1.9).min(h);
+    if let Some(r) = SkRect::from_xywh(0.0, 0.0, w, bar) {
+        c.draw_path(&PathBuilder::from_rect(r), &Paint::fill(0xFFE5E7EB));
+    }
+    let head = match (name.trim(), src.trim()) {
+        ("", "") => "Schwebender Rahmen".to_string(),
+        ("", s) => s.to_string(),
+        (n, "") => n.to_string(),
+        (n, s) => format!("{n} – {s}"),
+    };
+    let maxc = ((w - 6.0) / (fs * 0.52)).max(1.0) as usize;
+    let clipc = |t: &str| -> String {
+        if t.chars().count() > maxc { format!("{}…", t.chars().take(maxc.saturating_sub(1)).collect::<String>()) } else { t.to_string() }
+    };
+    put(c, &clipc(&head), FontKey { bold: true, ..font }, fs, 3.0, bar * 0.68, 0xFF374151);
+    let mut y = bar + fs * 1.4;
+    let lines: Vec<&str> = preview.lines().filter(|l| !l.trim().is_empty()).collect();
+    if lines.is_empty() {
+        let msg = if src.trim().is_empty() { "Keine Adresse oder Datei angegeben" } else { "Inhalt wird beim Export als Webseite eingebettet" };
+        put(c, &clipc(msg), FontKey { italic: true, ..font }, fs, 3.0, y, 0xFF6B7280);
+    } else {
+        for l in lines {
+            if y > h - 2.0 {
+                break;
+            }
+            put(c, &clipc(l.trim()), font, fs, 3.0, y, INK);
+            y += fs * 1.25;
+        }
+    }
+    if scroll == 1 && w > 12.0 && h > bar + 8.0 {
+        if let Some(r) = SkRect::from_xywh(w - 6.0, bar, 6.0, h - bar) {
+            c.draw_path(&PathBuilder::from_rect(r), &Paint::fill(0xFFF3F4F6));
+        }
+        if let Some(r) = SkRect::from_xywh(w - 5.0, bar + 2.0, 4.0, ((h - bar) * 0.3).max(4.0)) {
+            c.draw_path(&PathBuilder::from_rect(r), &Paint::fill(0xFF9CA3AF));
+        }
+    }
+    if border != 2 {
+        if let Some(r) = SkRect::from_xywh(0.25, 0.25, (w - 0.5).max(0.1), (h - 0.5).max(0.1)) {
+            c.draw_path(&PathBuilder::from_rect(r), &Paint::stroke(0xFF6B7280, 0.75, Cap::Butt));
         }
     }
 }
@@ -665,7 +731,8 @@ fn image_ops(ops: &mut Vec<VOp>, im: &Image, w: f32, h: f32, imgs: &Images) {
 
 /// Text entlang eines Bogens; `curve` −1..1 (0 = gerade, 1 = Halbkreis nach oben gewölbt, negativ = nach unten),
 /// anschließend auf (0,0)–(w,h) eingepasst.
-fn fontwork_path(text: &str, font: &str, curve: f32, w: f32, h: f32) -> Option<Path> {
+pub(super) fn fontwork_path(text: &str, font: &str, curve: f32, shape: super::model::FwShape, w: f32, h: f32) -> Option<Path> {
+    use super::model::FwShape;
     let text: String = text.chars().filter(|c| !c.is_control()).collect();
     if text.trim().is_empty() {
         return None;
@@ -673,7 +740,12 @@ fn fontwork_path(text: &str, font: &str, curve: f32, w: f32, h: f32) -> Option<P
     let key = FontKey::new(font, true, false);
     let size = 100.0;
     let tw = text_w(&text, key, size).max(1.0);
-    let curve = if curve.is_finite() { curve.clamp(-1.5, 1.5) } else { 0.0 };
+    let mut curve = if curve.is_finite() { curve.clamp(-1.5, 1.5) } else { 0.0 };
+    match shape {
+        FwShape::ArcDown => curve = if curve.abs() < 0.05 { -0.6 } else { -curve.abs() },
+        FwShape::Circle => curve = 2.0,
+        _ => {}
+    }
     let theta = curve * std::f32::consts::PI;
     let mut all = PathBuilder::new();
     if theta.abs() < 0.01 {
@@ -704,13 +776,245 @@ fn fontwork_path(text: &str, font: &str, curve: f32, w: f32, h: f32) -> Option<P
             pen += adv;
         }
     }
-    let p = all.finish()?;
+    let mut p = all.finish()?;
+    if theta.abs() < 0.01 && !matches!(shape, FwShape::Plain | FwShape::ArcDown | FwShape::Circle) {
+        p = fw_warp(&p, shape)?;
+    }
     let b = p.bounds();
     let (bw, bh) = (b.width().max(1e-3), b.height().max(1e-3));
     let m = 0.04;
     let (mx, my) = (w * m, h * m);
     let t = Transform::from_row((w - 2.0 * mx) / bw, 0.0, 0.0, (h - 2.0 * my) / bh, mx - b.left() * (w - 2.0 * mx) / bw, my - b.top() * (h - 2.0 * my) / bh);
     p.transform(t)
+}
+
+/// Verzerrt eine gerade Schrift entlang der Form (Welle, Wölbung, Dreieck …): x → u 0..1, y → v 0..1 (oben 0).
+fn fw_warp(p: &Path, shape: super::model::FwShape) -> Option<Path> {
+    use super::model::FwShape;
+    use tiny_skia::PathSegment as S;
+    let b = p.bounds();
+    let (bw, bh) = (b.width().max(1e-3), b.height().max(1e-3));
+    let pi = std::f32::consts::PI;
+    let f = |pt: tiny_skia::Point| -> tiny_skia::Point {
+        let u = ((pt.x - b.left()) / bw).clamp(0.0, 1.0);
+        let v = (pt.y - b.top()) / bh;
+        let (nx, ny) = match shape {
+            FwShape::Wave => (u, v + 0.45 * (2.0 * pi * u).sin()),
+            FwShape::DoubleWave => (u, v + 0.3 * (4.0 * pi * u).sin()),
+            FwShape::Inflate => {
+                let k = 0.45 + 0.55 * (pi * u).sin();
+                (u, 0.5 + (v - 0.5) * k)
+            }
+            FwShape::Deflate => {
+                let k = 1.0 - 0.55 * (pi * u).sin();
+                (u, 0.5 + (v - 0.5) * k)
+            }
+            FwShape::TriangleUp => {
+                let k = 0.25 + 0.75 * (1.0 - (2.0 * u - 1.0).abs());
+                (u, 1.0 - (1.0 - v) * k)
+            }
+            FwShape::TriangleDown => {
+                let k = 0.25 + 0.75 * (1.0 - (2.0 * u - 1.0).abs());
+                (u, v * k)
+            }
+            FwShape::FadeRight => {
+                let k = 1.0 - 0.65 * u;
+                (u, 0.5 + (v - 0.5) * k)
+            }
+            FwShape::SlantUp => {
+                let k = 0.35 + 0.65 * u;
+                (u, 1.0 - (1.0 - v) * k)
+            }
+            _ => (u, v),
+        };
+        tiny_skia::Point::from_xy(b.left() + nx * bw, b.top() + ny * bh)
+    };
+    // Kurven werden vorher in kurze Strecken zerlegt, damit die Verzerrung glatt bleibt.
+    let mut pb = PathBuilder::new();
+    let mut cur = tiny_skia::Point::from_xy(0.0, 0.0);
+    let n = 8;
+    for seg in p.segments() {
+        match seg {
+            S::MoveTo(a) => {
+                pb.move_to(f(a).x, f(a).y);
+                cur = a;
+            }
+            S::LineTo(a) => {
+                for i in 1..=n {
+                    let t = i as f32 / n as f32;
+                    let q = tiny_skia::Point::from_xy(cur.x + (a.x - cur.x) * t, cur.y + (a.y - cur.y) * t);
+                    pb.line_to(f(q).x, f(q).y);
+                }
+                cur = a;
+            }
+            S::QuadTo(c1, a) => {
+                for i in 1..=n {
+                    let t = i as f32 / n as f32;
+                    let m = 1.0 - t;
+                    let q = tiny_skia::Point::from_xy(m * m * cur.x + 2.0 * m * t * c1.x + t * t * a.x, m * m * cur.y + 2.0 * m * t * c1.y + t * t * a.y);
+                    pb.line_to(f(q).x, f(q).y);
+                }
+                cur = a;
+            }
+            S::CubicTo(c1, c2, a) => {
+                for i in 1..=n {
+                    let t = i as f32 / n as f32;
+                    let m = 1.0 - t;
+                    let q = tiny_skia::Point::from_xy(m * m * m * cur.x + 3.0 * m * m * t * c1.x + 3.0 * m * t * t * c2.x + t * t * t * a.x, m * m * m * cur.y + 3.0 * m * m * t * c1.y + 3.0 * m * t * t * c2.y + t * t * t * a.y);
+                    pb.line_to(f(q).x, f(q).y);
+                }
+                cur = a;
+            }
+            S::Close => pb.close(),
+        }
+    }
+    pb.finish()
+}
+
+/// Medienrahmen: Platzhalter mit Abspielzeichen, Name, Art und Dauer.
+fn media_draw(c: &mut Canvas, kind: super::media::MediaKind, name: &str, src: &str, dur: f32, w: f32, h: f32) {
+    use super::media::MediaKind;
+    let video = kind == MediaKind::Video;
+    let (bg, fg, sub) = if video { (0xFF1F2937, 0xFFFFFFFF, 0xFFD1D5DB) } else { (0xFFE8EEF8, 0xFF1E3A8A, 0xFF475569) };
+    let font = FontKey { fam: Family::Sans, bold: false, italic: false };
+    if let Some(r) = SkRect::from_xywh(0.0, 0.0, w, h) {
+        c.draw_path(&PathBuilder::from_rect(r), &Paint::fill(bg));
+    }
+    let r = (h * 0.28).clamp(8.0, 28.0).min(w / 4.0).max(4.0);
+    let (cx, cy) = if video { (w / 2.0, h / 2.0 - h * 0.08) } else { (r + 10.0, h / 2.0) };
+    if let Some(circle) = PathBuilder::from_circle(cx, cy, r) {
+        c.draw_path(&circle, &Paint::fill(if video { 0xCCFFFFFF } else { 0xFF2563EB }));
+    }
+    let mut pb = PathBuilder::new();
+    pb.move_to(cx - r * 0.3, cy - r * 0.45);
+    pb.line_to(cx + r * 0.5, cy);
+    pb.line_to(cx - r * 0.3, cy + r * 0.45);
+    pb.close();
+    if let Some(t) = pb.finish() {
+        c.draw_path(&t, &Paint::fill(if video { 0xFF1F2937 } else { 0xFFFFFFFF }));
+    }
+    let fs = (h * 0.13).clamp(6.0, 12.0);
+    let title = if name.trim().is_empty() { super::media::base_name(src) } else { name.to_string() };
+    let mut title = if title.is_empty() { kind.label().to_string() } else { title };
+    let avail = if video { w - 8.0 } else { (w - (2.0 * r + 24.0)).max(10.0) };
+    while title.chars().count() > 1 && text_w(&title, font, fs) > avail {
+        title.pop();
+        title.pop();
+        title.push('…');
+        if text_w(&title, font, fs) <= avail || title.chars().count() <= 2 {
+            break;
+        }
+        title.pop();
+    }
+    let info = if dur > 0.0 { format!("{} · {}", kind.label(), super::media::time_text(dur)) } else { kind.label().to_string() };
+    if video {
+        let tw = text_w(&title, font, fs);
+        put(c, &title, font, fs, ((w - tw) / 2.0).max(2.0), h - fs * 1.9, fg);
+        let iw = text_w(&info, font, fs * 0.9);
+        put(c, &info, font, fs * 0.9, ((w - iw) / 2.0).max(2.0), h - fs * 0.6, sub);
+    } else {
+        let x = 2.0 * r + 24.0;
+        put(c, &title, FontKey { bold: true, ..font }, fs, x, h / 2.0 - fs * 0.2, fg);
+        put(c, &info, font, fs * 0.9, x, h / 2.0 + fs * 1.2, sub);
+    }
+}
+
+/// Tabellendokument: Raster mit Zellwerten, Überschriftszeile und Köpfen.
+fn sheet_draw(c: &mut Canvas, sh: &super::sheet::Sheet, w: f32, h: f32) {
+    let font = FontKey { fam: Family::Sans, bold: false, italic: false };
+    let shown = sh.shown();
+    let (nr, nc) = (sh.nrows(), sh.ncols());
+    let rh = if sh.row_h.is_finite() { sh.row_h.clamp(6.0, 400.0) } else { 18.0 };
+    let fs = (rh * 0.55).clamp(5.0, 14.0);
+    let hdr_w = if sh.headers { 22.0 } else { 0.0 };
+    let hdr_h = if sh.headers { rh } else { 0.0 };
+    let rect = |c: &mut Canvas, x: f32, y: f32, rw: f32, rh: f32, col: u32| {
+        if rw > 0.0 && rh > 0.0 {
+            if let Some(r) = SkRect::from_xywh(x, y, rw, rh) {
+                c.draw_path(&PathBuilder::from_rect(r), &Paint::fill(col));
+            }
+        }
+    };
+    rect(c, 0.0, 0.0, w, h, 0xFFFFFFFF);
+    let line = 0xFFBFC5CE;
+    // Spaltenbreiten auf die Rahmenbreite abbilden
+    let total: f32 = (0..nc).map(|i| sh.col_width(i)).sum::<f32>().max(1.0);
+    let k = ((w - hdr_w) / total).clamp(0.05, 20.0);
+    let mut xs = vec![hdr_w];
+    for i in 0..nc {
+        xs.push(xs[i] + sh.col_width(i) * k);
+    }
+    let clip_to = |s: &str, avail: f32, bold: bool| -> String {
+        let f = FontKey { bold, ..font };
+        let mut t = s.to_string();
+        while t.chars().count() > 1 && text_w(&t, f, fs) > avail {
+            t.pop();
+        }
+        t
+    };
+    if sh.headers {
+        rect(c, 0.0, 0.0, w, hdr_h, 0xFFEEF0F4);
+        rect(c, 0.0, 0.0, hdr_w, h, 0xFFEEF0F4);
+        for i in 0..nc {
+            let t = super::sheet::col_name(i);
+            let tw = text_w(&t, font, fs);
+            put(c, &t, font, fs, xs[i] + ((xs[i + 1] - xs[i] - tw) / 2.0).max(0.0), hdr_h * 0.5 + fs * 0.35, 0xFF475569);
+        }
+    }
+    for r in 0..nr {
+        let y = hdr_h + r as f32 * rh;
+        if y > h {
+            break;
+        }
+        if sh.headers {
+            let t = (r + 1).to_string();
+            let tw = text_w(&t, font, fs);
+            put(c, &t, font, fs, ((hdr_w - tw) / 2.0).max(0.0), y + rh * 0.5 + fs * 0.35, 0xFF475569);
+        }
+        for col in 0..nc {
+            let cell = sh.get(r, col);
+            let head = sh.head_row && r == 0;
+            let bg = cell.map_or(0, |x| x.bg);
+            if bg >> 24 != 0 {
+                rect(c, xs[col], y, xs[col + 1] - xs[col], rh, bg);
+            } else if head {
+                rect(c, xs[col], y, xs[col + 1] - xs[col], rh, 0xFFDDE6F5);
+            }
+            let txt = shown.text.get(r).and_then(|x| x.get(col)).cloned().unwrap_or_default();
+            if txt.is_empty() {
+                continue;
+            }
+            let bold = head || cell.is_some_and(|x| x.bold);
+            let colr = if shown.red[r][col] { 0xFFC0392B } else { INK };
+            let avail = (xs[col + 1] - xs[col] - 4.0).max(2.0);
+            let t = clip_to(&txt, avail, bold);
+            let f = FontKey { bold, ..font };
+            let tw = text_w(&t, f, fs);
+            let x = if shown.right[r][col] { (xs[col + 1] - tw - 2.0).max(xs[col] + 1.0) } else { xs[col] + 2.0 };
+            put(c, &t, f, fs, x, y + rh * 0.5 + fs * 0.35, colr);
+        }
+    }
+    if sh.grid {
+        let mut pb = PathBuilder::new();
+        for r in 0..=nr {
+            let y = hdr_h + r as f32 * rh;
+            if y > h + 0.5 {
+                break;
+            }
+            pb.move_to(0.0, y);
+            pb.line_to(w, y);
+        }
+        for x in &xs {
+            pb.move_to(*x, 0.0);
+            pb.line_to(*x, h);
+        }
+        if let Some(p) = pb.finish() {
+            c.draw_path(&p, &Paint::stroke(line, 0.5, Cap::Butt));
+        }
+    }
+    if let Some(r) = SkRect::from_xywh(0.25, 0.25, (w - 0.5).max(0.5), (h - 0.5).max(0.5)) {
+        c.draw_path(&PathBuilder::from_rect(r), &Paint::stroke(0xFF8A94A6, 0.75, Cap::Butt));
+    }
 }
 
 // ---------------------------------------------------------------- Diagramme

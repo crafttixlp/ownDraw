@@ -36,31 +36,31 @@ pub(crate) enum Obj {
 }
 
 impl Obj {
-    fn num(&self) -> Option<f64> {
+    pub(crate) fn num(&self) -> Option<f64> {
         match self {
             Obj::Num(v) => Some(*v),
             _ => None,
         }
     }
-    fn name(&self) -> Option<&str> {
+    pub(crate) fn name(&self) -> Option<&str> {
         match self {
             Obj::Name(s) => Some(s),
             _ => None,
         }
     }
-    fn dict(&self) -> Option<&BTreeMap<String, Obj>> {
+    pub(crate) fn dict(&self) -> Option<&BTreeMap<String, Obj>> {
         match self {
             Obj::Dict(d) | Obj::Stream(d, _) => Some(d),
             _ => None,
         }
     }
-    fn arr(&self) -> Option<&[Obj]> {
+    pub(crate) fn arr(&self) -> Option<&[Obj]> {
         match self {
             Obj::Arr(a) => Some(a),
             _ => None,
         }
     }
-    fn bytes(&self) -> Option<&[u8]> {
+    pub(crate) fn bytes(&self) -> Option<&[u8]> {
         match self {
             Obj::Str(s) => Some(s),
             _ => None,
@@ -501,11 +501,66 @@ fn predict(raw: Vec<u8>, p: Option<&BTreeMap<String, Obj>>) -> Vec<u8> {
 struct Crypt {
     key: Vec<u8>,
     aes: bool,
+    /// AES-256 (V5): der Dateischlüssel gilt unverändert für jedes Objekt.
+    v5: bool,
+}
+
+/// Hashfunktion der PDF-2.0-Sicherheit (R6, „Algorithmus 2.B“) bzw. einfaches SHA-256 (R5).
+pub(crate) fn hash_r56(r: u32, pw: &[u8], salt: &[u8], udata: &[u8]) -> Vec<u8> {
+    let mut k = crypt::Hash::Sha256.digest_parts(&[pw, salt, udata]);
+    if r < 6 {
+        return k;
+    }
+    let mut i = 0usize;
+    loop {
+        let mut k1 = Vec::with_capacity((pw.len() + k.len() + udata.len()) * 64);
+        for _ in 0..64 {
+            k1.extend_from_slice(pw);
+            k1.extend_from_slice(&k);
+            k1.extend_from_slice(udata);
+        }
+        let e = crypt::aes_cbc_encrypt(&k[..16], &k[16..32], &k1).unwrap_or_default();
+        let m: u32 = e.iter().take(16).map(|&b| b as u32).sum::<u32>() % 3;
+        k = match m {
+            0 => crypt::Hash::Sha256,
+            1 => crypt::Hash::Sha384,
+            _ => crypt::Hash::Sha512,
+        }
+        .digest(&e);
+        i += 1;
+        let last = e.last().copied().unwrap_or(0) as usize;
+        if i >= 64 && last + 32 <= i {
+            break;
+        }
+        if i > 2000 {
+            break;
+        }
+    }
+    k.truncate(32);
+    k
+}
+
+/// Dateischlüssel für AES-256 (R5/R6) aus Benutzer- oder Eigentümerkennwort.
+pub(crate) fn file_key_r56(r: u32, pw: &[u8], u: &[u8], o: &[u8], ue: &[u8], oe: &[u8]) -> Option<Vec<u8>> {
+    let pw = &pw[..pw.len().min(127)];
+    if u.len() < 48 || ue.len() < 32 {
+        return None;
+    }
+    let u48 = &u[..48];
+    if hash_r56(r, pw, &u48[32..40], &[]) == u48[..32] {
+        let ik = hash_r56(r, pw, &u48[40..48], &[]);
+        return crypt::aes_cbc_decrypt(&ik, &[0; 16], &ue[..32]);
+    }
+    if o.len() >= 48 && oe.len() >= 32 && hash_r56(r, pw, &o[32..40], u48) == o[..32] {
+        let ik = hash_r56(r, pw, &o[40..48], u48);
+        return crypt::aes_cbc_decrypt(&ik, &[0; 16], &oe[..32]);
+    }
+    None
 }
 
 pub(crate) struct Pdf {
-    objs: HashMap<u32, Obj>,
-    trailer: BTreeMap<String, Obj>,
+    pub(crate) objs: HashMap<u32, Obj>,
+    pub(crate) trailer: BTreeMap<String, Obj>,
     crypt: Option<Crypt>,
 }
 
@@ -696,7 +751,17 @@ impl Pdf {
         let v = e.get("V").and_then(|x| x.num()).unwrap_or(0.0) as u32;
         let r = e.get("R").and_then(|x| x.num()).unwrap_or(2.0) as u32;
         if r >= 5 {
-            return Err("Diese PDF-Datei ist mit AES-256 geschützt; das kann OwnWrite noch nicht öffnen.".into());
+            let g = |k: &str| e.get(k).and_then(|x| x.bytes()).unwrap_or(&[]).to_vec();
+            let (u, o, ue, oe) = (g("U"), g("O"), g("UE"), g("OE"));
+            let key = file_key_r56(r, pw.as_bytes(), &u, &o, &ue, &oe).or_else(|| file_key_r56(r, b"", &u, &o, &ue, &oe));
+            return match key {
+                Some(k) if k.len() == 32 => {
+                    self.crypt = Some(Crypt { key: k, aes: true, v5: true });
+                    Ok(())
+                }
+                _ if pw.is_empty() => Err(super::encrypt::NEED_PASSWORD.into()),
+                _ => Err(super::encrypt::WRONG_PASSWORD.into()),
+            };
         }
         let len = if v == 1 { 5 } else { (e.get("Length").and_then(|x| x.num()).unwrap_or(40.0) as usize / 8).clamp(5, 16) };
         let mut aes = false;
@@ -721,7 +786,7 @@ impl Pdf {
         let key = check(pwb).or_else(|| check(&user_from_owner(pwb, &o, r, len))).or_else(|| check(b""));
         match key {
             Some(k) => {
-                self.crypt = Some(Crypt { key: k, aes });
+                self.crypt = Some(Crypt { key: k, aes, v5: false });
                 Ok(())
             }
             None if pw.is_empty() => Err(super::encrypt::NEED_PASSWORD.into()),
@@ -731,6 +796,9 @@ impl Pdf {
 
     fn obj_key(&self, id: u32, gen: u16) -> Option<(Vec<u8>, bool)> {
         let c = self.crypt.as_ref()?;
+        if c.v5 {
+            return Some((c.key.clone(), true));
+        }
         let mut m = c.key.clone();
         m.extend_from_slice(&id.to_le_bytes()[..3]);
         m.extend_from_slice(&gen.to_le_bytes());
@@ -770,7 +838,7 @@ impl Pdf {
         }
     }
 
-    fn resolve<'a>(&'a self, o: &'a Obj) -> &'a Obj {
+    pub(crate) fn resolve<'a>(&'a self, o: &'a Obj) -> &'a Obj {
         let mut cur = o;
         for _ in 0..16 {
             match cur {
@@ -1114,6 +1182,8 @@ struct Glyphs {
 enum Item {
     Text(Glyphs),
     Image { y: f64, x: f64, w: f64, h: f64, data: Vec<u8>, mime: &'static str },
+    /// Vektorlinienzug in Seitenkoordinaten (y von oben).
+    Path { pts: Vec<(f64, f64)>, color: u32, w: f64 },
 }
 
 type M = [f64; 6];
@@ -1122,8 +1192,29 @@ fn mul(a: &M, b: &M) -> M {
     [a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3], a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3], a[4] * b[0] + a[5] * b[2] + b[4], a[4] * b[1] + a[5] * b[3] + b[5]]
 }
 
+#[derive(Clone, Copy)]
 struct Gs {
     ctm: M,
+    /// Strich- und Füllfarbe (0xAARRGGBB) und Linienbreite.
+    stroke: u32,
+    fill: u32,
+    lw: f64,
+}
+
+/// Farbe aus Operanden (1 = Grau, 3 = RGB, 4 = CMYK) als 0xFFRRGGBB.
+fn color_of(ops: &[Obj]) -> Option<u32> {
+    let v: Vec<f64> = ops.iter().rev().take_while(|o| o.num().is_some()).filter_map(|o| o.num()).collect::<Vec<_>>().into_iter().rev().collect();
+    let c = |x: f64| (x.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let (r, g, b) = match v.len() {
+        1 => (c(v[0]), c(v[0]), c(v[0])),
+        3 => (c(v[0]), c(v[1]), c(v[2])),
+        4 => {
+            let k = 1.0 - v[3].clamp(0.0, 1.0);
+            (c((1.0 - v[0]) * k), c((1.0 - v[1]) * k), c((1.0 - v[2]) * k))
+        }
+        _ => return None,
+    };
+    Some(0xFF00_0000 | (r << 16) | (g << 8) | b)
 }
 
 struct Interp<'a> {
@@ -1134,6 +1225,8 @@ struct Interp<'a> {
     /// offene markierte Inhalte: (ActualText, Rolle, Position gesetzt?)
     marked: Vec<(Option<String>, String, Option<(f64, f64, f64)>)>,
     budget: usize,
+    /// Anzahl erfasster Vektorpunkte (Obergrenze).
+    vec_pts: usize,
 }
 
 fn text_of(b: &[u8]) -> String {
@@ -1199,7 +1292,8 @@ impl Interp<'_> {
         }
         let mut lx = Lexer::new(data, 0);
         let mut ops: Vec<Obj> = Vec::new();
-        let mut gs = vec![Gs { ctm: base }];
+        let mut gs = vec![Gs { ctm: base, stroke: 0xFF00_0000, fill: 0xFF00_0000, lw: 1.0 }];
+        let mut path: Vec<Vec<(f64, f64)>> = Vec::new();
         let (mut tm, mut tlm) = ([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
         let (mut tc, mut tw, mut th, mut tl, mut ts, mut tfs) = (0.0, 0.0, 1.0, 0.0, 0.0, 12.0);
         let mut font_key = String::new();
@@ -1220,7 +1314,121 @@ impl Interp<'_> {
             let n = |i: usize| ops.get(i).and_then(|x| x.num()).unwrap_or(0.0);
             let ctm = gs.last().map(|g| g.ctm).unwrap_or(base);
             match op.as_str() {
-                "q" => gs.push(Gs { ctm }),
+                "q" => {
+                    let mut g = gs.last().copied().unwrap_or(gs[0]);
+                    g.ctm = ctm;
+                    gs.push(g);
+                }
+                "RG" | "G" | "K" | "SC" | "SCN" => {
+                    if let (Some(c), Some(g)) = (color_of(&ops), gs.last_mut()) {
+                        g.stroke = c;
+                    }
+                }
+                "rg" | "g" | "k" | "sc" | "scn" => {
+                    if let (Some(c), Some(g)) = (color_of(&ops), gs.last_mut()) {
+                        g.fill = c;
+                    }
+                }
+                "w" => {
+                    if let Some(g) = gs.last_mut() {
+                        g.lw = n(ops.len().saturating_sub(1));
+                    }
+                }
+                "m" | "l" if ops.len() >= 2 => {
+                    let (x, y) = (n(ops.len() - 2), n(ops.len() - 1));
+                    let pt = (ctm[0] * x + ctm[2] * y + ctm[4], self.page_h - (ctm[1] * x + ctm[3] * y + ctm[5]));
+                    if op == "m" || path.is_empty() {
+                        path.push(vec![pt]);
+                    } else if let Some(l) = path.last_mut() {
+                        l.push(pt);
+                    }
+                }
+                "c" | "v" | "y" if ops.len() >= 4 => {
+                    let tr = |x: f64, y: f64| (ctm[0] * x + ctm[2] * y + ctm[4], self.page_h - (ctm[1] * x + ctm[3] * y + ctm[5]));
+                    let k = ops.len();
+                    let (p1, p2, p3);
+                    let cur = path.last().and_then(|l| l.last()).copied().unwrap_or((0.0, 0.0));
+                    match op.as_str() {
+                        "c" if k >= 6 => {
+                            p1 = tr(n(k - 6), n(k - 5));
+                            p2 = tr(n(k - 4), n(k - 3));
+                            p3 = tr(n(k - 2), n(k - 1));
+                        }
+                        "v" => {
+                            p1 = cur;
+                            p2 = tr(n(k - 4), n(k - 3));
+                            p3 = tr(n(k - 2), n(k - 1));
+                        }
+                        "y" => {
+                            p1 = tr(n(k - 4), n(k - 3));
+                            p3 = tr(n(k - 2), n(k - 1));
+                            p2 = p3;
+                        }
+                        _ => {
+                            ops.clear();
+                            continue;
+                        }
+                    }
+                    if path.is_empty() {
+                        path.push(vec![cur]);
+                    }
+                    if let Some(l) = path.last_mut() {
+                        for i in 1..=8 {
+                            let t = i as f64 / 8.0;
+                            let u = 1.0 - t;
+                            let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+                            l.push((a * cur.0 + b * p1.0 + c * p2.0 + d * p3.0, a * cur.1 + b * p1.1 + c * p2.1 + d * p3.1));
+                        }
+                    }
+                }
+                "h" => {
+                    if let Some(l) = path.last_mut() {
+                        if let Some(f) = l.first().copied() {
+                            l.push(f);
+                        }
+                    }
+                }
+                "re" if ops.len() >= 4 => {
+                    let k = ops.len();
+                    let (x, y, w, h) = (n(k - 4), n(k - 3), n(k - 2), n(k - 1));
+                    let tr = |x: f64, y: f64| (ctm[0] * x + ctm[2] * y + ctm[4], self.page_h - (ctm[1] * x + ctm[3] * y + ctm[5]));
+                    let (a, b, c, d) = (tr(x, y), tr(x + w, y), tr(x + w, y + h), tr(x, y + h));
+                    path.push(vec![a, b, c, d, a]);
+                }
+                "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => {
+                    let g = gs.last().copied().unwrap_or(gs[0]);
+                    let (stroked, filled) = (matches!(op.as_str(), "S" | "s" | "B" | "B*" | "b" | "b*"), matches!(op.as_str(), "f" | "F" | "f*" | "B" | "B*" | "b" | "b*"));
+                    let scale = (ctm[0] * ctm[3] - ctm[1] * ctm[2]).abs().sqrt().max(0.0001);
+                    for sub in std::mem::take(&mut path) {
+                        if sub.len() < 2 || self.vec_pts > 40_000 {
+                            continue;
+                        }
+                        let (minx, maxx) = sub.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+                        let (miny, maxy) = sub.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+                        let (bw, bh) = (maxx - minx, maxy - miny);
+                        let (color, w) = if stroked { (g.stroke, (g.lw * scale).max(0.25)) } else { (g.fill, 0.75) };
+                        let white = (color & 0xFF) > 0xF0 && ((color >> 8) & 0xFF) > 0xF0 && ((color >> 16) & 0xFF) > 0xF0;
+                        if !stroked && white {
+                            continue;
+                        }
+                        // dünnes gefülltes Rechteck = Linie
+                        let pts = if !stroked && filled && bw.min(bh) < 2.5 && sub.len() <= 5 {
+                            if bw >= bh {
+                                vec![(minx, (miny + maxy) / 2.0), (maxx, (miny + maxy) / 2.0)]
+                            } else {
+                                vec![((minx + maxx) / 2.0, miny), ((minx + maxx) / 2.0, maxy)]
+                            }
+                        } else {
+                            sub
+                        };
+                        let w = if !stroked && filled && bw.min(bh) < 2.5 { bw.min(bh).max(0.5) } else { w };
+                        self.vec_pts += pts.len();
+                        self.items.push(Item::Path { pts, color, w });
+                    }
+                }
+                "n" => {
+                    path.clear();
+                }
                 "Q" => {
                     if gs.len() > 1 {
                         gs.pop();
@@ -1453,13 +1661,166 @@ fn line_html(l: &Line) -> String {
     o
 }
 
-/// Liest eine PDF-Datei; `pw` = Kennwort (leer = keins).
-pub fn import(bytes: &[u8], pw: &str) -> Result<(Doc, Images), String> {
-    let html = to_html(bytes, pw)?;
-    Ok(super::html::import(&html))
+/// Platzhalter für eine Vektorzeichnung im HTML-Zwischenstand.
+const VEC_OPEN: char = '\u{E0F0}';
+const VEC_CLOSE: char = '\u{E0F1}';
+
+/// Erfasste Vektorzeichnung: Breite, Höhe (pt) und Striche.
+type VecG = (f64, f64, Vec<crate::ownwrite::model::Stroke>);
+
+/// Zeile oder erkannte Tabelle (Zeilenindizes).
+enum Seg {
+    Line(usize),
+    Table(Vec<usize>),
 }
 
+/// Zellen einer Zeile: Teile mit großem Abstand beginnen eine neue Zelle.
+fn cells_of(l: &Line) -> Vec<(f64, String)> {
+    let mut cells: Vec<(f64, Vec<Glyphs>)> = Vec::new();
+    let mut prev_end = f64::MIN;
+    for p in &l.parts {
+        if p.text.trim().is_empty() {
+            continue;
+        }
+        let new = cells.is_empty() || p.x - prev_end > p.size.max(4.0) * 1.5;
+        if new {
+            cells.push((p.x, vec![p.clone()]));
+        } else if let Some(c) = cells.last_mut() {
+            c.1.push(p.clone());
+        }
+        prev_end = p.x + p.w;
+    }
+    cells
+        .into_iter()
+        .map(|(x, parts)| {
+            let line = Line { y: l.y, x0: x, x1: 0.0, size: l.size, parts };
+            (x, line_html(&line))
+        })
+        .collect()
+}
+
+/// Tabellen erkennen: aufeinanderfolgende Zeilen mit mindestens zwei Zellen, deren Spalten übereinander stehen.
+fn segments(lines: &[Line]) -> Vec<Seg> {
+    let cells: Vec<Vec<(f64, String)>> = lines.iter().map(cells_of).collect();
+    let mut segs = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        if cells[i].len() >= 2 {
+            let mut anchors: Vec<f64> = cells[i].iter().map(|c| c.0).collect();
+            let mut run = vec![i];
+            let mut j = i + 1;
+            while j < lines.len() {
+                let last = lines[*run.last().unwrap_or(&i)].y;
+                if lines[j].y - last > lines[j].size.max(lines[i].size).max(4.0) * 2.6 {
+                    break;
+                }
+                let c = &cells[j];
+                let hits = c.iter().filter(|x| anchors.iter().any(|a| (a - x.0).abs() <= 6.0)).count();
+                if c.len() < 2 || hits < 2 {
+                    break;
+                }
+                for x in c {
+                    if !anchors.iter().any(|a| (a - x.0).abs() <= 6.0) {
+                        anchors.push(x.0);
+                    }
+                }
+                run.push(j);
+                j += 1;
+            }
+            if run.len() >= 2 && anchors.len() <= 16 {
+                segs.push(Seg::Table(run));
+                i = j;
+                continue;
+            }
+        }
+        segs.push(Seg::Line(i));
+        i += 1;
+    }
+    segs
+}
+
+fn table_html(lines: &[Line], rows: &[usize], brk: &str) -> String {
+    let mut anchors: Vec<f64> = Vec::new();
+    let cells: Vec<Vec<(f64, String)>> = rows.iter().map(|&r| cells_of(&lines[r])).collect();
+    let mut xs: Vec<f64> = cells.iter().flatten().map(|c| c.0).collect();
+    xs.sort_by(|a, b| a.total_cmp(b));
+    for x in xs {
+        if anchors.last().is_none_or(|a| x - a > 6.0) {
+            anchors.push(x);
+        }
+    }
+    let mut o = String::from("<table style=\"border-collapse:collapse\">\n");
+    for (ri, row) in cells.iter().enumerate() {
+        let mut cols: Vec<String> = vec![String::new(); anchors.len()];
+        for (x, h) in row {
+            let c = anchors.iter().rposition(|a| *a <= x + 6.0).unwrap_or(0);
+            if !cols[c].is_empty() {
+                cols[c].push(' ');
+            }
+            cols[c].push_str(h);
+        }
+        o.push_str("<tr>");
+        for (ci, c) in cols.iter().enumerate() {
+            let inner = if ri == 0 && ci == 0 && !brk.is_empty() { format!("<p style=\"{brk}\">{c}</p>") } else { format!("<p>{c}</p>") };
+            o.push_str(&format!("<td style=\"border:0.5pt solid #000000;padding:2pt\">{inner}</td>"));
+        }
+        o.push_str("</tr>\n");
+    }
+    o.push_str("</table>\n");
+    o
+}
+
+/// Liest eine PDF-Datei; `pw` = Kennwort (leer = keins).
+pub fn import(bytes: &[u8], pw: &str) -> Result<(Doc, Images), String> {
+    let (html, vecs) = to_html_g(bytes, pw)?;
+    let (mut doc, imgs) = super::html::import(&html);
+    if !vecs.is_empty() {
+        vektoren_einsetzen(&mut doc, &vecs);
+    }
+    Ok((doc, imgs))
+}
+
+/// Ersetzt die Platzhalter durch Zeichnungsrahmen.
+fn vektoren_einsetzen(doc: &mut Doc, vecs: &[VecG]) {
+    use crate::ownwrite::model::{Block, Frame, FrameKind, Inline, Run};
+    use crate::ownwrite::props::Anchor;
+    let mut todo: Vec<(u32, usize, usize, usize)> = Vec::new();
+    for (sid, st) in doc.stories.iter() {
+        for (bi, b) in st.blocks.iter().enumerate() {
+            if let Block::Para(p) = b {
+                for (ri, r) in p.runs.iter().enumerate() {
+                    if r.t.contains(VEC_OPEN) {
+                        todo.push((*sid, bi, ri, 0));
+                    }
+                }
+            }
+        }
+    }
+    for (sid, bi, ri, _) in todo.into_iter().rev() {
+        let txt = match doc.stories.get(&sid).and_then(|st| st.blocks.get(bi)) {
+            Some(Block::Para(p)) => p.runs.get(ri).map(|r| r.t.to_string()).unwrap_or_default(),
+            _ => continue,
+        };
+        let idx: Option<usize> = txt.split(VEC_OPEN).nth(1).and_then(|x| x.split(VEC_CLOSE).next()).and_then(|x| x.parse().ok());
+        let Some((w, h, strokes)) = idx.and_then(|i| vecs.get(i)) else { continue };
+        let id = doc.id();
+        doc.frames.insert(id, Frame { kind: FrameKind::Drawing { strokes: strokes.clone() }, w: *w as f32, h: *h as f32, anchor: Anchor::AsChar, ..Default::default() });
+        if let Some(Block::Para(p)) = doc.stories.get_mut(&sid).and_then(|st| st.blocks.get_mut(bi)) {
+            let p = std::sync::Arc::make_mut(p);
+            if let Some(r) = p.runs.get(ri) {
+                let a = r.a.clone();
+                p.runs[ri] = Run::inline(Inline::Frame(id), a);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 fn to_html(bytes: &[u8], pw: &str) -> Result<String, String> {
+    to_html_g(bytes, pw).map(|x| x.0)
+}
+
+fn to_html_g(bytes: &[u8], pw: &str) -> Result<(String, Vec<VecG>), String> {
     let pdf = Pdf::parse(bytes, pw)?;
     let pages = pdf.pages();
     if pages.is_empty() {
@@ -1486,7 +1847,7 @@ fn to_html(bytes: &[u8], pw: &str) -> Result<String, String> {
             _ => {}
         }
         let page_h = mb[3] - mb[1];
-        let mut it = Interp { pdf: &pdf, page_h: mb[3], items: Vec::new(), fonts: HashMap::new(), marked: Vec::new(), budget };
+        let mut it = Interp { pdf: &pdf, page_h: mb[3], items: Vec::new(), fonts: HashMap::new(), marked: Vec::new(), budget, vec_pts: 0 };
         it.run(&data, res, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 0);
         budget = it.budget;
         all.push((pi, it.items, (mb[2] - mb[0]).max(1.0)));
@@ -1512,15 +1873,63 @@ fn to_html(bytes: &[u8], pw: &str) -> Result<String, String> {
     big.truncate(4);
     let mut html = String::from("<html><body>\n");
     let mut any = false;
+    let mut vecs: Vec<VecG> = Vec::new();
     for (n, (_, items, pw_)) in all.into_iter().enumerate() {
+        let (paths, items): (Vec<Item>, Vec<Item>) = items.into_iter().partition(|i| matches!(i, Item::Path { .. }));
         let (texts, imgs): (Vec<Item>, Vec<Item>) = items.into_iter().partition(|i| matches!(i, Item::Text(_)));
         let gl: Vec<Glyphs> = texts.into_iter().filter_map(|i| if let Item::Text(g) = i { Some(g) } else { None }).collect();
         let lines = lines_of(gl);
-        let mut imgs: Vec<Item> = imgs;
-        imgs.sort_by(|a, b| match (a, b) {
-            (Item::Image { y: ya, .. }, Item::Image { y: yb, .. }) => ya.total_cmp(yb),
-            _ => std::cmp::Ordering::Equal,
-        });
+        let segs = segments(&lines);
+        // Tabellenrahmen (Seite, y von oben): Linien darin sind schon Zellränder
+        let tboxes: Vec<(f64, f64, f64, f64)> = segs
+            .iter()
+            .filter_map(|s| if let Seg::Table(r) = s { Some(r) } else { None })
+            .map(|r| {
+                let x0 = r.iter().map(|&i| lines[i].x0).fold(f64::MAX, f64::min);
+                let x1 = r.iter().map(|&i| lines[i].x1).fold(0.0, f64::max);
+                let sz = lines[r[0]].size.max(6.0);
+                (x0, lines[r[0]].y - sz, x1, lines[*r.last().unwrap_or(&r[0])].y + sz * 0.5)
+            })
+            .collect();
+        let mut ins: Vec<(f64, Option<Item>, Option<usize>)> = Vec::new();
+        for i in imgs {
+            if let Item::Image { y, .. } = &i {
+                ins.push((*y, Some(i), None));
+            }
+        }
+        // Vektorzeichnung der Seite
+        let bbox = |pts: &[(f64, f64)]| -> (f64, f64, f64, f64) {
+            let (x0, x1) = pts.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+            let (y0, y1) = pts.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+            (x0, y0, x1, y1)
+        };
+        let mut kept: Vec<(Vec<(f64, f64)>, u32, f64)> = Vec::new();
+        for pt in paths {
+            if let Item::Path { pts, color, w } = pt {
+                let (x0, y0, x1, y1) = bbox(&pts);
+                if !(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite()) || (x1 - x0 < 1.5 && y1 - y0 < 1.5) {
+                    continue;
+                }
+                let rule = (x1 - x0).min(y1 - y0) < 3.0;
+                if rule && tboxes.iter().any(|t| x0 >= t.0 - 8.0 && x1 <= t.2 + 8.0 && y0 >= t.1 - 8.0 && y1 <= t.3 + 8.0) {
+                    continue;
+                }
+                kept.push((pts, color, w));
+            }
+        }
+        kept.truncate(4000);
+        if !kept.is_empty() {
+            let all_pts: Vec<(f64, f64)> = kept.iter().flat_map(|k| k.0.iter().copied()).collect();
+            let (x0, y0, x1, y1) = bbox(&all_pts);
+            let (bw, bh) = ((x1 - x0).max(1.0), (y1 - y0).max(1.0));
+            let strokes: Vec<crate::ownwrite::model::Stroke> = kept
+                .iter()
+                .map(|(pts, color, w)| crate::ownwrite::model::Stroke { color: *color, w: *w as f32, pts: pts.iter().flat_map(|p| [((p.0 - x0) / bw) as f32, ((p.1 - y0) / bh) as f32]).collect() })
+                .collect();
+            ins.push((y0, None, Some(vecs.len())));
+            vecs.push((bw, bh, strokes));
+        }
+        ins.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut img_i = 0;
         let mut first = true;
         let brk = |first: &mut bool| -> &'static str {
@@ -1574,18 +1983,36 @@ fn to_html(bytes: &[u8], pw: &str) -> Result<String, String> {
             }
             para.clear();
         };
-        for (li, l) in lines.iter().enumerate() {
-            // Bilder oberhalb dieser Zeile
-            while let Some(Item::Image { y, .. }) = imgs.get(img_i) {
-                if *y > l.y {
+        let ins_html = |e: &(f64, Option<Item>, Option<usize>), css: &str| -> String {
+            match e {
+                (_, Some(Item::Image { data, mime, w, h, .. }), _) => format!("<p style=\"{css}\"><img src=\"data:{mime};base64,{}\" style=\"width:{:.1}pt;height:{:.1}pt\"></p>\n", b64_enc(data), w, h),
+                (_, _, Some(i)) => format!("<p style=\"{css}\">{VEC_OPEN}{i}{VEC_CLOSE}</p>\n"),
+                _ => String::new(),
+            }
+        };
+        for (li, seg) in segs.iter().enumerate() {
+            let y0 = match seg {
+                Seg::Line(i) => lines[*i].y,
+                Seg::Table(r) => lines[r[0]].y,
+            };
+            // Bilder und Zeichnungen oberhalb dieser Zeile
+            while let Some(e) = ins.get(img_i) {
+                if e.0 > y0 {
                     break;
                 }
                 flush(&mut para, &mut html, &mut first);
-                if let Some(Item::Image { data, mime, w, h, .. }) = imgs.get(img_i) {
-                    html.push_str(&format!("<p style=\"{}\"><img src=\"data:{mime};base64,{}\" style=\"width:{:.1}pt;height:{:.1}pt\"></p>\n", brk(&mut first), b64_enc(data), w, h));
-                }
+                html.push_str(&ins_html(e, brk(&mut first)));
                 img_i += 1;
             }
+            let l = match seg {
+                Seg::Table(r) => {
+                    flush(&mut para, &mut html, &mut first);
+                    html.push_str(&table_html(&lines, r, brk(&mut first)));
+                    any = true;
+                    continue;
+                }
+                Seg::Line(i) => &lines[*i],
+            };
             let new_para = match para.last() {
                 None => false,
                 Some(p) => {
@@ -1601,8 +2028,8 @@ fn to_html(bytes: &[u8], pw: &str) -> Result<String, String> {
             any = true;
         }
         flush(&mut para, &mut html, &mut first);
-        while let Some(Item::Image { data, mime, w, h, .. }) = imgs.get(img_i) {
-            html.push_str(&format!("<p style=\"{}\"><img src=\"data:{mime};base64,{}\" style=\"width:{:.1}pt;height:{:.1}pt\"></p>\n", brk(&mut first), b64_enc(data), w, h));
+        while let Some(e) = ins.get(img_i) {
+            html.push_str(&ins_html(e, brk(&mut first)));
             img_i += 1;
             any = true;
         }
@@ -1611,7 +2038,7 @@ fn to_html(bytes: &[u8], pw: &str) -> Result<String, String> {
         return Err("Die PDF-Datei enthält keinen auslesbaren Text (vermutlich eingescannte Seiten oder Text als Grafik).".into());
     }
     html.push_str("</body></html>");
-    Ok(html)
+    Ok((html, vecs))
 }
 
 #[cfg(test)]
@@ -1645,6 +2072,86 @@ pub(crate) mod tests {
         }
         out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{x}\n%%EOF\n", objs.len() + 1).as_bytes());
         out
+    }
+
+    fn hex(b: &[u8]) -> String {
+        b.iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    /// PDF mit AES-256-Verschlüsselung (R5 oder R6), Inhalt „Geheimtext“.
+    fn pdf_aes256(r: u32, user: &str, owner: &str) -> Vec<u8> {
+        let fkey: Vec<u8> = (0..32u8).map(|i| i.wrapping_mul(7).wrapping_add(3)).collect();
+        let (vs, ks) = ([1u8, 2, 3, 4, 5, 6, 7, 8], [9u8, 8, 7, 6, 5, 4, 3, 2]);
+        let mut u = hash_r56(r, user.as_bytes(), &vs, &[]);
+        u.extend_from_slice(&vs);
+        u.extend_from_slice(&ks);
+        let ue = crypt::aes_cbc_encrypt(&hash_r56(r, user.as_bytes(), &ks, &[]), &[0; 16], &fkey).unwrap();
+        let (ovs, oks) = ([8u8, 7, 6, 5, 4, 3, 2, 1], [2u8, 3, 4, 5, 6, 7, 8, 9]);
+        let mut o = hash_r56(r, owner.as_bytes(), &ovs, &u);
+        o.extend_from_slice(&ovs);
+        o.extend_from_slice(&oks);
+        let oe = crypt::aes_cbc_encrypt(&hash_r56(r, owner.as_bytes(), &oks, &u), &[0; 16], &fkey).unwrap();
+        let content = b"BT /F1 12 Tf 50 700 Td (Geheimtext) Tj ET";
+        let iv = [0x11u8; 16];
+        let mut enc = iv.to_vec();
+        enc.extend(crypt::aes_cbc_encrypt(&fkey, &iv, &crypt::pad_pkcs7(content, 16)).unwrap());
+        let mut out = b"%PDF-1.7\n".to_vec();
+        out.extend_from_slice(b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n");
+        out.extend_from_slice(b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 800] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n");
+        out.extend_from_slice(b"4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n");
+        out.extend_from_slice(format!("5 0 obj << /Length {} >> stream\n", enc.len()).as_bytes());
+        out.extend_from_slice(&enc);
+        out.extend_from_slice(b"\nendstream endobj\n");
+        out.extend_from_slice(format!("6 0 obj << /Filter /Standard /V 5 /R {r} /Length 256 /P -4 /CF << /StdCF << /CFM /AESV3 /AuthEvent /DocOpen /Length 32 >> >> /StmF /StdCF /StrF /StdCF /U <{}> /O <{}> /UE <{}> /OE <{}> >> endobj\n", hex(&u), hex(&o), hex(&ue), hex(&oe)).as_bytes());
+        out.extend_from_slice(b"trailer << /Root 1 0 R /Encrypt 6 0 R /ID [<00112233445566778899aabbccddeeff> <00112233445566778899aabbccddeeff>] >>\n%%EOF");
+        out
+    }
+
+    #[test]
+    fn pdf_aes256_r5_und_r6() {
+        for r in [5u32, 6] {
+            let f = pdf_aes256(r, "nutzer", "chef");
+            assert_eq!(to_html(&f, "").unwrap_err(), super::super::encrypt::NEED_PASSWORD, "R{r} ohne Kennwort");
+            assert_eq!(to_html(&f, "falsch").unwrap_err(), super::super::encrypt::WRONG_PASSWORD, "R{r} falsch");
+            for pw in ["nutzer", "chef"] {
+                let (d, _) = import(&f, pw).unwrap_or_else(|e| panic!("R{r} {pw}: {e}"));
+                assert!(all_text(&d).contains("Geheimtext"), "R{r} {pw}: {}", all_text(&d));
+            }
+        }
+        let f = pdf_aes256(6, "", "chef");
+        assert!(all_text(&import(&f, "").unwrap().0).contains("Geheimtext"), "leeres Benutzerkennwort");
+    }
+
+    #[test]
+    fn pdf_tabelle_wird_erkannt() {
+        let mut c = String::from("BT /F1 11 Tf 72 760 Td (Ein einleitender Satz vor der Tabelle.) Tj ET\n");
+        for (i, (a, b, d)) in [("Name", "Alter", "Ort"), ("Anna", "30", "Bonn"), ("Bernd", "41", "Ulm")].iter().enumerate() {
+            let y = 700 - i * 16;
+            c.push_str(&format!("BT /F1 11 Tf 72 {y} Td ({a}) Tj ET BT /F1 11 Tf 220 {y} Td ({b}) Tj ET BT /F1 11 Tf 330 {y} Td ({d}) Tj ET\n"));
+        }
+        let f = simple_pdf(&[&c]);
+        let (d, _) = import(&f, "").unwrap();
+        let t = crate::ownwrite::io::text::fixtures::first_table(&d).expect("Tabelle");
+        assert_eq!(t.rows.len(), 3);
+        assert_eq!(t.rows[0].cells.len(), 3);
+        let txt = all_text(&d);
+        assert!(txt.contains("Bernd") && txt.contains("Ulm") && txt.contains("einleitender Satz"), "{txt}");
+        // Fließtext mit einer Lücke bleibt Text
+        let g = simple_pdf(&["BT /F1 11 Tf 72 700 Td (Nur eine Zeile) Tj ET BT /F1 11 Tf 300 700 Td (und noch eine) Tj ET"]);
+        assert!(crate::ownwrite::io::text::fixtures::first_table(&import(&g, "").unwrap().0).is_none());
+    }
+
+    #[test]
+    fn pdf_vektorgrafik_wird_zeichnung() {
+        let c = "BT /F1 11 Tf 72 780 Td (Text oben) Tj ET\n1 0 0 RG 2 w 100 500 m 200 600 l 300 500 l S\n0 0 1 rg 100 300 50 40 re f\n0 0 0 RG 100 100 m 150 150 200 150 250 100 c S";
+        let f = simple_pdf(&[c]);
+        let (d, _) = import(&f, "").unwrap();
+        let strokes: Vec<_> = d.frames.values().filter_map(|fr| if let crate::ownwrite::model::FrameKind::Drawing { strokes } = &fr.kind { Some(strokes.clone()) } else { None }).collect();
+        assert_eq!(strokes.len(), 1, "eine Zeichnung je Seite");
+        assert_eq!(strokes[0].len(), 3, "Linienzug, Rechteck, Kurve");
+        assert_eq!(strokes[0][0].color, 0xFFFF0000);
+        assert!(strokes[0].iter().all(|s| s.pts.iter().all(|v| (-0.001..=1.001).contains(v))));
+        assert!(all_text(&d).contains("Text oben"));
     }
 
     #[test]

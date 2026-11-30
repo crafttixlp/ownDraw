@@ -369,7 +369,7 @@ pub fn new_from_selection(doc: &mut Doc, kind: StyleKind, name: &str, pos: Pos) 
         }
         StyleKind::Frame => {
             let base = match doc.owner(pos.s) {
-                Owner::Frame(id) => doc.frames.get(&id).map(|f| FrameStyle { name: String::new(), anchor: f.anchor, wrap: f.wrap, halign: f.halign, valign: f.valign, margin: f.margin, borders: f.borders, bg: f.bg, user: true, x: f.x, y: f.y, parent: String::new(), own: 0, hidden: false }),
+                Owner::Frame(id) => doc.frames.get(&id).map(|f| FrameStyle { name: String::new(), anchor: f.anchor, wrap: f.wrap, halign: f.halign, valign: f.valign, margin: f.margin, borders: f.borders, bg: f.bg, user: true, x: f.x, y: f.y, parent: String::new(), own: 0, hidden: false, fill: f.fill.clone(), transparency: (100.0 - f.opacity as f32 / 2.55).round().clamp(0.0, 100.0) as u8, ..Default::default() }),
                 _ => None,
             };
             let base = base.or_else(|| doc.styles.frame_style("Rahmen").cloned()).unwrap_or_default();

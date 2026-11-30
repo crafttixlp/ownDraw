@@ -102,6 +102,7 @@ pub struct State {
 
 /// Meldet die Dokumentschriften bei egui an (einmal; wirksam ab dem nächsten Bild).
 pub fn ensure_fonts(ctx: &egui::Context) {
+    sync_user_fonts(ctx);
     let want = FontFamily::Name(FontKey::default().id().into());
     if ctx.fonts(|f| f.definitions().families.contains_key(&want)) {
         return;
@@ -113,6 +114,43 @@ pub fn ensure_fonts(ctx: &egui::Context) {
             vec![egui::epaint::text::InsertFontFamily { family: FontFamily::Name(k.id().into()), priority: egui::epaint::text::FontPriority::Highest }],
         ));
     }
+    // Ausweichschriften für Hebräisch und Arabisch direkt hinter jeder Dokumentschrift (passender Schnitt zuerst)
+    for s in owndraw_core::ownwrite::fonts::ScriptFont::all() {
+        let low = egui::epaint::text::FontPriority::Lowest;
+        let mut fams: Vec<_> = FontKey::all().into_iter().filter(|k| k.bold == s.bold()).map(|k| egui::epaint::text::InsertFontFamily { family: FontFamily::Name(k.id().into()), priority: low }).collect();
+        if !s.bold() {
+            // auch in Eingabefeldern der Oberfläche lesbar
+            fams.push(egui::epaint::text::InsertFontFamily { family: FontFamily::Proportional, priority: low });
+            fams.push(egui::epaint::text::InsertFontFamily { family: FontFamily::Monospace, priority: low });
+        }
+        ctx.add_font(egui::epaint::text::FontInsert::new(s.id(), egui::FontData::from_static(s.data()), fams));
+    }
+}
+
+/// Hängt die vom Benutzer geladenen Schriften (Extras ▸ Optionen ▸ Schriftarten) als letzte Ausweichschriften an jede
+/// Dokumentschrift an; läuft bei jeder Änderung der Liste neu (erst wenn die Dokumentschriften selbst angemeldet sind).
+fn sync_user_fonts(ctx: &egui::Context) {
+    let gen = owndraw_core::ownwrite::fonts::user_generation();
+    let id = egui::Id::new("w-userfont-gen");
+    if ctx.data(|d| d.get_temp::<u64>(id)).unwrap_or(1) == gen || !fonts_ready(ctx) {
+        return;
+    }
+    let mut defs = ctx.fonts(|f| f.definitions().clone());
+    defs.font_data.retain(|k, _| !k.starts_with("userfont-"));
+    for list in defs.families.values_mut() {
+        list.retain(|n| !n.starts_with("userfont-"));
+    }
+    for (i, (_, data)) in owndraw_core::ownwrite::fonts::user_fonts().into_iter().enumerate() {
+        let key = format!("userfont-{gen}-{i}");
+        defs.font_data.insert(key.clone(), std::sync::Arc::new(egui::FontData::from_static(data)));
+        for k in FontKey::all() {
+            if let Some(list) = defs.families.get_mut(&FontFamily::Name(k.id().into())) {
+                list.push(key.clone());
+            }
+        }
+    }
+    ctx.set_fonts(defs);
+    ctx.data_mut(|d| d.insert_temp(id, gen));
 }
 
 /// Sind alle Dokumentschriften schon bei egui bekannt (ab dem zweiten Bild)?
@@ -239,6 +277,7 @@ fn show_inner(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Shared
     forms::popup(w, &ctx, sh);
     let avail = ui.available_rect_before_wrap();
     forms::nav_bar(w, &ctx, sh, avail);
+    super::objekte::media_panel(w, &ctx, sh, avail);
     let narrow = super::narrow(&ctx);
     // Zwei-Finger-Spreizen / Strg+Mausrad: um den Zeiger zoomen
     let zd = ui.input(|i| i.zoom_delta());

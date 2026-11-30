@@ -197,8 +197,8 @@ pub fn para_card(ui: &mut Ui, card: usize, ed: &mut Ed<ParaProps>, names: &Names
                 });
             });
             widgets::group(ui, "Textrichtung", |ui| {
-                widgets::row(ui, "Textrichtung", |ui| fld!(ed, dir, TextDir::Inherit, |v| widgets::combo(ui, "pd-dir", &mut v, &[(TextDir::Inherit, "Einstellungen des übergeordneten Objekts verwenden"), (TextDir::Ltr, "Von links nach rechts"), (TextDir::Rtl, "Von rechts nach links")])));
-                widgets::hint(ui, "Von rechts nach links: für Hebräisch und Arabisch. Zahlen und lateinische Wörter behalten ihre Leserichtung; „Anfang“ und „Ende“ der Ausrichtung richten sich nach der Textrichtung.");
+                widgets::row(ui, "Textrichtung", |ui| fld!(ed, dir, TextDir::Inherit, |v| widgets::combo(ui, "pd-dir", &mut v, &[(TextDir::Inherit, "Einstellungen des übergeordneten Objekts verwenden"), (TextDir::Ltr, "Von links nach rechts"), (TextDir::Rtl, "Von rechts nach links"), (TextDir::Ttb, "Oben nach unten")])));
+                widgets::hint(ui, "Oben nach unten: senkrechter Text, die Spalten laufen von rechts nach links; im Haupttext stehen die Zeilen um 90° gedreht. Von rechts nach links: für Hebräisch und Arabisch. Zahlen und lateinische Wörter behalten ihre Leserichtung; „Anfang“ und „Ende“ der Ausrichtung richten sich nach der Textrichtung.");
             });
             widgets::group(ui, "Eigenschaften", |ui| {
                 flag!(ui, ed, snap_grid, "Am Textgitter ausrichten (falls aktiviert)");

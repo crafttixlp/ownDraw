@@ -148,6 +148,8 @@ pub(super) fn sty_of(doc: &Doc, cx: &Cx, f: &CharFmt, a: &Attr, dark: bool, fiel
         over_color: if f.overline_color != 0 { f.overline_color } else { line_color },
         rot: if matches!(f.rotate, 90 | 270) { f.rotate } else { 0 },
         fit: f.rotate_fit,
+        two: if f.two_lines { 1 + f.two_brackets.min(4) } else { 0 },
+        feat: u8::from(f.feat_liga) | (u8::from(f.feat_frac) << 1) | (u8::from(f.feat_tabular) << 2),
     };
     Sty {
         font,
@@ -406,6 +408,7 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
                                 ControlKind::Scroll => 120.0,
                                 ControlKind::Group | ControlKind::Rich => 200.0,
                                 ControlKind::File => 150.0,
+                                ControlKind::Table => 270.0,
                                 ControlKind::Image => 80.0,
                                 _ => 100.0,
                             }
@@ -417,6 +420,7 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
                             match ctl.kind {
                                 ControlKind::Group => 56.0,
                                 ControlKind::Rich => 48.0,
+                                ControlKind::Table => super::super::forms::table_height(ctl),
                                 ControlKind::Image | ControlKind::ImageButton => 48.0,
                                 _ => 0.0,
                             }
@@ -481,6 +485,60 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
         }
     }
     let n = atoms.len();
+    // Merkmale: Tabellenziffern, Ligaturen (fi, fl) und Brüche (1/2, 1/4, 3/4) aus vorhandenen Zeichen der Schrift
+    if stys.iter().any(|s| s.fx.feat != 0) {
+        for i in 0..n {
+            if atoms[i].k != K::Text || atoms[i].alt.is_some() {
+                continue;
+            }
+            let st = atoms[i].st;
+            let feat = stys[st as usize].fx.feat;
+            if feat == 0 {
+                continue;
+            }
+            let plain = |a: &Atom| a.k == K::Text && a.alt.is_none() && a.st == st;
+            let sty = &stys[st as usize];
+            if feat & 4 != 0 && atoms[i].ch.is_ascii_digit() {
+                let widest = ('0'..='9').map(|d| sty.adv(d)).fold(0.0f32, f32::max);
+                atoms[i].w = widest;
+            }
+            if feat & 1 != 0 && atoms[i].ch == 'f' && i + 1 < n && plain(&atoms[i + 1]) {
+                let lig = match atoms[i + 1].ch {
+                    'i' => '\u{FB01}',
+                    'l' => '\u{FB02}',
+                    _ => continue,
+                };
+                let w = sty.adv(lig);
+                if w > 0.0 {
+                    atoms[i].ch = lig;
+                    atoms[i].w = w;
+                    let next = atoms[i + 1].ch;
+                    atoms[i + 1] = Atom::new(K::Zero, next, 0.0, st);
+                }
+            }
+            if feat & 2 != 0 && matches!(atoms[i].ch, '1' | '3') && i + 2 < n && plain(&atoms[i + 1]) && plain(&atoms[i + 2]) && atoms[i + 1].ch == '/' {
+                let before_ok = i == 0 || !atoms[i - 1].ch.is_alphanumeric();
+                let after_ok = i + 3 >= n || !atoms[i + 3].ch.is_alphanumeric();
+                let frac = match (atoms[i].ch, atoms[i + 2].ch) {
+                    ('1', '2') => Some('\u{BD}'),
+                    ('1', '4') => Some('\u{BC}'),
+                    ('3', '4') => Some('\u{BE}'),
+                    _ => None,
+                };
+                if let (true, true, Some(fc)) = (before_ok, after_ok, frac) {
+                    let w = sty.adv(fc);
+                    if w > 0.0 {
+                        atoms[i].ch = fc;
+                        atoms[i].w = w;
+                        for k in 1..=2 {
+                            let ch = atoms[i + k].ch;
+                            atoms[i + k] = Atom::new(K::Zero, ch, 0.0, st);
+                        }
+                    }
+                }
+            }
+        }
+    }
     // Gedrehter Text: jedes Wort belegt die Breite der Schrifthöhe, seine Länge steht senkrecht (und macht die Zeile
     // ggf. höher); die übrigen Zeichen des Worts haben keine Breite.
     {
@@ -508,6 +566,53 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
             } else {
                 i += 1;
             }
+        }
+    }
+    // Zweizeilig: bis zu 24 Zeichen mit gleichem Aussehen werden zu einem Kasten mit zwei Zeilen in halber Größe
+    {
+        let mut i = 0;
+        while i < n {
+            let text_like = |a: &Atom| matches!(a.k, K::Text | K::Space | K::Nbsp);
+            let two = if text_like(&atoms[i]) { stys[atoms[i].st as usize].fx.two } else { 0 };
+            if two == 0 {
+                i += 1;
+                continue;
+            }
+            let st0 = atoms[i].st;
+            let mut j = i;
+            let mut text = String::new();
+            while j < n && j - i < 24 && text_like(&atoms[j]) && atoms[j].st == st0 {
+                match &atoms[j].alt {
+                    Some(t) => text.push_str(t),
+                    None => text.push(atoms[j].ch),
+                }
+                j += 1;
+            }
+            let full = stys[st0 as usize].clone();
+            let chars: Vec<char> = text.chars().collect();
+            let k = chars.len().div_ceil(2);
+            let (top, bot): (String, String) = (chars[..k].iter().collect(), chars[k..].iter().collect());
+            let half = full.size * 0.5;
+            let (ha, hd) = fonts::metrics(full.font, half);
+            let up = Sty { size: half, asc: full.asc, desc: 0.0, dy: full.dy - (full.asc - ha) + full.asc * 0.02 - (ha + hd) * 0.5 + ha * 0.1, ..full.clone() };
+            let down = Sty { size: half, asc: ha, desc: full.desc, dy: full.dy + hd * 0.2, ..full.clone() };
+            let (open, close) = match two - 1 {
+                1 => ("(", ")"),
+                2 => ("[", "]"),
+                3 => ("<", ">"),
+                4 => ("{", "}"),
+                _ => ("", ""),
+            };
+            let (ow, cw) = (full.width(open), full.width(close));
+            let (iu, id, ifull) = (intern(&mut stys, up), intern(&mut stys, down), st0);
+            let inner = stys[iu as usize].width(&top).max(stys[id as usize].width(&bot)).max(1.0);
+            let alt = format!("\u{1}{id}\u{2}{top}\u{2}{bot}\u{2}{ifull}\u{2}{open}\u{2}{close}");
+            let first = atoms[i].ch;
+            atoms[i] = Atom { alt: Some(alt.into_boxed_str()), ..Atom::new(K::Field, first, ow + inner + cw, iu) };
+            for a in atoms[i + 1..j].iter_mut() {
+                *a = Atom::new(K::Zero, a.ch, 0.0, st0);
+            }
+            i = j;
         }
     }
     // Umbruch nach Bindestrich (nur vor einem Buchstaben)
@@ -573,7 +678,9 @@ pub(super) fn prepare(doc: &Doc, cx: &Cx, nums: &Numbers, p: &Para, s: u32, b: u
     for i in drop_n..n.saturating_sub(1) {
         if atoms[i].k == K::Text && atoms[i + 1].k == K::Text && atoms[i].st == atoms[i + 1].st {
             let sty = &stys[atoms[i].st as usize];
-            if sty.kern {
+            // Tabellenziffern: zwischen Ziffern keine Unterschneidung (alle Ziffern bleiben gleich breit)
+            let tab_digits = sty.fx.feat & 4 != 0 && atoms[i].last_char().is_ascii_digit() && atoms[i + 1].first_char().is_ascii_digit();
+            if sty.kern && !tab_digits {
                 let kw = sty.kern_w(atoms[i].last_char(), atoms[i + 1].first_char());
                 atoms[i].w = (atoms[i].w + kw).max(0.0);
             }
@@ -1173,13 +1280,29 @@ pub(super) fn line(pr: &Prep, g: &Geo, start: usize, li: usize, bounds: (f32, f3
                     let mut it = rest.split('\u{2}');
                     let down: u16 = it.next().and_then(|v| v.parse().ok()).unwrap_or(a.st);
                     let (top, bot) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
+                    // Zweizeilig als Zeichenformat: Vollformat und Klammern folgen
+                    let full: Option<u16> = it.next().and_then(|v| v.parse().ok());
+                    let (open, close) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
                     let (su, sd) = (pr.sty(a.st), pr.sty(down));
                     let (wt, wb) = (su.width(top), sd.width(bot));
+                    let (ow, cw) = match full {
+                        Some(f) => (pr.sty(f).width(open), pr.sty(f).width(close)),
+                        None => (0.0, 0.0),
+                    };
+                    let (bx, bw) = (x + ow, (w - ow - cw).max(0.0));
                     if !top.is_empty() {
-                        segs.push(su.seg(x + (w - wt) / 2.0, wt, top.to_string(), i, 1));
+                        segs.push(su.seg(bx + (bw - wt) / 2.0, wt, top.to_string(), i, 1));
                     }
                     if !bot.is_empty() {
-                        segs.push(sd.seg(x + (w - wb) / 2.0, wb, bot.to_string(), i, 0));
+                        segs.push(sd.seg(bx + (bw - wb) / 2.0, wb, bot.to_string(), i, 0));
+                    }
+                    if let Some(f) = full {
+                        if !open.is_empty() {
+                            segs.push(pr.sty(f).seg(x, ow, open.to_string(), i, 0));
+                        }
+                        if !close.is_empty() {
+                            segs.push(pr.sty(f).seg(x + w - cw, cw, close.to_string(), i, 0));
+                        }
                     }
                 } else if let Some(t) = &a.alt {
                     if !t.is_empty() {

@@ -337,6 +337,13 @@ fn card_page(ui: &mut Ui, p: &mut PageProps, paras: &[String]) {
                 std::mem::swap(&mut p.w, &mut p.h);
             }
         });
+        widgets::row(ui, "Papierschacht", |ui| {
+            let mut items: Vec<String> = vec![String::new(), "Schacht 1".into(), "Schacht 2".into(), "Schacht 3".into(), "Manueller Einzug".into()];
+            if !items.contains(&p.tray) {
+                items.push(p.tray.clone());
+            }
+            widgets::combo_str(ui, "pg-tray", &mut p.tray, &items, 150.0)
+        });
     });
     widgets::group(ui, "Ränder", |ui| {
         widgets::row(ui, "Links", |ui| widgets::len(ui, &mut p.ml, 0.0..=1000.0));

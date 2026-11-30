@@ -255,7 +255,8 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
         EditCite => matches!(w.inline_near(), Some((_, Inline::Field(Field::Cite { .. })))),
         EditNote | GotoNoteAnchor => w.cur_note().is_some(),
         EditIndexMark => matches!(w.inline_near(), Some((_, Inline::IndexMark { .. }))),
-        ControlProps => matches!(w.inline_near(), Some((_, Inline::Control(_)))),
+        ControlProps | ControlWizard => matches!(w.inline_near(), Some((_, Inline::Control(_)))) || w.cur.o > 0 && w.d.para(Pos::new(w.cur.s, w.cur.b, w.cur.o - 1)).is_some_and(|p| matches!(p.inline_at(w.cur.o - 1), Some(Inline::Control(_)))),
+        FormRecords => w.d.merge.as_ref().is_some_and(|m| !m.rows.is_empty()) || w.form_rec.is_some(),
         CommentReply | CommentDone | CommentDelete => w.cur_comment().is_some(),
         CommentDeleteAll | CommentsDoneAll | CommentsDeleteBy => !w.d.comments.is_empty(),
         RevComment => !w.d.revs.is_empty(),
@@ -335,6 +336,7 @@ pub fn checked(w: &Writer, c: Cmd) -> bool {
         Protect => !w.d.set.protect.is_empty(),
         NumRecognize => w.d.set.num_recognize,
         FormDesign => v.design,
+        FormRecords => w.form_rec.is_some(),
         FormulaBar => w.formula_bar.is_some(),
         CellDir(n) => w.table_ctx().and_then(|t| w.d.table(t.0, t.1).and_then(|tb| tb.cell(t.2, t.3))).is_some_and(|cl| cl.p.rot == n),
         Bold | Italic | Underline | UnderlineDouble | Strike | Overline | Sup | Sub | Shadow | Outline | SmallCaps | AlignLeft | AlignCenter | AlignRight | AlignJustify | LineSpacing(_) | Bullets | Numbers | Hyphenation | ParaStyle(_) | CharStyle(_) | ListStyle(_) => {
@@ -1067,10 +1069,22 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
                     ctl.w = 220.0;
                     ctl.h = 56.0;
                 }
+                ControlKind::Table => {
+                    ctl.items = vec!["Spalte 1".to_string(), "Spalte 2".into(), "Spalte 3".into()];
+                    ctl.value = "\t\t\n\t\t\n\t\t".into();
+                    ctl.w = 270.0;
+                    ctl.h = 74.0;
+                }
                 ControlKind::Text => ctl.w = 120.0,
             }
-            ctl.init = ctl.value.clone();
+            ctl.init = if k == ControlKind::Table { String::new() } else { ctl.value.clone() };
             w.insert_inline(Inline::Control(ctl), now);
+            // Assistent: Einträge, Vorgabe, Name
+            if matches!(k, ControlKind::List | ControlKind::Combo | ControlKind::Group | ControlKind::Table) && !w.read_only() {
+                if let Some(d) = dialogs::open(ControlWizard, w, sh) {
+                    w.dlg = Some(d);
+                }
+            }
         }
 
         // ---- Objekte ----
@@ -1274,6 +1288,17 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
         FormDesign => {
             w.view.design = !w.view.design;
             sh.toast(if w.view.design { "Entwurfsmodus: Steuerelemente auswählen und bearbeiten (Doppelklick öffnet die Eigenschaften)." } else { "Ausfüllmodus: Steuerelemente lassen sich bedienen." });
+            return true;
+        }
+        FormRecords => {
+            if w.form_rec.is_some() {
+                w.form_rec = None;
+            } else if w.d.merge.as_ref().is_some_and(|m| !m.rows.is_empty()) {
+                w.form_rec = Some(0);
+                super::canvas::forms::goto_record(w, 0, now);
+            } else {
+                sh.toast("Es gibt noch keine Datenquelle. Lege sie unter „Seriendruck ▸ Datenquelle“ an.");
+            }
             return true;
         }
         FormReset => {

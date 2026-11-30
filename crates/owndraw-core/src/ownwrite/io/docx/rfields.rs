@@ -237,7 +237,7 @@ impl<'a> R<'a> {
                     return fld(Field::GetVar { name: bm, fmt: String::new() });
                 }
                 let show = if cmd == "PAGEREF" {
-                    RefShow::Page
+                    if f.switch("\\#") { RefShow::Page } else { RefShow::PageStyle }
                 } else if cmd == "NOTEREF" || f.switch("\\r") {
                     RefShow::Number
                 } else if f.switch("\\n") {

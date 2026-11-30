@@ -438,6 +438,8 @@ pub enum Cmd {
     DeckData,
     DataSwap,
     AddressImport,
+    ControlWizard,
+    FormRecords,
 }
 
 /// Art der Elemente für „Vorherige/Nächste …“ (Navigationsleiste).
@@ -1191,6 +1193,9 @@ pub const CMDS: &[Info] = &[
     c(Cmd::DataSwap, "Datenbank austauschen…", "Datenbank austauschen", "", Icon::None, f::OFFICE_MAIL, "datenquelle wechseln feldzuordnung seriendruck"),
     c(Cmd::AddressImport, "Adressbuch importieren…", "Adressbuch importieren", "", Icon::None, f::OFFICE_MAIL, "vcard vcf csv kontakte datenquelle"),
     c(Cmd::ParaStyle("Überschrift 5"), "Überschrift 5", "Überschrift 5", "Strg+5", Icon::None, "", "heading"),
+    c(Cmd::ControlWizard, "Steuerelement-Assistent…", "Steuerelement-Assistent", "", Icon::None, f::OFFICE_MAIL, "einträge vorgabe name listenfeld kombinationsfeld gruppierung tabelle spalten"),
+    c(Cmd::FormRecords, "Datensatz-Navigationsleiste", "Datensatz-Navigationsleiste", "", Icon::None, f::OFFICE_MAIL, "seriendruck daten datensatz vor zurück formular"),
+    c(Cmd::Control(ControlKind::Table), "Tabellen-Steuerelement", "Tabellen-Steuerelement", "", Icon::None, f::OFFICE_MAIL, "raster spalten zeilen ausfüllen"),
 ];
 
 /// Eintrag im Menübaum.
@@ -1816,15 +1821,18 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::Control(ControlKind::Image)),
             M::C(Cmd::Control(ControlKind::File)),
             M::C(Cmd::Control(ControlKind::Rich)),
+            M::C(Cmd::Control(ControlKind::Table)),
         ]),
         M::Sep,
         M::C(Cmd::ControlProps),
+        M::C(Cmd::ControlWizard),
         M::C(Cmd::FieldInput),
         M::C(Cmd::FieldPlaceholder),
         M::Sep,
         M::C(Cmd::FormDesign),
         M::C(Cmd::FormNavigator),
         M::C(Cmd::FormTabOrder),
+        M::C(Cmd::FormRecords),
         M::C(Cmd::FormReset),
         M::C(Cmd::FormProps),
     ]),

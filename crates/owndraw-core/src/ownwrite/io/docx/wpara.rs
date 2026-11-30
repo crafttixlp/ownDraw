@@ -621,7 +621,7 @@ impl W<'_> {
             Field::Stat(_) => "1".into(),
             Field::Chapter { .. } => String::new(),
             Field::Ref { target, show } => match (target, show) {
-                (_, RefShow::Page) => "1".into(),
+                (_, RefShow::Page | RefShow::PageStyle) => "1".into(),
                 (RefTarget::Bookmark(n), _) => self.bm_text.get(n).cloned().unwrap_or_default(),
                 (RefTarget::Para(i), _) => self.para_text.get(i).cloned().unwrap_or_default(),
                 (RefTarget::Note(_), _) => "1".into(),
@@ -701,7 +701,8 @@ impl W<'_> {
                     RefTarget::Note(i) => format!("_RefN{i}"),
                 };
                 let instr = match (target, show) {
-                    (_, RefShow::Page) => format!("PAGEREF {bm} \\h"),
+                    (_, RefShow::Page) => format!("PAGEREF {bm} \\h \\# \"0\""),
+                    (_, RefShow::PageStyle) => format!("PAGEREF {bm} \\h"),
                     (RefTarget::Note(_), _) => format!("NOTEREF {bm} \\h"),
                     (_, RefShow::Number) => format!("REF {bm} \\r \\h"),
                     (_, RefShow::NumberNoContext) => format!("REF {bm} \\n \\h"),

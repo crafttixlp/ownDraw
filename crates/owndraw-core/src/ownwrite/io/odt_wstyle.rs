@@ -261,6 +261,32 @@ pub fn char_attrs(c: &CharProps, f: &mut Fonts) -> String {
             o.push_str(&a("style:text-rotation-scale", if fit { "line-height" } else { "fixed" }));
         }
     }
+    if c.feat_liga.is_some() || c.feat_frac.is_some() || c.feat_tabular.is_some() {
+        // Erweiterung: „Merkmale…“ (liga = Ligaturen, frac = Brüche, tnum = Tabellenziffern)
+        let mut f: Vec<&str> = Vec::new();
+        for (v, n) in [(c.feat_liga, "liga"), (c.feat_frac, "frac"), (c.feat_tabular, "tnum")] {
+            if v == Some(true) {
+                f.push(n);
+            }
+        }
+        o.push_str(&a("od:font-features", &f.join(",")));
+    }
+    if let Some(tl) = c.two_lines {
+        o.push_str(&a("style:text-combine", if tl { "lines" } else { "none" }));
+        if tl {
+            let (s, e) = match c.two_brackets.unwrap_or(0) {
+                1 => ("(", ")"),
+                2 => ("[", "]"),
+                3 => ("<", ">"),
+                4 => ("{", "}"),
+                _ => ("", ""),
+            };
+            if !s.is_empty() {
+                o.push_str(&a("style:text-combine-start-char", s));
+                o.push_str(&a("style:text-combine-end-char", e));
+            }
+        }
+    }
     if let Some(b) = &c.char_border {
         o.push_str(&a("fo:border", &border_str(b)));
         if let Some(p) = c.char_border_pad {
@@ -615,6 +641,9 @@ pub fn page_layout_xml(name: &str, p: &PageProps) -> String {
     at.push_str(&a("fo:page-height", &cm(p.h)));
     at.push_str(&a("style:num-format", num_format(&p.num).max("1")));
     at.push_str(&a("style:print-orientation", if p.landscape() { "landscape" } else { "portrait" }));
+    if !p.tray.is_empty() {
+        at.push_str(&a("style:paper-tray-name", &p.tray));
+    }
     at.push_str(&a("fo:margin-top", &cm(p.mt)));
     at.push_str(&a("fo:margin-bottom", &cm(p.mb)));
     at.push_str(&a("fo:margin-left", &cm(p.ml)));

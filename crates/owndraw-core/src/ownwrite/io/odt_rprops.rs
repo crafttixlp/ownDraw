@@ -273,6 +273,25 @@ pub fn char_props(n: N, fonts: &HashMap<String, String>) -> CharProps {
             c.rotate_fit = Some(s == "line-height");
         }
     }
+    if let Some(f) = at(n, "font-features") {
+        let on = |k: &str| f.split(',').any(|x| x.trim() == k);
+        c.feat_liga = Some(on("liga"));
+        c.feat_frac = Some(on("frac"));
+        c.feat_tabular = Some(on("tnum"));
+    }
+    if let Some(tc) = at(n, "text-combine") {
+        let on = tc == "lines";
+        c.two_lines = Some(on);
+        if on {
+            c.two_brackets = Some(match at(n, "text-combine-start-char") {
+                Some("(") => 1,
+                Some("[") => 2,
+                Some("<") => 3,
+                Some("{") => 4,
+                _ => 0,
+            });
+        }
+    }
     if let Some(b) = at(n, "border").and_then(border) {
         if b.visible() {
             c.char_border = Some(b);

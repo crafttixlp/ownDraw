@@ -25,6 +25,8 @@ pub struct FieldCx<'a> {
     pub pages: u32,
     /// Formatierte Seitennummer eines Verweisziels (aus dem vorigen Satzdurchlauf; `None` = noch unbekannt).
     pub page_of: &'a dyn Fn(&RefTarget) -> Option<String>,
+    /// Einfache Seitenzahl (ohne Zahlenformat der Seitenvorlage) der Seite eines Ziels.
+    pub page_no_of: &'a dyn Fn(&RefTarget) -> Option<String>,
 }
 
 // ---------------------------------------------------------------- Datum und Zeit
@@ -226,7 +228,7 @@ fn inline_text(doc: &Doc, nums: &Numbers, cx: &Cx, pos: Pos, inl: &Inline) -> St
             Field::PageNumber { .. } | Field::PageCount | Field::Stat(Stat::Pages) => "?".into(),
             _ => {
                 let no_page = |_t: &RefTarget| None::<String>;
-                field_text(f, &FieldCx { doc, nums, cx, pos, page: 0, page_label: "?", pages: 0, page_of: &no_page })
+                field_text(f, &FieldCx { doc, nums, cx, pos, page: 0, page_label: "?", pages: 0, page_of: &no_page, page_no_of: &no_page })
             }
         },
         Inline::Note(id) => nums.note(*id),
@@ -541,6 +543,9 @@ fn bookmark_text(fx: &FieldCx, name: &str, pos: Pos) -> String {
 fn ref_text(t: &RefTarget, show: RefShow, fx: &FieldCx) -> String {
     let doc = fx.doc;
     if show == RefShow::Page {
+        return (fx.page_no_of)(t).unwrap_or_else(|| "?".into());
+    }
+    if show == RefShow::PageStyle {
         return (fx.page_of)(t).unwrap_or_else(|| "?".into());
     }
     let pos = match t {
@@ -743,7 +748,28 @@ mod tests {
         let nums = Numbers::new(d);
         let Some(Inline::Field(f)) = d.para(pos).and_then(|p| p.inline_at(pos.o)) else { panic!("kein Feld") };
         let po = |t: &RefTarget| if matches!(t, RefTarget::Para(9999)) { None } else { Some("7".to_string()) };
-        field_text(f, &FieldCx { doc: d, nums: &nums, cx, pos, page: 3, page_label: "iii", pages: 9, page_of: &po })
+        let pn = |t: &RefTarget| if matches!(t, RefTarget::Para(9999)) { None } else { Some("7".to_string()) };
+        field_text(f, &FieldCx { doc: d, nums: &nums, cx, pos, page: 3, page_label: "iii", pages: 9, page_of: &po, page_no_of: &pn })
+    }
+
+    impl<'a> FieldCx<'a> {
+        fn pipe_text(self, show: RefShow) -> String {
+            ref_text(&RefTarget::Para(1), show, &self)
+        }
+    }
+
+    #[test]
+    fn querverweis_seite_wie_seitenvorlage() {
+        let mut d = Doc::new();
+        d.stories.insert(BODY, Story::from_paras(vec![Para::with_text("Standard", "x")]));
+        d.story_mut(BODY).para_mut(0).unwrap().insert_inline(0, Inline::Field(Field::Ref { target: RefTarget::Para(1), show: RefShow::PageStyle }), &Attr::default());
+        let nums = Numbers::new(&d);
+        let cx = cxt();
+        let lab = |_t: &RefTarget| Some("iv".to_string());
+        let num = |_t: &RefTarget| Some("4".to_string());
+        let fx = |show: RefShow| FieldCx { doc: &d, nums: &nums, cx: &cx, pos: Pos::new(BODY, 0, 0), page: 1, page_label: "1", pages: 5, page_of: &lab, page_no_of: &num }.pipe_text(show);
+        assert_eq!(fx(RefShow::PageStyle), "iv");
+        assert_eq!(fx(RefShow::Page), "4");
     }
 
     fn doc_with(paras: Vec<Para>) -> Doc {

@@ -89,6 +89,8 @@ pub enum RefShow {
     NumberNoContext,
     /// Nummer mit allen übergeordneten Ebenen („2.1.3“).
     NumberFull,
+    /// Seitenzahl im Zahlenformat der Seitenvorlage des Ziels („iv“, „12“); [`RefShow::Page`] zeigt die einfache Zahl.
+    PageStyle,
 }
 
 /// Ziel eines Querverweises.
@@ -302,11 +304,13 @@ pub enum ControlKind {
     File,
     /// Rich-Text-Inhaltssteuerelement (mehrzeilig).
     Rich,
+    /// Tabellen-Steuerelement: Raster aus Spalten ([`Control::items`] = Spaltentitel), Zeilen als Tabulator-Text in `value`.
+    Table,
 }
 
 impl ControlKind {
     /// Alle Arten mit deutscher Bezeichnung.
-    pub const ALLE: [(ControlKind, &'static str); 20] = [
+    pub const ALLE: [(ControlKind, &'static str); 21] = [
         (ControlKind::Text, "Textfeld"),
         (ControlKind::Check, "Markierfeld"),
         (ControlKind::Radio, "Optionsfeld"),
@@ -327,6 +331,7 @@ impl ControlKind {
         (ControlKind::Image, "Bild-Steuerelement"),
         (ControlKind::File, "Dateiauswahl"),
         (ControlKind::Rich, "Rich-Text-Inhaltssteuerelement"),
+        (ControlKind::Table, "Tabellen-Steuerelement"),
     ];
 
     /// Bezeichnung der Art.
@@ -369,6 +374,10 @@ pub struct FormSettings {
     pub mail: String,
     /// Datenformat beim Exportieren/Absenden: 0 CSV, 1 JSON.
     pub fmt: u8,
+    /// Dokument im Entwurfsmodus öffnen (Steuerelemente auswählen statt ausfüllen).
+    pub open_design: bool,
+    /// Beim Öffnen springt die Schreibmarke automatisch zum ersten Steuerelement (Aktivierungsreihenfolge).
+    pub auto_focus: bool,
 }
 
 /// Formular-Steuerelement im Text.
@@ -416,6 +425,8 @@ pub struct Control {
     pub img: String,
     /// Vorgabewert (für „Formular zurücksetzen“).
     pub init: String,
+    /// Rich-Text-Inhaltssteuerelement: formatierter Inhalt mit Marken (siehe `richtext`); `value` hält den Text ohne Marken.
+    pub rich: String,
 }
 
 /// Eingebettetes Element; steht im Text als ein Zeichen [`OBJ`].
@@ -1281,6 +1292,10 @@ pub struct Frame {
     /// Eigene Kontur als Polygon (x, y abwechselnd, relativ zur Rahmengröße 0..1); leer = automatisch.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub contour_pts: Vec<f32>,
+    /// Verknüpfte Rahmenvorlage (leer = keine). Die Werte der Vorlage stehen schon im Rahmen; ändert man die Vorlage,
+    /// folgen die Rahmen, die noch den bisherigen Wert haben (siehe [`super::frames::propagate_styles`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub style: String,
 }
 
 /// Linienart einer Form.
@@ -1370,6 +1385,7 @@ impl Default for Frame {
             contour: false,
             contour_outside: false,
             contour_pts: Vec::new(),
+            style: String::new(),
         }
     }
 }
@@ -1465,11 +1481,22 @@ pub struct IndexDef {
     /// „E#“ Kapitelnummer, „E“ Eintragstext, „T“ Tabulator (optional mit Füllzeichen: „T.“, „T-“, „T_“, „T “),
     /// „#“ Seitenzahl, „LS“/„LE“ Hyperlink Anfang/Ende, sonstiger Text in Anführungszeichen. Leer = Standard.
     pub structure: Vec<String>,
+    /// Absatzvorlage der Einträge je Ebene (Index 0 = Ebene 1; leer oder fehlend = Standard „Inhaltsverzeichnis N“ usw.).
+    /// Reiter „Vorlagen“ des Verzeichnisdialogs.
+    pub level_styles: Vec<String>,
+    /// Stichwortverzeichnis: gleiche Einträge nicht zu einer Zeile mit Seitenliste zusammenfassen (je Marke eine Zeile).
+    pub no_merge: bool,
+    /// Stichwortverzeichnis: aufeinanderfolgende Seiten als „5 f.“ (zwei) bzw. „5 ff.“ (mehr) schreiben.
+    pub pages_ff: bool,
+    /// Stichwortverzeichnis: Schreibweise der Einträge (0 wie eingegeben, 1 Anfangsbuchstabe groß, 2 alles klein).
+    pub key_case: u8,
+    /// Stichwortverzeichnis: Schlüssel (1./2. Schlüssel) als eigene Einträge mit den Seiten aller Marken darunter.
+    pub keys_as_entries: bool,
 }
 
 impl Default for IndexDef {
     fn default() -> Self {
-        IndexDef { kind: IndexKind::Toc, title: "Inhaltsverzeichnis".into(), levels: 10, from_outline: true, from_marks: true, from_styles: Vec::new(), cat: String::new(), page_numbers: true, leader: '.', links: true, protect: true, name: String::new(), objects: [true; 3], case_sensitive: false, main_bold: true, concordance: String::new(), concordance_name: String::new(), structure: Vec::new() }
+        IndexDef { kind: IndexKind::Toc, title: "Inhaltsverzeichnis".into(), levels: 10, from_outline: true, from_marks: true, from_styles: Vec::new(), cat: String::new(), page_numbers: true, leader: '.', links: true, protect: true, name: String::new(), objects: [true; 3], case_sensitive: false, main_bold: true, concordance: String::new(), concordance_name: String::new(), structure: Vec::new(), level_styles: Vec::new(), no_merge: false, pages_ff: false, key_case: 0, keys_as_entries: false }
     }
 }
 
@@ -1590,6 +1617,9 @@ pub struct MergeData {
     pub name: String,
     pub head: Vec<String>,
     pub rows: Vec<Vec<String>>,
+    /// Vom Serienbrief ausgeschlossene Datensätze (Nummern ab 0 in `rows`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skip: Vec<usize>,
 }
 
 /// Dokumenteigenschaften (Datei ▸ Eigenschaften).
@@ -1631,6 +1661,10 @@ pub struct BookmarkProps {
     pub hidden: bool,
     /// Bedingung; leer = `hidden` gilt.
     pub cond: String,
+    /// Kennwort-Hash (leer = ohne Kennwort; gleiches Verfahren wie beim Bereichsschutz): Die Textmarke lässt sich nur mit
+    /// Kennwort löschen, umbenennen oder in den Eigenschaften ändern.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub password: String,
 }
 
 /// Nummernkreis-Einstellung einer Beschriftungskategorie: Zählweise, Kapitelnummer davor (Ebene 0 = keine) und Trenner.

@@ -352,6 +352,7 @@ fn build(w: &mut Writer, st: &mut State) {
             };
             let sub = match show {
                 RefShow::Page => "Seite",
+                RefShow::PageStyle => "Seite (wie Seitenvorlage)",
                 RefShow::Number => "Nummer",
                 RefShow::Text => "Text",
                 RefShow::Label => "Kategorie",
@@ -1075,7 +1076,9 @@ fn run(w: &mut Writer, st: &mut State, sh: &mut Shared, ctx: &egui::Context, a: 
                     });
                 }
                 Kind::Bookmark(old) => {
-                    if new != old && !w.apply(now, |d| notes::rename_bookmark(d, &old, &new)) {
+                    if notes::bookmark_locked(&w.d, &old) {
+                        sh.toast("Die Textmarke ist durch ein Kennwort geschützt (Einfügen ▸ Textmarke).");
+                    } else if new != old && !w.apply(now, |d| notes::rename_bookmark(d, &old, &new)) {
                         sh.toast("Der Name ist ungültig oder schon vergeben.");
                     }
                 }
@@ -1138,7 +1141,11 @@ fn run(w: &mut Writer, st: &mut State, sh: &mut Shared, ctx: &egui::Context, a: 
                     w.apply(now, |d| frames::remove_frame(d, id))
                 }
                 Kind::Bookmark(n) => {
-                    w.apply(now, |d| notes::remove_bookmark(d, &n));
+                    if notes::bookmark_locked(&w.d, &n) {
+                        sh.toast("Die Textmarke ist durch ein Kennwort geschützt (Einfügen ▸ Textmarke).");
+                    } else {
+                        w.apply(now, |d| notes::remove_bookmark(d, &n));
+                    }
                     None
                 }
                 Kind::Section(id) => {

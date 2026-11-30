@@ -281,6 +281,10 @@ pub struct CtlEdit {
     pub err: String,
     /// Angezeigter Monat im Kalender (Jahr, Monat 1..12).
     pub cal: (i32, u32),
+    /// Rich-Text-Inhaltssteuerelement: Bearbeitungspuffer mit Auszeichnung.
+    pub rich: Option<widgets::RichBuf>,
+    /// Tabellen-Steuerelement: Zeilen im Bearbeiten.
+    pub grid: Vec<Vec<String>>,
 }
 
 pub struct Writer {
@@ -357,6 +361,8 @@ pub struct Writer {
     pub author: String,
     /// Seriendruck-Vorschau: gezeigter Datensatz.
     pub merge_row: Option<usize>,
+    /// Datensatz-Navigationsleiste im Formular: Nummer des gezeigten Datensatzes (`None` = Leiste aus).
+    pub form_rec: Option<usize>,
     /// Form, die als Nächstes auf der Seite aufgezogen wird („Rahmen aufziehen“, Formen).
     pub draw_tool: Option<ops::DrawTool>,
     /// Eigene Ersetzungen der AutoKorrektur (Kürzel, Ersatz); `None` = noch nicht aus den Einstellungen gelesen.
@@ -487,6 +493,7 @@ impl Writer {
             dlg: None,
             author: "Ich".into(),
             merge_row: None,
+            form_rec: None,
             draw_tool: None,
             ac_user: None,
             ac_lang: Vec::new(),
@@ -804,11 +811,20 @@ impl Writer {
         }
         self.tip_due = self.opts.tip_start && self.demo_cmds.is_empty() && self.demo_side.is_none() && !self.read_only();
         self.view.sidebar = self.demo_side.unwrap_or(!narrow(ctx) && ctx.content_rect().width() >= 1100.0);
+        let demo = !self.demo_cmds.is_empty();
         for c in std::mem::take(&mut self.demo_cmds) {
             self.run(c, sh, ctx);
         }
         if !std::mem::replace(&mut self.cu.opened, true) && !self.read_only() {
             custom::fire(self, custom::Event::Open, sh, ctx);
+        }
+        // Formular: im Entwurfsmodus öffnen bzw. gleich zum ersten Steuerelement
+        if !demo {
+            if self.d.set.form.open_design {
+                self.view.design = true;
+            } else if self.d.set.form.auto_focus && !self.read_only() {
+                canvas::forms::focus_first(self);
+            }
         }
     }
 

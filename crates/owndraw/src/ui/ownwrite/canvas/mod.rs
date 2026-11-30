@@ -8,6 +8,7 @@
 pub(super) mod forms;
 mod input;
 mod paint;
+mod tplus;
 
 use super::{Writer, ZoomMode};
 use crate::app::Shared;
@@ -49,6 +50,9 @@ pub(crate) enum Drag {
     Draw { page: usize, x: f32, y: f32, start: Pos2 },
     /// Anfasser einer Auswahl (Finger): `end` = das Ende der Schreibmarke wird gezogen, sonst der Anker.
     Handle { end: bool },
+    /// Steuerelement im Entwurfsmodus: Verschieben (Modus 0) bzw. Größe ändern (1 Ecke, 2 Breite, 3 Höhe); `w0`/`h0` = Größe
+    /// beim Start (pt).
+    Ctl { pos: owndraw_core::ownwrite::Pos, start: egui::Pos2, mode: u8, w0: f32, h0: f32, moving: bool },
 }
 
 /// Zustand der Dokumentansicht.
@@ -226,6 +230,7 @@ fn show_inner(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Shared
     let ctx = ui.ctx().clone();
     forms::popup(w, &ctx, sh);
     let avail = ui.available_rect_before_wrap();
+    forms::nav_bar(w, &ctx, sh, avail);
     let narrow = super::narrow(&ctx);
     // Zwei-Finger-Spreizen / Strg+Mausrad: um den Zeiger zoomen
     let zd = ui.input(|i| i.zoom_delta());

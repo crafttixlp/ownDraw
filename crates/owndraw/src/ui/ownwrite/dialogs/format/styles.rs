@@ -8,9 +8,9 @@ use crate::app::Shared;
 use crate::style::{c, fs, pal, sp};
 use crate::ui::ownwrite::widgets::{self, Done};
 use crate::ui::ownwrite::{Cmd, Dialog, Writer};
-use owndraw_core::ownwrite::style::StyleCat;
+use owndraw_core::ownwrite::style::{CondCtx, StyleCat, StyleCond, FS_ALL, FS_ANCHOR, FS_BG, FS_BORDERS, FS_HALIGN, FS_MARGIN, FS_POS, FS_VALIGN, FS_WRAP};
 use owndraw_core::ownwrite::styleops::{self, StyleKind};
-use owndraw_core::ownwrite::{CharFmt, CharProps, ListLevel, ParaFmt, ParaProps, Wrap};
+use owndraw_core::ownwrite::{Anchor, CharFmt, CharProps, HAlign, ListLevel, ParaFmt, ParaProps, VAlignF, Wrap};
 
 /// Dialog zum Bearbeiten oder Anlegen einer Formatvorlage.
 pub struct StyleDlg {
@@ -36,6 +36,27 @@ pub struct StyleDlg {
     table: owndraw_core::ownwrite::style::TableStyle,
     go_page: bool,
     err: String,
+    /// „Automatisch aktualisieren“ (Absatz-/Zeichenvorlage).
+    auto: bool,
+    /// Bedingungen der Absatzvorlage (Karte „Bedingung“).
+    conds: Vec<StyleCond>,
+    /// Ausgeblendet (Rahmenvorlage).
+    hidden: bool,
+}
+
+/// Führt `anc` über die Elternkette der Rahmenvorlage `name` ein (Zyklus-Schutz)?
+fn frame_descends(w: &Writer, name: &str, anc: &str) -> bool {
+    let mut cur = name.to_string();
+    for _ in 0..50 {
+        if cur == anc {
+            return true;
+        }
+        match w.d.styles.frame_style(&cur) {
+            Some(s) if !s.parent.is_empty() => cur = s.parent.clone(),
+            _ => return false,
+        }
+    }
+    true
 }
 
 /// Führt `anc` über die Elternkette von `name` ein (Zyklus-Schutz für „basiert auf“)?
@@ -71,6 +92,7 @@ impl StyleDlg {
         let (mut parent, mut next, mut cat, mut user) = (String::new(), String::new(), StyleCat::Custom, true);
         let mut levels = Vec::new();
         let (mut frame, mut table) = (Default::default(), Default::default());
+        let (mut auto, mut conds, mut hidden) = (false, Vec::new(), false);
         let src = base.as_str();
         match kind {
             StyleKind::Para => {
@@ -79,6 +101,10 @@ impl StyleDlg {
                     parent = if new { src.to_string() } else { s.parent.clone() };
                     cat = if new { StyleCat::Custom } else { s.cat };
                     user = s.user;
+                    if !new {
+                        auto = s.auto_update;
+                        conds = s.conds.clone();
+                    }
                 }
                 if from_sel {
                     let f = w.fmt();
@@ -92,6 +118,7 @@ impl StyleDlg {
                 if let Some(s) = d.styles.char_style(src) {
                     parent = if new { src.to_string() } else { s.parent.clone() };
                     user = s.user;
+                    auto = !new && s.auto_update;
                 }
                 ced = if from_sel { w.fmt().ch.clone() } else { d.styles.char_style_props(src) };
             }
@@ -109,8 +136,19 @@ impl StyleDlg {
             }
             StyleKind::Frame => {
                 if let Some(s) = d.styles.frame_style(src) {
-                    frame = s.clone();
                     user = s.user;
+                    if new {
+                        // „Neu auf dieser Basis“: verknüpft, alle Werte kommen von der Basis
+                        frame = d.styles.frame_style_resolved(src).unwrap_or_else(|| s.clone());
+                        frame.parent = src.to_string();
+                        frame.own = 0;
+                        frame.hidden = false;
+                    } else {
+                        frame = d.styles.frame_style_resolved(src).unwrap_or_else(|| s.clone());
+                        frame.parent = s.parent.clone();
+                        frame.own = s.own;
+                    }
+                    hidden = frame.hidden;
                 }
             }
             StyleKind::Table => {
@@ -143,6 +181,9 @@ impl StyleDlg {
             table,
             go_page: false,
             err: String::new(),
+            auto,
+            conds,
+            hidden,
         }
     }
 
@@ -152,6 +193,7 @@ impl StyleDlg {
             StyleKind::Para => {
                 t.extend(CHAR_TABS);
                 t.extend(PARA_TABS);
+                t.push("Bedingung");
             }
             StyleKind::Char => t.extend(CHAR_TABS),
             StyleKind::List => t.extend(["Position", "Anpassen"]),
@@ -200,7 +242,8 @@ impl StyleDlg {
             pf.apply(&pp);
             widgets::group(ui, "Enthält", |ui| {
                 widgets::hint(ui, &if self.kind == StyleKind::Para { summary(&cf, &pf) } else { format!("{}, {} pt{}{}", cf.font, cf.size, if cf.bold { ", fett" } else { "" }, if cf.italic { ", kursiv" } else { "" }) });
-                super::unavailable(ui, "Automatisch aktualisieren");
+                widgets::check(ui, &mut self.auto, "Automatisch aktualisieren");
+                widgets::hint(ui, "Formatierst du Text oder Absätze mit dieser Vorlage direkt, wird die Formatierung in die Vorlage übernommen.");
             });
         }
         if self.kind == StyleKind::Page {
@@ -213,27 +256,167 @@ impl StyleDlg {
         }
     }
 
+    /// Karte „Bedingung“ der Absatzvorlage: in einem Zusammenhang gilt statt dieser Vorlage eine andere.
+    fn cond_card(&mut self, ui: &mut egui::Ui) {
+        widgets::group(ui, "Bedingung", |ui| {
+            widgets::hint(ui, "Steht ein Absatz mit dieser Vorlage in einem der Zusammenhänge, wird er mit der genannten Vorlage gesetzt. Die erste passende Zeile gilt.");
+            let mut del = None;
+            for (i, cnd) in self.conds.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    let items: Vec<(CondCtx, &str)> = CondCtx::ALL.iter().map(|x| (*x, x.label())).collect();
+                    widgets::combo(ui, &format!("sd-cctx{i}"), &mut cnd.ctx, &items);
+                    if cnd.ctx == CondCtx::Outline {
+                        let mut l = cnd.level.clamp(1, 10) as i32;
+                        if widgets::int(ui, &mut l, 1..=10).changed() {
+                            cnd.level = l as u8;
+                        }
+                    }
+                    ui.label("gilt");
+                    name_combo(ui, &format!("sd-cst{i}"), &mut cnd.style, &self.names.para, "Vorlage wählen");
+                    if crate::style::outline_btn(ui, "Entfernen", 28.0).clicked() {
+                        del = Some(i);
+                    }
+                });
+            }
+            if let Some(i) = del {
+                self.conds.remove(i);
+            }
+            if crate::style::outline_btn(ui, "Bedingung hinzufügen", 28.0).clicked() {
+                self.conds.push(StyleCond::default());
+            }
+        });
+    }
+
     /// Karte „Aussehen“ der Rahmen- und Tabellenvorlagen.
-    fn look(&mut self, ui: &mut egui::Ui) {
+    fn look(&mut self, ui: &mut egui::Ui, w: &Writer) {
         if self.kind == StyleKind::Frame {
-            widgets::group(ui, "Rahmen", |ui| {
-                widgets::row(ui, "Textumlauf", |ui| widgets::combo(ui, "sd-wrap", &mut self.frame.wrap, &[(Wrap::None, "Kein"), (Wrap::Before, "Davor"), (Wrap::After, "Dahinter"), (Wrap::Parallel, "Parallel"), (Wrap::Optimal, "Dynamisch"), (Wrap::Through, "Durchlauf")]));
-                widgets::row(ui, "Füllung", |ui| super::color0(ui, "sd-fbg", &mut self.frame.bg, "Keine"));
-                for (i, n) in ["Abstand links", "Abstand rechts", "Abstand oben", "Abstand unten"].iter().enumerate() {
-                    widgets::row(ui, n, |ui| widgets::len(ui, &mut self.frame.margin[i], 0.0..=200.0).changed());
+            // verknüpfte Vorlagen: Haken „eigener Wert“ je Zeile, sonst kommt der Wert von der Basis
+            let others: Vec<String> = styleops::names(&w.d, StyleKind::Frame).into_iter().filter(|n| *n != self.orig && !frame_descends(w, n, &self.orig)).collect();
+            widgets::group(ui, "Verknüpfung", |ui| {
+                widgets::row(ui, "Basiert auf", |ui| {
+                    let before = self.frame.parent.clone();
+                    name_combo(ui, "sd-fparent", &mut self.frame.parent, &others, "Keine (eigenständig)");
+                    if self.frame.parent != before {
+                        self.frame.own = if self.frame.parent.is_empty() { 0 } else { FS_ALL };
+                    }
+                });
+                if !self.frame.parent.is_empty() {
+                    widgets::hint(ui, "Mit Haken legt diese Vorlage den Wert selbst fest, ohne Haken gilt der Wert der Basis.");
                 }
+                widgets::check(ui, &mut self.hidden, "In der Liste ausblenden");
             });
-            widgets::borders_edit(ui, "sd-fbord", &mut self.frame.borders, false);
+            let linked = !self.frame.parent.is_empty();
+            let base = if linked { w.d.styles.frame_style_resolved(&self.frame.parent) } else { None };
+            // Bei geerbten Werten zeigt die Zeile den Wert der Basis (nicht änderbar).
+            if let Some(b) = &base {
+                let o = self.frame.own;
+                let f = &mut self.frame;
+                if o & FS_ANCHOR == 0 {
+                    f.anchor = b.anchor;
+                }
+                if o & FS_WRAP == 0 {
+                    f.wrap = b.wrap;
+                }
+                if o & FS_HALIGN == 0 {
+                    f.halign = b.halign;
+                }
+                if o & FS_VALIGN == 0 {
+                    f.valign = b.valign;
+                }
+                if o & FS_POS == 0 {
+                    f.x = b.x;
+                    f.y = b.y;
+                }
+                if o & FS_MARGIN == 0 {
+                    f.margin = b.margin;
+                }
+                if o & FS_BORDERS == 0 {
+                    f.borders = b.borders;
+                }
+                if o & FS_BG == 0 {
+                    f.bg = b.bg;
+                }
+            }
+            let own_box = |ui: &mut egui::Ui, own: &mut u16, bit: u16| {
+                if linked {
+                    let mut on = *own & bit != 0;
+                    if widgets::check(ui, &mut on, "Eigener Wert") {
+                        if on {
+                            *own |= bit;
+                        } else {
+                            *own &= !bit;
+                        }
+                    }
+                }
+            };
+            let own = self.frame.own;
+            let enabled = |bit: u16| !linked || own & bit != 0;
+            let mut own_edit = own;
+            widgets::group(ui, "Verankerung und Lage", |ui| {
+                own_box(ui, &mut own_edit, FS_ANCHOR);
+                ui.add_enabled_ui(enabled(FS_ANCHOR), |ui| {
+                    widgets::row(ui, "Verankerung", |ui| {
+                        widgets::combo(ui, "sd-fanchor", &mut self.frame.anchor, &[(Anchor::AsChar, "Als Zeichen"), (Anchor::Char, "Am Zeichen"), (Anchor::Para, "Am Absatz"), (Anchor::Frame, "Am Rahmen"), (Anchor::Page, "An der Seite")]);
+                    });
+                });
+                own_box(ui, &mut own_edit, FS_HALIGN);
+                ui.add_enabled_ui(enabled(FS_HALIGN), |ui| {
+                    widgets::row(ui, "Waagerecht", |ui| {
+                        widgets::seg(ui, &mut self.frame.halign, &[(HAlign::Left, "Links"), (HAlign::Center, "Mitte"), (HAlign::Right, "Rechts"), (HAlign::From, "Von links")]);
+                    });
+                });
+                own_box(ui, &mut own_edit, FS_VALIGN);
+                ui.add_enabled_ui(enabled(FS_VALIGN), |ui| {
+                    widgets::row(ui, "Senkrecht", |ui| {
+                        widgets::seg(ui, &mut self.frame.valign, &[(VAlignF::Top, "Oben"), (VAlignF::Center, "Mitte"), (VAlignF::Bottom, "Unten"), (VAlignF::From, "Von oben")]);
+                    });
+                });
+                own_box(ui, &mut own_edit, FS_POS);
+                ui.add_enabled_ui(enabled(FS_POS), |ui| {
+                    widgets::row(ui, "Abstand von links", |ui| widgets::len(ui, &mut self.frame.x, -5000.0..=5000.0).changed());
+                    widgets::row(ui, "Abstand von oben", |ui| widgets::len(ui, &mut self.frame.y, -5000.0..=5000.0).changed());
+                });
+            });
+            widgets::group(ui, "Rahmen", |ui| {
+                own_box(ui, &mut own_edit, FS_WRAP);
+                ui.add_enabled_ui(enabled(FS_WRAP), |ui| {
+                    widgets::row(ui, "Textumlauf", |ui| widgets::combo(ui, "sd-wrap", &mut self.frame.wrap, &[(Wrap::None, "Kein"), (Wrap::Before, "Davor"), (Wrap::After, "Dahinter"), (Wrap::Parallel, "Parallel"), (Wrap::Optimal, "Dynamisch"), (Wrap::Through, "Durchlauf")]));
+                });
+                own_box(ui, &mut own_edit, FS_BG);
+                ui.add_enabled_ui(enabled(FS_BG), |ui| {
+                    widgets::row(ui, "Füllung", |ui| super::color0(ui, "sd-fbg", &mut self.frame.bg, "Keine"));
+                });
+                own_box(ui, &mut own_edit, FS_MARGIN);
+                ui.add_enabled_ui(enabled(FS_MARGIN), |ui| {
+                    for (i, n) in ["Abstand links", "Abstand rechts", "Abstand oben", "Abstand unten"].iter().enumerate() {
+                        widgets::row(ui, n, |ui| widgets::len(ui, &mut self.frame.margin[i], 0.0..=200.0).changed());
+                    }
+                });
+            });
+            own_box(ui, &mut own_edit, FS_BORDERS);
+            ui.add_enabled_ui(enabled(FS_BORDERS), |ui| {
+                widgets::borders_edit(ui, "sd-fbord", &mut self.frame.borders, false);
+            });
+            self.frame.own = own_edit;
         } else {
             let t = &mut self.table;
             widgets::group(ui, "Tabellenkörper", |ui| {
                 widgets::row(ui, "Füllung", |ui| super::color0(ui, "sd-tbg", &mut t.body.bg, "Keine"));
                 widgets::row(ui, "Schriftfarbe", |ui| super::color0(ui, "sd-tcol", &mut t.body.color, "Automatisch"));
+                widgets::row(ui, "Schriftart", |ui| widgets::font_combo(ui, "sd-tfont", &mut t.body.font, 200.0));
+                widgets::row(ui, "Schriftgröße", |ui| {
+                    widgets::num(ui, &mut t.body.size, 0.0..=96.0, 0.5, 1, " pt");
+                    ui.label(egui::RichText::new("0 = wie der Text").size(crate::style::fs::SMALL).color(crate::style::c(crate::style::pal().dim)));
+                });
+                widgets::check(ui, &mut t.body.italic, "Kursiv");
             });
             widgets::group(ui, "Kopfzeile", |ui| {
                 widgets::row(ui, "Füllung", |ui| super::color0(ui, "sd-hbg", &mut t.head.bg, "Keine"));
                 widgets::row(ui, "Schriftfarbe", |ui| super::color0(ui, "sd-hcol", &mut t.head.color, "Automatisch"));
+                widgets::row(ui, "Schriftart", |ui| widgets::font_combo(ui, "sd-hfont", &mut t.head.font, 200.0));
+                widgets::row(ui, "Schriftgröße", |ui| widgets::num(ui, &mut t.head.size, 0.0..=96.0, 0.5, 1, " pt"));
                 widgets::check(ui, &mut t.head.bold, "Fett");
+                widgets::check(ui, &mut t.head.italic, "Kursiv");
             });
         }
     }
@@ -254,9 +437,15 @@ impl StyleDlg {
             t.sort_by(|a, b| a.pos.total_cmp(&b.pos));
         }
         let (parent, next, cat) = (self.parent.clone(), self.next.clone(), self.cat);
-        let (levels, frame, table) = (self.levels.clone(), self.frame.clone(), self.table.clone());
+        let (levels, mut frame, table) = (self.levels.clone(), self.frame.clone(), self.table.clone());
+        frame.hidden = self.hidden;
+        if frame.parent == name {
+            frame.parent.clear();
+        }
+        let (auto, conds) = (self.auto, self.conds.iter().filter(|c| !c.style.is_empty()).cloned().collect::<Vec<_>>());
         let mut res: Result<(), String> = Ok(());
         w.apply(sh.now, |d| {
+            let snap = owndraw_core::ownwrite::frames::style_snapshot(d);
             if new {
                 let r = if from_sel && kind != StyleKind::Page { styleops::new_from_selection(d, kind, &name, pos) } else { styleops::new_style(d, kind, &name, &parent) };
                 if let Err(e) = r {
@@ -282,6 +471,8 @@ impl StyleDlg {
                         x.c.apply(&ced.set);
                         x.p.unset(&ped.unset);
                         x.p.apply(&ped.set);
+                        x.auto_update = auto;
+                        x.conds = conds.clone();
                     }
                 }
                 StyleKind::Char => {
@@ -291,6 +482,7 @@ impl StyleDlg {
                         }
                         x.c.unset(&ced.unset);
                         x.c.apply(&ced.set);
+                        x.auto_update = auto;
                     }
                 }
                 StyleKind::Page => {
@@ -320,6 +512,9 @@ impl StyleDlg {
                     }
                 }
             }
+            if kind == StyleKind::Frame {
+                owndraw_core::ownwrite::frames::propagate_styles(d, &snap);
+            }
         });
         res
     }
@@ -337,6 +532,7 @@ impl Dialog for StyleDlg {
             match (self.kind, self.tab) {
                 (_, 0) => self.manage(ui, w),
                 (StyleKind::Para | StyleKind::Char, t) if t <= nc => char_card(ui, t - 1, &mut self.ced, reset),
+                (StyleKind::Para, t) if t == tabs.len() - 1 => self.cond_card(ui),
                 (StyleKind::Para, t) => para_card(ui, t - 1 - nc, &mut self.ped, &self.names, &mut self.st, reset),
                 (StyleKind::List, 1) => {
                     level_pick(ui, &mut self.lvl, &mut self.all, "sd-lvl");
@@ -346,14 +542,14 @@ impl Dialog for StyleDlg {
                     level_pick(ui, &mut self.lvl, &mut self.all, "sd-lvl2");
                     level_custom(ui, &mut self.levels, self.lvl, self.all, &self.names.chr);
                 }
-                _ => self.look(ui),
+                _ => self.look(ui, w),
             }
             if !self.err.is_empty() {
                 ui.label(egui::RichText::new(&self.err).size(fs::SMALL).color(c(pal().danger)));
             }
             ui.add_space(sp::M);
             match (self.kind, self.tab) {
-                (StyleKind::Para | StyleKind::Char, t) if t >= 1 => {
+                (StyleKind::Para | StyleKind::Char, t) if t >= 1 && !(self.kind == StyleKind::Para && t == tabs.len() - 1) => {
                     ui.label(egui::RichText::new("Vorschau").size(fs::SMALL).color(c(pal().dim)));
                     if self.kind == StyleKind::Para && t > nc {
                         let mut p = self.ped.cur.clone();

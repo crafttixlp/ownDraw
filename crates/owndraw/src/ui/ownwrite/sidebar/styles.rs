@@ -115,7 +115,7 @@ fn meta(w: &Writer, kind: StyleKind, name: &str) -> (bool, bool, Option<StyleCat
         StyleKind::Char => s.char_style(name).map(|x| (x.user, x.hidden, None)),
         StyleKind::Page => s.page_style(name).map(|x| (x.user, x.hidden, None)),
         StyleKind::List => s.list_style(name).map(|x| (x.user, x.hidden, None)),
-        StyleKind::Frame => s.frame_style(name).map(|x| (x.user, false, None)),
+        StyleKind::Frame => s.frame_style(name).map(|x| (x.user, x.hidden, None)),
         StyleKind::Table => s.table_style(name).map(|x| (x.user, false, None)),
     }
     .unwrap_or((false, false, None))
@@ -129,7 +129,7 @@ fn active(w: &mut Writer, kind: StyleKind) -> Option<String> {
         StyleKind::List => w.fmt().list.as_ref().map(|(l, _)| l.clone()),
         StyleKind::Page => Some(w.cur_page_style()),
         StyleKind::Table => w.table_ctx().and_then(|(s, b, ..)| w.d.table(s, b).map(|t| t.p.style.clone())),
-        StyleKind::Frame => None,
+        StyleKind::Frame => w.sel_frame().and_then(|id| w.d.frames.get(&id)).map(|f| f.style.clone()).filter(|s| !s.is_empty()),
     }
 }
 
@@ -281,8 +281,10 @@ fn assign(w: &mut Writer, kind: StyleKind, name: &str, sh: &mut Shared) {
                 w.apply(now, |d| styleops::apply_page_style(d, cur, name));
             }
         }
-        StyleKind::Frame => match w.d.styles.frame_style(name).cloned() {
-            Some(fs) if w.sel_frame().is_some() => w.edit_frame(now, |f| {
+        StyleKind::Frame => match (w.d.styles.frame_style_resolved(name), w.sel_frame()) {
+            (Some(fs), Some(_)) => w.edit_frame(now, |f| {
+                // verknüpft die Vorlage und übernimmt ihre (geerbten) Werte
+                f.style = name.to_string();
                 f.anchor = fs.anchor;
                 f.wrap = fs.wrap;
                 f.halign = fs.halign;
@@ -290,6 +292,8 @@ fn assign(w: &mut Writer, kind: StyleKind, name: &str, sh: &mut Shared) {
                 f.margin = fs.margin;
                 f.borders = fs.borders;
                 f.bg = fs.bg;
+                f.x = fs.x;
+                f.y = fs.y;
             }),
             _ => sh.toast("Wähle zuerst einen Rahmen oder ein Objekt aus."),
         },
@@ -372,7 +376,7 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
             }
             for (i, it) in list.iter().enumerate() {
                 let lk = if st.preview { look(w, &ctx, kind, &it.name) } else { None };
-                let is_active = act_name.as_deref() == Some(it.name.as_str()) && (kind != StyleKind::Frame);
+                let is_active = act_name.as_deref() == Some(it.name.as_str());
                 let r = paint_row(ui, ids[i], it, st.sel.as_deref() == Some(it.name.as_str()), is_active, lk.as_ref());
                 if r.has_focus() {
                     focused = Some(i);
@@ -407,7 +411,7 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
                     if menu_item(ui, "Duplizieren", !ro && named) {
                         acts.push(Act::Duplicate(it.name.clone()));
                     }
-                    if !matches!(kind, StyleKind::Frame | StyleKind::Table) && named && menu_item(ui, if it.hidden { "Einblenden" } else { "Ausblenden" }, !ro) {
+                    if !matches!(kind, StyleKind::Table) && named && menu_item(ui, if it.hidden { "Einblenden" } else { "Ausblenden" }, !ro) {
                         acts.push(Act::Hide(it.name.clone(), !it.hidden));
                     }
                     if menu_item(ui, "Löschen", !ro && it.user) {

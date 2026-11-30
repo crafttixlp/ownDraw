@@ -7,7 +7,7 @@ use crate::session;
 use egui::{Key, Modifiers};
 use std::rc::Rc;
 use owndraw_core::ownwrite::edit::{self, Fragment};
-use owndraw_core::ownwrite::{find, frames, lang, lists, nav, table, track};
+use owndraw_core::ownwrite::{find, forms, frames, lang, styleops, lists, nav, table, track};
 use owndraw_core::ownwrite::{ordered, Anchor, Attr, CharProps, Doc, Field, Inline, Owner, ParaProps, Pos, ShapeKind, OBJ};
 
 /// Art einer Änderung (gleiche Art kurz hintereinander = ein Rückgängig-Schritt).
@@ -664,6 +664,10 @@ impl Writer {
     /// Tabulator: in Tabellen nächste/vorige Zelle (am Ende neue Zeile), am Anfang eines Listenabsatzes Ebene ändern,
     /// sonst Tabulatorzeichen.
     pub fn tab(&mut self, back: bool, now: f64) {
+        // Formular: Tab springt in Aktivierungsreihenfolge von Steuerelement zu Steuerelement
+        if self.tab_control(back) {
+            return;
+        }
         if let Some(c) = self.cell() {
             let next = if back { nav::prev_cell(&self.d, &c) } else { nav::next_cell(&self.d, &c) };
             let next = match next {
@@ -701,6 +705,32 @@ impl Writer {
         }
         if !back {
             self.type_text("\t", now);
+        }
+    }
+
+    /// Steuerelement, das genau markiert ist (Auswahl = das eine Zeichen).
+    fn selected_control(&self) -> Option<Pos> {
+        let (a, b) = self.sel();
+        if a.s != b.s || a.b != b.b || b.o != a.o + 1 {
+            return None;
+        }
+        matches!(self.d.para(a)?.inline_at(a.o), Some(Inline::Control(_))).then_some(a)
+    }
+
+    /// Tab im Formular: Ist ein Steuerelement markiert, geht es zum nächsten in Aktivierungsreihenfolge (Umschalt+Tab zum
+    /// vorigen). Mit „Automatischer Steuerelement-Fokus“ springt Tab aus dem Text auch zum ersten Steuerelement.
+    /// `true` = Taste verbraucht.
+    fn tab_control(&mut self, back: bool) -> bool {
+        let from = self.selected_control();
+        if from.is_none() && !(self.d.set.form.auto_focus && !self.has_text_sel() && self.cell().is_none()) {
+            return false;
+        }
+        match forms::next_control(&self.d, from, back) {
+            Some(f) => {
+                super::canvas::forms::focus(self, f.pos);
+                true
+            }
+            None => false,
         }
     }
 
@@ -1174,6 +1204,7 @@ impl Writer {
                 self.begin(Edit::Other, now);
                 for (a, b) in rs {
                     edit::set_char(&mut self.d, a, b, set);
+                    styleops::auto_update(&mut self.d, a, b);
                 }
                 self.changed(now);
             }
@@ -1269,6 +1300,7 @@ impl Writer {
         self.begin(Edit::Other, now);
         for (a, b) in self.para_ranges() {
             edit::set_para(&mut self.d, a, b, set);
+            styleops::auto_update(&mut self.d, a, b);
         }
         self.changed(now);
     }

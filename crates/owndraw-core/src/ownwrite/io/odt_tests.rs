@@ -820,3 +820,74 @@ fn rundreise_schreibrichtung_verkettung_kontur_noten() {
     let (r, _) = import(&export(&d, &Images::new()).unwrap()).unwrap();
     assert!(r.set.footnotes.at_end);
 }
+
+#[test]
+fn rundreise_papierschacht() {
+    let mut d = Doc::new();
+    d.styles.page_style_mut("Standard").unwrap().p.tray = "Schacht 2".into();
+    let bytes = export(&d, &Images::default()).unwrap();
+    let (r, _) = import(&bytes).unwrap();
+    assert_eq!(r.styles.page_or_default("Standard").p.tray, "Schacht 2");
+}
+
+#[test]
+fn rundreise_verzeichnis_ebenenvorlagen_und_stichwortoptionen() {
+    use crate::ownwrite::index::insert_index;
+    use crate::ownwrite::layout::Layout;
+    let mut d = Doc::new();
+    d.styles.para.push(crate::ownwrite::style::ParaStyle { name: "Mein Eintrag".into(), parent: "Standard".into(), ..Default::default() });
+    d.stories.insert(BODY, Story::from_paras(vec![Para::with_text("Standard", "Text")]));
+    let toc = IndexDef { levels: 2, level_styles: vec!["Mein Eintrag".into()], ..IndexDef::default() };
+    let a = insert_index(&mut d, Pos::body(0, 0), toc, &Layout::default());
+    let alpha = IndexDef { kind: IndexKind::Alphabetical, no_merge: true, pages_ff: true, key_case: 1, keys_as_entries: true, ..IndexDef::default() };
+    let endpos = d.end(BODY);
+    let b = insert_index(&mut d, endpos, alpha, &Layout::default());
+    let bytes = export(&d, &Images::default()).unwrap();
+    let (r, _) = import(&bytes).unwrap();
+    let defs: Vec<&IndexDef> = r.sections.values().filter_map(|s| s.index.as_ref()).collect();
+    let _ = (a, b);
+    let t = defs.iter().find(|x| x.kind == IndexKind::Toc).unwrap();
+    assert_eq!(t.level_styles.first().map(String::as_str), Some("Mein Eintrag"));
+    let s = defs.iter().find(|x| x.kind == IndexKind::Alphabetical).unwrap();
+    assert_eq!((s.no_merge, s.pages_ff, s.key_case, s.keys_as_entries), (true, true, 1, true));
+}
+
+#[test]
+fn rundreise_kommentar_mit_formatierung_und_vorlage() {
+    let mut d = Doc::new();
+    d.stories.insert(BODY, Story::from_paras(vec![Para::with_text("Standard", "Text zum Kommentieren")]));
+    let id = crate::ownwrite::notes::add_comment(&mut d, Pos::body(0, 0), Pos::body(0, 4), "Hans", "2024-04-02T09:30", "Das ist [b]wichtig[/b] und [i]kursiv[/i]\nZweite Zeile [u]unterstrichen[/u]");
+    assert!(id > 0);
+    assert!(d.styles.para_style("Kommentar").is_some(), "Absatzvorlage Kommentar fehlt");
+    let bytes = export(&d, &Images::default()).unwrap();
+    let (r, _) = import(&bytes).unwrap();
+    assert_eq!(r.comments.len(), 1);
+    assert_eq!(r.comments[0].text, "Das ist [b]wichtig[/b] und [i]kursiv[/i]\nZweite Zeile [u]unterstrichen[/u]");
+}
+
+#[test]
+fn rundreise_zweizeilig_mit_klammern() {
+    let mut d = Doc::new();
+    let mut p = Para::with_text("Textkörper", "ABCD");
+    p.runs[0].a.p.two_lines = Some(true);
+    p.runs[0].a.p.two_brackets = Some(2);
+    d.story_mut(BODY).blocks = vec![Block::para(p)];
+    let bytes = export(&d, &Images::default()).unwrap();
+    let (r, _) = import(&bytes).unwrap();
+    let c = &r.story(BODY).para(0).unwrap().runs[0].a.p;
+    assert_eq!((c.two_lines, c.two_brackets), (Some(true), Some(2)));
+}
+
+#[test]
+fn rundreise_merkmale() {
+    let mut d = Doc::new();
+    let mut p = Para::with_text("Textkörper", "fi 1/2 111");
+    p.runs[0].a.p.feat_liga = Some(true);
+    p.runs[0].a.p.feat_frac = Some(true);
+    p.runs[0].a.p.feat_tabular = Some(true);
+    d.story_mut(BODY).blocks = vec![Block::para(p)];
+    let bytes = export(&d, &Images::default()).unwrap();
+    let (r, _) = import(&bytes).unwrap();
+    let c = &r.story(BODY).para(0).unwrap().runs[0].a.p;
+    assert_eq!((c.feat_liga, c.feat_frac, c.feat_tabular), (Some(true), Some(true), Some(true)));
+}

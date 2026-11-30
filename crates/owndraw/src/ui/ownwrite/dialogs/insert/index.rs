@@ -123,7 +123,7 @@ impl Dialog for IndexDlg {
         let narrow = super::super::super::narrow(ctx);
         let title = if self.sec.is_some() { "Verzeichnis bearbeiten" } else { "Verzeichnis einfügen" };
         let r = widgets::Dlg::new("w-index", title).width(width(ctx, 600.0)).ok(if self.sec.is_some() { "Übernehmen" } else { "Einfügen" }).extra(&["Zurücksetzen"]).show(ctx, |ui| {
-            widgets::tabs(ui, &mut self.tab, &["Verzeichnis", "Erzeugen aus", "Einträge", "Hintergrund"]);
+            widgets::tabs(ui, &mut self.tab, &["Verzeichnis", "Erzeugen aus", "Einträge", "Vorlagen", "Hintergrund"]);
             match self.tab {
                 0 => {
                     widgets::group(ui, "Verzeichnis", |ui| {
@@ -183,6 +183,10 @@ impl Dialog for IndexDlg {
                             widgets::hint(ui, "Das Stichwortverzeichnis entsteht aus deinen Verzeichniseinträgen (Einfügen > Verzeichniseintrag).");
                             widgets::check(ui, &mut self.def.case_sensitive, "Groß- und Kleinschreibung unterscheiden");
                             widgets::check(ui, &mut self.def.main_bold, "Seitenzahl von Haupteinträgen fett");
+                            widgets::check(ui, &mut self.def.no_merge, "Gleiche Einträge nicht zusammenfassen");
+                            widgets::check(ui, &mut self.def.pages_ff, "Aufeinanderfolgende Seiten als „f.“ und „ff.“");
+                            widgets::check(ui, &mut self.def.keys_as_entries, "Schlüssel als eigene Einträge");
+                            widgets::row(ui, "Schreibweise", |ui| widgets::combo(ui, "idx-keycase", &mut self.def.key_case, &[(0u8, "Wie eingegeben"), (1, "Anfangsbuchstabe groß"), (2, "Nur Kleinbuchstaben")]));
                             ui.add_space(4.0);
                             caption(ui, "Konkordanzdatei: je Zeile „Suchbegriff;Eintrag;1. Schlüssel;2. Schlüssel;Groß/Klein (0/1);Ganze Wörter (0/1)“. Beim Aktualisieren werden alle Fundstellen markiert.");
                             ui.horizontal_wrapped(|ui| {
@@ -219,6 +223,40 @@ impl Dialog for IndexDlg {
                     });
                 }
                 3 => {
+                    widgets::group(ui, "Absatzvorlage je Ebene", |ui| {
+                        let n = match self.def.kind {
+                            IndexKind::Toc => if self.def.levels == 0 { 10 } else { self.def.levels.min(10) as usize },
+                            IndexKind::Alphabetical => 3,
+                            _ => 1,
+                        };
+                        let mut items: Vec<String> = vec![String::new()];
+                        items.extend(styles.iter().cloned());
+                        let base = match self.def.kind {
+                            IndexKind::Toc => "Inhaltsverzeichnis",
+                            IndexKind::Alphabetical => "Stichwortverzeichnis",
+                            IndexKind::Figures | IndexKind::Objects => "Abbildungsverzeichnis",
+                            IndexKind::Tables => "Tabellenverzeichnis",
+                            IndexKind::User => "Benutzerverzeichnis",
+                            IndexKind::Bibliography => "Literaturverzeichnis",
+                        };
+                        if self.def.level_styles.len() < n {
+                            self.def.level_styles.resize(n, String::new());
+                        }
+                        for lv in 0..n {
+                            widgets::row(ui, &format!("Ebene {}", lv + 1), |ui| {
+                                widgets::combo_str(ui, &format!("w-index-ls-{lv}"), &mut self.def.level_styles[lv], &items, 240.0);
+                                if self.def.level_styles[lv].is_empty() {
+                                    ui.label(egui::RichText::new(format!("Standard: {base} {}", if self.def.kind == IndexKind::Alphabetical || n == 1 && self.def.kind != IndexKind::Toc { 1 } else { lv + 1 })).size(fs::SMALL).color(c(pal().dim)));
+                                }
+                            });
+                        }
+                        while self.def.level_styles.last().is_some_and(|s| s.is_empty()) {
+                            self.def.level_styles.pop();
+                        }
+                        caption(ui, "Welche Absatzvorlage die Einträge der Ebene bekommen. Leer = die mitgelieferte Vorlage. Die Vorlagen selbst (Einzug, Schrift) pflegst du in der Seitenleiste unter „Formatvorlagen“.");
+                    });
+                }
+                4 => {
                     widgets::group(ui, "Hintergrund", |ui| {
                         widgets::row(ui, "Farbe", |ui| {
                             let mut o = if self.bg == 0 { None } else { Some(self.bg) };

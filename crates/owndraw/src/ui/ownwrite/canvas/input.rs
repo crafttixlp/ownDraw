@@ -281,6 +281,9 @@ pub(super) fn run(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Sh
         out.comment = card_click.map(|c| (c, None));
     }
     ghost(w, st, ui);
+    if !ro && st.drag.is_none() && !blocked {
+        super::tplus::paint(w, ui, ui.input(|i| i.pointer.hover_pos()));
+    }
     super::super::extra::paint_completion(w, ui, out.caret);
     if focused {
         if let Some(cr) = out.caret {
@@ -444,6 +447,12 @@ fn pointer(w: &mut Writer, st: &mut State, ui: &mut egui::Ui, sh: &mut Shared, r
         Some(Drag::Block { .. }) => Some(CursorIcon::Crosshair),
         Some(Drag::Resize { h, .. }) | Some(Drag::Crop { h, .. }) => Some(handle_cursor(*h)),
         Some(Drag::Draw { .. }) => Some(CursorIcon::Crosshair),
+        Some(Drag::Ctl { mode, .. }) => Some(match mode {
+            0 => CursorIcon::Grabbing,
+            1 => CursorIcon::ResizeNwSe,
+            2 => CursorIcon::ResizeHorizontal,
+            _ => CursorIcon::ResizeVertical,
+        }),
         Some(Drag::Text { .. }) => Some(CursorIcon::Text),
         _ => None,
     };
@@ -500,6 +509,15 @@ fn press(w: &mut Writer, st: &mut State, sh: &mut Shared, ctx: &egui::Context, p
             _ => sh.toast("Verketten abgebrochen."),
         }
         return;
+    }
+    // „Plus“-Griff am Tabellenrand: Zeile bzw. Spalte an dieser Stelle einfügen
+    if !ro && count == 1 {
+        if let Some(pl) = super::tplus::find(w, pg, x, y, k) {
+            if super::tplus::apply(w, pl, now) {
+                w.reveal = false;
+            }
+            return;
+        }
     }
     // Tabellengrenzen
     if !ro && h.frame.is_none_or(|f| is_text_frame(w, f)) {
@@ -578,6 +596,10 @@ fn press(w: &mut Writer, st: &mut State, sh: &mut Shared, ctx: &egui::Context, p
     }
     // Formularfelder (Kästchen, Listen, Schaltflächen …) bedienen bzw. im Entwurfsmodus wählen
     if !mods.shift && super::forms::click(w, sh, p, count, ctx) {
+        // Entwurfsmodus: Ziehen verschiebt das Steuerelement bzw. ändert die Größe
+        if w.view.design && count == 1 && !ro {
+            st.drag = super::forms::design_drag(w, p);
+        }
         return;
     }
     // Blockauswahl: Rechteck aufziehen
@@ -848,6 +870,11 @@ fn drag_step(w: &mut Writer, st: &mut State, ui: &egui::Ui, sh: &mut Shared, d: 
             ui.ctx().request_repaint();
             edge_scroll(st, ui, p);
         }
+        Drag::Ctl { pos, start, mode, w0, h0, moving } => {
+            let target = if mode == 0 { hit_at(w, p).map(|(_, _, _, h)| h.pos) } else { None };
+            st.drag = Some(super::forms::drag_ctl(w, (pos, start, mode, w0, h0, moving), p, target, k, now));
+            ui.ctx().request_repaint();
+        }
         Drag::Col { story, b, edge, last } => {
             let (_, x, _) = w.geo.to_page(p);
             if (x - last).abs() > 0.05 {
@@ -924,6 +951,15 @@ fn drag_end(w: &mut Writer, st: &mut State, sh: &mut Shared, d: Drag, p: Option<
                 }
             }
         }
+        Drag::Ctl { mode: 0, moving: true, .. } => {
+            w.zu.drop = None;
+            if let Some(t) = p.and_then(|p| hit_at(w, p)).map(|(_, _, _, h)| h.pos) {
+                if !w.move_text(t, false, now) {
+                    sh.toast("Hierhin lässt sich das Steuerelement nicht ziehen");
+                }
+            }
+        }
+        Drag::Ctl { .. } => w.zu.drop = None,
         Drag::Block { .. } => {}
         Drag::Draw { page, x, y, start } => {
             let Some(tool) = w.draw_tool.take() else { return };

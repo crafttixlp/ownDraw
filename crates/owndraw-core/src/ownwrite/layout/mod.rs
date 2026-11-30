@@ -126,11 +126,15 @@ pub struct CharFx {
     /// Drehung 0, 90 (aufwärts) oder 270 (abwärts) und Anpassung an die Zeilenhöhe.
     pub rot: u16,
     pub fit: bool,
+    /// Zweizeilig: 0 aus, sonst 1 + Klammerart (0 keine, 1 rund, 2 eckig, 3 spitz, 4 geschweift).
+    pub two: u8,
+    /// Merkmale: Bit 1 Ligaturen, 2 Brüche, 4 Tabellenziffern.
+    pub feat: u8,
 }
 
 impl Default for CharFx {
     fn default() -> Self {
-        CharFx { relief: Relief::None, emph: Emphasis::None, emph_below: false, alpha: 1.0, border: Border::NONE, border_pad: 1.0, border_shadow: 0.0, border_shadow_color: 0xFF808080, blink: false, strike_color: 0, over_color: 0, rot: 0, fit: false }
+        CharFx { relief: Relief::None, emph: Emphasis::None, emph_below: false, alpha: 1.0, border: Border::NONE, border_pad: 1.0, border_shadow: 0.0, border_shadow_color: 0xFF808080, blink: false, strike_color: 0, over_color: 0, rot: 0, fit: false, two: 0, feat: 0 }
     }
 }
 

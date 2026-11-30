@@ -417,7 +417,7 @@ impl<'a> Rd<'a> {
                         _ => builtin().para_style(&name).map(|s| s.cat).unwrap_or(StyleCat::Custom),
                     };
                     let user = !builtin_names.contains(&name);
-                    let st = ParaStyle { name: name.clone(), parent, next, c, p, cat, user, hidden: false };
+                    let st = ParaStyle { name: name.clone(), parent, next, c, p, cat, user, hidden: false, auto_update: at(node, "auto-update") == Some("true"), conds: at(node, "conds").and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default() };
                     match self.doc.styles.para.iter().position(|s| s.name == name) {
                         Some(i) => self.doc.styles.para[i] = st,
                         None => self.doc.styles.para.push(st),
@@ -430,7 +430,7 @@ impl<'a> Rd<'a> {
                     }
                     let c = child(node, "text-properties").map(|t| char_props(t, &self.fonts)).unwrap_or_default();
                     let parent = at(node, "parent-style-name").filter(|x| !x.is_empty()).map(|x| self.map_style(Fam::Char, "text", x)).unwrap_or_default();
-                    let st = CharStyle { name: name.clone(), parent, c, user: !builtin_chr.contains(&name), hidden: false };
+                    let st = CharStyle { name: name.clone(), parent, c, user: !builtin_chr.contains(&name), hidden: false, auto_update: at(node, "auto-update") == Some("true") };
                     match self.doc.styles.chr.iter().position(|s| s.name == name) {
                         Some(i) => self.doc.styles.chr[i] = st,
                         None => self.doc.styles.chr.push(st),
@@ -445,7 +445,7 @@ impl<'a> Rd<'a> {
                     let mut f = Frame::default();
                     f.anchor = Anchor::Para;
                     self.graphic_props(&ch, &mut f);
-                    let st = FrameStyle { name: name.clone(), anchor: f.anchor, wrap: f.wrap, halign: f.halign, valign: f.valign, margin: f.margin, borders: f.borders, bg: f.bg, user: builtin().frame_style(&name).is_none() };
+                    let st = FrameStyle { name: name.clone(), anchor: f.anchor, wrap: f.wrap, halign: f.halign, valign: f.valign, margin: f.margin, borders: f.borders, bg: f.bg, user: builtin().frame_style(&name).is_none(), x: f.x, y: f.y, parent: at(node, "frame-parent").map(|x| self.map_style(Fam::Frame, "graphic", x)).filter(|x| *x != name).unwrap_or_default(), own: at(node, "frame-own").and_then(|v| v.parse::<u16>().ok()).unwrap_or(0).min(FS_ALL), hidden: at(node, "frame-hidden") == Some("true") };
                     match self.doc.styles.frame.iter().position(|s| s.name == name) {
                         Some(i) => self.doc.styles.frame[i] = st,
                         None => self.doc.styles.frame.push(st),
@@ -682,6 +682,9 @@ impl<'a> Rd<'a> {
                 p.mt = at_len(pl, "margin-top").unwrap_or(p.mt);
                 p.mb = at_len(pl, "margin-bottom").unwrap_or(p.mb);
                 p.gutter = at_len(pl, "margin-gutter").unwrap_or(0.0);
+                if let Some(t) = at(pl, "paper-tray-name") {
+                    p.tray = t.to_string();
+                }
                 if at(pl, "gutter-pos") == Some("top") {
                     p.gutter_pos = GutterPos::Top;
                 }
@@ -996,6 +999,9 @@ impl<'a> Rd<'a> {
         }
         if let Some(v) = x.get("form").and_then(|v| serde_json::from_value::<FormSettings>(v.clone()).ok()) {
             self.doc.set.form = v;
+        }
+        if let Some(v) = x.get("bookmark_props").and_then(|v| serde_json::from_value::<std::collections::BTreeMap<String, BookmarkProps>>(v.clone()).ok()) {
+            self.doc.bookmark_props = v;
         }
     }
 }

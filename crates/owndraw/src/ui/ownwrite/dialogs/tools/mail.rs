@@ -3,7 +3,7 @@
 use super::*;
 use owndraw_core::ownwrite::io::Images;
 use owndraw_core::ownwrite::{mailout, merge};
-use owndraw_core::ownwrite::{Block, Doc, Field, LineSpacing, MergeData, Para, RowHeight, Story, BODY};
+use owndraw_core::ownwrite::{Align, Block, Doc, Field, LineSpacing, MergeData, Para, RowHeight, Story, BODY};
 use std::sync::Arc;
 
 const CM: f32 = 28.3465;
@@ -113,9 +113,9 @@ impl Dialog for MergeDataDlg {
 /// Serienbriefe für die Datensätze `range` (1-basiert, einschließlich–einschließlich), sonst alle.
 fn merged(w: &Writer, range: Option<(usize, usize)>) -> Doc {
     let mut d = w.d.clone();
-    if let (Some((a, b)), Some(m)) = (range, d.merge.as_mut()) {
-        let (a, b) = (a.max(1) - 1, b.min(m.rows.len()));
-        m.rows = if a < b { m.rows[a..b].to_vec() } else { Vec::new() };
+    if let Some(m) = d.merge.as_mut() {
+        // Bereich und ausgeschlossene Empfänger
+        m.select(range);
     }
     merge::merge_all(&d)
 }
@@ -137,6 +137,128 @@ pub struct MergeRunDlg {
     subject: String,
     from_addr: String,
     rec: i32,
+    /// Ausgangsdokument: 0 aktuelles, 1 aus Vorlage, 2 anderes Dokument.
+    base: usize,
+    tmpl: String,
+    /// Block, der im Schritt „Layout“ gerade gezogen wird (Zeigerhöhe).
+    lay_drag: Option<(merge::BlockKind, f32)>,
+}
+
+/// Aktion im Schritt „Layout“.
+enum LayAct {
+    /// Block vor Block `at` des Haupttexts verschieben.
+    Move(merge::BlockKind, usize),
+    Align(merge::BlockKind, Align),
+    Insert(merge::BlockKind),
+}
+
+/// Zeile der Seitenübersicht im Schritt „Layout“.
+struct LayRow {
+    text: String,
+    kind: Option<merge::BlockKind>,
+    /// Erster Blockindex der Zeile im Haupttext.
+    at: usize,
+}
+
+/// Haupttext als Zeilen: Absätze und Tabellen einzeln, Adressblock und Anrede je als eine Zeile.
+fn layout_rows(w: &Writer) -> Vec<LayRow> {
+    let Some(st) = w.d.stories.get(&BODY) else { return Vec::new() };
+    let mut out: Vec<LayRow> = Vec::new();
+    for (i, b) in st.blocks.iter().enumerate() {
+        let kind = [merge::BlockKind::Address, merge::BlockKind::Greeting].into_iter().find(|k| merge::find_block(&w.d, *k).is_some_and(|(f, n)| i >= f && i < f + n));
+        if let (Some(k), Some(last)) = (kind, out.last_mut()) {
+            if last.kind == Some(k) {
+                last.text.push_str(" / ");
+                last.text.push_str(&block_text(b));
+                continue;
+            }
+        }
+        out.push(LayRow { text: block_text(b), kind, at: i });
+    }
+    out
+}
+
+/// Kurztext eines Blocks; Seriendruckfelder erscheinen als «Name».
+fn block_text(b: &Block) -> String {
+    let Some(p) = b.as_para() else { return "[Tabelle]".into() };
+    let mut s = String::new();
+    for r in &p.runs {
+        match &r.a.inl {
+            Some(owndraw_core::ownwrite::Inline::Field(Field::Merge { name })) => s.push_str(&format!("«{name}»")),
+            Some(_) => {}
+            None => s.push_str(&r.t),
+        }
+    }
+    let s = s.trim().to_string();
+    if s.is_empty() {
+        "(leer)".into()
+    } else if s.chars().count() > 70 {
+        format!("{}…", s.chars().take(70).collect::<String>())
+    } else {
+        s
+    }
+}
+
+/// Ausrichtung des Blocks (erster Absatz; Standard links).
+fn block_align(w: &Writer, kind: merge::BlockKind) -> Align {
+    merge::find_block(&w.d, kind).and_then(|(f, _)| w.d.stories.get(&BODY)?.para(f)?.p.align).unwrap_or(Align::Left)
+}
+
+/// Seitenübersicht: Zeilen untereinander; die Blöcke lassen sich mit der Maus an eine andere Stelle ziehen.
+fn layout_ui(ui: &mut egui::Ui, rows: &[LayRow], drag: &mut Option<(merge::BlockKind, f32)>, act: &mut Option<LayAct>) {
+    let p = pal();
+    let row_h = 24.0;
+    let total = rows.len();
+    let mut rects: Vec<egui::Rect> = Vec::new();
+    let mut dragging: Option<(merge::BlockKind, f32)> = None;
+    let mut stopped: Option<merge::BlockKind> = None;
+    egui::ScrollArea::vertical().id_salt("mr-layout").max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
+        for (i, r) in rows.iter().enumerate() {
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), if r.kind.is_some() { egui::Sense::drag() } else { egui::Sense::hover() });
+            rects.push(rect);
+            let (fill, col) = match r.kind {
+                Some(merge::BlockKind::Address) => (0xFFD6E6FA, 0xFF1A3A6B),
+                Some(merge::BlockKind::Greeting) => (0xFFD9F0DC, 0xFF1F5A2A),
+                None => (p.sunken, p.dim),
+            };
+            ui.painter().rect_filled(rect.shrink2(egui::vec2(0.0, 1.0)), egui::CornerRadius::same(4), c(fill));
+            let label = match r.kind {
+                Some(merge::BlockKind::Address) => format!("Adressblock: {}", r.text),
+                Some(merge::BlockKind::Greeting) => format!("Anrede: {}", r.text),
+                None => format!("{}  {}", i + 1, r.text),
+            };
+            ui.painter().with_clip_rect(rect).text(rect.left_center() + egui::vec2(8.0, 0.0), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(fs::SMALL), c(col));
+            if let Some(k) = r.kind {
+                if resp.dragged() {
+                    dragging = ui.input(|i| i.pointer.interact_pos()).map(|pp| (k, pp.y));
+                }
+                if resp.drag_stopped() {
+                    stopped = Some(k);
+                }
+                if resp.hovered() || resp.dragged() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                }
+            }
+        }
+    });
+    *drag = dragging.or(*drag);
+    if let Some((k, y)) = *drag {
+        // Zielstelle: vor der ersten Zeile, deren Mitte unterhalb des Zeigers liegt
+        let slot = rects.iter().position(|r| r.center().y > y).unwrap_or(total);
+        let line_y = if slot < total { rects[slot].top() } else { rects.last().map(|r| r.bottom()).unwrap_or(0.0) };
+        if let Some(first) = rects.first() {
+            let pt = ui.painter();
+            pt.line_segment([egui::pos2(first.left(), line_y), egui::pos2(first.right(), line_y)], egui::Stroke::new(2.5, c(p.accent)));
+        }
+        if stopped.is_some() {
+            let at = if slot < total { rows[slot].at } else { usize::MAX / 2 };
+            *act = Some(LayAct::Move(k, at));
+            *drag = None;
+        }
+    }
+    if stopped.is_none() && dragging.is_none() {
+        *drag = None;
+    }
 }
 
 /// Rollen des Adressblocks in der Reihenfolge von `mailout::address_pattern`.
@@ -163,7 +285,7 @@ impl MergeRunDlg {
         let head: Vec<String> = w.d.merge.as_ref().map(|m| m.head.clone()).unwrap_or_default();
         let roles: [String; 7] = std::array::from_fn(|i| guess_field(&head, ROLES[i]));
         let mail_to = head.iter().find(|h| h.to_lowercase().contains("mail")).cloned().unwrap_or_default();
-        MergeRunDlg { tab: if n > 0 { 1 } else { 0 }, all: true, from: 1, to: n.max(1), email: false, addr_kind: 0, roles, gender: guess_field(&head, "Anrede"), sal: mailout::Salutation::default(), mail_to, subject: w.d.meta.subject.clone(), from_addr: w.opts.user.email.clone(), rec: 1 }
+        MergeRunDlg { tab: if n > 0 { 2 } else { 1 }, base: 0, tmpl: "Brief (DIN 5008)".into(), lay_drag: None, all: true, from: 1, to: n.max(1), email: false, addr_kind: 0, roles, gender: guess_field(&head, "Anrede"), sal: mailout::Salutation::default(), mail_to, subject: w.d.meta.subject.clone(), from_addr: w.opts.user.email.clone(), rec: 1 }
     }
 }
 
@@ -175,14 +297,41 @@ impl Dialog for MergeRunDlg {
         let used = merge::merge_fields(&w.d);
         let mut next: Option<Box<dyn Dialog>> = None;
         let mut out = None;
-        let done = widgets::Dlg::new("w-mergerun", "Serienbrief").width(600.0).ok("").cancel("Schließen").show(ctx, |ui| {
-            widgets::tabs(ui, &mut self.tab, &["1 Datenquelle", "2 Felder", "3 Vorschau", "4 Ausgabe"]);
+        let skipped = w.d.merge.as_ref().map(|m| m.skip.len()).unwrap_or(0);
+        let active = rows.saturating_sub(skipped);
+        let mut base_pick: Option<Doc> = None;
+        let mut base_file = false;
+        let mut lay_act: Option<LayAct> = None;
+        let mut skip_toggle: Option<usize> = None;
+        let done = widgets::Dlg::new("w-mergerun", "Serienbrief").width(680.0).ok("").cancel("Schließen").show(ctx, |ui| {
+            widgets::tabs(ui, &mut self.tab, &["1 Ausgangsdokument", "2 Datenquelle", "3 Felder", "4 Layout", "5 Empfänger", "6 Vorschau", "7 Ausgabe"]);
             match self.tab {
                 0 => {
+                    widgets::group(ui, "Ausgangsdokument", |ui| {
+                        widgets::radio(ui, &mut self.base, 0, "Aktuelles Dokument verwenden");
+                        widgets::radio(ui, &mut self.base, 1, "Aus Vorlage beginnen");
+                        if self.base == 1 {
+                            let names: Vec<String> = owndraw_core::ownwrite::templates::TEMPLATES.iter().map(|(n, _)| n.to_string()).chain(files::user_templates(sh)).collect();
+                            widgets::row(ui, "Vorlage", |ui| widgets::combo_str(ui, "mr-tmpl", &mut self.tmpl, &names, 240.0));
+                            let t = owndraw_core::ownwrite::templates::TEMPLATES.iter().find(|(n, _)| *n == self.tmpl).map(|(_, d)| *d).unwrap_or("Eigene Dokumentvorlage");
+                            dim(ui, t);
+                            if btn(ui, "Vorlage übernehmen", true, !self.tmpl.is_empty()) {
+                                let d = files::user_template(sh, &self.tmpl).unwrap_or_else(|| owndraw_core::ownwrite::templates::template(&self.tmpl, &w.author, &crate::session::rfc3339_now()[..10]));
+                                base_pick = Some(d);
+                            }
+                        }
+                        widgets::radio(ui, &mut self.base, 2, "Anderes Dokument verwenden");
+                        if self.base == 2 && btn(ui, "Dokument wählen …", true, true) {
+                            base_file = true;
+                        }
+                        widgets::hint(ui, "„Vorlage übernehmen“ und „Dokument wählen“ ersetzen den Text dieses Dokuments durch den Brief; die Datenquelle bleibt. Mit „Rückgängig“ kommt der alte Text zurück.");
+                    });
                     widgets::group(ui, "Dokumenttyp", |ui| {
                         widgets::radio(ui, &mut self.email, false, "Serienbrief (Papier oder PDF)");
                         widgets::radio(ui, &mut self.email, true, "E-Mail (einzelne Nachrichten)");
                     });
+                }
+                1 => {
                     widgets::group(ui, "Datenquelle", |ui| {
                     if head.is_empty() {
                         widgets::hint(ui, "Es gibt noch keine Daten. Lade eine CSV-Datei oder tippe die Tabelle selbst ein.");
@@ -200,10 +349,10 @@ impl Dialog for MergeRunDlg {
                     });
                     });
                 }
-                1 => {
+                2 => {
                 widgets::group(ui, "Felder einfügen", |ui| {
                     if head.is_empty() {
-                        widgets::hint(ui, "Zuerst brauchst du eine Datenquelle (Schritt 1).");
+                        widgets::hint(ui, "Zuerst brauchst du eine Datenquelle (Schritt 2).");
                     } else {
                         widgets::hint(ui, "Tippe ein Feld an, um es an der Schreibmarke im Dokument einzufügen.");
                         ui.horizontal_wrapped(|ui| {
@@ -261,7 +410,92 @@ impl Dialog for MergeRunDlg {
                     });
                 }
                 }
-                2 => widgets::group(ui, "Vorschau", |ui| {
+                3 => {
+                    if head.is_empty() {
+                        widgets::hint(ui, "Zuerst brauchst du eine Datenquelle (Schritt 2).");
+                    } else {
+                        let mut items: Vec<String> = vec![String::new()];
+                        items.extend(head.iter().cloned());
+                        let rws = layout_rows(w);
+                        let have_addr = rws.iter().any(|r| r.kind == Some(merge::BlockKind::Address));
+                        let have_greet = rws.iter().any(|r| r.kind == Some(merge::BlockKind::Greeting));
+                        widgets::group(ui, "Seite", |ui| {
+                            widgets::hint(ui, "Ziehe den Adressblock (blau) und die Anrede (grün) an die gewünschte Stelle im Brief. Die grauen Zeilen sind die Absätze und Tabellen deines Dokuments.");
+                            layout_ui(ui, &rws, &mut self.lay_drag, &mut lay_act);
+                        });
+                        widgets::group(ui, "Adressblock", |ui| {
+                            widgets::row(ui, "Muster", |ui| widgets::combo(ui, "mr-addr2", &mut self.addr_kind, &[(0usize, "Firma, Anrede, Name, Straße, Ort"), (1, "Anrede und Name, Firma, Straße, Ort"), (2, "Name, Straße, Ort")]));
+                            for (i, role) in ROLES.iter().enumerate() {
+                                widgets::row(ui, role, |ui| widgets::combo_str(ui, &format!("mr-role2-{i}"), &mut self.roles[i], &items, 180.0));
+                            }
+                            ui.horizontal(|ui| {
+                                if btn(ui, if have_addr { "Adressblock neu setzen" } else { "Adressblock einfügen" }, !have_addr, true) {
+                                    lay_act = Some(LayAct::Insert(merge::BlockKind::Address));
+                                }
+                                let mut al = block_align(w, merge::BlockKind::Address);
+                                ui.add_enabled_ui(have_addr, |ui| {
+                                    if widgets::seg(ui, &mut al, &[(Align::Left, "Links"), (Align::Center, "Mittig"), (Align::Right, "Rechts")]) {
+                                        lay_act = Some(LayAct::Align(merge::BlockKind::Address, al));
+                                    }
+                                });
+                            });
+                        });
+                        widgets::group(ui, "Anrede", |ui| {
+                            widgets::row(ui, "Feld mit Geschlecht", |ui| widgets::combo_str(ui, "mr-gender2", &mut self.gender, &items, 180.0));
+                            field(ui, "Weiblich", &mut self.sal.female, "");
+                            field(ui, "Männlich", &mut self.sal.male, "");
+                            field(ui, "Sonst", &mut self.sal.neutral, "");
+                            dim(ui, "{Vorname} und {Nachname} werden durch die Felder des Datensatzes ersetzt.");
+                            ui.horizontal(|ui| {
+                                if btn(ui, if have_greet { "Anrede neu setzen" } else { "Anrede einfügen" }, !have_greet, !self.roles[1].is_empty() && !self.roles[2].is_empty()) {
+                                    lay_act = Some(LayAct::Insert(merge::BlockKind::Greeting));
+                                }
+                                let mut al = block_align(w, merge::BlockKind::Greeting);
+                                ui.add_enabled_ui(have_greet, |ui| {
+                                    if widgets::seg(ui, &mut al, &[(Align::Left, "Links"), (Align::Center, "Mittig"), (Align::Right, "Rechts")]) {
+                                        lay_act = Some(LayAct::Align(merge::BlockKind::Greeting, al));
+                                    }
+                                });
+                            });
+                        });
+                    }
+                }
+                4 => widgets::group(ui, "Empfänger", |ui| {
+                    if rows == 0 {
+                        widgets::hint(ui, "Zuerst brauchst du eine Datenquelle (Schritt 2).");
+                        return;
+                    }
+                    dim(ui, &format!("{active} von {rows} Empfängern bekommen einen Brief. Entferne das Häkchen, um einen Empfänger auszunehmen."));
+                    ui.horizontal(|ui| {
+                        if btn(ui, "Alle aufnehmen", false, skipped > 0) {
+                            skip_toggle = Some(usize::MAX);
+                        }
+                        if btn(ui, "Keinen aufnehmen", false, active > 0) {
+                            skip_toggle = Some(usize::MAX - 1);
+                        }
+                    });
+                    let m = w.d.merge.clone().unwrap_or_default();
+                    egui::ScrollArea::both().id_salt("mr-recip").max_height(280.0).auto_shrink([false, true]).show(ui, |ui| {
+                        egui::Grid::new("mr-recip-grid").striped(true).spacing([sp::L, 3.0]).show(ui, |ui| {
+                            ui.label("");
+                            for h in m.head.iter().take(5) {
+                                ui.label(RichText::new(h).size(fs::SMALL).strong().color(c(pal().accent)));
+                            }
+                            ui.end_row();
+                            for (i, r) in m.rows.iter().enumerate().take(500) {
+                                let mut on = !m.skip.contains(&i);
+                                if widgets::check(ui, &mut on, &format!("{}", i + 1)) {
+                                    skip_toggle = Some(i);
+                                }
+                                for k in 0..m.head.len().min(5) {
+                                    ui.label(RichText::new(r.get(k).map(|s| s.trim()).unwrap_or("")).size(fs::SMALL).color(c(if on { pal().text } else { pal().disabled })));
+                                }
+                                ui.end_row();
+                            }
+                        });
+                    });
+                }),
+                5 => widgets::group(ui, "Vorschau", |ui| {
                     let mut on = w.merge_row.is_some();
                     ui.add_enabled_ui(rows > 0, |ui| {
                         if widgets::check(ui, &mut on, "Datensatz im Dokument zeigen") {
@@ -273,6 +507,9 @@ impl Dialog for MergeRunDlg {
                         let mut i = cur as i32 + 1;
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = sp::S;
+                            if btn(ui, "Erster", false, cur > 0) {
+                                i = 1;
+                            }
                             if btn(ui, "Zurück", false, cur > 0) {
                                 i -= 1;
                             }
@@ -281,19 +518,34 @@ impl Dialog for MergeRunDlg {
                             if btn(ui, "Weiter", false, cur + 1 < rows) {
                                 i += 1;
                             }
+                            if btn(ui, "Letzter", false, cur + 1 < rows) {
+                                i = rows as i32;
+                            }
                         });
+                        // dieser Datensatz: Inhalt und Ausschluss
+                        if let Some(m) = w.d.merge.as_ref() {
+                            let ci = cur.min(rows.saturating_sub(1));
+                            let mut on = !m.skip.contains(&ci);
+                            if widgets::check(ui, &mut on, "Diesen Empfänger aufnehmen") {
+                                skip_toggle = Some(ci);
+                            }
+                            if let Some(r) = m.rows.get(ci) {
+                                let txt: Vec<String> = m.head.iter().zip(r.iter()).filter(|(_, v)| !v.trim().is_empty()).take(8).map(|(h, v)| format!("{h}: {}", v.trim())).collect();
+                                dim(ui, &txt.join(" · "));
+                            }
+                        }
                         let ni = (i.clamp(1, rows.max(1) as i32) - 1) as usize;
                         if ni != cur {
                             w.merge_row = Some(ni);
                             w.relayout();
                         }
                     } else if rows == 0 {
-                        widgets::hint(ui, "Zuerst brauchst du eine Datenquelle (Schritt 1).");
+                        widgets::hint(ui, "Zuerst brauchst du eine Datenquelle (Schritt 2).");
                     }
                 }),
                 _ => {
                     widgets::group(ui, "Welche Datensätze?", |ui| {
-                        widgets::radio(ui, &mut self.all, true, &format!("Alle ({rows})"));
+                        widgets::radio(ui, &mut self.all, true, &format!("Alle ({active}{})", if skipped > 0 { format!(", {skipped} ausgeschlossen") } else { String::new() }));
                         ui.horizontal(|ui| {
                             widgets::radio(ui, &mut self.all, false, "Von");
                             widgets::int(ui, &mut self.from, 1..=rows.max(1) as i32);
@@ -342,13 +594,75 @@ impl Dialog for MergeRunDlg {
                             widgets::hint(ui, "Ein PDF gibt es nur für alle Datensätze. Für eine Auswahl erzeuge ein neues Dokument und exportiere es als PDF.");
                         }
                         if rows == 0 {
-                            widgets::hint(ui, "Zuerst brauchst du eine Datenquelle (Schritt 1).");
+                            widgets::hint(ui, "Zuerst brauchst du eine Datenquelle (Schritt 2).");
                         }
                     });
                 }
             }
         });
         let range = (!self.all).then(|| (self.from.max(1) as usize, self.to.max(1) as usize));
+        // Ausgangsdokument, Layout, Empfänger
+        if let Some(d) = base_pick {
+            files::replace_base(w, d, Default::default(), now);
+            sh.toast("Ausgangsdokument übernommen – die Datenquelle bleibt erhalten");
+        }
+        if base_file {
+            sh.reqs.push(crate::app::Req::PickOpen { purpose: crate::app::PickPurpose::Writer(files::Pick::MergeBase), kinds: vec![crate::platform::FileKind::Any] });
+        }
+        if let Some(a) = lay_act {
+            match a {
+                LayAct::Move(kind, at) => {
+                    w.apply(now, |d| merge::move_block(d, kind, at));
+                }
+                LayAct::Align(kind, al) => {
+                    w.apply(now, |d| merge::align_block(d, kind, al));
+                }
+                LayAct::Insert(kind) => {
+                    let at = merge::find_block(&w.d, kind).map(|b| b.0).unwrap_or_else(|| match kind {
+                        merge::BlockKind::Address => 0,
+                        merge::BlockKind::Greeting => merge::find_block(&w.d, merge::BlockKind::Address).map(|(f, n)| f + n).unwrap_or(0),
+                    });
+                    match kind {
+                        merge::BlockKind::Address => {
+                            let lines = mailout::address_pattern(self.addr_kind, &self.roles);
+                            w.apply(now, |d| merge::insert_block(d, kind, &lines, at));
+                        }
+                        merge::BlockKind::Greeting => {
+                            let (g, f, l, sal) = (self.gender.clone(), self.roles[1].clone(), self.roles[2].clone(), self.sal.clone());
+                            let ok = w.apply(now, |d| {
+                                let ok = d.merge.as_mut().is_some_and(|m| mailout::add_salutation(m, merge::GREETING_FIELD, &g, &f, &l, &sal));
+                                if ok {
+                                    merge::insert_block(d, kind, &[], at);
+                                }
+                                ok
+                            });
+                            if !ok {
+                                sh.toast("Vor- und Nachname müssen Feldern der Datenquelle zugeordnet sein.");
+                            }
+                        }
+                    }
+                }
+            }
+            w.relayout();
+        }
+        if let Some(i) = skip_toggle {
+            w.apply(now, |d| {
+                if let Some(m) = d.merge.as_mut() {
+                    match i {
+                        usize::MAX => m.skip.clear(),
+                        x if x == usize::MAX - 1 => m.skip = (0..m.rows.len()).collect(),
+                        x => match m.skip.iter().position(|s| *s == x) {
+                            Some(p) => {
+                                m.skip.remove(p);
+                            }
+                            None => m.skip.push(x),
+                        },
+                    }
+                    m.skip.sort_unstable();
+                    m.skip.dedup();
+                }
+            });
+        }
         match out {
             Some(0) => files::pick_merge_pdf(w, sh),
             Some(3) => {
@@ -365,6 +679,7 @@ impl Dialog for MergeRunDlg {
                     let mut d = w.d.clone();
                     if let Some(m) = d.merge.as_mut() {
                         m.rows = vec![m.rows[n - 1].clone()];
+                        m.skip.clear();
                     }
                     let text = mailout::doc_text(&merge::merge_all(&d));
                     sh.platform.open_url(&mailout::mailto(&to, &self.subject, &text));
@@ -429,6 +744,13 @@ pub struct EnvelopeDlg {
     size: (f32, f32),
     snd_pos: (f32, f32),
     rec_pos: (f32, f32),
+    /// Reiter: 0 Anschriften/Format, 1 Drucker.
+    tab: usize,
+    /// Drucker: Drehung (0/90/180/270), Versatz und Papierschacht.
+    feed_rot: u16,
+    feed_dx: f32,
+    feed_dy: f32,
+    tray: String,
 }
 
 fn env_defaults(size: (f32, f32)) -> ((f32, f32), (f32, f32)) {
@@ -442,35 +764,26 @@ impl EnvelopeDlg {
         let rec = if w.has_text_sel() && t.lines().count() <= 6 { t.replace('\r', "") } else { String::new() };
         let size = EnvFmt::Dl.size();
         let (snd_pos, rec_pos) = env_defaults(size);
-        EnvelopeDlg { rec, snd: w.d.meta.author.clone(), snd_on: true, fmt: EnvFmt::Dl, last: EnvFmt::Dl, size, snd_pos, rec_pos }
+        EnvelopeDlg { rec, snd: w.d.meta.author.clone(), snd_on: true, fmt: EnvFmt::Dl, last: EnvFmt::Dl, size, snd_pos, rec_pos, tab: 0, feed_rot: 0, feed_dx: 0.0, feed_dy: 0.0, tray: String::new() }
+    }
+
+    fn spec(&self) -> merge::EnvelopeSpec {
+        merge::EnvelopeSpec {
+            sender: if self.snd_on { self.snd.clone() } else { String::new() },
+            recipient: self.rec.clone(),
+            size: self.size,
+            snd_pos: self.snd_pos,
+            rec_pos: self.rec_pos,
+            feed_rot: self.feed_rot,
+            feed_dx: self.feed_dx,
+            feed_dy: self.feed_dy,
+            tray: self.tray.clone(),
+        }
     }
 
     /// Das Umschlag-Dokument nach den Eingaben.
     fn build(&self) -> Doc {
-        let mut d = merge::envelope(if self.snd_on { &self.snd } else { "" }, &self.rec);
-        let (pw, ph) = self.size;
-        if let Some(ps) = d.styles.page_style_mut("Umschlag") {
-            ps.p.w = pw;
-            ps.p.h = ph;
-            ps.p.ml = self.snd_pos.0;
-            ps.p.mt = self.snd_pos.1;
-            ps.p.mr = CM;
-            ps.p.mb = CM;
-        }
-        if let Some(s) = d.styles.para.iter_mut().find(|s| s.name == "Empfänger") {
-            s.p.indent_left = Some((self.rec_pos.0 - self.snd_pos.0).max(0.0));
-        }
-        let n_snd = if self.snd_on { self.snd.lines().filter(|l| !l.trim().is_empty()).count() } else { 0 };
-        let sb = (self.rec_pos.1 - self.snd_pos.1 - n_snd as f32 * 11.0).max(0.0);
-        for b in &mut d.story_mut(BODY).blocks {
-            if let Block::Para(p) = b {
-                if p.style == "Empfänger" {
-                    Arc::make_mut(p).p.space_before = Some(sb);
-                    break;
-                }
-            }
-        }
-        d
+        merge::envelope_doc(&self.spec())
     }
 }
 
@@ -493,9 +806,20 @@ fn sketch(ui: &mut egui::Ui, page: (f32, f32), height: f32, boxes: &[(f32, f32, 
 }
 
 impl Dialog for EnvelopeDlg {
-    fn show(&mut self, ctx: &egui::Context, _w: &mut Writer, sh: &mut Shared) -> bool {
+    fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
         let ok = !self.rec.trim().is_empty() || (self.snd_on && !self.snd.trim().is_empty());
-        let done = widgets::Dlg::new("w-envelope", "Briefumschlag").width(620.0).ok("Neues Dokument erstellen").ok_enabled(ok).show(ctx, |ui| {
+        let done = widgets::Dlg::new("w-envelope", "Briefumschlag").width(620.0).ok("Neues Dokument erstellen").extra(&["In Dokument einfügen"]).ok_enabled(ok).show(ctx, |ui| {
+            widgets::tabs(ui, &mut self.tab, &["Umschlag", "Drucker"]);
+            if self.tab == 1 {
+                widgets::group(ui, "Einzug in den Drucker", |ui| {
+                    widgets::row(ui, "Drehung", |ui| widgets::combo(ui, "env-rot", &mut self.feed_rot, &[(0u16, "Keine (Querformat, Kante rechts)"), (90, "90 Grad"), (180, "180 Grad"), (270, "270 Grad")]));
+                    widgets::row(ui, "Versatz nach rechts", |ui| widgets::len(ui, &mut self.feed_dx, -100.0..=100.0));
+                    widgets::row(ui, "Versatz nach unten", |ui| widgets::len(ui, &mut self.feed_dy, -100.0..=100.0));
+                    widgets::row(ui, "Papierschacht", |ui| widgets::text(ui, &mut self.tray, "z. B. Schacht 2"));
+                });
+                ui.label("Die Drehung wirkt auf die Seitenlage der PDF-Ausgabe, der Versatz verschiebt den Druck.");
+                return;
+            }
             widgets::group(ui, "Anschriften", |ui| {
                 widgets::row(ui, "Empfänger", |ui| widgets::text_multi(ui, &mut self.rec, "Name\nStraße Nr.\nPLZ Ort", 4));
                 widgets::check(ui, &mut self.snd_on, "Absender aufdrucken");
@@ -538,6 +862,11 @@ impl Dialog for EnvelopeDlg {
         match done {
             widgets::Done::Ok => {
                 files::new_from_doc(sh, self.build(), Images::new(), "Briefumschlag");
+                false
+            }
+            widgets::Done::Extra(_) => {
+                let spec = self.spec();
+                w.apply(sh.now, |d| merge::insert_envelope(d, &spec));
                 false
             }
             widgets::Done::Cancel => false,

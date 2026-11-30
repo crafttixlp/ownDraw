@@ -463,6 +463,38 @@ pub fn insert_rows(doc: &mut Doc, cp: &CellPos, n: usize, after: bool) {
     });
 }
 
+/// Fügt an der Zeilengrenze `at` eine leere Zeile ein (`at` = Zeilenindex der Zeile darunter; ab der Zeilenzahl: am Ende).
+/// „Plus“-Griff am Tabellenrand. Rückgabe: `false`, wenn es die Tabelle nicht gibt.
+pub fn insert_row_at(doc: &mut Doc, story: u32, b: usize, at: usize) -> bool {
+    let Some(t) = doc.table(story, b) else { return false };
+    let nr = t.nrows();
+    if nr == 0 {
+        return false;
+    }
+    if at >= nr {
+        insert_rows(doc, &CellPos { story, b, r: nr - 1, c: 0 }, 1, true);
+    } else {
+        insert_rows(doc, &CellPos { story, b, r: at, c: 0 }, 1, false);
+    }
+    true
+}
+
+/// Fügt an der Spaltengrenze `at` eine leere Spalte ein (`at` = Spaltenindex der Spalte rechts davon; ab der Spaltenzahl:
+/// am Ende). „Plus“-Griff am Tabellenrand.
+pub fn insert_col_at(doc: &mut Doc, story: u32, b: usize, at: usize) -> bool {
+    let Some(t) = doc.table(story, b) else { return false };
+    let nc = t.ncols();
+    if nc == 0 {
+        return false;
+    }
+    if at >= nc {
+        insert_cols(doc, &CellPos { story, b, r: 0, c: nc - 1 }, 1, true);
+    } else {
+        insert_cols(doc, &CellPos { story, b, r: 0, c: at }, 1, false);
+    }
+    true
+}
+
 /// Fügt `n` Spalten vor/hinter der Spalte der Zelle ein. Die Gesamtbreite bleibt: alle Spalten geben anteilig ab.
 pub fn insert_cols(doc: &mut Doc, cp: &CellPos, n: usize, after: bool) {
     let n = n.min(100);
@@ -1067,6 +1099,12 @@ fn overlay(f: &mut CellFmt, x: &CellFmt) {
     }
     f.bold |= x.bold;
     f.italic |= x.italic;
+    if !x.font.is_empty() {
+        f.font = x.font.clone();
+    }
+    if x.size > 0.0 {
+        f.size = x.size;
+    }
     if x.num.is_some() {
         f.num = x.num.clone();
     }
@@ -1201,6 +1239,16 @@ fn format_cell_paras(doc: &mut Doc, s: u32, f: &CellFmt, old: Option<&CellFmt>) 
                 r.a.p.color = Some(f.color);
             } else if old.is_some_and(|o| o.color != 0) {
                 r.a.p.color = None;
+            }
+            if !f.font.is_empty() {
+                r.a.p.font = Some(f.font.clone());
+            } else if old.is_some_and(|o| !o.font.is_empty()) {
+                r.a.p.font = None;
+            }
+            if f.size > 0.0 {
+                r.a.p.size = Some(f.size);
+            } else if old.is_some_and(|o| o.size > 0.0) {
+                r.a.p.size = None;
             }
         }
         p.normalize();
@@ -4027,6 +4075,54 @@ pub(crate) mod tests {
         check(&d);
         assert_eq!(get(&d, 0, 0), "a");
         assert_eq!(t0(&d).cell(1, 0).unwrap().rs, 2, "verbundene Zelle bleibt zwei Zeilen hoch");
+    }
+
+    #[test]
+    fn plus_griff_fuegt_an_der_grenze_ein() {
+        let mut d = mk(2, 2);
+        put(&mut d, 0, 0, "a");
+        put(&mut d, 1, 0, "b");
+        assert!(insert_row_at(&mut d, BODY, 0, 1));
+        assert_eq!(t0(&d).nrows(), 3);
+        assert_eq!(get(&d, 0, 0), "a");
+        assert_eq!(get(&d, 1, 0), "");
+        assert_eq!(get(&d, 2, 0), "b");
+        // am Ende und davor
+        assert!(insert_row_at(&mut d, BODY, 0, 99));
+        assert_eq!(t0(&d).nrows(), 4);
+        assert!(insert_row_at(&mut d, BODY, 0, 0));
+        assert_eq!(get(&d, 1, 0), "a");
+        assert!(insert_col_at(&mut d, BODY, 0, 1));
+        assert_eq!(t0(&d).ncols(), 3);
+        assert!(insert_col_at(&mut d, BODY, 0, 99));
+        assert_eq!(t0(&d).ncols(), 4);
+        check(&d);
+        assert!(!insert_row_at(&mut d, BODY, 5, 0));
+        assert!(!insert_col_at(&mut Doc::new(), BODY, 0, 0));
+    }
+
+    #[test]
+    fn tabellenvorlage_mit_schrift() {
+        let mut d = mk(2, 2);
+        let mut ts = d.styles.table.first().cloned().unwrap_or_default();
+        ts.name = "Mit Schrift".into();
+        ts.body.font = "OwnDraw Mono".into();
+        ts.body.size = 9.0;
+        ts.head.size = 14.0;
+        d.styles.table.push(ts);
+        d.story_mut(BODY).table_mut(0).unwrap().p.header_rows = 1;
+        apply_style(&mut d, BODY, 0, "Mit Schrift");
+        let st = t0(&d).cell(1, 1).unwrap().story;
+        let r = &d.story(st).para(0).unwrap().runs[0];
+        assert_eq!(r.a.p.font.as_deref(), Some("OwnDraw Mono"));
+        assert_eq!(r.a.p.size, Some(9.0));
+        let sh = t0(&d).cell(0, 0).unwrap().story;
+        assert_eq!(d.story(sh).para(0).unwrap().runs[0].a.p.size, Some(14.0));
+        // andere Vorlage nimmt die Schrift wieder zurück
+        let other = d.styles.table.first().map(|x| x.name.clone()).unwrap();
+        apply_style(&mut d, BODY, 0, &other);
+        let r = &d.story(st).para(0).unwrap().runs[0];
+        assert_eq!(r.a.p.size, None);
     }
 
     #[test]

@@ -429,13 +429,68 @@ pub fn rename_bookmark(doc: &mut Doc, old: &str, new: &str) -> bool {
     true
 }
 
-/// Setzt „Ausblenden“ und die Bedingung einer Textmarke (beides leer/aus = Eigenschaften entfernen).
+/// Setzt „Ausblenden“ und die Bedingung einer Textmarke (beides leer/aus und ohne Kennwort = Eigenschaften entfernen).
+/// Ein gesetztes Kennwort bleibt erhalten.
 pub fn set_bookmark_props(doc: &mut Doc, name: &str, hidden: bool, cond: &str) {
-    if !hidden && cond.trim().is_empty() {
+    let password = doc.bookmark_props.get(name).map(|p| p.password.clone()).unwrap_or_default();
+    if !hidden && cond.trim().is_empty() && password.is_empty() {
         doc.bookmark_props.remove(name);
     } else {
-        doc.bookmark_props.insert(name.to_string(), BookmarkProps { hidden, cond: cond.trim().to_string() });
+        doc.bookmark_props.insert(name.to_string(), BookmarkProps { hidden, cond: cond.trim().to_string(), password });
     }
+}
+
+/// Hat die Textmarke ein Kennwort?
+pub fn bookmark_locked(doc: &Doc, name: &str) -> bool {
+    doc.bookmark_props.get(name).is_some_and(|p| !p.password.is_empty())
+}
+
+/// Stimmt `pw` für die Textmarke? Ohne Kennwort immer.
+pub fn bookmark_unlock(doc: &Doc, name: &str, pw: &str) -> bool {
+    match doc.bookmark_props.get(name) {
+        Some(p) if !p.password.is_empty() => p.password == crate::office::objects::protect_hash(pw),
+        _ => true,
+    }
+}
+
+/// Setzt oder ändert das Kennwort einer Textmarke (der Hash entsteht wie beim Bereichsschutz). Ist schon eines gesetzt,
+/// muss `old` stimmen. `new` leer = Kennwort entfernen. Rückgabe: `false` bei falschem altem Kennwort oder unbekannter
+/// Textmarke.
+pub fn set_bookmark_password(doc: &mut Doc, name: &str, old: &str, new: &str) -> bool {
+    if !has_bookmark(doc, name) || !bookmark_unlock(doc, name, old) {
+        return false;
+    }
+    let mut bp = doc.bookmark_props.get(name).cloned().unwrap_or_default();
+    bp.password = if new.is_empty() { String::new() } else { crate::office::objects::protect_hash(new) };
+    if !bp.hidden && bp.cond.is_empty() && bp.password.is_empty() {
+        doc.bookmark_props.remove(name);
+    } else {
+        doc.bookmark_props.insert(name.to_string(), bp);
+    }
+    true
+}
+
+/// Wie [`remove_bookmark`], aber nur mit richtigem Kennwort (bei Textmarken ohne Kennwort immer).
+pub fn remove_bookmark_checked(doc: &mut Doc, name: &str, pw: &str) -> bool {
+    if !bookmark_unlock(doc, name, pw) {
+        return false;
+    }
+    doc.bookmark_props.remove(name);
+    remove_bookmark(doc, name)
+}
+
+/// Wie [`rename_bookmark`], aber nur mit richtigem Kennwort; das Kennwort zieht mit.
+pub fn rename_bookmark_checked(doc: &mut Doc, old: &str, new: &str, pw: &str) -> bool {
+    bookmark_unlock(doc, old, pw) && rename_bookmark(doc, old, new)
+}
+
+/// Wie [`set_bookmark_props`], aber nur mit richtigem Kennwort.
+pub fn set_bookmark_props_checked(doc: &mut Doc, name: &str, hidden: bool, cond: &str, pw: &str) -> bool {
+    if !bookmark_unlock(doc, name, pw) {
+        return false;
+    }
+    set_bookmark_props(doc, name, hidden, cond);
+    true
 }
 
 /// Ziel eines Dokument-Links: „#Textmarke“, „#|Überschrift“ (Text einer Überschrift im Haupttext) oder „#p<Kennung>“
@@ -813,6 +868,35 @@ mod tests {
 
     fn txt(d: &Doc, b: usize) -> String {
         d.body().para(b).unwrap().text().replace(OBJ, "#")
+    }
+
+    #[test]
+    fn textmarke_mit_kennwort() {
+        let mut d = Doc::new();
+        d.story_mut(BODY).para_mut(0).unwrap().insert(0, "Text", &Attr::default());
+        assert!(insert_bookmark(&mut d, Pos::new(BODY, 0, 0), Pos::new(BODY, 0, 4), "marke"));
+        assert!(!bookmark_locked(&d, "marke"));
+        assert!(set_bookmark_password(&mut d, "marke", "", "geheim"));
+        assert!(bookmark_locked(&d, "marke"));
+        assert!(!bookmark_unlock(&d, "marke", "falsch"));
+        assert!(bookmark_unlock(&d, "marke", "geheim"));
+        // ohne Kennwort geht nichts
+        assert!(!rename_bookmark_checked(&mut d, "marke", "neu", "falsch"));
+        assert!(!remove_bookmark_checked(&mut d, "marke", ""));
+        assert!(!set_bookmark_props_checked(&mut d, "marke", true, "", "x"));
+        assert!(has_bookmark(&d, "marke"));
+        // Eigenschaften ändern behält das Kennwort, Umbenennen zieht es mit
+        assert!(set_bookmark_props_checked(&mut d, "marke", true, "", "geheim"));
+        assert!(bookmark_locked(&d, "marke"));
+        assert!(rename_bookmark_checked(&mut d, "marke", "neu", "geheim"));
+        assert!(bookmark_locked(&d, "neu") && !bookmark_locked(&d, "marke"));
+        // falsches altes Kennwort ändert nichts; richtiges entfernt es
+        assert!(!set_bookmark_password(&mut d, "neu", "x", ""));
+        assert!(set_bookmark_password(&mut d, "neu", "geheim", ""));
+        assert!(!bookmark_locked(&d, "neu"));
+        assert!(remove_bookmark_checked(&mut d, "neu", ""));
+        assert!(!has_bookmark(&d, "neu"));
+        assert!(!set_bookmark_password(&mut d, "weg", "", "x"));
     }
 
     #[test]

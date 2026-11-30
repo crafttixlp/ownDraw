@@ -4,6 +4,7 @@ use super::model::*;
 use super::notes::{find_inline, inlines_in_order, put_inline};
 use super::props::*;
 use super::table::para_pos;
+use super::style::FrameStyle;
 
 /// Freier Name „Bild1“, „Rahmen2“ …
 fn auto_name(doc: &Doc, prefix: &str) -> String {
@@ -876,6 +877,90 @@ pub fn contour_from_alpha(pm: &tiny_skia::Pixmap, crop: [f32; 4], flip_h: bool, 
     out
 }
 
+/// Verknüpft den Rahmen mit der Rahmenvorlage `name` (leer = Verknüpfung lösen) und übernimmt deren Werte
+/// (einschließlich der geerbten). Rückgabe: ob sich etwas geändert hat; unbekannte Vorlagen werden abgelehnt.
+pub fn link_style(doc: &mut Doc, id: u32, name: &str) -> bool {
+    let Some(f) = doc.frames.get(&id) else { return false };
+    if name.is_empty() {
+        let f = doc.frames.get_mut(&id).unwrap();
+        let had = !f.style.is_empty();
+        f.style.clear();
+        return had;
+    }
+    let Some(st) = doc.styles.frame_style_resolved(name) else { return false };
+    if f.style == name && f.anchor == st.anchor && f.wrap == st.wrap && f.halign == st.halign && f.valign == st.valign && f.margin == st.margin && f.borders == st.borders && f.bg == st.bg && f.x == st.x && f.y == st.y {
+        return false;
+    }
+    let f = doc.frames.get_mut(&id).unwrap();
+    f.style = name.to_string();
+    f.anchor = st.anchor;
+    f.wrap = st.wrap;
+    f.halign = st.halign;
+    f.valign = st.valign;
+    f.margin = st.margin;
+    f.borders = st.borders;
+    f.bg = st.bg;
+    f.x = st.x;
+    f.y = st.y;
+    true
+}
+
+/// Die aufgelösten Rahmenvorlagen (mit geerbten Werten), um nach einer Änderung [`propagate_styles`] zu füttern.
+pub fn style_snapshot(doc: &Doc) -> Vec<FrameStyle> {
+    doc.styles.frame.iter().filter_map(|s| doc.styles.frame_style_resolved(&s.name)).collect()
+}
+
+/// Nach einer Änderung von Rahmenvorlagen: Rahmen mit verknüpfter Vorlage übernehmen die neuen Werte, soweit sie noch
+/// den bisherigen Wert (`before`) haben; bewusst abweichende Werte bleiben. Rückgabe: Anzahl geänderter Rahmen.
+pub fn propagate_styles(doc: &mut Doc, before: &[FrameStyle]) -> usize {
+    let mut n = 0;
+    let ids: Vec<u32> = doc.frames.iter().filter(|(_, f)| !f.style.is_empty()).map(|(i, _)| *i).collect();
+    for id in ids {
+        let Some(name) = doc.frames.get(&id).map(|f| f.style.clone()) else { continue };
+        let (Some(old), Some(new)) = (before.iter().find(|s| s.name == name), doc.styles.frame_style_resolved(&name)) else { continue };
+        let f = doc.frames.get_mut(&id).unwrap();
+        let mut ch = false;
+        if f.anchor == old.anchor && old.anchor != new.anchor {
+            f.anchor = new.anchor;
+            ch = true;
+        }
+        if f.wrap == old.wrap && old.wrap != new.wrap {
+            f.wrap = new.wrap;
+            ch = true;
+        }
+        if f.halign == old.halign && old.halign != new.halign {
+            f.halign = new.halign;
+            ch = true;
+        }
+        if f.valign == old.valign && old.valign != new.valign {
+            f.valign = new.valign;
+            ch = true;
+        }
+        if f.margin == old.margin && old.margin != new.margin {
+            f.margin = new.margin;
+            ch = true;
+        }
+        if f.borders == old.borders && old.borders != new.borders {
+            f.borders = new.borders;
+            ch = true;
+        }
+        if f.bg == old.bg && old.bg != new.bg {
+            f.bg = new.bg;
+            ch = true;
+        }
+        if f.x == old.x && old.x != new.x {
+            f.x = new.x;
+            ch = true;
+        }
+        if f.y == old.y && old.y != new.y {
+            f.y = new.y;
+            ch = true;
+        }
+        n += ch as usize;
+    }
+    n
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -903,6 +988,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::ownwrite::style::FS_BG;
     use crate::ownwrite::table::tests::check;
     use std::collections::BTreeSet;
 
@@ -1286,5 +1372,43 @@ mod tests {
         assert!(xs.iter().all(|x| *x >= 0.24 && *x <= 0.76), "{xs:?}");
         assert!(contour_from_alpha(&tiny_skia::Pixmap::new(4, 4).unwrap(), [0.0; 4], true, true).is_empty());
         assert_eq!(merge_spans(vec![(0.0, 1.0), (0.5, 2.0), (3.0, 4.0)]), vec![(0.0, 2.0), (3.0, 4.0)]);
+    }
+
+    #[test]
+    fn verknuepfte_rahmenvorlagen_erben_und_folgen() {
+        let mut d = Doc::new();
+        d.stories.insert(BODY, Story::from_paras(vec![Para::with_text("Standard", "Text")]));
+        let id = insert_textbox(&mut d, Pos::body(0, 0), 100.0, 50.0);
+        // Kindvorlage auf Basis von „Rahmen“: erbt alles
+        crate::ownwrite::styleops::new_style(&mut d, crate::ownwrite::styleops::StyleKind::Frame, "Kind", "Rahmen").unwrap();
+        let eltern = d.styles.frame_style_resolved("Rahmen").unwrap();
+        let kind = d.styles.frame_style_resolved("Kind").unwrap();
+        assert_eq!((kind.bg, kind.wrap, kind.parent.as_str()), (eltern.bg, eltern.wrap, "Rahmen"));
+        assert!(link_style(&mut d, id, "Kind"));
+        assert_eq!(d.frames[&id].style, "Kind");
+        // Elternvorlage ändern: Rahmen folgt über die Kette
+        let snap = style_snapshot(&d);
+        d.styles.frame.iter_mut().find(|s| s.name == "Rahmen").unwrap().bg = 0xFFFFEEAA;
+        assert_eq!(propagate_styles(&mut d, &snap), 1);
+        assert_eq!(d.frames[&id].bg, 0xFFFFEEAA);
+        // Kindvorlage setzt die Füllung selbst: Elternänderung wirkt nicht mehr durch
+        let snap = style_snapshot(&d);
+        {
+            let k = d.styles.frame.iter_mut().find(|s| s.name == "Kind").unwrap();
+            k.own = FS_BG;
+            k.bg = 0xFF112233;
+        }
+        propagate_styles(&mut d, &snap);
+        assert_eq!(d.frames[&id].bg, 0xFF112233);
+        // bewusst abweichender Wert bleibt
+        d.frames.get_mut(&id).unwrap().bg = 0xFF000001;
+        let snap = style_snapshot(&d);
+        d.styles.frame.iter_mut().find(|s| s.name == "Kind").unwrap().bg = 0xFF445566;
+        propagate_styles(&mut d, &snap);
+        assert_eq!(d.frames[&id].bg, 0xFF000001);
+        // Verknüpfung lösen / unbekannte Vorlage
+        assert!(!link_style(&mut d, id, "Gibt es nicht"));
+        assert!(link_style(&mut d, id, ""));
+        assert!(d.frames[&id].style.is_empty());
     }
 }

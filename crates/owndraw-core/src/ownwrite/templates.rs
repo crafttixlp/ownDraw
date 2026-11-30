@@ -1291,12 +1291,17 @@ mod tests {
         assert_eq!(sync_cells(&mut Doc::new()), 0);
     }
 
+    /// Text aller Stories (Tabellenzellen liegen in eigenen Stories).
+    fn all_text(d: &Doc) -> String {
+        d.stories.values().map(|s| s.plain()).collect::<Vec<_>>().join("\n")
+    }
+
     #[test]
     fn fax_und_agenda_mit_eingaben() {
         let o = FaxOpts { recipient: "Frau Beispiel".into(), subject: "Angebot".into(), message: "Anbei das Angebot.".into(), ..Default::default() };
         let d = fax_with(&o, "Max", "2026-03-04");
         check(&d, "Fax mit Eingaben");
-        let t = d.plain_text();
+        let t = all_text(&d);
         assert!(t.contains("Frau Beispiel") && t.contains("Angebot") && t.contains("Anbei das Angebot."));
         // leere Eingaben: wie die Vorlage
         let mut leer = fax_with(&FaxOpts::default(), "Max", "2026-03-04");
@@ -1305,7 +1310,7 @@ mod tests {
         let a = AgendaOpts { title: "Jahrestreffen".into(), items: "9:00; Begrüßung; Anna; 10\nKaffee\n\n".into(), attendees: "Anna\nBen".into(), ..Default::default() };
         let d = agenda_with(&a, "Max", "2026-03-04");
         check(&d, "Agenda mit Eingaben");
-        let t = d.plain_text();
+        let t = all_text(&d);
         assert!(t.contains("Jahrestreffen") && t.contains("Begrüßung") && t.contains("Kaffee") && t.contains("Teilnehmer") && t.contains("Ben"));
         let mut leer = agenda_with(&AgendaOpts::default(), "Max", "2026-03-04");
         leer.repair();

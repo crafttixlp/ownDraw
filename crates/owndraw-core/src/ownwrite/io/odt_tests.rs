@@ -891,3 +891,52 @@ fn rundreise_merkmale() {
     let c = &r.story(BODY).para(0).unwrap().runs[0].a.p;
     assert_eq!((c.feat_liga, c.feat_frac, c.feat_tabular), (Some(true), Some(true), Some(true)));
 }
+
+#[test]
+fn globaldokument_xforms_makro_und_schwebender_rahmen_rundreise() {
+    use crate::ownwrite::{frames, master, xforms};
+    let mut d = master::new_document();
+    let mut sub = Doc::new();
+    sub.story_mut(BODY).blocks = vec![Block::para(Para::with_text("Standard", "Kapitel"))];
+    let n = d.body().blocks.len();
+    master::insert_sub(&mut d, n, "teil1.odt", &sub);
+    let mut m = xforms::XModel::new(1);
+    m.add_field("name");
+    m.set("name", "Anna");
+    d.xforms.push(m);
+    let p = Pos::new(BODY, 0, 0);
+    if let Some(q) = d.para_mut(p) {
+        q.runs = vec![Run::inline(Inline::Field(Field::Macro { name: "Fett".into(), cmds: vec!["Fett".into()], text: "Los".into() }), Attr::default())];
+    }
+    let id = frames::insert_floating(&mut d, Pos::new(BODY, 0, 1), "https://example.org/", "Rahmen1", 200.0, 100.0);
+    if let Some(f) = d.frames.get_mut(&id) {
+        f.events.click = MacroRef { name: "Fett".into(), cmds: vec!["Fett".into()] };
+        if let FrameKind::Floating { scroll, border, space, .. } = &mut f.kind {
+            *scroll = 2;
+            *border = 1;
+            *space = Some([4.0, 6.0]);
+        }
+    }
+    d.repair();
+    let b = super::export_master(&d, &Images::new()).unwrap();
+    assert!(super::is_master(&b));
+    let (r, _) = import(&b).unwrap();
+    assert!(r.set.master);
+    assert_eq!(master::sub_count(&r), 1);
+    assert_eq!(r.xforms.len(), 1);
+    assert_eq!(r.xforms[0].get("name").as_deref(), Some("Anna"));
+    assert!(r.xforms[0].bind("name").is_some());
+    let has_macro = all_paras(&r).iter().any(|p| p.inlines().iter().any(|(_, i)| matches!(i, Inline::Field(Field::Macro { name, text, .. }) if name == "Fett" && text == "Los")));
+    assert!(has_macro);
+    let f = r.frames.values().find(|f| matches!(f.kind, FrameKind::Floating { .. })).expect("schwebender Rahmen");
+    assert_eq!(f.events.click.cmds, vec!["Fett".to_string()]);
+    assert!(matches!(&f.kind, FrameKind::Floating { src, scroll: 2, border: 1, space: Some(_), .. } if src == "https://example.org/"));
+    // Normales ODT ist kein Globaldokument
+    let b2 = export(&master::merge(&r), &Images::new()).unwrap();
+    assert!(!super::is_master(&b2));
+    // Inhalt: floating-frame und event-listeners stehen im XML
+    let mut z = zip::ZipArchive::new(Cursor::new(&b)).unwrap();
+    let mut c = String::new();
+    z.by_name("content.xml").unwrap().read_to_string(&mut c).unwrap();
+    assert!(c.contains("<draw:floating-frame") && c.contains("script:event-name=\"dom:click\"") && c.contains("<xforms:model") && c.contains("text:section-source"));
+}

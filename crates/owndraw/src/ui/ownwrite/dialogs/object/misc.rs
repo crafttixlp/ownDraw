@@ -435,6 +435,7 @@ impl Dialog for ControlDlg {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
         let pos = self.pos;
         let mut pick: Option<crate::ui::ownwrite::files::Pick> = None;
+        let bind_keys = owndraw_core::ownwrite::xforms::bind_keys(&w.d);
         let r = wd::Dlg::new("w-control", "Steuerelement-Eigenschaften").width(dw(ctx, 560.0)).extra(&["Zurücksetzen"]).enter_ok(false).show(ctx, |ui| {
             let k = self.ctl.kind;
             wd::group(ui, "Allgemein", |ui| {
@@ -578,6 +579,12 @@ impl Dialog for ControlDlg {
                 wd::row(ui, "Hilfetext", |ui| {
                     wd::text(ui, &mut self.ctl.help, "erscheint als Tipp");
                 });
+                if !bind_keys.is_empty() || !self.ctl.bind.is_empty() {
+                    wd::row(ui, "Bindung (XML-Formular)", |ui| {
+                        wd::combo_edit(ui, "w-ctl-bind", &mut self.ctl.bind, &bind_keys, 220.0);
+                    });
+                    ui.label(egui::RichText::new("Der Wert wird in die Instanz geschrieben; Pflicht und Schreibschutz kommen von der Bindung (Datennavigator).").size(fs::SMALL).color(c(pal().dim)));
+                }
                 wd::row(ui, "Reihenfolge", |ui| {
                     let mut t = self.ctl.tab as i32;
                     if wd::int(ui, &mut t, 0..=999).changed() {

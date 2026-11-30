@@ -51,6 +51,8 @@ pub mod table;
 pub mod templates;
 pub mod thes;
 pub mod track;
+pub mod master;
+pub mod xforms;
 
 pub use layout::{Cx, Engine, Layout};
 pub use chart::{ChartOpts, DataLabel, LegendPos, Stack};

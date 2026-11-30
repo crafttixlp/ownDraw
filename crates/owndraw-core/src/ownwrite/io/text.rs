@@ -384,6 +384,7 @@ pub(crate) fn frame_text(f: &Frame) -> String {
         FrameKind::Code { content, .. } => format!("[Code: {content}]"),
         FrameKind::Signature { name, .. } => format!("[Signaturzeile: {name}]"),
         FrameKind::Path { .. } | FrameKind::Clip { .. } => "[Grafik]".into(),
+        FrameKind::Floating { src, .. } => format!("[Schwebender Rahmen: {src}]"),
         FrameKind::Shape { story: 0, .. } => "[Objekt]".into(),
         FrameKind::Shape { .. } => String::new(),
     }

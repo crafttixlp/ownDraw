@@ -461,6 +461,20 @@ pub enum Cmd {
     DocConverter,
     NewHtml,
     EditLinks,
+    // ---- Paket R1: Globaldokument, XML-Formular, Makro-Felder, schwebender Rahmen ----
+    NewMaster,
+    NewXForms,
+    /// Globaldokument aus dem Dokument erzeugen (Aufteilen nach Überschrift der Ebene N).
+    MasterCreate,
+    /// Teildokumente zu einem Dokument zusammenführen (Verknüpfungen lösen).
+    MasterMerge,
+    /// Globaldokument als normales Dokument (.odt) exportieren.
+    MasterExport,
+    /// Alle Teildokumente neu einlesen.
+    MasterUpdate,
+    DeckXForms,
+    XFormSubmit,
+    FloatingFrame,
 }
 
 /// Art der Elemente für „Vorherige/Nächste …“ (Navigationsleiste).
@@ -1234,6 +1248,15 @@ pub const CMDS: &[Info] = &[
     c(Cmd::DocConverter, "Dokumentkonverter…", "Dokumentkonverter", "", Icon::None, f::OFFICE_FORMATS, "umwandeln mehrere dateien stapel zip format"),
     c(Cmd::NewHtml, "HTML-Dokument", "Neues HTML-Dokument", "", Icon::None, "", "webseite weblayout html neu"),
     c(Cmd::EditLinks, "Verknüpfungen…", "Verknüpfungen bearbeiten", "", Icon::None, "", "verknüpfte bereiche bilder dateien aktualisieren lösen"),
+    c(Cmd::NewMaster, "Globaldokument", "Neues Globaldokument", "", Icon::None, "", "masterdokument teildokumente buch kapitel odm"),
+    c(Cmd::NewXForms, "XML-Formulardokument", "Neues XML-Formulardokument", "", Icon::None, f::OFFICE_MAIL, "xforms formular datenmodell instanz bindung"),
+    c(Cmd::MasterCreate, "Globaldokument erzeugen…", "Globaldokument erzeugen", "", Icon::None, "", "aufteilen kapitel teildokumente überschrift masterdokument"),
+    c(Cmd::MasterMerge, "Teildokumente zusammenführen", "Teildokumente zusammenführen", "", Icon::None, "", "globaldokument verknüpfungen lösen ein dokument"),
+    c(Cmd::MasterExport, "Als normales Dokument exportieren…", "Globaldokument als Dokument exportieren", "", Icon::None, "", "globaldokument odt zusammengeführt exportieren"),
+    c(Cmd::MasterUpdate, "Teildokumente aktualisieren", "Teildokumente aktualisieren", "", Icon::Refresh, "", "globaldokument neu einlesen verknüpfung"),
+    c(Cmd::DeckXForms, "Datennavigator", "Datennavigator", "", Icon::Table, f::OFFICE_MAIL, "xforms modell instanz bindung übermittlung xml"),
+    c(Cmd::XFormSubmit, "XML-Formular übermitteln…", "XML-Formular übermitteln", "", Icon::None, f::OFFICE_MAIL, "xforms senden absenden post speichern instanz"),
+    c(Cmd::FloatingFrame, "Schwebender Rahmen…", "Schwebender Rahmen", "", Icon::Frame, "", "iframe webseite einbetten rahmen html"),
 ];
 
 /// Eintrag im Menübaum.
@@ -1414,6 +1437,8 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::NewAgenda),
             M::C(Cmd::BusinessCards),
             M::C(Cmd::NewHtml),
+            M::C(Cmd::NewMaster),
+            M::C(Cmd::NewXForms),
         ]),
         M::C(Cmd::Open),
         M::Sub("Zuletzt benutzte Dokumente", &[
@@ -1452,6 +1477,9 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::OutlineClip),
             M::C(Cmd::AutoAbstract),
             M::C(Cmd::HtmlDocs),
+            M::C(Cmd::MasterCreate),
+            M::C(Cmd::MasterMerge),
+            M::C(Cmd::MasterExport),
             M::C(Cmd::OutlinePptx),
         ]),
         M::Sep,
@@ -1617,6 +1645,7 @@ pub const MENUS: &[(&str, &[M])] = &[
         M::C(Cmd::DeckChanges),
         M::C(Cmd::DeckDesign),
         M::C(Cmd::DeckData),
+        M::C(Cmd::DeckXForms),
         M::Sep,
         M::C(Cmd::FullScreen),
         M::Sub("Maßstab", &[
@@ -1701,6 +1730,7 @@ pub const MENUS: &[(&str, &[M])] = &[
         M::Sub("Rahmen", &[
             M::C(Cmd::Frame),
             M::C(Cmd::FrameDraw),
+            M::C(Cmd::FloatingFrame),
         ]),
         M::C(Cmd::Caption),
         M::C(Cmd::AutoCaption),
@@ -2035,6 +2065,9 @@ pub const MENUS: &[(&str, &[M])] = &[
         M::C(Cmd::FormRecords),
         M::C(Cmd::FormReset),
         M::C(Cmd::FormProps),
+        M::Sep,
+        M::C(Cmd::DeckXForms),
+        M::C(Cmd::XFormSubmit),
     ]),
     ("Extras", &[
         M::C(Cmd::Spelling),
@@ -2098,6 +2131,7 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::UpdateIndex),
             M::C(Cmd::UpdatePage),
             M::C(Cmd::UpdateLinks),
+            M::C(Cmd::MasterUpdate),
             M::C(Cmd::UpdateCharts),
             M::C(Cmd::SyncLabels),
         ]),

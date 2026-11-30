@@ -394,6 +394,9 @@ impl Writer {
         self.fix_sel();
         self.fix_folds();
         self.fix_numbers();
+        if !self.d.xforms.is_empty() {
+            owndraw_core::ownwrite::xforms::sync_from_controls(&mut self.d);
+        }
         self.multi_fix();
         self.find.mark_all = false;
         self.last.1 = now;

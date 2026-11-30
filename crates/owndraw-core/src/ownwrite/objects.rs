@@ -492,6 +492,7 @@ pub fn frame_ops(doc: &Doc, f: &Frame, w: f32, h: f32, imgs: &Images) -> Vec<VOp
                 }
             }
         }
+        FrameKind::Floating { src, name, border, preview, scroll, .. } => ops.extend(record(w, h, |c| floating_draw(c, src, name, *border, *scroll, preview, w, h))),
         FrameKind::Clip { id } => {
             if let Some((_, m)) = super::clipart::find(id) {
                 ops.extend(super::clipart::motif_ops(m, w, h));
@@ -608,6 +609,59 @@ fn signature_draw(c: &mut Canvas, name: &str, title: &str, email: &str, hint: &s
         if !t.trim().is_empty() && y < h + fs {
             put(c, t, FontKey { bold: i == 0, ..font }, fs, 2.0, y, INK);
             y += fs * 1.2;
+        }
+    }
+}
+
+/// Schwebender Rahmen: Rand, Kopfzeile mit Name und Adresse, darunter die Vorschau (Textanfang der Datei) bzw. ein
+/// Platzhalter; bei „Rollbalken ein“ ein angedeuteter Rollbalken rechts.
+#[allow(clippy::too_many_arguments)]
+fn floating_draw(c: &mut Canvas, src: &str, name: &str, border: u8, scroll: u8, preview: &str, w: f32, h: f32) {
+    let font = FontKey { fam: Family::Sans, bold: false, italic: false };
+    if let Some(r) = SkRect::from_xywh(0.0, 0.0, w, h) {
+        c.draw_path(&PathBuilder::from_rect(r), &Paint::fill(0xFFFFFFFF));
+    }
+    let fs = (h / 12.0).clamp(6.0, 10.0);
+    let bar = (fs * 1.9).min(h);
+    if let Some(r) = SkRect::from_xywh(0.0, 0.0, w, bar) {
+        c.draw_path(&PathBuilder::from_rect(r), &Paint::fill(0xFFE5E7EB));
+    }
+    let head = match (name.trim(), src.trim()) {
+        ("", "") => "Schwebender Rahmen".to_string(),
+        ("", s) => s.to_string(),
+        (n, "") => n.to_string(),
+        (n, s) => format!("{n} – {s}"),
+    };
+    let maxc = ((w - 6.0) / (fs * 0.52)).max(1.0) as usize;
+    let clipc = |t: &str| -> String {
+        if t.chars().count() > maxc { format!("{}…", t.chars().take(maxc.saturating_sub(1)).collect::<String>()) } else { t.to_string() }
+    };
+    put(c, &clipc(&head), FontKey { bold: true, ..font }, fs, 3.0, bar * 0.68, 0xFF374151);
+    let mut y = bar + fs * 1.4;
+    let lines: Vec<&str> = preview.lines().filter(|l| !l.trim().is_empty()).collect();
+    if lines.is_empty() {
+        let msg = if src.trim().is_empty() { "Keine Adresse oder Datei angegeben" } else { "Inhalt wird beim Export als Webseite eingebettet" };
+        put(c, &clipc(msg), FontKey { italic: true, ..font }, fs, 3.0, y, 0xFF6B7280);
+    } else {
+        for l in lines {
+            if y > h - 2.0 {
+                break;
+            }
+            put(c, &clipc(l.trim()), font, fs, 3.0, y, INK);
+            y += fs * 1.25;
+        }
+    }
+    if scroll == 1 && w > 12.0 && h > bar + 8.0 {
+        if let Some(r) = SkRect::from_xywh(w - 6.0, bar, 6.0, h - bar) {
+            c.draw_path(&PathBuilder::from_rect(r), &Paint::fill(0xFFF3F4F6));
+        }
+        if let Some(r) = SkRect::from_xywh(w - 5.0, bar + 2.0, 4.0, ((h - bar) * 0.3).max(4.0)) {
+            c.draw_path(&PathBuilder::from_rect(r), &Paint::fill(0xFF9CA3AF));
+        }
+    }
+    if border != 2 {
+        if let Some(r) = SkRect::from_xywh(0.25, 0.25, (w - 0.5).max(0.1), (h - 0.5).max(0.1)) {
+            c.draw_path(&PathBuilder::from_rect(r), &Paint::stroke(0xFF6B7280, 0.75, Cap::Butt));
         }
     }
 }

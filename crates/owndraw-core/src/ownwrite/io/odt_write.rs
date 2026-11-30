@@ -130,6 +130,8 @@ fn build(doc: &Doc, imgs: &Images) -> Parts {
 /// Medientyp normaler Textdokumente und der Vorlagen.
 pub(super) const MIME_TEXT: &str = "application/vnd.oasis.opendocument.text";
 pub(super) const MIME_TEMPLATE: &str = "application/vnd.oasis.opendocument.text-template";
+/// Medientyp des Globaldokuments (.odm).
+pub(super) const MIME_MASTER: &str = "application/vnd.oasis.opendocument.text-master";
 
 /// Schreibt das Paket.
 pub(super) fn run(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
@@ -256,6 +258,9 @@ impl<'a> W<'a> {
         let blocks: Vec<Block> = self.doc.body().blocks.clone();
         body.push_str(&self.blocks_xml(&blocks, true));
         let mut decls = String::new();
+        if !self.doc.xforms.is_empty() {
+            decls.push_str(&format!("<office:forms>{}</office:forms>", crate::ownwrite::xforms::to_odf(&self.doc.xforms)));
+        }
         if !self.regions.is_empty() || self.doc.set.track {
             decls.push_str(&format!("<text:tracked-changes text:track-changes=\"{}\">{}</text:tracked-changes>", self.doc.set.track, self.regions));
         }
@@ -1008,6 +1013,10 @@ impl<'a> W<'a> {
             Field::RecordNumber => "<text:database-row-number text:table-name=\"\" text:database-name=\"\" style:num-format=\"1\" text:value=\"1\">1</text:database-row-number>".into(),
             Field::NextRecord { cond } => format!("<text:database-next text:table-name=\"\" text:database-name=\"\" text:condition=\"{}\"/>", esc(&if cond.trim().is_empty() { String::new() } else { format!("ooow:{}", cond.trim()) })),
             Field::AnyRecord { cond, num } => format!("<text:database-row-select text:table-name=\"\" text:database-name=\"\" text:condition=\"{}\" text:row-number=\"{num}\"/>", esc(&if cond.trim().is_empty() { String::new() } else { format!("ooow:{}", cond.trim()) })),
+            Field::Macro { name, cmds, .. } => {
+                let j = if cmds.is_empty() { String::new() } else { format!(" od:cmds=\"{}\"", esc(&serde_json::to_string(cmds).unwrap_or_default())) };
+                format!("<text:execute-macro text:name=\"{}\"{j}>{}</text:execute-macro>", esc(name), esc(&crate::ownwrite::fields::macro_label(f)))
+            }
             Field::DbName => format!("<text:database-name text:table-name=\"\" text:database-name=\"{0}\">{0}</text:database-name>", esc(self.doc.merge.as_ref().map(|m| m.name.as_str()).unwrap_or(""))),
         }
     }
@@ -1253,6 +1262,11 @@ impl<'a> W<'a> {
                 shape = Some(st);
                 inner = format!("{inner}{}", if *sk == ShapeKind::Line { String::new() } else { format!("<draw:enhanced-geometry svg:viewBox=\"0 0 21600 21600\" draw:type=\"{dt}\"/>") });
             }
+            FrameKind::Floating { src, name: fname, .. } => {
+                kind_json = serde_json::to_string(&f.kind).unwrap_or_default();
+                let nm = if fname.trim().is_empty() { String::new() } else { a("draw:frame-name", fname) };
+                inner = format!("<draw:floating-frame xlink:href=\"{}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"{nm}/>", esc(src));
+            }
             other => {
                 kind_json = serde_json::to_string(other).unwrap_or_default();
                 match object_png(self.doc, f, self.imgs) {
@@ -1279,6 +1293,18 @@ impl<'a> W<'a> {
             if let Some(st) = &shape {
                 gattrs = gattrs.replace(" fo:background-color=\"transparent\"", "");
                 gattrs.push_str(st);
+            }
+            if let FrameKind::Floating { scroll, border, space, .. } = &f.kind {
+                if *scroll != 0 {
+                    gattrs.push_str(&a("draw:frame-display-scrollbar", if *scroll == 1 { "true" } else { "false" }));
+                }
+                if *border != 0 {
+                    gattrs.push_str(&a("draw:frame-display-border", if *border == 1 { "true" } else { "false" }));
+                }
+                if let Some([mw, mh]) = space {
+                    gattrs.push_str(&a("draw:frame-margin-horizontal", &format!("{}px", mw.max(0.0).round() as i64)));
+                    gattrs.push_str(&a("draw:frame-margin-vertical", &format!("{}px", mh.max(0.0).round() as i64)));
+                }
             }
             self.auto.get("fr", "graphic", "", "", &format!("<style:graphic-properties{gattrs}>{kids}</style:graphic-properties>"))
         };
@@ -1346,7 +1372,8 @@ impl<'a> W<'a> {
             }
             _ => {
                 let poly = contour_polygon_xml(f);
-                format!("<draw:frame{at}>{inner}{title}{desc}{poly}</draw:frame>")
+                let ev = events_xml(&f.events);
+                format!("<draw:frame{at}>{inner}{title}{desc}{poly}{ev}</draw:frame>")
             }
         }
     }
@@ -1788,6 +1815,27 @@ impl<'a> W<'a> {
         }
         format!("{HEAD}<office:document-settings {NS} office:version=\"1.3\"><office:settings><config:config-item-set config:name=\"ooo:configuration-settings\">{items}</config:config-item-set></office:settings></office:document-settings>")
     }
+}
+
+/// Makros an Ereignissen eines Rahmens als `office:event-listeners` (Sprache „ownwrite:befehle“, Befehlsfolge als JSON).
+fn events_xml(ev: &FrameEvents) -> String {
+    if ev.is_empty() {
+        return String::new();
+    }
+    let mut o = String::from("<office:event-listeners>");
+    for (i, (_, odf)) in FrameEvents::ALL.iter().enumerate() {
+        let m = ev.get(i);
+        if m.is_empty() {
+            continue;
+        }
+        o.push_str(&format!(
+            "<script:event-listener xmlns:script=\"urn:oasis:names:tc:opendocument:xmlns:script:1.0\" script:language=\"ownwrite:befehle\" script:event-name=\"{odf}\" script:macro-name=\"{}\" od:cmds=\"{}\"/>",
+            esc(&m.name),
+            esc(&serde_json::to_string(&m.cmds).unwrap_or_default())
+        ));
+    }
+    o.push_str("</office:event-listeners>");
+    o
 }
 
 /// Deutscher Name der Überschriftsvorlage zu einem ODT-Standardnamen.

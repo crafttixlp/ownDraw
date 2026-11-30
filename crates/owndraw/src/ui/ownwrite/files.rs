@@ -48,11 +48,13 @@ pub enum TextFmt {
     Wiki,
     /// Gliederung als Präsentation (Überschrift 1 = Folie).
     Pptx,
+    /// OpenDocument-Globaldokument (Teildokumente als verknüpfte Bereiche).
+    Odm,
 }
 
 impl TextFmt {
     /// Formate für „Speichern unter“ und „Exportieren“.
-    pub const ALL: [TextFmt; 18] = [
+    pub const ALL: [TextFmt; 19] = [
         TextFmt::Odt,
         TextFmt::Docx,
         TextFmt::Pdf,
@@ -71,6 +73,7 @@ impl TextFmt {
         TextFmt::DocBook,
         TextFmt::Word2003,
         TextFmt::Wiki,
+        TextFmt::Odm,
     ];
     /// Formate, die geöffnet und eingefügt werden können (PDF nur über „Einfügen ▸ Text aus Datei“ und den
     /// Dokumentkonverter, denn PDFs öffnet die Startseite zum Beschriften).
@@ -80,7 +83,7 @@ impl TextFmt {
 
     /// Formate, in die nach „Speichern unter“ weitergespeichert werden kann (das Dokument bleibt darin bearbeitbar).
     pub fn editable(self) -> bool {
-        matches!(self, TextFmt::Odt | TextFmt::Ott | TextFmt::Fodt | TextFmt::Docx | TextFmt::Dotx | TextFmt::Rtf | TextFmt::Html | TextFmt::Xhtml | TextFmt::Md | TextFmt::Txt | TextFmt::Word2003 | TextFmt::DocBook)
+        matches!(self, TextFmt::Odt | TextFmt::Odm | TextFmt::Ott | TextFmt::Fodt | TextFmt::Docx | TextFmt::Dotx | TextFmt::Rtf | TextFmt::Html | TextFmt::Xhtml | TextFmt::Md | TextFmt::Txt | TextFmt::Word2003 | TextFmt::DocBook)
     }
 
     pub fn ext(self) -> &'static str {
@@ -105,6 +108,7 @@ impl TextFmt {
             TextFmt::Word2003 => "xml",
             TextFmt::Wiki => "wiki",
             TextFmt::Pptx => "pptx",
+            TextFmt::Odm => "odm",
         }
     }
 
@@ -130,6 +134,7 @@ impl TextFmt {
             TextFmt::Word2003 => "Word-2003-XML (.xml)",
             TextFmt::Wiki => "MediaWiki (.wiki)",
             TextFmt::Pptx => "Präsentation aus der Gliederung (.pptx)",
+            TextFmt::Odm => "OpenDocument-Globaldokument (.odm)",
         }
     }
 
@@ -156,12 +161,13 @@ impl TextFmt {
             TextFmt::Word2003 => "Word-Dokument als eine XML-Datei (Office 2003).",
             TextFmt::Wiki => "Quelltext zum Einfügen in ein Wiki (Überschriften, Listen, Tabellen, Fußnoten).",
             TextFmt::Pptx => "Jede Überschrift 1 wird eine Folie, die Unterüberschriften werden Aufzählungspunkte.",
+            TextFmt::Odm => "Globaldokument: Teildokumente bleiben mit ihren Dateien verknüpft.",
         }
     }
 
     pub fn from_ext(e: &str) -> Option<TextFmt> {
         match e.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
-            "odt" | "ott" | "fodt" => Some(TextFmt::Odt),
+            "odt" | "ott" | "fodt" | "odm" => Some(TextFmt::Odt),
             "docx" | "dotx" | "docm" | "dotm" => Some(TextFmt::Docx),
             "doc" | "dot" => Some(TextFmt::Doc),
             "epub" => Some(TextFmt::Epub),
@@ -274,6 +280,8 @@ pub enum Pick {
     ConvertZip,
     /// Bild eines Rahmens mit dieser Datei verknüpfen (Dialog „Verknüpfungen“).
     ImageLink(u32),
+    /// Globaldokument, XML-Formular (Paket R1).
+    R1(super::globaldok::PickR1),
 }
 
 /// Zuletzt gewählte Einstellungen für Export und Druck.
@@ -692,6 +700,7 @@ pub fn encode_doc(d: &Doc, imgs: &Images, f: TextFmt, name: &str, xo: &ExportOpt
     let b = match f {
         TextFmt::Odt => io::odt::export(d, imgs)?,
         TextFmt::Ott => io::odt::export_template(d, imgs)?,
+        TextFmt::Odm => io::odt::export_master(d, imgs)?,
         TextFmt::Fodt => io::odt::export_flat(d, imgs)?,
         TextFmt::Docx => io::docx::export(d, imgs)?,
         TextFmt::Dotx => io::docx::export_template(d, imgs)?,
@@ -724,7 +733,7 @@ pub fn encode_doc(d: &Doc, imgs: &Images, f: TextFmt, name: &str, xo: &ExportOpt
         return Ok(b);
     }
     match f {
-        TextFmt::Odt | TextFmt::Ott => io::encrypt::odf_encrypt(&b, pw),
+        TextFmt::Odt | TextFmt::Ott | TextFmt::Odm => io::encrypt::odf_encrypt(&b, pw),
         TextFmt::Docx | TextFmt::Dotx => Ok(io::encrypt::ooxml_encrypt(&b, pw)),
         _ => Ok(b),
     }
@@ -884,7 +893,7 @@ pub fn replace_base(w: &mut Writer, other: Doc, imgs: Images, now: f64) {
 }
 
 /// Liest ein Textdokument beliebigen Formats (auch `.owndraw`).
-fn read_any(sh: &Shared, f: &FileRef) -> Result<(Doc, Images), String> {
+pub(crate) fn read_any(sh: &Shared, f: &FileRef) -> Result<(Doc, Images), String> {
     let name = f.display_name();
     let ext = ext_of(&name);
     let bytes = sh.platform.read(f).map_err(|e| format!("Datei konnte nicht gelesen werden: {e}"))?;
@@ -897,7 +906,7 @@ fn read_any(sh: &Shared, f: &FileRef) -> Result<(Doc, Images), String> {
 }
 
 /// Verknüpfung eines Bereichs als Text: Pfad oder Adresse der Datei.
-fn link_of(f: &FileRef) -> String {
+pub(crate) fn link_of(f: &FileRef) -> String {
     match f {
         FileRef::Path(p) => p.to_string_lossy().into_owned(),
         FileRef::Uri(u) => u.clone(),
@@ -910,7 +919,7 @@ pub fn update_section_link(w: &mut Writer, sh: &mut Shared, id: u32) -> Result<(
     if link.is_empty() {
         return Err("Der Bereich ist mit keiner Datei verknüpft.".into());
     }
-    let f = if link.contains("://") || link.starts_with("content:") || link.starts_with("srv:") { FileRef::Uri(link) } else { FileRef::Path(link.into()) };
+    let f = super::globaldok::resolve_link(w, &link);
     let (src, _) = read_any(sh, &f).map_err(|e| format!("{e} – auf diesem Gerät lässt sich die Datei nur über „Datei wählen …“ neu verknüpfen."))?;
     w.prot_ok = true;
     w.apply(sh.now, |d| notes::replace_section_content(d, id, &src));
@@ -1020,6 +1029,7 @@ pub fn apply_pick(w: &mut Writer, sh: &mut Shared, purpose: PickPurpose, f: File
                     format!("Gespeichert als {}", tf.ext().to_uppercase())
                 }
             }),
+            Pick::R1(p) => super::globaldok::apply_pick(w, sh, p, &f),
             Pick::ConvertAdd => {
                 if !w.zu.sec.convert.contains(&f) {
                     w.zu.sec.convert.push(f.clone());

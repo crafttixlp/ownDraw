@@ -3,6 +3,8 @@
 
 pub mod a11y;
 pub mod data;
+pub mod globalnav;
+pub mod xforms;
 pub mod gallery;
 pub mod inspector;
 pub mod navigator;
@@ -23,10 +25,12 @@ pub struct State {
     pub styles: styles::State,
     pub navigator: navigator::State,
     pub gallery: gallery::State,
+    pub xforms: xforms::State,
+    pub global: globalnav::State,
 }
 
 /// Bereiche in der Reihenfolge der Reiter: Bereich, Icon, Titel, Befehl.
-pub const DECKS: [(Deck, Icon, &str, Cmd); 10] = [
+pub const DECKS: [(Deck, Icon, &str, Cmd); 11] = [
     (Deck::Props, Icon::Props, "Eigenschaften", Cmd::DeckProps),
     (Deck::Styles, Icon::Styles, "Formatvorlagen", Cmd::DeckStyles),
     (Deck::Gallery, Icon::Gallery, "Galerie", Cmd::DeckGallery),
@@ -37,7 +41,13 @@ pub const DECKS: [(Deck, Icon, &str, Cmd); 10] = [
     (Deck::Changes, Icon::TrackShow, "Änderungen", Cmd::DeckChanges),
     (Deck::Design, Icon::TableStyle, "Design", Cmd::DeckDesign),
     (Deck::Data, Icon::Table, "Datenquellen", Cmd::DeckData),
+    (Deck::XForms, Icon::FormText, "Datennavigator", Cmd::DeckXForms),
 ];
+
+/// Reiter anzeigen? Der Datennavigator erscheint nur bei XML-Formularen (oder wenn er gerade offen ist).
+fn deck_shown(w: &Writer, d: Deck) -> bool {
+    d != Deck::XForms || !w.d.xforms.is_empty() || w.view.deck == Deck::XForms
+}
 
 /// Breite des Inhalts (ohne Reiterspalte).
 pub const WIDTH: f32 = 300.0;
@@ -74,6 +84,7 @@ fn deck(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
             Deck::Changes => a11y::show_changes(w, ui, sh),
             Deck::Design => a11y::show_design(w, ui, sh),
             Deck::Data => data::show(w, ui, sh),
+            Deck::XForms => xforms::show(w, ui, sh),
         }
         ui.add_space(sp::L);
     });
@@ -92,6 +103,9 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
             egui::ScrollArea::horizontal().id_salt("w-side-tabs").show(ui, |ui| {
                 ui.horizontal(|ui| {
                     for (d, icon, title, _) in DECKS {
+                        if !deck_shown(w, d) {
+                            continue;
+                        }
                         if tab(ui, icon, title, w.view.deck == d, 36.0) {
                             w.view.deck = d;
                         }
@@ -106,6 +120,9 @@ pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
         ui.vertical_centered(|ui| {
             ui.spacing_mut().item_spacing.y = sp::XS;
             for (d, icon, title, _) in DECKS {
+                if !deck_shown(w, d) {
+                    continue;
+                }
                 if tab(ui, icon, title, w.view.sidebar && w.view.deck == d, 36.0) {
                     w.toggle_deck(d);
                 }

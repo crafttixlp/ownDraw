@@ -26,6 +26,7 @@ pub mod exec;
 pub mod extra;
 pub mod fenster;
 pub mod files;
+pub mod globaldok;
 pub mod icons;
 pub mod menubar;
 mod objgroup;
@@ -87,6 +88,8 @@ pub enum Deck {
     Design,
     /// Datenquellen (eingebettete Seriendruck-Tabellen).
     Data,
+    /// Datennavigator des XML-Formulars (Modelle, Instanzen, Bindungen, Übermittlungen).
+    XForms,
 }
 
 /// Symbolleisten.
@@ -842,6 +845,13 @@ impl Writer {
         }
         if !std::mem::replace(&mut self.cu.opened, true) && !self.read_only() {
             custom::fire(self, custom::Event::Open, sh, ctx);
+            if !demo {
+                globaldok::fire_load(self, sh, ctx);
+            }
+        }
+        // XML-Formular: Datennavigator in der Seitenleiste bereitlegen (öffnet keinen Dialog)
+        if !demo && !self.d.xforms.is_empty() {
+            self.view.deck = Deck::XForms;
         }
         // Formular: im Entwurfsmodus öffnen bzw. gleich zum ersten Steuerelement
         if !demo {
@@ -859,6 +869,7 @@ impl Writer {
         let ctx = ui.ctx().clone();
         self.start(sh, &ctx);
         self.tick(sh);
+        globaldok::tick(self, sh);
         self.tick_tables(sh.now);
         // Bilder des Dokuments für den Flächen-Editor bereitstellen (nur bei Änderung neu kopieren)
         {

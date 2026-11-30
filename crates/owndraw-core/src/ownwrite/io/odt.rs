@@ -29,7 +29,24 @@ mod wstyle;
 pub fn import(bytes: &[u8]) -> Result<(Doc, Images), String> {
     let (mut d, imgs) = read::run(bytes)?;
     super::package::read_extras(bytes, &mut d);
+    if is_master(bytes) {
+        d.set.master = true;
+    }
     Ok((d, imgs))
+}
+
+/// Ist die Datei ein OpenDocument-Globaldokument (.odm)? (Medientyp im Paket bzw. in der flachen Datei.)
+pub fn is_master(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(4096)];
+    head.windows(write::MIME_MASTER.len()).any(|w| w == write::MIME_MASTER.as_bytes())
+}
+
+/// Schreibt das Dokument als OpenDocument-Globaldokument (.odm): Teildokumente als verknüpfte Bereiche
+/// (`text:section` mit `text:section-source`), ihr zuletzt gelesener Inhalt steht mit darin.
+pub fn export_master(doc: &Doc, imgs: &Images) -> Result<Vec<u8>, String> {
+    let mut d = doc.clone();
+    d.set.master = true;
+    super::package::odt_finish(write::run_as(&d, imgs, write::MIME_MASTER)?, &d)
 }
 
 /// Schreibt das Dokument als ODT (ODF 1.3).

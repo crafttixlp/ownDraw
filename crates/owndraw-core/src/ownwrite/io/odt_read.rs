@@ -128,6 +128,7 @@ pub(super) fn run(bytes: &[u8]) -> Result<(Doc, Images), String> {
     let setdoc = settings.as_deref().and_then(|s| parse_xml(s).ok());
     let mut rd = Rd::new(zip);
     let mroot = main.root_element();
+    let xf = crate::ownwrite::xforms::read_odf(mroot);
     if let Some(sd) = &sdoc {
         rd.load_fonts(sd.root_element());
         rd.load_styles(sd.root_element(), 0);
@@ -152,7 +153,9 @@ pub(super) fn run(bytes: &[u8]) -> Result<(Doc, Images), String> {
     rd.scope = 1;
     rd.scan(mroot);
     rd.body(mroot);
-    Ok(rd.finish())
+    let (mut d, imgs) = rd.finish();
+    d.xforms = xf;
+    Ok((d, imgs))
 }
 
 impl<'a> Rd<'a> {

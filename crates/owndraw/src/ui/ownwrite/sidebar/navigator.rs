@@ -267,7 +267,7 @@ fn build(w: &mut Writer, st: &mut State) {
         let ci = match &f.kind {
             FrameKind::Text { .. } => C_FRAME,
             FrameKind::Image(_) => C_IMAGE,
-            FrameKind::Chart { .. } | FrameKind::Formula { .. } | FrameKind::Fontwork { .. } | FrameKind::Code { .. } | FrameKind::Signature { .. } | FrameKind::Path { .. } | FrameKind::Clip { .. } => C_OBJECT,
+            FrameKind::Chart { .. } | FrameKind::Formula { .. } | FrameKind::Fontwork { .. } | FrameKind::Code { .. } | FrameKind::Signature { .. } | FrameKind::Path { .. } | FrameKind::Clip { .. } | FrameKind::Floating { .. } => C_OBJECT,
             FrameKind::Shape { .. } | FrameKind::Drawing { .. } => C_DRAW,
         };
         let (label, sub) = if f.name.is_empty() { (f.label().to_string(), String::new()) } else { (f.name.clone(), f.label().to_string()) };
@@ -645,6 +645,9 @@ fn header(w: &mut Writer, st: &mut State, ui: &mut Ui, ro: bool, cur_h: Option<u
 
 /// Inhalt des Bereichs (steht in einer senkrechten ScrollArea, Breite = verfügbare Breite).
 pub fn show(w: &mut Writer, ui: &mut egui::Ui, sh: &mut Shared) {
+    if super::globalnav::show(w, ui, sh) {
+        return;
+    }
     let ctx = ui.ctx().clone();
     let mut st = std::mem::take(&mut w.side.navigator);
     if !st.init {

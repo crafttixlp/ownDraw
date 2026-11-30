@@ -1043,6 +1043,13 @@ impl<'a> Rd<'a> {
             "database-next" => Field::NextRecord { cond: cond_in(at(n, "condition").unwrap_or("")) },
             "database-row-select" => Field::AnyRecord { cond: cond_in(at(n, "condition").unwrap_or("")), num: at_u::<u32>(n, "row-number").unwrap_or(1) },
             "database-name" => Field::DbName,
+            "execute-macro" => {
+                let name = at(n, "name").unwrap_or("").to_string();
+                let cmds: Vec<String> = at(n, "cmds").and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
+                let t = self.plain(n);
+                let text = if t.trim() == name.trim() { String::new() } else { t };
+                Field::Macro { name, cmds, text }
+            }
             "user-field-decl" => {
                 if let Some(nm) = at(n, "name") {
                     let v = at(n, "string-value").or_else(|| at(n, "value")).unwrap_or("").to_string();
@@ -1493,6 +1500,18 @@ impl<'a> Rd<'a> {
                 let ext = at(n, "object").and_then(|j| serde_json::from_str::<FrameKind>(j).ok()).filter(|k| !matches!(k, FrameKind::Text { .. } | FrameKind::Shape { .. } | FrameKind::Image(_)));
                 if let Some(k) = ext {
                     k
+                } else if let Some(ff) = child(n, "floating-frame") {
+                    let px = |v: Option<&str>| v.and_then(|s| s.trim().trim_end_matches("px").parse::<f32>().ok()).filter(|v| v.is_finite());
+                    let tri = |v: Option<&str>| match v {
+                        Some("true") => 1,
+                        Some("false") => 2,
+                        _ => 0,
+                    };
+                    let space = match (px(g.g("frame-margin-horizontal")), px(g.g("frame-margin-vertical"))) {
+                        (None, None) => None,
+                        (a, b) => Some([a.unwrap_or(0.0), b.unwrap_or(0.0)]),
+                    };
+                    FrameKind::Floating { src: at(ff, "href").unwrap_or("").to_string(), name: at(ff, "frame-name").unwrap_or("").to_string(), scroll: tri(g.g("frame-display-scrollbar")), border: tri(g.g("frame-display-border")), space, preview: String::new() }
                 } else if let Some(tb) = tb {
                     let story = self.story_from(tb, "Rahmeninhalt");
                     let cols = g.child("columns").map(columns).unwrap_or_default();
@@ -1545,6 +1564,15 @@ impl<'a> Rd<'a> {
             }
         };
         f.kind = kind;
+        if let Some(el) = child(n, "event-listeners") {
+            for l in el.children().filter(|c| c.is_element() && ln(*c) == "event-listener") {
+                let ev = at(l, "event-name").unwrap_or("");
+                let Some(i) = FrameEvents::ALL.iter().position(|(_, o)| *o == ev || o.trim_start_matches("dom:") == ev.rsplit(':').next().unwrap_or(ev)) else { continue };
+                let name = at(l, "macro-name").map(str::to_string).unwrap_or_else(|| at(l, "href").unwrap_or("").rsplit(['/', ':', '.']).next().unwrap_or("").to_string());
+                let cmds: Vec<String> = at(l, "cmds").and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
+                *f.events.get_mut(i) = MacroRef { name, cmds };
+            }
+        }
         if !matches!(f.kind, FrameKind::Text { .. }) {
             f.vertical = false;
         }

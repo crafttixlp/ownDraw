@@ -284,6 +284,25 @@ impl<'a> H<'a> {
                         return String::new();
                     }
                 }
+                if let FrameKind::Floating { src, name, scroll, border, space, .. } = &fr.kind {
+                    let mut a = format!(" src=\"{}\" style=\"width:{}pt;height:{}pt\"", esc(src), pt(fr.w), pt(fr.h));
+                    if !name.trim().is_empty() {
+                        a.push_str(&format!(" name=\"{}\"", esc(name.trim())));
+                    }
+                    if !fr.title.is_empty() || !fr.alt.is_empty() {
+                        a.push_str(&format!(" title=\"{}\"", esc(if fr.title.is_empty() { &fr.alt } else { &fr.title })));
+                    }
+                    match scroll {
+                        1 => a.push_str(" scrolling=\"yes\""),
+                        2 => a.push_str(" scrolling=\"no\""),
+                        _ => {}
+                    }
+                    a.push_str(if *border == 2 { " frameborder=\"0\"" } else { " frameborder=\"1\"" });
+                    if let Some([mw, mh]) = space {
+                        a.push_str(&format!(" marginwidth=\"{}\" marginheight=\"{}\"", mw.max(0.0).round() as i64, mh.max(0.0).round() as i64));
+                    }
+                    return format!("<iframe{a}></iframe>");
+                }
                 match frame_bytes(doc, fr, self.ex.imgs) {
                     Some(b) => {
                         let alt = if fr.alt.is_empty() { &fr.title } else { &fr.alt };

@@ -12,7 +12,7 @@ mod form;
 mod grafik;
 mod formula;
 mod misc;
-mod props;
+pub(crate) mod props;
 
 #[allow(unused_imports)]
 pub use misc::{gallery_items, insert_gallery_shape, paint_shape};

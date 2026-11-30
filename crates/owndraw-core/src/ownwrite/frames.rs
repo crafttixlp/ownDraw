@@ -24,6 +24,7 @@ fn prefix_of(k: &FrameKind) -> &'static str {
         FrameKind::Signature { .. } => "Signaturzeile",
         FrameKind::Path { .. } => "Pfad",
         FrameKind::Clip { .. } => "Clipart",
+        FrameKind::Floating { .. } => "SchwebenderRahmen",
     }
 }
 
@@ -145,6 +146,14 @@ pub fn insert_clip(doc: &mut Doc, pos: Pos, id: &str) -> u32 {
         return 0;
     }
     insert_frame(doc, pos, Frame { kind: FrameKind::Clip { id: id.into() }, w: 80.0, h: 80.0, keep_ratio: true, anchor: Anchor::AsChar, alt: id.rsplit('/').next().unwrap_or(id).into(), ..Default::default() })
+}
+
+/// Fügt einen schwebenden Rahmen (iframe) ein, der `src` zeigt (Adresse oder Datei). Rückgabe: Rahmennummer.
+pub fn insert_floating(doc: &mut Doc, pos: Pos, src: &str, name: &str, w: f32, h: f32) -> u32 {
+    let kind = FrameKind::Floating { src: src.trim().to_string(), name: name.trim().to_string(), scroll: 0, border: 0, space: None, preview: String::new() };
+    let w = if w.is_finite() { w.clamp(20.0, 2000.0) } else { 340.0 };
+    let h = if h.is_finite() { h.clamp(20.0, 2000.0) } else { 200.0 };
+    insert_frame(doc, pos, Frame { kind, w, h, anchor: Anchor::Para, wrap: Wrap::None, alt: name.trim().to_string(), ..Default::default() })
 }
 
 /// Fügt ein Diagramm mit Beispieldaten ein (wie im alten Editor).

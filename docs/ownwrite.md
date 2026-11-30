@@ -33,6 +33,7 @@ Dialoge, Formatvorlagen). Dieses Dokument ist die verbindliche Landkarte für al
 | `gfx.rs`, `clipart.rs` | Pfadknoten (Polygon/Kurve), ImageMap-Bereiche, Bildverknüpfungen; mitgelieferte Vektor-Clipart-Themen |
 | `io/` | `legacy.rs` (alte Dokumente), `odt.rs`, `docx.rs`, `html.rs`, `rtf.rs`, `text.rs` |
 | `io/` (weitere) | `encrypt.rs` (Kennwortschutz ODF/OOXML, Schreibschutz), `package.rs` (Schriften einbetten, Schreibschutz in ODT/DOCX), `cfb.rs` (Verbunddateien), `doc97.rs` (Word 97–2003), `word2003.rs` (Word-2003-XML), `ebook.rs` (EPUB/DocBook lesen), `pdfin.rs` (PDF-Textebene lesen), `wiki.rs` (MediaWiki), `pptx.rs` (Gliederung an Präsentation) |
+| `master.rs`, `xforms.rs` | Globaldokument (Einträge, Teildokumente einfügen/verschieben, Aufteilen nach Überschrift, Zusammenführen) und XML-Formular (XForms-Modell: Instanz als XML-Baum, Bindungen mit Pfad/Typ/Pflicht/Bedingung/Berechnung, Übermittlungen, ODF `xforms:model`) |
 | `crypt.rs`, `pdfout.rs` | Eigene Kryptografie (SHA-1/2, MD5, HMAC, PBKDF2, AES, Blowfish, RC4); PDF-Ausgabe mit PDF/A, Tags, eingebetteten Schriften und Kennwort |
 
 ## Oberfläche: Module
@@ -49,6 +50,7 @@ Dialoge, Formatvorlagen). Dieses Dokument ist die verbindliche Landkarte für al
 | `canvas/` | Blatt zeichnen (`paint.rs`) und Eingabe mit Maus, Touch, Stift, Tastatur (`input.rs`) |
 | `sidebar/` | Bereiche Eigenschaften, Seite, Formatvorlagen, Galerie, Navigator, Vorlageninspektor |
 | `dialogs/` | Dialoge in Gruppen `format/`, `insert/`, `object/`, `tools/`, `page.rs`, `table.rs` |
+| `globaldok.rs` | Befehle zu Globaldokument und XML-Formular, Übermitteln, Makros an Feldern/Rahmen auslösen, Vorschau schwebender Rahmen (Navigator-Globalansicht: `sidebar/globalnav.rs`, Datennavigator: `sidebar/xforms.rs`) |
 | `widgets.rs`, `icons.rs`, `demo.rs` | Gemeinsame Bedienelemente, gezeichnete Icons, Beispieldokument und Demo-Bausteine |
 
 Bildschirmfotos ohne Fenster:

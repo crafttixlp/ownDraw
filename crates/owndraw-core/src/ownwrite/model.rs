@@ -238,6 +238,15 @@ pub enum Field {
     AnyRecord { cond: String, num: u32 },
     /// Name der Datenquelle des Seriendrucks.
     DbName,
+    /// Makro ausführen: zeigt `text` (leer = Makroname); Doppelklick (bzw. Strg+Klick, im Lesemodus Klick) führt die
+    /// Befehlsfolge aus. `cmds` ist eine Kopie der Befehlsnamen, damit das Dokument das Makro mitnimmt.
+    Macro {
+        name: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        cmds: Vec<String>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        text: String,
+    },
 }
 
 /// Art eines Platzhalters: was ein Klick darauf einfügt.
@@ -427,6 +436,10 @@ pub struct Control {
     pub init: String,
     /// Rich-Text-Inhaltssteuerelement: formatierter Inhalt mit Marken (siehe `richtext`); `value` hält den Text ohne Marken.
     pub rich: String,
+    /// XML-Formular: Kennung der Bindung ([`super::xforms::XBind::id`], wahlweise „Modell/Bindung“); der Wert wird in
+    /// die Instanz geschrieben.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub bind: String,
 }
 
 /// Eingebettetes Element; steht im Text als ein Zeichen [`OBJ`].
@@ -1254,6 +1267,22 @@ pub enum FrameKind {
     Path { nodes: Vec<super::gfx::PathNode>, closed: bool, fill: u32, stroke: u32, sw: f32 },
     /// Mitgelieferte Vektor-Clipart (`Thema/Name`).
     Clip { id: String },
+    /// Schwebender Rahmen (iframe): zeigt eine andere Datei bzw. Webseite. `scroll`/`border`: 0 automatisch, 1 ein,
+    /// 2 aus; `space` = Abstand des Inhalts zum Rand (Breite, Höhe in pt; `None` = Standard); `preview` = zuletzt
+    /// gelesener Textanfang der Datei (Vorschau im Satz).
+    Floating {
+        src: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        name: String,
+        #[serde(default)]
+        scroll: u8,
+        #[serde(default)]
+        border: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        space: Option<[f32; 2]>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        preview: String,
+    },
 }
 
 /// Rahmen: verankertes Objekt (Bild, Textrahmen, Form, Diagramm, Formel, Zeichnung).
@@ -1345,6 +1374,64 @@ pub struct Frame {
     /// folgen die Rahmen, die noch den bisherigen Wert haben (siehe [`super::frames::propagate_styles`]).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub style: String,
+    /// Makros an Ereignissen (Klick, Maus darüber, Maus verlässt, Laden).
+    #[serde(skip_serializing_if = "FrameEvents::is_empty")]
+    pub events: FrameEvents,
+}
+
+/// Verweis auf ein Makro: Name (Extras ▸ Makros) und Kopie der Befehlsfolge (Befehlsnamen), damit das Dokument das
+/// Makro auch auf anderen Geräten ausführen kann.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MacroRef {
+    pub name: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cmds: Vec<String>,
+}
+
+impl MacroRef {
+    pub fn is_empty(&self) -> bool {
+        self.name.trim().is_empty() && self.cmds.is_empty()
+    }
+}
+
+/// Makros eines Rahmens (Bild, Objekt, Textrahmen) je Ereignis.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FrameEvents {
+    #[serde(skip_serializing_if = "MacroRef::is_empty")]
+    pub click: MacroRef,
+    #[serde(skip_serializing_if = "MacroRef::is_empty")]
+    pub over: MacroRef,
+    #[serde(skip_serializing_if = "MacroRef::is_empty")]
+    pub out: MacroRef,
+    #[serde(skip_serializing_if = "MacroRef::is_empty")]
+    pub load: MacroRef,
+}
+
+impl FrameEvents {
+    /// Ereignisse mit deutscher Bezeichnung und ODF-Namen (`script:event-name`).
+    pub const ALL: [(&'static str, &'static str); 4] = [("Klick auf Objekt", "dom:click"), ("Maus über Objekt", "dom:mouseover"), ("Maus verlässt Objekt", "dom:mouseout"), ("Objekt geladen", "dom:load")];
+    pub fn is_empty(&self) -> bool {
+        self.click.is_empty() && self.over.is_empty() && self.out.is_empty() && self.load.is_empty()
+    }
+    /// Makro zum Ereignis `i` (Reihenfolge wie [`FrameEvents::ALL`]).
+    pub fn get(&self, i: usize) -> &MacroRef {
+        match i {
+            0 => &self.click,
+            1 => &self.over,
+            2 => &self.out,
+            _ => &self.load,
+        }
+    }
+    pub fn get_mut(&mut self, i: usize) -> &mut MacroRef {
+        match i {
+            0 => &mut self.click,
+            1 => &mut self.over,
+            2 => &mut self.out,
+            _ => &mut self.load,
+        }
+    }
 }
 
 /// Linienart einer Form.
@@ -1438,6 +1525,7 @@ impl Default for Frame {
             contour_outside: false,
             contour_pts: Vec::new(),
             style: String::new(),
+            events: FrameEvents::default(),
         }
     }
 }
@@ -1466,6 +1554,7 @@ impl Frame {
             FrameKind::Path { closed: true, .. } => "Polygon",
             FrameKind::Path { .. } => "Kurve",
             FrameKind::Clip { .. } => "Clipart",
+            FrameKind::Floating { .. } => "Schwebender Rahmen",
         }
     }
 }
@@ -1837,6 +1926,9 @@ pub struct Settings {
     pub embedded_fonts: Vec<String>,    /// HTML-Dokument (Datei ▸ Neu ▸ HTML-Dokument): öffnet im Weblayout, „Speichern unter“ schlägt HTML vor.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub web_doc: bool,
+    /// Globaldokument (Datei ▸ Neu ▸ Globaldokument): Teildokumente sind verknüpfte Bereiche ([`super::master`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub master: bool,
 }
 
 /// Lage der Zeilennummern.
@@ -1902,6 +1994,7 @@ impl Default for Settings {
             embed_fonts: false,
             embedded_fonts: Vec::new(),
             web_doc: false,
+            master: false,
         }
     }
 }
@@ -1961,13 +2054,16 @@ pub struct Doc {
     pub bookmark_props: BTreeMap<String, BookmarkProps>,
     /// Zuletzt vergebene ID (Stories, Rahmen, Noten, Bereiche, Kommentare, Änderungen, Absätze teilen sich den Zähler).
     pub next_id: u32,
+    /// XML-Formular (XForms): Datenmodelle mit Instanzen, Bindungen und Übermittlungen ([`super::xforms`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub xforms: Vec<super::xforms::XModel>,
 }
 
 impl Default for Doc {
     fn default() -> Self {
         let mut stories = BTreeMap::new();
         stories.insert(BODY, Story::default());
-        Doc { v: DOC_VERSION, styles: StyleSheet::default(), stories, frames: BTreeMap::new(), notes: BTreeMap::new(), sections: BTreeMap::new(), comments: Vec::new(), revs: Vec::new(), sources: Vec::new(), versions: Vec::new(), merge: None, data_sources: Vec::new(), meta: Meta::default(), set: Settings::default(), user_fields: Vec::new(), bookmark_props: BTreeMap::new(), next_id: 0 }
+        Doc { v: DOC_VERSION, styles: StyleSheet::default(), stories, frames: BTreeMap::new(), notes: BTreeMap::new(), sections: BTreeMap::new(), comments: Vec::new(), revs: Vec::new(), sources: Vec::new(), versions: Vec::new(), merge: None, data_sources: Vec::new(), meta: Meta::default(), set: Settings::default(), user_fields: Vec::new(), bookmark_props: BTreeMap::new(), next_id: 0, xforms: Vec::new() }
     }
 }
 

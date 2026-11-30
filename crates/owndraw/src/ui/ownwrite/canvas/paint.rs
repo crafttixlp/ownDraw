@@ -1076,6 +1076,23 @@ pub(super) fn pages(w: &Writer, st: &mut State, ui: &egui::Ui, focused: bool, no
                 pp.line_segment([cn, cn + Vec2::new(0.0, dy * l)], Stroke::new(1.0, bc));
             }
         }
+        // Globaldokument: Teildokumente als verknüpfte Bereiche kennzeichnen (Leiste am linken Rand und Dateiname)
+        if w.d.set.master && !web {
+            use owndraw_core::ownwrite::master::{self, EntryKind};
+            let ac = c(pal.accent);
+            for e in master::entries(&w.d).iter().filter(|e| e.kind == EntryKind::Sub) {
+                let mut ls = pg.lines().filter(|l| l.story == owndraw_core::ownwrite::BODY && (e.first..=e.last).contains(&l.b));
+                let Some(a) = ls.next() else { continue };
+                let z = ls.last().unwrap_or(a);
+                let bar = m.r(&wl::Rect { x: pg.body.x - 7.0, y: a.y, w: 2.5, h: (z.y + z.h - a.y).max(2.0) });
+                pp.rect_filled(bar, CornerRadius::ZERO, alpha(pal.accent, 160));
+                if a.b == e.first && a.start == 0 {
+                    let g = pp.layout_no_wrap(format!("Teildokument: {}", e.name), egui::FontId::proportional(style::fs::CAPTION), ac);
+                    let at = bar.left_top() + Vec2::new(4.0, -g.size().y - 1.0);
+                    pp.galley(at, g, ac);
+                }
+            }
+        }
         if let Some((footer, name)) = &in_hf {
             if let Some(r) = if *footer { pg.footer } else { pg.header } {
                 if pg.style == *name {

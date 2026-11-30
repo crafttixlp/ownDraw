@@ -21,6 +21,10 @@ enum Tab {
     Cols,
     Extra,
     Link,
+    /// Makros an Ereignissen (Klick, Maus darüber/verlässt, Laden).
+    Macro,
+    /// Schwebender Rahmen: Inhalt (Adresse, Name, Rollbalken, Rand, Abstand).
+    Floating,
 }
 
 impl Tab {
@@ -36,6 +40,8 @@ impl Tab {
             Tab::Cols => "Spalten",
             Tab::Extra => "Zusätze",
             Tab::Link => "Hyperlink",
+            Tab::Macro => "Makro",
+            Tab::Floating => "Inhalt",
         }
     }
 }
@@ -75,6 +81,8 @@ pub struct FramePropsDlg {
     /// Aufgelöste Rahmenvorlagen (für die Auswahl der verknüpften Vorlage).
     fstyles: Vec<owndraw_core::ownwrite::style::FrameStyle>,
     tex: Cache,
+    /// Makros aus Extras ▸ Makros: Name und Befehlsfolge.
+    macros: Vec<(String, Vec<String>)>,
 }
 
 impl FramePropsDlg {
@@ -91,6 +99,73 @@ impl FramePropsDlg {
         Self::build(w, Some(id), f, title, taken)
     }
 
+    /// „Schwebender Rahmen einfügen“: neuer schwebender Rahmen (Karte „Inhalt“ zuerst).
+    pub fn new_floating(w: &mut Writer) -> Self {
+        let n = (1..).map(|i| format!("Rahmen{i}")).find(|n| !w.d.frames.values().any(|f| &f.name == n)).unwrap_or_default();
+        let f = Frame { kind: FrameKind::Floating { src: String::new(), name: n.clone(), scroll: 0, border: 0, space: None, preview: String::new() }, w: 340.0, h: 200.0, anchor: Anchor::Para, wrap: Wrap::None, name: n, ..Default::default() };
+        let taken = w.d.frames.values().map(|x| x.name.clone()).filter(|n| !n.is_empty()).collect();
+        Self::build(w, None, f, "Schwebender Rahmen", taken)
+    }
+
+    /// Karte „Inhalt“ des schwebenden Rahmens.
+    fn tab_floating(&mut self, ui: &mut Ui) {
+        let FrameKind::Floating { src, name, scroll, border, space, preview } = &mut self.f.kind else { return };
+        wd::group(ui, "Inhalt", |ui| {
+            wd::row(ui, "Name", |ui| wd::text(ui, name, "Zielname für Links (target)"));
+            wd::row(ui, "Adresse/Datei", |ui| {
+                if wd::text(ui, src, "https://… oder Pfad einer Datei").changed() {
+                    preview.clear();
+                }
+            });
+            wd::hint(ui, "Eine Textdatei (.odt, .docx, .owndraw …) zeigt nach dem Einfügen ihren Anfang als Vorschau; Webseiten erscheinen im HTML-Export als <iframe>.");
+        });
+        wd::group(ui, "Rollbalken", |ui| {
+            wd::combo(ui, "w-ff-scroll", scroll, &[(0u8, "Automatisch"), (1, "Ein"), (2, "Aus")]);
+        });
+        wd::group(ui, "Rand", |ui| {
+            wd::combo(ui, "w-ff-border", border, &[(0u8, "Automatisch"), (1, "Ein"), (2, "Aus")]);
+        });
+        wd::group(ui, "Abstand zum Inhalt", |ui| {
+            let mut std = space.is_none();
+            if wd::check(ui, &mut std, "Standard") {
+                *space = if std { None } else { Some([8.0, 8.0]) };
+            }
+            if let Some(sp2) = space {
+                wd::row(ui, "Breite (px)", |ui| ui.add(egui::DragValue::new(&mut sp2[0]).range(0.0..=200.0).speed(1.0)));
+                wd::row(ui, "Höhe (px)", |ui| ui.add(egui::DragValue::new(&mut sp2[1]).range(0.0..=200.0).speed(1.0)));
+            }
+        });
+    }
+
+    /// Karte „Makro“: je Ereignis ein Makro aus Extras ▸ Makros (die Befehlsfolge wird ins Dokument kopiert).
+    fn tab_macro(&mut self, ui: &mut Ui) {
+        let mut names: Vec<String> = vec!["(keins)".to_string()];
+        names.extend(self.macros.iter().map(|m| m.0.clone()));
+        wd::group(ui, "Ereignisse", |ui| {
+            for (i, (label, _)) in owndraw_core::ownwrite::FrameEvents::ALL.iter().enumerate() {
+                let cur = self.f.events.get(i).clone();
+                let mut sel = if cur.is_empty() { names[0].clone() } else { cur.name.clone() };
+                let mut opts = names.clone();
+                if !cur.is_empty() && !opts.contains(&cur.name) {
+                    opts.push(cur.name.clone());
+                }
+                let changed = wd::row(ui, label, |ui| wd::combo_str(ui, &format!("w-fp-mac{i}"), &mut sel, &opts, 240.0));
+                if changed {
+                    *self.f.events.get_mut(i) = if sel == names[0] {
+                        Default::default()
+                    } else {
+                        let cmds = self.macros.iter().find(|m| m.0 == sel).map(|m| m.1.clone()).unwrap_or(cur.cmds);
+                        owndraw_core::ownwrite::MacroRef { name: sel, cmds }
+                    };
+                }
+            }
+        });
+        if self.macros.is_empty() {
+            wd::hint(ui, "Es gibt noch keine Makros. Zeichne eins auf unter Extras ▸ Makros ▸ Befehle aufzeichnen.");
+        }
+        wd::hint(ui, "Die Makros laufen im Lesemodus bzw. mit Strg+Klick; „Objekt geladen“ beim Öffnen des Dokuments. Die Befehlsfolge wird ins Dokument kopiert.");
+    }
+
     /// „Rahmen einfügen“: neuer Textrahmen mit den Vorgaben der Rahmenvorlage.
     pub fn new_textbox(w: &mut Writer) -> Self {
         let fs = w.d.styles.frame_style("Rahmen").cloned().unwrap_or_default();
@@ -104,7 +179,7 @@ impl FramePropsDlg {
         let pname = w.cur_page_style();
         let ps = w.d.styles.page_or_default(&pname);
         let text_h = (ps.p.h - ps.p.mt - ps.p.mb).max(50.0);
-        let mut tabs = vec![Tab::Pos, Tab::Wrap];
+        let mut tabs = if matches!(f.kind, FrameKind::Floating { .. }) { vec![Tab::Floating, Tab::Pos, Tab::Wrap] } else { vec![Tab::Pos, Tab::Wrap] };
         match &f.kind {
             FrameKind::Image(_) => tabs.extend([Tab::Crop, Tab::Image, Tab::Color]),
             _ => {}
@@ -113,8 +188,9 @@ impl FramePropsDlg {
         if matches!(f.kind, FrameKind::Text { .. }) {
             tabs.push(Tab::Cols);
         }
-        tabs.extend([Tab::Extra, Tab::Link]);
-        let mut d = FramePropsDlg { id, at: super::ins_pos(w), title, orig: f.clone(), f, tab: 0, tabs, ratio: 1.0, rel_w: false, rel_h: false, text_w, text_h, fill_tr: 0.0, fill_ed: Default::default(), imgs: std::sync::Arc::new(w.doc.images.files.clone()), taken, fstyles: w.d.styles.frame.iter().filter_map(|s| w.d.styles.frame_style_resolved(&s.name)).collect(), tex: None };
+        tabs.extend([Tab::Extra, Tab::Link, Tab::Macro]);
+        let macros = w.opts.custom.macros.iter().map(|m| (m.name.clone(), m.cmds.clone())).collect();
+        let mut d = FramePropsDlg { id, at: super::ins_pos(w), title, orig: f.clone(), f, tab: 0, tabs, ratio: 1.0, rel_w: false, rel_h: false, text_w, text_h, fill_tr: 0.0, fill_ed: Default::default(), imgs: std::sync::Arc::new(w.doc.images.files.clone()), taken, fstyles: w.d.styles.frame.iter().filter_map(|s| w.d.styles.frame_style_resolved(&s.name)).collect(), tex: None, macros };
         d.sync();
         d
     }
@@ -852,6 +928,8 @@ impl Dialog for FramePropsDlg {
                 Tab::Cols => self.tab_cols(ui, wr),
                 Tab::Extra => self.tab_extra(ui),
                 Tab::Link => self.tab_link(ui),
+                Tab::Macro => self.tab_macro(ui),
+                Tab::Floating => self.tab_floating(ui),
             }
         });
         match r {
@@ -859,12 +937,18 @@ impl Dialog for FramePropsDlg {
                 let mut f = self.f.clone();
                 f.name = f.name.trim().to_string();
                 f.link = f.link.trim().to_string();
+                let floating = matches!(f.kind, FrameKind::Floating { .. });
                 match self.id {
-                    Some(id) => w.apply(sh.now, |d| {
-                        if let Some(x) = d.frames.get_mut(&id) {
-                            *x = f;
+                    Some(id) => {
+                        w.apply(sh.now, |d| {
+                            if let Some(x) = d.frames.get_mut(&id) {
+                                *x = f;
+                            }
+                        });
+                        if floating {
+                            crate::ui::ownwrite::globaldok::floating_preview(w, sh, id);
                         }
-                    }),
+                    }
                     None => {
                         let at = self.at;
                         let id = w.apply(sh.now, |d| frames::insert_frame(d, at, f));
@@ -875,6 +959,9 @@ impl Dialog for FramePropsDlg {
                                     w.set_cur(p, false);
                                 }
                                 None => w.select_frame(id),
+                            }
+                            if floating {
+                                crate::ui::ownwrite::globaldok::floating_preview(w, sh, id);
                             }
                         }
                     }

@@ -1700,6 +1700,10 @@ pub struct Meta {
     pub printed: String,
     pub revision: u32,
     pub template: String,
+    /// Makroteil (`vbaProject.bin`, Base64) einer geöffneten `.docm`/`.dotm`; wird beim Speichern als `.docm`/`.dotm`
+    /// unverändert zurückgeschrieben. OwnWrite führt keine Makros aus.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub vba: String,
 }
 
 /// Benutzerfeld (Feldbefehle ▸ Variablen ▸ Benutzerfeld): dokumentweit ein Wert je Name.

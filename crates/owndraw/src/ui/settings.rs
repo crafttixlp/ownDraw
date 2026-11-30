@@ -706,6 +706,16 @@ fn page_save(ui: &mut Ui, env: &Env, settings: &mut Settings, platform: &dyn Pla
         row(ui, env, "Xournal++", Some("Änderungen direkt in der .xopp-Datei speichern statt in einer .owndraw-Datei daneben."), |ui| {
             ui.checkbox(&mut settings.xopp_autosave_direct, "Direkt in .xopp speichern");
         });
+        row(ui, env, "Textdateien", Some("Beim Öffnen einer .txt-Datei Kodierung (UTF-8, UTF-16, Windows-1252, ISO-8859-1/15 …) und Zeilenende selbst wählen."), |ui| {
+            ui.checkbox(&mut settings.txt_ask_enc, "Kodierung beim Öffnen abfragen");
+        });
+        row(ui, env, "PDF öffnen", Some("Als Zeichnung (Seiten als Hintergrund) oder als bearbeitbarer Text im Textdokument."), |ui| {
+            for (v, l) in [(0u8, "Zeichnen"), (1, "Text"), (2, "Fragen")] {
+                if style::chip(ui, l, settings.pdf_open == v, btn).clicked() {
+                    settings.pdf_open = v;
+                }
+            }
+        });
     });
     }
 

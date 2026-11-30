@@ -45,7 +45,8 @@ impl Dialog for ExportDlg {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
         let (title, ok) = if self.save_as { ("Speichern unter", "Weiter …") } else { ("Exportieren", "Exportieren …") };
         let mut xo = w.zu.xo.clone();
-        let done = widgets::Dlg::new(if self.save_as { "w-saveas" } else { "w-export" }, title).width(560.0).ok(ok).show(ctx, |ui| {
+        let bad_img = matches!(self.fmt, Some(TextFmt::Png | TextFmt::Jpg | TextFmt::Svg)) && !xo.img_range.trim().is_empty() && files::image_pages(&xo.img_range, self.pages, 0).is_err();
+        let done = widgets::Dlg::new(if self.save_as { "w-saveas" } else { "w-export" }, title).width(560.0).ok(ok).ok_enabled(!bad_img).show(ctx, |ui| {
             widgets::group(ui, "Format", |ui| {
                 if self.save_as {
                     widgets::radio(ui, &mut self.fmt, None, "OwnDraw-Dokument (.owndraw)");
@@ -59,7 +60,13 @@ impl Dialog for ExportDlg {
             match self.fmt {
                 Some(TextFmt::Pdf) => super::druck::pdf_options(ui, &mut xo, self.pages, self.has_comments, self.has_forms),
                 Some(TextFmt::Png | TextFmt::Jpg | TextFmt::Svg) => widgets::group(ui, "Bild", |ui| {
-                    widgets::row(ui, "Seite", |ui| widgets::int(ui, &mut self.page, 1..=self.pages as i32));
+                    ui.add_enabled_ui(xo.img_range.trim().is_empty(), |ui| widgets::row(ui, "Seite", |ui| widgets::int(ui, &mut self.page, 1..=self.pages as i32)));
+                    widgets::row(ui, "Seitenbereich", |ui| widgets::text(ui, &mut xo.img_range, &format!("leer = nur die Seite oben, „alle“ ({}) oder z. B. 1-3,5", self.pages)));
+                    if !xo.img_range.trim().is_empty() && files::image_pages(&xo.img_range, self.pages, 0).is_err() {
+                        ui.label(RichText::new("Der Seitenbereich ist ungültig.").size(fs::SMALL).color(c(pal().danger_text)));
+                    } else if files::image_pages(&xo.img_range, self.pages, 0).is_ok_and(|v| v.len() > 1) && !xo.img_range.trim().is_empty() {
+                        widgets::hint(ui, "Mehrere Seiten werden als ZIP-Datei mit einem Bild je Seite gespeichert.");
+                    }
                     if self.fmt == Some(TextFmt::Jpg) {
                         let mut q = xo.jpg as i32;
                         widgets::row(ui, "JPEG-Qualität", |ui| widgets::int(ui, &mut q, 1..=100));
@@ -83,7 +90,7 @@ impl Dialog for ExportDlg {
                 }
                 _ => {}
             }
-            if matches!(self.fmt, Some(TextFmt::Odt | TextFmt::Ott | TextFmt::Docx | TextFmt::Dotx)) && !w.zu.sec.open_pw.is_empty() {
+            if matches!(self.fmt, Some(TextFmt::Odt | TextFmt::Ott | TextFmt::Docx | TextFmt::Dotx | TextFmt::Docm | TextFmt::Dotm)) && !w.zu.sec.open_pw.is_empty() {
                 widgets::hint(ui, "Die Datei wird mit dem Kennwort aus „Eigenschaften ▸ Sicherheit“ verschlüsselt.");
             }
         });
@@ -93,7 +100,7 @@ impl Dialog for ExportDlg {
                 match self.fmt {
                     None => w.run(Cmd::SaveCopy, sh, ctx),
                     Some(f) => {
-                        if matches!(f, TextFmt::Png | TextFmt::Jpg | TextFmt::Svg) {
+                        if matches!(f, TextFmt::Png | TextFmt::Jpg | TextFmt::Svg) && w.zu.xo.img_range.trim().is_empty() {
                             let lay = w.layout();
                             let target = lay.pages.get(self.page as usize - 1).and_then(|p| p.items.iter().find_map(|it| if let Item::Line(l) = it { (l.root == 0).then(|| Pos::new(l.story, l.b, l.start)) } else { None }));
                             if let Some(p) = target {

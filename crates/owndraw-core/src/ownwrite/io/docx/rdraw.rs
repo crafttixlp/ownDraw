@@ -425,8 +425,41 @@ impl<'a> R<'a> {
         }
     }
 
+    /// WordArt: Textfeld mit Textverformung → Schriftgrafik.
+    fn fontwork_frame(&mut self, t: N, base: &Frame, sp: Option<N>, curve: f32) -> Option<Frame> {
+        let lines: Vec<String> = t.descendants().filter(|p| p.is_element() && p.tag_name().name() == "p").map(|p| p.descendants().filter(|x| x.is_element() && x.tag_name().name() == "t").filter_map(|x| x.text()).collect::<String>()).collect();
+        let text = lines.join("\n").trim_matches('\n').to_string();
+        if text.trim().is_empty() {
+            return None;
+        }
+        let font_raw = t.descendants().find(|x| x.is_element() && x.tag_name().name() == "rFonts").and_then(|f| wa(f, "ascii")).unwrap_or("").to_string();
+        let font = match Family::ALL.iter().find(|f| f.export_name().eq_ignore_ascii_case(font_raw.trim())) {
+            Some(f) => f.name().to_string(),
+            None if font_raw.trim().is_empty() => "OwnDraw Sans".to_string(),
+            None => font_raw.trim().to_string(),
+        };
+        let clr = |tag: &str| -> u32 { t.descendants().find(|x| x.is_element() && x.tag_name().name() == tag).and_then(|n| n.descendants().find(|y| y.is_element() && y.tag_name().name() == "srgbClr")).and_then(|y| wa(y, "val")).map(color_from_hex).unwrap_or(0) };
+        let mut fill = clr("textFill");
+        if fill == 0 {
+            fill = t.descendants().find(|x| x.is_element() && x.tag_name().name() == "color").and_then(|c| wa(c, "val")).filter(|v| *v != "auto").map(color_from_hex).unwrap_or(0);
+        }
+        let stroke = clr("textOutline");
+        let mut fr = base.clone();
+        Self::apply_xf(&mut fr, xf_of(sp));
+        fr.kind = FrameKind::Fontwork { text, font, fill, stroke, curve };
+        Some(fr)
+    }
+
     fn wsp_frame(&mut self, c: N, base: &Frame, depth: usize) -> Frame {
         let sp = ch(c, "spPr");
+        if let Some(wp) = ch(c, "bodyPr").and_then(|b| ch(b, "prstTxWarp")) {
+            let adj = wp.descendants().find(|g| g.is_element() && g.tag_name().name() == "gd" && wa(*g, "name") == Some("adj")).and_then(|g| wa(g, "fmla")).and_then(|f| f.trim().strip_prefix("val")).and_then(|v| v.trim().parse::<f64>().ok());
+            if let (Some(curve), Some(t)) = (super::wnative::curve_of(wa(wp, "prst").unwrap_or(""), adj), ch(c, "txbx").and_then(|t| ch(t, "txbxContent"))) {
+                if let Some(fr) = self.fontwork_frame(t, base, sp, curve) {
+                    return fr;
+                }
+            }
+        }
         let prst = sp.and_then(|s| ch(s, "prstGeom")).and_then(|g| wa(g, "prst")).unwrap_or("rect");
         let shape = shape_of(prst);
         let txbox = ch(c, "cNvSpPr").is_some_and(|n| wa(n, "txBox").is_some_and(|v| truthy(Some(v)) && v != "0"));
@@ -511,11 +544,15 @@ impl<'a> R<'a> {
             "bubbleChart" => ChartKind::Bubble,
             _ => ChartKind::Bar,
         };
+        // Säulen mit Linie (Kombidiagramm)
+        let line_node = plot.children().find(|n| n.is_element() && n.tag_name().name() == "lineChart").filter(|_| kind == ChartKind::Bar);
+        let kind = if line_node.is_some() { ChartKind::BarLine } else { kind };
+        let ser_nodes: Vec<N> = std::iter::once(kind_node).chain(line_node).flat_map(|k| k.children().filter(|n| n.is_element() && n.tag_name().name() == "ser").collect::<Vec<_>>()).collect();
         let vals = |n: N| -> Vec<String> { n.descendants().filter(|x| x.is_element() && x.tag_name().name() == "pt").map(|pt| ch(pt, "v").and_then(|v| v.text()).unwrap_or("").to_string()).collect() };
         let mut names: Vec<String> = Vec::new();
         let mut cats: Vec<String> = Vec::new();
         let mut cols: Vec<Vec<String>> = Vec::new();
-        for ser in kind_node.children().filter(|n| n.is_element() && n.tag_name().name() == "ser") {
+        for ser in ser_nodes.iter().copied() {
             names.push(ch(ser, "tx").map(|t| vals(t).into_iter().next().unwrap_or_default()).unwrap_or_default());
             if cats.is_empty() {
                 if let Some(cn) = ch(ser, "cat").or_else(|| ch(ser, "xVal")) {
@@ -590,8 +627,22 @@ impl<'a> R<'a> {
                 crate::ownwrite::DataLabel::Auto
             };
         }
-        for (i, ser) in kind_node.children().filter(|n| n.is_element() && n.tag_name().name() == "ser").enumerate() {
-            if let Some(c) = ch(ser, "spPr").and_then(|sp| ch(sp, "solidFill")).and_then(|sf| self.dml_color(sf)) {
+        if matches!(kind, ChartKind::Pie | ChartKind::Donut) {
+            if let Some(ser) = kind_node.children().find(|n| n.is_element() && n.tag_name().name() == "ser") {
+                for dpt in ser.children().filter(|n| n.is_element() && n.tag_name().name() == "dPt") {
+                    let idx = ch(dpt, "idx").and_then(|i| wa(i, "val")).and_then(|v| v.parse::<usize>().ok()).filter(|i| *i < 500);
+                    let col = ch(dpt, "spPr").and_then(|sp| ch(sp, "solidFill")).and_then(|sf| self.dml_color(sf));
+                    if let (Some(i), Some(c)) = (idx, col) {
+                        opts.colors.resize(opts.colors.len().max(i + 1), 0);
+                        opts.colors[i] = c;
+                    }
+                }
+            }
+        }
+        for (i, ser) in ser_nodes.iter().copied().enumerate().filter(|_| !matches!(kind, ChartKind::Pie | ChartKind::Donut)) {
+            let sp = ch(ser, "spPr");
+            let fill = sp.and_then(|sp| ch(sp, "solidFill")).or_else(|| sp.and_then(|sp| ch(sp, "ln")).and_then(|l| ch(l, "solidFill")));
+            if let Some(c) = fill.and_then(|sf| self.dml_color(sf)) {
                 opts.colors.resize(opts.colors.len().max(i + 1), 0);
                 opts.colors[i] = c;
             }

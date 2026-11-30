@@ -892,6 +892,23 @@ impl<'a> W<'a> {
         Some(o)
     }
 
+    /// Legt ein Diagramm (`word/charts/chartN.xml`) samt eingebetteter Tabelle an; liefert die Beziehungs-ID im aktuellen Teil.
+    pub(super) fn add_chart(&mut self, build: impl FnOnce(bool) -> String, xlsx: Vec<u8>) -> String {
+        let n = self.parts.iter().filter(|p| p.path.starts_with("word/charts/chart")).count() + 1;
+        let with_data = !xlsx.is_empty();
+        let xml = build(with_data);
+        let mut rels = None;
+        if with_data {
+            let file = format!("Microsoft_Excel_Sheet{n}.xlsx");
+            let mut r = Rels::default();
+            r.add(&format!("{RT}package"), &format!("../embeddings/{file}"), false);
+            rels = Some(r);
+            self.parts.push(Part { path: format!("word/embeddings/{file}"), ct: None, data: xlsx, rels: None });
+        }
+        self.parts.push(Part { path: format!("word/charts/chart{n}.xml"), ct: Some("application/vnd.openxmlformats-officedocument.drawingml.chart+xml".to_string()), data: xml.into_bytes(), rels });
+        self.rels.add(&format!("{RT}chart"), &format!("charts/chart{n}.xml"), false)
+    }
+
     fn add_part(&mut self, path: &str, ct: Option<&str>, data: String) {
         self.parts.push(Part { path: path.to_string(), ct: ct.map(String::from), data: data.into_bytes(), rels: None });
     }
@@ -969,6 +986,9 @@ impl<'a> W<'a> {
                 _ => "application/octet-stream",
             };
             ct.push_str(&format!(r#"<Default Extension="{e}" ContentType="{m}"/>"#));
+        }
+        if self.parts.iter().any(|p| p.path.ends_with(".xlsx")) {
+            ct.push_str(r#"<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/>"#);
         }
         for p in &self.parts {
             if let Some(c) = &p.ct {

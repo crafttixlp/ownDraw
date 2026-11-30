@@ -49,6 +49,10 @@ pub enum Dialog {
     New(NewDlg),
     /// Kennwort für eine verschlüsselte Datei (`error` = Hinweis nach falschem Kennwort).
     Password { file: FileRef, text: String, error: String, focus: bool },
+    /// PDF-Datei öffnen: als Zeichnung (Seiten als Hintergrund) oder als bearbeitbaren Text.
+    PdfOpen { file: FileRef, text: bool },
+    /// Textdatei mit gewählter Kodierung und Zeilenende öffnen.
+    TextOpen { file: FileRef, enc: owndraw_core::ownwrite::io::textenc::ReadEnc, eol: owndraw_core::ownwrite::io::textenc::ReadEol },
 }
 
 /// Ergebnis eines bestätigten Dialogs.
@@ -60,6 +64,10 @@ pub enum Outcome {
     Create(NewParams, bool, bool),
     /// Datei mit diesem Kennwort öffnen.
     Password(FileRef, String),
+    /// PDF öffnen (`true` = als Text).
+    PdfOpen(FileRef, bool),
+    /// Textdatei mit Kodierung und Zeilenende öffnen.
+    TextOpen(FileRef, owndraw_core::ownwrite::io::textenc::ReadEnc, owndraw_core::ownwrite::io::textenc::ReadEol),
 }
 
 impl Dialog {
@@ -122,6 +130,56 @@ pub fn show(ctx: &egui::Context, sh: &mut Shared) -> Option<Outcome> {
                 ui.add_space(style::sp::S);
                 let (o, cl) = buttons(ui, h, "Öffnen", Kind::Primary, !text.is_empty());
                 ok |= o || (enter && !text.is_empty());
+                close |= cl || esc;
+            }
+            Dialog::PdfOpen { file, text } => {
+                let what = format!("Wie soll „{}“ geöffnet werden?", file.display_name());
+                header(ui, "PDF öffnen", Some(&what));
+                ui.add_space(style::sp::XS);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::splat(style::sp::S);
+                    if style::chip(ui, "Zeichnen", !*text, h).clicked() {
+                        *text = false;
+                    }
+                    if style::chip(ui, "Text", *text, h).clicked() {
+                        *text = true;
+                    }
+                });
+                let hint = if *text { "Der Text der PDF-Datei wird als Textdokument geöffnet und lässt sich bearbeiten. Absätze, Überschriften, Tabellen und einfache Zeichnungen werden erkannt." } else { "Die Seiten werden als Hintergrund geöffnet, darauf kannst du zeichnen und schreiben." };
+                ui.add(egui::Label::new(style::hint(hint)).wrap());
+                ui.add_space(style::sp::S);
+                let (o, cl) = buttons(ui, h, "Öffnen", Kind::Primary, true);
+                ok |= o || enter;
+                close |= cl || esc;
+            }
+            Dialog::TextOpen { file, enc, eol } => {
+                use owndraw_core::ownwrite::io::textenc::{ReadEnc, ReadEol};
+                let what = format!("Kodierung und Zeilenende von „{}“ wählen.", file.display_name());
+                header(ui, "Textdatei öffnen", Some(&what));
+                ui.add_space(style::sp::XS);
+                style::caption(ui, "Kodierung");
+                egui::ScrollArea::vertical().max_height((max_body - 220.0).max(80.0)).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::splat(style::sp::S);
+                        for e in ReadEnc::ALL {
+                            if style::chip(ui, e.label(), *enc == e, h).clicked() {
+                                *enc = e;
+                            }
+                        }
+                    });
+                });
+                style::caption(ui, "Zeilenende");
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::splat(style::sp::S);
+                    for e in ReadEol::ALL {
+                        if style::chip(ui, e.label(), *eol == e, h).clicked() {
+                            *eol = e;
+                        }
+                    }
+                });
+                ui.add_space(style::sp::S);
+                let (o, cl) = buttons(ui, h, "Öffnen", Kind::Primary, true);
+                ok |= o || enter;
                 close |= cl || esc;
             }
             Dialog::Confirm { title, text, ok: okl, action } => {
@@ -325,6 +383,8 @@ pub fn show(ctx: &egui::Context, sh: &mut Shared) -> Option<Outcome> {
             }
             Dialog::Confirm { action, .. } => Some(Outcome::Confirm(action)),
             Dialog::Password { file, text, .. } => Some(Outcome::Password(file, text)),
+            Dialog::PdfOpen { file, text } => Some(Outcome::PdfOpen(file, text)),
+            Dialog::TextOpen { file, enc, eol } => Some(Outcome::TextOpen(file, enc, eol)),
             Dialog::Anim(a) => Some(Outcome::Anim(a)),
             Dialog::New(mut n) => {
                 n.params.name = n.params.name.trim().to_string();

@@ -7,6 +7,7 @@ pub mod cfb;
 pub mod doc97;
 pub mod ebook;
 pub mod encrypt;
+pub mod fremd;
 pub mod word2003;
 pub mod docx;
 pub mod html;

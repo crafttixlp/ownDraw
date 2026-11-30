@@ -388,6 +388,12 @@ impl App {
 
     /// Wie [`Self::open_ref`], mit Kennwort für verschlüsselte Textdokumente (leer = keins).
     fn open_ref_pw(&mut self, ctx: &egui::Context, f: FileRef, pw: String) {
+        self.open_ref_with(ctx, f, pw, None, None);
+    }
+
+    /// Wie [`Self::open_ref_pw`]; `text_enc` = gewählte Kodierung/Zeilenende einer Textdatei,
+    /// `pdf_text` = Entscheidung „PDF als Text“ (None = nach Einstellung).
+    fn open_ref_with(&mut self, ctx: &egui::Context, f: FileRef, pw: String, text_enc: Option<(owndraw_core::ownwrite::io::textenc::ReadEnc, owndraw_core::ownwrite::io::textenc::ReadEol)>, pdf_text: Option<bool>) {
         if self.editor.as_ref().and_then(|e| e.file()) == Some(&f) {
             self.screen = Screen::Editor;
             return;
@@ -407,13 +413,35 @@ impl App {
             self.sh.toast_for(crate::locks::HINT, 4.0);
             return;
         }
-        let docx = docx.is_some();
+        // Textdatei: Kodierung abfragen (nur mit Einstellung, nie von selbst)
+        if matches!(ext.as_str(), "txt" | "text" | "log") && text_enc.is_none() && pw.is_empty() && self.sh.settings.txt_ask_enc && !docx.is_some_and(|t| t.locked()) {
+            self.sh.dialog = Some(crate::ui::dialogs::Dialog::TextOpen { file: f, enc: Default::default(), eol: Default::default() });
+            return;
+        }
+        // PDF: als Zeichnung (Standard) oder als Text
+        let mut pdf_as_text = false;
+        if ext == "pdf" {
+            pdf_as_text = match (pdf_text, self.sh.settings.pdf_open) {
+                (Some(t), _) => t,
+                (None, _) if !pw.is_empty() => true,
+                (None, 1) => true,
+                (None, 2) => {
+                    self.sh.dialog = Some(crate::ui::dialogs::Dialog::PdfOpen { file: f, text: false });
+                    return;
+                }
+                _ => false,
+            };
+        }
+        let docx = docx.is_some() || pdf_as_text;
         // Verschlüsselte Datei: wird an Ort und Stelle (wieder verschlüsselt) weitergespeichert, keine Klartext-Kopie
         let mut in_place: Option<crate::ui::ownwrite::files::TextFmt> = None;
         let opened = if docx {
             let name = f.display_name();
             let name = name[..name.len() - ext.len() - 1].to_string();
             self.sh.platform.read(&f).map_err(|e| format!("Datei konnte nicht gelesen werden: {e}")).and_then(|b| {
+                if let Some((enc, eol)) = text_enc {
+                    return Ok(crate::ui::ownwrite::files::doc_from_text_enc(&b, &name, enc, eol));
+                }
                 let r = crate::ui::ownwrite::files::doc_from_bytes_pw(&b, &name, &ext, &pw).map_err(|e| format!("Die Datei konnte nicht geöffnet werden: {e}"));
                 if r.is_ok() {
                     in_place = crate::ui::ownwrite::files::native_fmt(&b, &ext);
@@ -727,6 +755,8 @@ impl App {
                 }
             }
             Outcome::Password(f, pw) => self.open_ref_pw(ctx, f, pw),
+            Outcome::PdfOpen(f, text) => self.open_ref_with(ctx, f, String::new(), None, Some(text)),
+            Outcome::TextOpen(f, enc, eol) => self.open_ref_with(ctx, f, String::new(), Some((enc, eol)), None),
         }
     }
 

@@ -233,7 +233,7 @@ impl FileKind {
             FileKind::Pdf => &["pdf"],
             FileKind::Zip => &["zip"],
             FileKind::Export(f) => fmt_exts(f),
-            FileKind::TextDoc => &["odt", "ott", "fodt", "docx", "dotx", "docm", "dotm", "doc", "dot", "rtf", "html", "htm", "xhtml", "md", "markdown", "txt", "epub", "xml"],
+            FileKind::TextDoc => &["odt", "ott", "fodt", "docx", "dotx", "docm", "dotm", "doc", "dot", "rtf", "html", "htm", "xhtml", "md", "markdown", "txt", "epub", "xml", "wpd", "wp", "wps", "pages"],
             FileKind::Any => &[],
         }
     }

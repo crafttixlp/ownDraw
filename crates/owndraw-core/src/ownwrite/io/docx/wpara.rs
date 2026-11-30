@@ -286,6 +286,9 @@ impl W<'_> {
         if let Some(a) = pp.align {
             s.push_str(&format!(r#"<w:jc w:val="{}"/>"#, jc_word(a)));
         }
+        if pp.dir == Some(TextDir::Ttb) {
+            s.push_str(r#"<w:textDirection w:val="tbRl"/>"#);
+        }
         if let Some(l) = pp.outline_level {
             s.push_str(&format!(r#"<w:outlineLvl w:val="{}"/>"#, if l == 0 { 9 } else { (l - 1).min(8) }));
         }

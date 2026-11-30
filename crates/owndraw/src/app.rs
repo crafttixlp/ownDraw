@@ -48,6 +48,8 @@ pub enum Req {
     OpenSettings,
     /// Anleitung & Tipps öffnen (Startseite, Editor-Menü, F1).
     OpenTutorial,
+    /// Anleitung & Tipps auf einem Kapitel öffnen (Kennung des Kapitels).
+    OpenTutorialChapter(&'static str),
     /// Bearbeiten-Modus der Werkzeugleiste beendet (zurück zu den Einstellungen).
     ToolsEdited,
     NewDialog,
@@ -652,6 +654,14 @@ impl App {
                     }
                 }
                 Req::OpenTutorial => {
+                    if self.screen != Screen::Tutorial {
+                        self.back_screen = self.screen;
+                        self.screen = Screen::Tutorial;
+                    }
+                }
+                Req::OpenTutorialChapter(id) => {
+                    self.tutorial.cat = crate::ui::tutorial::data().categories.iter().position(|c| c.id == id);
+                    self.tutorial.query.clear();
                     if self.screen != Screen::Tutorial {
                         self.back_screen = self.screen;
                         self.screen = Screen::Tutorial;

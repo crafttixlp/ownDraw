@@ -205,6 +205,8 @@ pub(super) struct SectInfo {
     pub num: NumKind,
     pub start: u32,
     pub title_pg: bool,
+    /// Textrichtung des Abschnitts (`w:textDirection`).
+    pub dir: TextDir,
     pub ty: String,
     /// Teilepfade: Standard, erste Seite, gerade Seiten
     pub hdr: [Option<String>; 3],
@@ -661,6 +663,7 @@ impl<'a> R<'a> {
             let v = wa(c, "val");
             match c.tag_name().name() {
                 "bidi" => p.dir = Some(if matches!(v, Some("0" | "false" | "off")) { TextDir::Ltr } else { TextDir::Rtl }),
+                "textDirection" if matches!(v, Some("tbRl" | "tbRlV" | "tbLrV")) => p.dir = Some(TextDir::Ttb),
                 "jc" => {
                     p.align = Some(match v {
                         Some("center") => Align::Center,
@@ -2362,6 +2365,9 @@ impl<'a> R<'a> {
             s.start = an(p, "start").map(|v| v.max(0.0) as u32).unwrap_or(0);
         }
         s.title_pg = ch(sp, "titlePg").is_some_and(|n| truthy(wa(n, "val")));
+        if cv(sp, "textDirection").is_some_and(|v| matches!(v, "tbRl" | "tbRlV" | "tbLrV")) {
+            s.dir = TextDir::Ttb;
+        }
         if let Some(t) = cv(sp, "type") {
             s.ty = t.to_string();
         }
@@ -2453,7 +2459,7 @@ impl<'a> R<'a> {
     }
 
     fn page_props(&mut self, s: &SectInfo, hdr: &[Option<String>; 3], ftr: &[Option<String>; 3]) -> PageProps {
-        let mut p = PageProps { w: s.w, h: s.h, ml: s.ml, mr: s.mr, gutter: s.gutter, tray: s.tray.clone(), num: s.num.clone(), borders: s.borders, cols: s.cols.clone(), bg: self.bg, ..Default::default() };
+        let mut p = PageProps { w: s.w, h: s.h, ml: s.ml, mr: s.mr, gutter: s.gutter, tray: s.tray.clone(), dir: s.dir, num: s.num.clone(), borders: s.borders, cols: s.cols.clone(), bg: self.bg, ..Default::default() };
         if self.mirror {
             p.layout = PageLayout::Mirrored;
         }
@@ -2544,7 +2550,7 @@ impl<'a> R<'a> {
                     eff_f[k] = s.ftr[k].clone();
                 }
             }
-            let sig = format!("{:.1}/{:.1}/{:.1}/{:.1}/{:.1}/{:.1}/{:.1}/{:?}/{}/{:?}/{:?}/{:?}", s.w, s.h, s.mt, s.mb, s.ml, s.mr, s.gutter, s.num, s.title_pg, eff_h, eff_f, s.borders.any());
+            let sig = format!("{:.1}/{:.1}/{:.1}/{:.1}/{:.1}/{:.1}/{:.1}/{:?}/{}/{:?}/{:?}/{:?}/{:?}", s.w, s.h, s.mt, s.mb, s.ml, s.mr, s.gutter, s.num, s.title_pg, eff_h, eff_f, s.borders.any(), s.dir);
             let mut brk_style: Option<String> = None;
             if i == 0 {
                 let props = self.page_props(s, &eff_h.clone(), &eff_f.clone());

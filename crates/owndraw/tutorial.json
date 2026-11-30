@@ -1408,6 +1408,34 @@
           "text": "Bearbeiten ▸ Verknüpfungen listet alle Bereiche und Bilder, deren Inhalt aus einer Datei kommt. Je Eintrag: Aktualisieren (neu aus der Datei lesen), Ändern (andere Datei wählen) und Lösen (Inhalt bleibt, Verknüpfung entfällt). Ein ausgewähltes Bild lässt sich hier mit einer Bilddatei verknüpfen.",
           "how": ["Extras ▸ Aktualisieren ▸ Verknüpfungen bzw. Alles aktualisieren liest alle verknüpften Dateien neu ein."],
           "covers": ["ownwrite:Verknüpfungen bearbeiten"]
+        },
+        {
+          "id": "tx-r5-hilfe",
+          "title": "Benutzerhandbuch und abgesicherter Modus",
+          "text": "Hilfe ▸ Benutzerhandbuch öffnet „Anleitung & Tipps“ direkt beim Kapitel zu OwnWrite. Wenn etwas ungewöhnlich reagiert, startest du über Hilfe ▸ Im abgesicherten Modus neu: Die Einstellungen der Textverarbeitung (Optionen, Leisten, Menüs, Tastenkürzel) gelten dann vorübergehend als Vorgabe, ohne dass deine gespeicherten Einstellungen verloren gehen. Dieselben Etiketten wie unter Einfügen findest du auch unter Datei ▸ Neu ▸ Etiketten.",
+          "how": ["Hilfe ▸ Benutzerhandbuch öffnet das Kapitel Textdokument der Anleitung.", "Hilfe ▸ Im abgesicherten Modus neu starten: bestätigen, dann gelten die Vorgaben. Beim nächsten Aufruf des Befehls stellst du deine Einstellungen wieder her oder setzt sie dauerhaft zurück.", "Datei ▸ Neu ▸ Etiketten öffnet den Etikettendialog."],
+          "covers": ["ownwrite:Benutzerhandbuch", "ownwrite:Im abgesicherten Modus neu starten"]
+        },
+        {
+          "id": "tx-r5-drucker",
+          "title": "Drucker wählen und Druckereigenschaften",
+          "text": "Im Druckdialog wählst du unter Linux, macOS und Windows den Drucker aus der Liste der installierten Drucker. Dazu stellst du beidseitigen Druck und Farbe oder Graustufen ein. Der Papierschacht kommt aus der Seitenvorlage (Format ▸ Seite ▸ Papierschacht) und wird beim Drucken an den Drucker übergeben. Im Browser und auf Android bleibt es beim Systemdruck.",
+          "how": ["Datei ▸ Drucken: Gruppe „Drucker“ mit Druckerwahl, „Beidseitig“ und „Farbe“; „Druckerliste aktualisieren“ liest die Liste neu.", "Der gewählte Drucker und die Eigenschaften bleiben für den nächsten Druck gespeichert.", "Papierschacht der Seite: Format ▸ Seite ▸ Papierschacht, z. B. „Schacht 2“."],
+          "covers": []
+        },
+        {
+          "id": "tx-r5-senkrecht",
+          "title": "Senkrechter Text (oben nach unten)",
+          "text": "Für Absatz, Bereich und Seitenvorlage gibt es die Textrichtung „Oben nach unten“. Die Zeilen laufen dann von oben nach unten, die Spalten von rechts nach links; im Satz steht der Text um 90° gedreht auf der Seite und füllt weitere Seiten, wenn er nicht auf eine passt. Die Richtung wird in ODT als „tb-rl“ und in Word als „textDirection“ gespeichert und gelesen.",
+          "how": ["Format ▸ Absatz ▸ Ausrichtung ▸ Textrichtung ▸ „Oben nach unten“, oder Format ▸ Ausrichtung ▸ Oben nach unten.", "Seitenvorlage: Format ▸ Seite ▸ Textrichtung ▸ „Oben nach unten“ – alle Absätze dieser Seiten stehen senkrecht.", "Bereich: Einfügen ▸ Bereich ▸ Optionen ▸ Textrichtung. Ein Absatz mit ausdrücklich „Von links nach rechts“ bleibt waagerecht."],
+          "covers": ["ownwrite:Textrichtung oben nach unten"]
+        },
+        {
+          "id": "tx-r5-woerterbuecher",
+          "title": "Eigene Wörterbücher, Thesaurus und Schriften laden",
+          "text": "Unter Extras ▸ Sprache ▸ Wörterbücher verwalten lädst du je Sprache ein eigenes Hunspell-Wörterbuch (.aff und .dic, mit Grundregeln für Vor- und Nachsilben) und einen Thesaurus im Textformat (.dat). Damit prüft OwnWrite auch Französisch, Spanisch, Italienisch, Niederländisch und Portugiesisch streng und macht Vorschläge; für Deutsch und Englisch ergänzen sie die eingebauten Wörterbücher. OwnWrite liefert keine fremden Wörterbücher mit. Unter Extras ▸ Optionen ▸ Schriftarten lädst du eine Schriftdatei, z. B. mit hebräischen oder arabischen Buchstaben; sie wird für Zeichen benutzt, die die Dokumentschrift nicht hat – am Bildschirm, im Druck und im PDF. Fehlen Glyphen, nennt die Karte die betroffenen Zeichen.",
+          "how": ["Extras ▸ Sprache ▸ Wörterbücher verwalten: Sprache wählen, „Wörterbuch importieren…“, erst die .aff-, dann die .dic-Datei wählen.", "„Thesaurus importieren…“ nimmt eine .dat-Datei; „Entfernen“ löscht den Import.", "Extras ▸ OwnWrite-Optionen ▸ Schriftarten ▸ „Schrift laden…“; die Liste zeigt die geladenen Schriften und fehlende Zeichen im Dokument."],
+          "covers": ["ownwrite:Wörterbücher verwalten"]
         }
       ]
     },

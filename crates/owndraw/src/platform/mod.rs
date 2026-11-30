@@ -357,6 +357,22 @@ pub trait Platform {
         self.open_url(&p.display().to_string());
         Ok("PDF geöffnet – dort drucken".into())
     }
+    /// Namen der installierten Drucker (leer, wenn das System keine Druckerliste hergibt: Web, Android).
+    fn printers(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Standarddrucker des Systems, falls bekannt.
+    fn default_printer(&self) -> Option<String> {
+        None
+    }
+    /// Druckt ein PDF auf einem gewählten Drucker mit Druckereigenschaften. Vorgabe (Web, Android): wie [`Platform::print_pdf`].
+    fn print_pdf_with(&self, name: &str, data: &[u8], _props: &owndraw_core::ownwrite::printers::PrintProps) -> Result<String, String> {
+        self.print_pdf(name, data)
+    }
+    /// Kann dieses System Drucker einzeln ansprechen (Druckerliste, Eigenschaften)?
+    fn can_pick_printer(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]

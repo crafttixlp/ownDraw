@@ -363,7 +363,7 @@ fn card_page(ui: &mut Ui, p: &mut PageProps, paras: &[String]) {
     widgets::group(ui, "Layout", |ui| {
         widgets::row(ui, "Seitenlayout", |ui| widgets::combo(ui, "pg-layout", &mut p.layout, &[(PageLayout::Both, "Rechts und links"), (PageLayout::Mirrored, "Gespiegelt"), (PageLayout::OnlyRight, "Nur rechts"), (PageLayout::OnlyLeft, "Nur links")]));
         widgets::row(ui, "Seitennummern", |ui| num_combo(ui, "pg-num", &mut p.num));
-        widgets::row(ui, "Textrichtung", |ui| widgets::combo(ui, "pg-dir", &mut p.dir, &[(TextDir::Inherit, "Wie im Dokument (links nach rechts)"), (TextDir::Ltr, "Von links nach rechts"), (TextDir::Rtl, "Von rechts nach links")]));
+        widgets::row(ui, "Textrichtung", |ui| widgets::combo(ui, "pg-dir", &mut p.dir, &[(TextDir::Inherit, "Wie im Dokument (links nach rechts)"), (TextDir::Ltr, "Von links nach rechts"), (TextDir::Rtl, "Von rechts nach links"), (TextDir::Ttb, "Oben nach unten")]));
         widgets::check(ui, &mut p.register, "Registerhaltigkeit");
         ui.add_enabled_ui(p.register, |ui| {
             widgets::row(ui, "Referenzvorlage", |ui| {
@@ -728,7 +728,7 @@ fn section_form(ui: &mut Ui, sec: &mut Section, tab: &mut usize, id: &str) -> Se
         0 => {
             widgets::group(ui, "Bereich", |ui| {
                 widgets::row(ui, "Name", |ui| widgets::text(ui, &mut sec.name, "z. B. Zusammenfassung"));
-                widgets::row(ui, "Textrichtung", |ui| widgets::combo(ui, &format!("{id}-dir"), &mut sec.dir, &[(TextDir::Inherit, "Wie die Seite"), (TextDir::Ltr, "Von links nach rechts"), (TextDir::Rtl, "Von rechts nach links")]));
+                widgets::row(ui, "Textrichtung", |ui| widgets::combo(ui, &format!("{id}-dir"), &mut sec.dir, &[(TextDir::Inherit, "Wie die Seite"), (TextDir::Ltr, "Von links nach rechts"), (TextDir::Rtl, "Von rechts nach links"), (TextDir::Ttb, "Oben nach unten")]));
             });
             widgets::group(ui, "Verknüpfung", |ui| {
                 widgets::row(ui, "Datei", |ui| widgets::text(ui, &mut sec.link, "keine – Inhalt steht im Dokument"));

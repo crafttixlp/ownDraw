@@ -20,6 +20,7 @@ pub fn load_settings(sh: &Shared) {
         return;
     }
     apply_settings(sh);
+    super::dicts::load_all(sh);
 }
 
 fn strs(v: Option<&serde_json::Value>) -> Option<Vec<String>> {

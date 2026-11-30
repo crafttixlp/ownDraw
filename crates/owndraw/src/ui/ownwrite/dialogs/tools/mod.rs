@@ -6,6 +6,7 @@
 //! Tastenkürzel, Über), `templates` (Neu aus Vorlage, Als Vorlage speichern), `mail` (Seriendruck, Umschlag, Etiketten).
 
 mod access;
+pub mod dicts;
 pub mod customize;
 pub mod dataswap;
 mod druck;
@@ -36,6 +37,7 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
         Cmd::DocProps => Box::new(stats::DocPropsDlg::new(w)),
         Cmd::Spelling => Box::new(spell::SpellDlg::new(w, sh)),
         Cmd::Thesaurus => Box::new(spell::ThesaurusDlg::new(w)),
+        Cmd::Dictionaries => Box::new(dicts::DictsDlg::default()),
         Cmd::Protect => Box::new(review::ProtectDlg::new(w)),
         Cmd::SaveVersion => Box::new(review::SaveVersionDlg::new(w)),
         Cmd::Versions => Box::new(review::VersionsDlg::default()),

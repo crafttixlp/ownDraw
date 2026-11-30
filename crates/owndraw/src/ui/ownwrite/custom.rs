@@ -559,7 +559,7 @@ pub fn resolve(names: &[String]) -> Vec<Cmd> {
 /// Befehle, die das Dokument nicht ändern.
 pub fn passive(c: Cmd) -> bool {
     use Cmd::*;
-    matches!(c, BarFind | BarFontwork | BarFormDesign | BarRedact | MacroRecord | MacroPlay | MacroManage | NewWindow | CloseWindow | WindowDoc(_) | GotoNavigator | FocusStyle | FirstPage | LastPage | ResetOptions | DeckData | DataSwap | AddressImport)
+    matches!(c, BarFind | BarFontwork | BarFormDesign | BarRedact | MacroRecord | MacroPlay | MacroManage | NewWindow | CloseWindow | WindowDoc(_) | GotoNavigator | FocusStyle | FirstPage | LastPage | ResetOptions | DeckData | DataSwap | AddressImport | SafeMode | UserManual)
 }
 
 pub fn checked(w: &Writer, c: Cmd) -> Option<bool> {
@@ -570,6 +570,7 @@ pub fn checked(w: &Writer, c: Cmd) -> Option<bool> {
         BarFormDesign => w.view.bar(Bar::FormDesign),
         BarRedact => w.view.bar(Bar::Redact),
         MacroRecord => w.cu.rec.is_some(),
+        SafeMode => w.opts.safe.is_some(),
         WindowDoc(n) => n.max(0) as usize == w.cu.doc_at,
         DeckData => w.view.sidebar && w.view.deck == super::Deck::Data,
         _ => return None,
@@ -666,6 +667,14 @@ pub fn run(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool
         LastPage => {
             let n = w.lay().pages.len();
             w.goto_page = Some(n.saturating_sub(1));
+            true
+        }
+        SafeMode => {
+            w.dlg = Some(Box::new(super::dialogs::tools::options::SafeModeDlg));
+            true
+        }
+        UserManual => {
+            sh.reqs.push(crate::app::Req::OpenTutorialChapter("textdokument"));
             true
         }
         ResetOptions => {

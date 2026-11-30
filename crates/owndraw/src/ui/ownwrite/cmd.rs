@@ -461,6 +461,15 @@ pub enum Cmd {
     DocConverter,
     NewHtml,
     EditLinks,
+    // ---- Paket R5: Satz und Bedienung ----
+    /// Hilfe ▸ Im abgesicherten Modus neu starten.
+    SafeMode,
+    /// Hilfe ▸ Benutzerhandbuch.
+    UserManual,
+    /// Extras ▸ Sprache ▸ Wörterbücher verwalten.
+    Dictionaries,
+    /// Absatz: Textrichtung oben nach unten (senkrecht).
+    ParaTtb,
 }
 
 /// Art der Elemente für „Vorherige/Nächste …“ (Navigationsleiste).
@@ -1252,6 +1261,10 @@ pub const CMDS: &[Info] = &[
     c(Cmd::DocConverter, "Dokumentkonverter…", "Dokumentkonverter", "", Icon::None, f::OFFICE_FORMATS, "umwandeln mehrere dateien stapel zip format"),
     c(Cmd::NewHtml, "HTML-Dokument", "Neues HTML-Dokument", "", Icon::None, "", "webseite weblayout html neu"),
     c(Cmd::EditLinks, "Verknüpfungen…", "Verknüpfungen bearbeiten", "", Icon::None, "", "verknüpfte bereiche bilder dateien aktualisieren lösen"),
+    c(Cmd::SafeMode, "Im abgesicherten Modus neu starten…", "Im abgesicherten Modus neu starten", "", Icon::None, "", "einstellungen standard fehler wiederherstellen zurücksetzen"),
+    c(Cmd::UserManual, "Benutzerhandbuch", "Benutzerhandbuch", "", Icon::None, "", "handbuch anleitung hilfe textdokument"),
+    c(Cmd::Dictionaries, "Wörterbücher verwalten…", "Wörterbücher verwalten", "", Icon::None, "", "hunspell thesaurus importieren sprache wörterbuch aff dic dat"),
+    c(Cmd::ParaTtb, "Oben nach unten", "Textrichtung oben nach unten", "", Icon::None, "", "schreibrichtung senkrecht vertikal chinesisch japanisch absatz"),
 ];
 
 /// Eintrag im Menübaum.
@@ -1431,6 +1444,7 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::NewFax),
             M::C(Cmd::NewAgenda),
             M::C(Cmd::BusinessCards),
+            M::C(Cmd::Labels),
             M::C(Cmd::NewHtml),
         ]),
         M::C(Cmd::Open),
@@ -1831,6 +1845,7 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::AlignJustify),
             M::C(Cmd::ParaLtr),
             M::C(Cmd::ParaRtl),
+            M::C(Cmd::ParaTtb),
         ]),
         M::Sub("Listen", &[
             M::C(Cmd::Bullets),
@@ -2077,6 +2092,7 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::Hyphenation),
             M::Sep,
             M::C(Cmd::Thesaurus),
+            M::C(Cmd::Dictionaries),
         ]),
         M::Sep,
         M::C(Cmd::WordCount),
@@ -2155,11 +2171,13 @@ pub const MENUS: &[(&str, &[M])] = &[
     ]),
     ("Hilfe", &[
         M::C(Cmd::Help),
+        M::C(Cmd::UserManual),
         M::C(Cmd::WhatsThis),
         M::C(Cmd::TipOfDay),
         M::Sep,
         M::C(Cmd::Feedback),
         M::C(Cmd::CheckUpdate),
+        M::C(Cmd::SafeMode),
         M::C(Cmd::License),
         M::C(Cmd::About),
     ]),

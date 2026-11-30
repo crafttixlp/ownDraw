@@ -270,6 +270,10 @@ pub enum Pick {
     SaveAs(TextFmt),
     /// Datei für den Dokumentkonverter hinzufügen.
     ConvertAdd,
+    /// Wörterbuchdatei (.aff, .dic, .dat) für „Wörterbücher verwalten“.
+    DictFile,
+    /// Schriftdatei für Extras ▸ Optionen ▸ Schriftarten.
+    UserFont,
     /// ZIP mit den umgewandelten Dateien.
     ConvertZip,
     /// Bild eines Rahmens mit dieser Datei verknüpfen (Dialog „Verknüpfungen“).
@@ -305,6 +309,8 @@ pub struct PrintJob {
     pub placeholders: bool,
     /// Endfassung: alle Änderungen angenommen, ohne Markierungen (Vorgabe aus den Optionen).
     pub final_draft: bool,
+    /// Drucker und Druckereigenschaften (Papierschacht kommt aus der Seitenvorlage).
+    pub props: owndraw_core::ownwrite::printers::PrintProps,
 }
 
 /// Datei-Befehle. `true` = erledigt.
@@ -546,7 +552,15 @@ pub fn print_pdf_bytes(w: &mut Writer, job: &PrintJob) -> Vec<u8> {
 pub fn print_job(w: &mut Writer, sh: &mut Shared, job: &PrintJob) {
     let name = format!("{}.pdf", crate::app::safe_file_name(w.name()));
     let pdf = print_pdf_bytes(w, job);
-    match sh.platform.print_pdf(&name, &pdf) {
+    let mut props = job.props.clone();
+    // Papierschacht der Seitenvorlage der ersten gedruckten Seite
+    let first = job.plan.pages.first().copied().unwrap_or(0);
+    let style = w.layout().pages.get(first).map(|p| p.style.clone()).unwrap_or_default();
+    if let Some(ps) = w.d.styles.page_style(&style) {
+        props.tray = ps.p.tray.clone();
+    }
+    let res = if sh.platform.can_pick_printer() { sh.platform.print_pdf_with(&name, &pdf, &props) } else { sh.platform.print_pdf(&name, &pdf) };
+    match res {
         Ok(m) => {
             // „Gedruckt am“ für das Dokumentinfo-Feld merken
             w.d.meta.printed = session::rfc3339_now().chars().take(10).collect();
@@ -1196,6 +1210,8 @@ pub fn apply_pick(w: &mut Writer, sh: &mut Shared, purpose: PickPurpose, f: File
                 replace_base(w, d, imgs, now);
                 "Ausgangsdokument übernommen – die Datenquelle bleibt erhalten".into()
             }),
+            Pick::DictFile => super::dialogs::tools::dicts::import_file(sh, &f),
+            Pick::UserFont => super::dialogs::tools::dicts::import_font(sh, &f),
             Pick::MergeData => sh.platform.read(&f).map_err(|e| e.to_string()).map(|b| {
                 let data = owndraw_core::ownwrite::MergeData::from_csv(&io::text::decode_text(&b));
                 let (rows, cols) = (data.rows.len(), data.head.len());

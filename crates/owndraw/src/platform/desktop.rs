@@ -395,9 +395,83 @@ impl Platform for DesktopPlatform {
         let _ = open::that_detached(url);
     }
 
+    fn can_pick_printer(&self) -> bool {
+        true
+    }
+
+    fn printers(&self) -> Vec<String> {
+        use owndraw_core::ownwrite::printers as pr;
+        if cfg!(windows) {
+            run_timeout("powershell", &["-NoProfile", "-Command", "Get-Printer | ForEach-Object { $_.Name }"], 5).map(|o| pr::parse_lines(&o)).unwrap_or_default()
+        } else {
+            run_timeout("lpstat", &["-a"], 5).map(|o| pr::parse_lpstat(&o)).unwrap_or_default()
+        }
+    }
+
+    fn default_printer(&self) -> Option<String> {
+        if cfg!(windows) {
+            let o = run_timeout("powershell", &["-NoProfile", "-Command", "(Get-CimInstance Win32_Printer | Where-Object Default).Name"], 5)?;
+            owndraw_core::ownwrite::printers::parse_lines(&o).into_iter().next()
+        } else {
+            run_timeout("lpstat", &["-d"], 5).and_then(|o| owndraw_core::ownwrite::printers::parse_default(&o))
+        }
+    }
+
+    fn print_pdf_with(&self, name: &str, data: &[u8], props: &owndraw_core::ownwrite::printers::PrintProps) -> Result<String, String> {
+        let dir = self.cache_dir().join("drucken");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Drucken fehlgeschlagen: {e}"))?;
+        let p = dir.join(name.replace(['/', '\\'], "_"));
+        std::fs::write(&p, data).map_err(|e| format!("Drucken fehlgeschlagen: {e}"))?;
+        let who = if props.printer.trim().is_empty() { "Standarddrucker".to_string() } else { format!("Drucker „{}“", props.printer.trim()) };
+        if cfg!(windows) {
+            // Windows: über den PDF-Betrachter des Systems an den gewählten Drucker (Schacht/Duplex stellt der Treiber ein)
+            let quoted = props.printer.trim().replace('\'', "''");
+            let file = p.display().to_string().replace('\'', "''");
+            let cmd = if quoted.is_empty() { format!("Start-Process -FilePath '{file}' -Verb Print") } else { format!("Start-Process -FilePath '{file}' -Verb PrintTo -ArgumentList '\"{quoted}\"'") };
+            let ok = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &cmd]).status().map(|s| s.success()).unwrap_or(false);
+            return if ok { Ok(format!("An {who} gesendet")) } else { Err("Drucken fehlgeschlagen: PowerShell konnte den Auftrag nicht senden".into()) };
+        }
+        let out = std::process::Command::new("lp").args(props.lp_args()).arg("--").arg(&p).output();
+        match out {
+            Ok(o) if o.status.success() => Ok(format!("An {who} gesendet")),
+            Ok(o) => Err(format!("Drucken fehlgeschlagen: {}", String::from_utf8_lossy(&o.stderr).trim())),
+            Err(_) => {
+                // kein „lp“ vorhanden: wie bisher im PDF-Betrachter öffnen
+                self.print_pdf(name, data)
+            }
+        }
+    }
+
     fn is_touch(&self) -> bool {
         std::env::var("OWNDRAW_TOUCH").map(|v| v == "1").unwrap_or(false)
     }
+}
+
+/// Führt ein Programm aus und liefert seine Standardausgabe; nach `secs` Sekunden wird es beendet (z. B. Druckdienst
+/// antwortet nicht). `None` bei Fehlern.
+fn run_timeout(prog: &str, args: &[&str], secs: u64) -> Option<String> {
+    use std::io::Read;
+    let mut child = std::process::Command::new(prog).args(args).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
+    let mut out = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = out.read_to_string(&mut s);
+        s
+    });
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if start.elapsed().as_secs() >= secs => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(30)),
+            Err(_) => return None,
+        }
+    }
+    reader.join().ok()
 }
 
 #[cfg(test)]

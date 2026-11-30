@@ -1912,6 +1912,35 @@ fn apply_decl(e: &mut Elem, k: &str, v: &str, psize: f32) {
                 }
             }
         }
+        "tab-stops" => {
+            // Tabulatoren wie in Word-HTML: `tab-stops: 36pt right dotted 300pt center 150pt`
+            if blockish {
+                let mut tabs: Vec<Tab> = Vec::new();
+                let (mut kind, mut fill) = (TabKind::Left, None);
+                for t in split_ws(&lv) {
+                    match t.as_str() {
+                        "left" => kind = TabKind::Left,
+                        "right" => kind = TabKind::Right,
+                        "center" => kind = TabKind::Center,
+                        "decimal" => kind = TabKind::Decimal,
+                        "dotted" => fill = Some('.'),
+                        "dashed" => fill = Some('-'),
+                        "lined" | "heavy" => fill = Some('_'),
+                        t => {
+                            if let Some(p) = parse_len(t, psize, false).filter(|p| *p >= 0.0) {
+                                tabs.push(Tab { pos: p.min(5000.0), kind, fill, dec: None });
+                            }
+                            (kind, fill) = (TabKind::Left, None);
+                        }
+                    }
+                }
+                tabs.sort_by(|a, b| a.pos.total_cmp(&b.pos));
+                tabs.truncate(64);
+                if !tabs.is_empty() {
+                    e.pp.tabs = Some(tabs);
+                }
+            }
+        }
         "line-height" => {
             e.inh.lh = if let Ok(n) = lv.parse::<f32>() {
                 Some(LineSpacing::Prop(n.clamp(0.5, 10.0)))

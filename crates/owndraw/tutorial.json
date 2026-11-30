@@ -3283,7 +3283,7 @@
         {
           "id": "tx-fremd-import",
           "title": "WordPerfect, Works und Pages öffnen",
-          "text": "Dateien aus WordPerfect (.wpd), Microsoft Works (.wps) und Apple Pages (.pages) lassen sich öffnen. Text, Absätze und einfache Zeichenformate werden übernommen; Besonderheiten dieser Formate gehen teils verloren.",
+          "text": "Dateien aus WordPerfect (.wpd), Microsoft Works (.wps) und Apple Pages (.pages) lassen sich öffnen. Bei WordPerfect 5.x und 6+ kommen Zeichenformate, Schriftart und -größe, Ausrichtung, Einzüge, Zeilenabstand, Tabulatoren, Seitenränder und Papierformat, Seitenumbrüche, Tabellen (auch verbundene Zellen), Kopf- und Fußzeilen sowie Fuß- und Endnoten mit. Works 4 liefert Zeichen- und Absatzformate, Tabulatoren, Schriftnamen und Kopf-/Fußzeilen, Works 5–9 Zeichen- und Absatzformate und Tabellen. Grafiken, Formatvorlagen und Spalten gehen nicht mit.",
           "how": [
             "Datei ▸ Öffnen und die Datei wählen."
           ],
@@ -3474,7 +3474,7 @@
         {
           "id": "tx-fremdformate-pages",
           "title": "Pages-Dateien: Tabellen und Bilder",
-          "text": "Beim Öffnen von Pages-Dateien übernimmt OwnWrite neben dem Text auch Tabellen (Pages ’09) und die eingebetteten Bilder, soweit sie sich aus dem Paket lesen lassen; Vorschaubilder bleiben außen vor. WordPerfect-Dateien liefern weiterhin Text und Zeichenformate, Works-Dateien nur Text; Tabellen und Kopfzeilen fehlen dort.",
+          "text": "Beim Öffnen von Pages-Dateien übernimmt OwnWrite neben dem Text auch Tabellen (Pages ’09) und die eingebetteten Bilder, soweit sie sich aus dem Paket lesen lassen; Vorschaubilder bleiben außen vor. Zu WordPerfect und Works siehe „WordPerfect, Works und Pages öffnen“.",
           "covers": [
             "extra:fremdformate-pages"
           ]

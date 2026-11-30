@@ -107,7 +107,7 @@ fn operand_len(sprm: u16, b: &[u8], at: usize) -> usize {
 }
 
 /// Durchläuft eine Sprm-Liste: (Code, Operand).
-fn sprms(g: &[u8]) -> Vec<(u16, &[u8])> {
+pub(super) fn sprms(g: &[u8]) -> Vec<(u16, &[u8])> {
     let mut v = Vec::new();
     let mut i = 0;
     while i + 2 <= g.len() {

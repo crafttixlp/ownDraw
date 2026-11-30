@@ -12,7 +12,7 @@ use egui::{pos2, vec2, Rect, Ui, Vec2};
 use owndraw_core::ownwrite::style::{CellFmt, TableStyle};
 use owndraw_core::ownwrite::numfmt::{self, NumCat, NumFmt};
 use owndraw_core::ownwrite::table::{self, BorderSet, CellPos, MergeErr, Shift, SortKind, SplitHead, TableOpts};
-use owndraw_core::ownwrite::{edit, frames, nav, Align, Attr, Block, Border, Borders, Break, Field, Inline, Pos, RowHeight, TableAlign, TableProps, VAlign};
+use owndraw_core::ownwrite::{edit, frames, nav, Align, Attr, Block, Border, Borders, Break, Field, Inline, Pos, RowHeight, TableAlign, TableProps, TextDir, VAlign};
 use std::cmp::Ordering;
 
 // ------------------------------------------------------------------------------------------------ Öffnen
@@ -1313,6 +1313,10 @@ struct PropsDlg {
     bg: [Option<u32>; 3],
     bg_touched: [bool; 3],
     nrows: usize,
+    /// Textrichtung der gewählten Zellen: Drehung (0, 90, 270) und Schreibrichtung.
+    rot: u16,
+    dir: TextDir,
+    rot_touched: bool,
 }
 
 impl PropsDlg {
@@ -1351,6 +1355,9 @@ impl PropsDlg {
             bg: [nz(sel.bg), nz(row_bg), nz(t.p.bg)],
             bg_touched: [false; 3],
             nrows: nr,
+            rot: sel.rot,
+            dir: sel.dir,
+            rot_touched: false,
             p: t.p,
         }
     }
@@ -1506,6 +1513,19 @@ impl PropsDlg {
             });
             wd::hint(ui, "Gilt für alle Zellen der Tabelle.");
         });
+        wd::group(ui, "Textrichtung", |ui| {
+            wd::row(ui, "Ausrichtung", |ui| {
+                if wd::combo(ui, "w-tp-rot", &mut self.rot, &[(0, "Waagerecht"), (270, "Senkrecht (von oben nach unten)"), (90, "Senkrecht (von unten nach oben)")]) {
+                    self.rot_touched = true;
+                }
+            });
+            wd::row(ui, "Schreibrichtung", |ui| {
+                if wd::combo(ui, "w-tp-dir", &mut self.dir, &[(TextDir::Inherit, "Wie die Seite"), (TextDir::Ltr, "Von links nach rechts"), (TextDir::Rtl, "Von rechts nach links")]) {
+                    self.rot_touched = true;
+                }
+            });
+            wd::hint(ui, "Gilt für die gewählten Zellen. Senkrechter Text läuft über die Zeilenhöhe; die Zeile wird dabei nicht geteilt.");
+        });
     }
 
     fn card_cols(&mut self, ui: &mut Ui) {
@@ -1581,6 +1601,7 @@ impl PropsDlg {
             p.bg = self.bg[2].unwrap_or(0);
         }
         let (cols, va, va_t, bd, bd_t, inner, in_t, bg, bgt) = (self.cols.clone(), self.va, self.va_touched, self.bd, self.bd_touched, self.inner, self.inner_touched, self.bg, self.bg_touched);
+        let (rot, dir, rot_t) = (self.rot, self.dir, self.rot_touched);
         w.apply(sh.now, |d| {
             let last = (nr.saturating_sub(1), nc.saturating_sub(1));
             if bd_t {
@@ -1595,6 +1616,12 @@ impl PropsDlg {
             }
             if va_t {
                 table::set_cell_props(d, s, b, 0, 0, last.0, last.1, &|x| x.valign = va);
+            }
+            if rot_t {
+                table::set_cell_props(d, s, b, r0, c0, r1, c1, &|x| {
+                    x.rot = rot;
+                    x.dir = dir;
+                });
             }
             if bgt[0] {
                 let col = bg[0].unwrap_or(0);

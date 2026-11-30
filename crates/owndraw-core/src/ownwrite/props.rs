@@ -227,6 +227,30 @@ pub enum Align {
     Justify,
 }
 
+/// Textrichtung eines Absatzes, einer Seite, eines Bereichs oder einer Zelle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TextDir {
+    /// Aus der Umgebung übernehmen (Zelle → Bereich → Seitenvorlage; ganz außen links nach rechts).
+    #[default]
+    Inherit,
+    /// Links nach rechts.
+    Ltr,
+    /// Rechts nach links (Arabisch, Hebräisch).
+    Rtl,
+}
+
+impl TextDir {
+    /// Aufgelöste Richtung: `true` = rechts nach links; `env` = Richtung der Umgebung.
+    pub fn rtl(self, env: bool) -> bool {
+        match self {
+            TextDir::Inherit => env,
+            TextDir::Ltr => false,
+            TextDir::Rtl => true,
+        }
+    }
+}
+
 /// Zeilenabstand.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -432,6 +456,8 @@ props! {
         /// Text der Initiale (leer = die ersten Zeichen des Absatzes) und Zeichenvorlage dafür (leer = keine).
         drop_text: String = String::new(),
         drop_style: String = String::new(),
+        /// Textrichtung (links nach rechts, rechts nach links oder aus der Umgebung).
+        dir: TextDir = TextDir::Inherit,
     }
 }
 
@@ -633,6 +659,9 @@ pub struct PageProps {
     pub category: String,
     /// Lage des Bundstegs: links (bei gespiegelten Seiten innen) oder oben.
     pub gutter_pos: GutterPos,
+    /// Textrichtung der Seite (Vorgabe für Absätze mit „aus der Umgebung“; `Inherit` = links nach rechts).
+    #[serde(default)]
+    pub dir: TextDir,
 }
 
 /// Art des Textgitters einer Seitenvorlage.
@@ -682,7 +711,7 @@ pub enum GutterPos {
 impl Default for PageProps {
     fn default() -> Self {
         // A4 hoch, 2 cm Rand
-        PageProps { w: 595.28, h: 841.89, ml: 56.7, mr: 56.7, mt: 56.7, mb: 56.7, gutter: 0.0, layout: PageLayout::Both, num: NumKind::Arabic, bg: 0, borders: Borders::default(), cols: Columns::default(), header: HeaderFooter::default(), footer: HeaderFooter::default(), footnote: FootnoteArea::default(), register: false, register_style: "Textkörper".into(), grid: TextGrid::default(), category: String::new(), gutter_pos: GutterPos::Left }
+        PageProps { w: 595.28, h: 841.89, ml: 56.7, mr: 56.7, mt: 56.7, mb: 56.7, gutter: 0.0, layout: PageLayout::Both, num: NumKind::Arabic, bg: 0, borders: Borders::default(), cols: Columns::default(), header: HeaderFooter::default(), footer: HeaderFooter::default(), footnote: FootnoteArea::default(), register: false, register_style: "Textkörper".into(), grid: TextGrid::default(), category: String::new(), gutter_pos: GutterPos::Left, dir: TextDir::Inherit }
     }
 }
 
@@ -782,12 +811,15 @@ pub struct CellProps {
     /// Textrichtung: 0 waagerecht, 90 / 270 gedreht (Grad gegen den Uhrzeigersinn).
     #[serde(default)]
     pub rot: u16,
+    /// Waagerechte Textrichtung des Zellinhalts (rechts nach links / links nach rechts / aus der Umgebung).
+    #[serde(default)]
+    pub dir: TextDir,
 }
 
 impl Default for CellProps {
     fn default() -> Self {
         let b = Border::solid(0.5, 0xFF000000);
-        CellProps { bg: 0, l: b, r: b, t: b, b, pad: [2.8; 4], valign: VAlign::Top, protect: false, formula: String::new(), numfmt: Default::default(), val: None, rot: 0 }
+        CellProps { bg: 0, l: b, r: b, t: b, b, pad: [2.8; 4], valign: VAlign::Top, protect: false, formula: String::new(), numfmt: Default::default(), val: None, rot: 0, dir: TextDir::Inherit }
     }
 }
 

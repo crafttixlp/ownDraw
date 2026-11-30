@@ -386,6 +386,12 @@ pub fn para_props_xml(p: &ParaProps) -> String {
             Align::Justify => "justify",
         }));
     }
+    match p.dir {
+        Some(TextDir::Rtl) => o.push_str(&a("style:writing-mode", "rl-tb")),
+        Some(TextDir::Ltr) => o.push_str(&a("style:writing-mode", "lr-tb")),
+        Some(TextDir::Inherit) => o.push_str(&a("style:writing-mode", "page")),
+        None => {}
+    }
     for (k, v) in [("fo:margin-left", p.indent_left), ("fo:margin-right", p.indent_right), ("fo:text-indent", p.indent_first), ("fo:margin-top", p.space_before), ("fo:margin-bottom", p.space_after)] {
         if let Some(v) = v {
             o.push_str(&a(k, &cm(v)));
@@ -623,7 +629,7 @@ pub fn page_layout_xml(name: &str, p: &PageProps) -> String {
         at.push_str(&a("fo:background-color", &hex(p.bg)));
     }
     at.push_str(&border_attrs(&p.borders, true));
-    at.push_str(&a("style:writing-mode", "lr-tb"));
+    at.push_str(&a("style:writing-mode", if p.dir == TextDir::Rtl { "rl-tb" } else { "lr-tb" }));
     at.push_str(&a("style:footnote-max-height", &cm(p.footnote.max_h)));
     if p.register && !p.register_style.is_empty() {
         at.push_str(&a("style:register-truth-ref-style-name", &odf_name(Fam::Para, &p.register_style)));

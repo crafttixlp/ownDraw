@@ -1098,6 +1098,48 @@
           "text": "Ein vorhandener Literaturverweis lässt sich auf eine andere Quelle umstellen, oder die Angaben der Quelle werden geändert.",
           "how": ["Verzeichnis ▸ Literaturverweis bearbeiten (oder Doppelklick über Feldbefehl bearbeiten).", "Unter „Weitere Angaben“: Herausgeber, Zeitschrift, Reihe, Band, Monat, Auflage, Institution, ISBN, DOI und Anmerkung."],
           "covers": ["ownwrite:Literaturverweis bearbeiten"]
+        },
+        {
+          "id": "tx-schreibrichtung",
+          "title": "Schreibrichtung von rechts nach links",
+          "text": "Für Hebräisch und Arabisch lässt sich die Textrichtung je Absatz, Seitenvorlage, Bereich und Tabellenzelle auf „Von rechts nach links“ stellen. Gemischter Text wird nach den Regeln des Unicode-Bidi-Verfahrens (vereinfacht) geordnet: Zahlen und lateinische Wörter behalten ihre Leserichtung, Klammern werden gespiegelt. Die Pfeiltasten bewegen die Schreibmarke so, wie der Text am Bildschirm steht.",
+          "how": ["Format ▸ Ausrichtung ▸ Von rechts nach links bzw. Von links nach rechts.", "Absatz ▸ Ausrichtung ▸ Textrichtung; dort heißen die Ausrichtungen dann „Anfang“ und „Ende“.", "Seitenvorlage ▸ Seite ▸ Textrichtung, Bereich ▸ Textrichtung, Tabelleneigenschaften ▸ Textrichtung.", "Die eingebauten Schriften enthalten keine hebräischen und arabischen Zeichen; die Reihenfolge stimmt, die Zeichen erscheinen aber als Ersatzzeichen, bis eine passende Schrift vorhanden ist."],
+          "covers": ["ownwrite:Textrichtung links nach rechts", "ownwrite:Textrichtung rechts nach links"]
+        },
+        {
+          "id": "tx-senkrecht",
+          "title": "Senkrechter Text in Rahmen und Zellen",
+          "text": "Text in Textrahmen und Tabellenzellen kann senkrecht laufen: von oben nach unten (um 270° gedreht) oder in Zellen auch von unten nach oben (um 90°). Schreibmarke, Auswahl und Klicks folgen der Drehung.",
+          "how": ["Rahmen wählen, Format ▸ Rahmen und Objekt ▸ Senkrechter Text, oder Rahmeneigenschaften ▸ Spalten ▸ Textrichtung.", "Zelle: Tabelle ▸ Textrichtung oder Tabelleneigenschaften ▸ Tabelle ▸ Textrichtung.", "Die Zeilenhöhe bestimmt die Länge der senkrechten Zeilen; Zeilen mit gedrehten Zellen werden nicht über Seiten geteilt."],
+          "covers": ["ownwrite:Rahmentext senkrecht"]
+        },
+        {
+          "id": "tx-verketten",
+          "title": "Textrahmen verketten",
+          "text": "Verkettete Textrahmen teilen sich einen Text: was nicht in den ersten Rahmen passt, fließt in den nächsten. Ist ein verketteter Rahmen gewählt, zeigt eine gestrichelte Linie die Verbindung zum Vorgänger und Nachfolger.",
+          "how": ["Ersten Rahmen wählen, Format ▸ Rahmen und Objekt ▸ Verketten, dann den Zielrahmen anklicken (ein Klick daneben bricht ab).", "Format ▸ Rahmen und Objekt ▸ Verkettung lösen trennt den gewählten Rahmen von seinem Nachfolger.", "Verkettungen bleiben beim Speichern als ODT und Word-Datei erhalten."],
+          "covers": ["ownwrite:Rahmen verketten", "ownwrite:Rahmenverkettung lösen"]
+        },
+        {
+          "id": "tx-kontur",
+          "title": "Umlauf an der Kontur",
+          "text": "Mit „Kontur“ folgt der Text dem Umriss einer Form oder eines Bilds statt dem umschließenden Rechteck; „Nur außen“ füllt keine Lücken innerhalb des Umrisses.",
+          "how": ["Objekt wählen, Format ▸ Umlauf ▸ Kontur bzw. Nur außen.", "Rahmeneigenschaften ▸ Umlauf ▸ Kontur bearbeiten: Punkte ziehen, Doppelklick fügt einen Punkt ein, Rechtsklick entfernt ihn.", "Bei Bildern erzeugt „Aus dem Bild erzeugen“ den Umriss aus den deckenden Bildpunkten."],
+          "covers": ["ownwrite:Umlauf Kontur", "ownwrite:Umlauf nur außen"]
+        },
+        {
+          "id": "tx-schatten-spalten",
+          "title": "Schatten und Spaltengrenzen im Lineal",
+          "text": "Umrandungen von Absätzen, Seiten, Kopf- und Fußzeilen und Objekten können einen Schatten werfen. Im Lineal lassen sich die Grenzen der Textspalten von Seite und Bereich ziehen.",
+          "how": ["Absatz ▸ Umrandung ▸ Schatten, Seitenvorlage ▸ Umrandung ▸ Schatten; für Objekte im Rahmendialog unter Umrandung oder in der Seitenleiste unter „Schatten“.", "Im waagerechten Lineal den breiten Griff zwischen zwei Spalten ziehen; die beiden Nachbarspalten tauschen Breite."],
+          "covers": ["extra:schatten-spalten"]
+        },
+        {
+          "id": "tx-fussnoten-mehr",
+          "title": "Fußnoten: je Seite, je Kapitel, am Dokumentende, Fortsetzung",
+          "text": "Fußnoten lassen sich durchgehend, auf jeder Seite neu oder in jedem Kapitel neu zählen und auch gesammelt am Dokumentende ausgeben. Passt eine lange Fußnote nicht mehr auf die Seite, läuft sie auf der nächsten Seite weiter, auf Wunsch mit Fortsetzungshinweisen.",
+          "how": ["Extras ▸ Fuß-/Endnoten…: Zählen, Position (Seitenende oder Dokumentende), Fortsetzungshinweis am Seitenende und auf der Folgeseite.", "Ein Kapitel beginnt mit jeder Überschrift der Gliederungsebene 1.", "Seitenvorlage für die Noten am Dokumentende wählbar."],
+          "covers": ["extra:fussnoten-mehr"]
         }
       ]
     },

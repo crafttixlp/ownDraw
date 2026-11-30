@@ -64,13 +64,36 @@ pub(super) fn shift_item(it: &mut Item, dx: f32, dy: f32) {
             b.r.x += dx;
             b.r.y += dy;
         }
-        Item::ClipEnd => {}
+        Item::RotStart { cx, cy, .. } => {
+            *cx += dx;
+            *cy += dy;
+        }
+        Item::ClipEnd | Item::RotEnd => {}
     }
 }
 
 fn split_items(v: Vec<Item>, y: f32, a: &mut Vec<Item>, b: &mut Vec<Item>) {
-    for it in v {
+    let mut it_v = v.into_iter();
+    while let Some(it) = it_v.next() {
         match it {
+            // gedrehter Bereich bleibt ganz: Seite nach seinem Mittelpunkt
+            Item::RotStart { deg, cx, cy, story } => {
+                let dst = if cy < y - 0.01 { &mut *a } else { &mut *b };
+                dst.push(Item::RotStart { deg, cx, cy, story });
+                let mut depth = 1;
+                for x in it_v.by_ref() {
+                    match x {
+                        Item::RotStart { .. } => depth += 1,
+                        Item::RotEnd => depth -= 1,
+                        _ => {}
+                    }
+                    dst.push(x);
+                    if depth == 0 {
+                        break;
+                    }
+                }
+            }
+            Item::RotEnd => {}
             Item::Fill { r, color } => {
                 if r.bottom() <= y + 0.01 {
                     a.push(Item::Fill { r, color });
@@ -251,25 +274,59 @@ pub(super) fn clear_below(excl: &[Excl], ax0: f32, ax1: f32, y: f32, h: f32, cle
 }
 
 /// Von einem Rahmen gesperrte Fläche (samt Abstand) und Art des Umlaufs.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Excl {
     pub r: Rect,
     pub wrap: Wrap,
     /// Gilt nur für den Absatz (Story, Block), an dem der Rahmen verankert ist („Umlauf nur erster Absatz“).
     pub para: Option<(u32, usize)>,
+    /// Umlauf an der Kontur: Zeilenstreifen (relativ zum Rahmen `cr`), Abstände links, rechts, oben, unten und
+    /// „nur außen“.
+    pub shape: Option<(std::sync::Arc<crate::ownwrite::frames::ContourRows>, Rect, [f32; 4], bool)>,
 }
 
-/// Gesperrter x-Bereich einer Sperrfläche im Bereich `ax0..ax1`.
-fn blocked_x(e: &Excl, ax0: f32, ax1: f32) -> Option<(f32, f32)> {
+/// Gesperrte x-Bereiche einer Sperrfläche im Bereich `ax0..ax1` auf Höhe `y..y+h` (Kontur: je Zeile).
+fn blocked_x(e: &Excl, ax0: f32, ax1: f32, y: f32, h: f32) -> Vec<(f32, f32)> {
     if e.r.right() <= ax0 || e.r.x >= ax1 {
-        return None;
+        return Vec::new();
     }
-    Some(match e.wrap {
-        Wrap::None => (ax0, ax1),
-        Wrap::Before => (e.r.x, ax1),
-        Wrap::After => (ax0, e.r.right()),
-        _ => (e.r.x, e.r.right()),
-    })
+    let spans: Vec<(f32, f32)> = match &e.shape {
+        Some((rows, cr, m, outside)) if e.wrap != Wrap::None => {
+            let n = rows.len().max(1) as f32;
+            let (y0, y1) = (y - m[3], y + h.max(0.0) + m[2]);
+            let mut v = Vec::new();
+            for (j, row) in rows.iter().enumerate() {
+                let (ry0, ry1) = (cr.y + cr.h * j as f32 / n, cr.y + cr.h * (j + 1) as f32 / n);
+                if ry1 <= y0 + 0.01 || ry0 >= y1 - 0.01 {
+                    continue;
+                }
+                for &(a, b) in row {
+                    v.push((cr.x + a * cr.w - m[0], cr.x + b * cr.w + m[1]));
+                }
+            }
+            let v = crate::ownwrite::frames::merge_spans(v);
+            if *outside && !v.is_empty() {
+                vec![(v[0].0, v.iter().map(|s| s.1).fold(f32::MIN, f32::max))]
+            } else {
+                v
+            }
+        }
+        _ => vec![(e.r.x, e.r.right())],
+    };
+    if spans.is_empty() {
+        return spans;
+    }
+    let lo = spans.iter().map(|s| s.0).fold(f32::MAX, f32::min);
+    let hi = spans.iter().map(|s| s.1).fold(f32::MIN, f32::max);
+    if hi <= ax0 || lo >= ax1 {
+        return Vec::new();
+    }
+    match e.wrap {
+        Wrap::None => vec![(ax0, ax1)],
+        Wrap::Before => vec![(lo, ax1)],
+        Wrap::After => vec![(ax0, hi)],
+        _ => spans,
+    }
 }
 
 /// Freie Abschnitte von `ax0..ax1` auf Höhe `y..y+h`.
@@ -279,21 +336,22 @@ pub(super) fn free(excl: &[Excl], ax0: f32, ax1: f32, y: f32, h: f32) -> Vec<(f3
         if e.r.y >= y + h - 0.01 || e.r.bottom() <= y + 0.01 {
             continue;
         }
-        let Some((b0, b1)) = blocked_x(e, ax0, ax1) else { continue };
-        let mut out = Vec::with_capacity(iv.len() + 1);
-        for (a, b) in iv {
-            if b1 <= a || b0 >= b {
-                out.push((a, b));
-                continue;
+        for (b0, b1) in blocked_x(e, ax0, ax1, y, h) {
+            let mut out = Vec::with_capacity(iv.len() + 1);
+            for (a, b) in iv {
+                if b1 <= a || b0 >= b {
+                    out.push((a, b));
+                    continue;
+                }
+                if b0 > a {
+                    out.push((a, b0));
+                }
+                if b1 < b {
+                    out.push((b1, b));
+                }
             }
-            if b0 > a {
-                out.push((a, b0));
-            }
-            if b1 < b {
-                out.push((b1, b));
-            }
+            iv = out;
         }
-        iv = out;
     }
     let min = 20.0f32.min(ax1 - ax0 - 0.01);
     iv.retain(|(a, b)| b - a >= min);
@@ -302,7 +360,7 @@ pub(super) fn free(excl: &[Excl], ax0: f32, ax1: f32, y: f32, h: f32) -> Vec<(f3
 
 /// Nächste y-Position unterhalb von Sperrflächen, die `y..y+h` treffen.
 fn next_free_y(excl: &[Excl], ax0: f32, ax1: f32, y: f32, h: f32) -> Option<f32> {
-    excl.iter().filter(|e| !(e.r.y >= y + h - 0.01 || e.r.bottom() <= y + 0.01) && blocked_x(e, ax0, ax1).is_some()).map(|e| e.r.bottom()).filter(|b| *b > y).min_by(|a, b| a.total_cmp(b))
+    excl.iter().filter(|e| !(e.r.y >= y + h - 0.01 || e.r.bottom() <= y + 0.01) && !blocked_x(e, ax0, ax1, y, h).is_empty()).map(|e| e.r.bottom()).filter(|b| *b > y).min_by(|a, b| a.total_cmp(b))
 }
 
 /// Offener Absatzkasten (Hintergrund/Umrandung) im aktuellen Bereich.
@@ -328,6 +386,19 @@ pub(super) fn insets(bd: &Borders) -> [f32; 4] {
     let p = bd.pad.map(|v| fin(v, 0.0).clamp(0.0, 1000.0));
     let w = |b: &Border| if b.visible() { fin(b.w, 0.0).clamp(0.0, 100.0) } else { 0.0 };
     [w(&bd.l) + p[0], w(&bd.r) + p[1], w(&bd.t) + p[2], w(&bd.b) + p[3]]
+}
+
+/// Schatten eines Kastens (Umrandung mit Schattenversatz): versetzte Fläche hinter dem Kasten.
+pub(super) fn box_shadow(out: &mut Vec<Item>, at: usize, r: Rect, bd: &Borders, filled: bool) {
+    let d = fin(bd.shadow, 0.0).clamp(0.0, 200.0);
+    if d <= 0.0 || !(bd.any() || filled) || r.w <= 0.0 || r.h <= 0.0 {
+        return;
+    }
+    let color = if bd.shadow_color >> 24 == 0 { 0xFF808080 } else { bd.shadow_color };
+    let i = at.min(out.len());
+    // nur der sichtbare Rand rechts und unten (der Kasten selbst kann durchsichtig sein)
+    out.insert(i, Item::Fill { r: Rect::new(r.right(), r.y + d, d, r.h), color });
+    out.insert(i, Item::Fill { r: Rect::new(r.x + d, r.bottom(), (r.w - d).max(0.0), d), color });
 }
 
 /// Linien eines Kastens als Strokes (innen an den Kanten).
@@ -391,6 +462,11 @@ pub(super) struct Flow {
     pub track: Option<(u32, u32, Vec<(usize, Rect)>)>,
     /// Unterkante von Rahmen (für die Höhe ungepagter Flüsse).
     pub max_y: f32,
+    /// Textrichtung der Umgebung (Seite, Bereich, Zelle): rechts nach links; Richtung des aktuellen Bereichs.
+    pub rtl: bool,
+    pub sec_rtl: Option<bool>,
+    /// Fortsetzung (verkettete Rahmen): Block und Zeichen, ab dem gesetzt wird.
+    pub cont: Option<(usize, usize)>,
 }
 
 impl Flow {
@@ -429,6 +505,9 @@ impl Flow {
             note_label: None,
             track: None,
             max_y: 0.0,
+            rtl: false,
+            sec_rtl: None,
+            cont: None,
         }
     }
     /// Haupttextfluss über Seiten.
@@ -619,6 +698,9 @@ impl<'a> Pass<'a> {
         fl.fresh = true;
         fl.page_no = pb.page.number;
         fl.page_label = pb.page.label.clone();
+        if fl.paged {
+            fl.rtl = fl.sec_rtl.unwrap_or(pb.props.dir == TextDir::Rtl);
+        }
     }
 
     /// Betritt Seite `idx` (Spalte 0).
@@ -659,6 +741,7 @@ impl<'a> Pass<'a> {
         if self.new_page(&next, restart) {
             let idx = self.pages.len() - 1;
             self.enter_page(fl, idx);
+            self.place_carry(fl);
         } else {
             // Höchstzahl erreicht: auf der letzten Seite weiter (überstehend)
             fl.bottom = BIG;
@@ -784,6 +867,11 @@ impl<'a> Pass<'a> {
     fn place_section(&mut self, fl: &mut Flow, s: u32, b: usize, e: usize, sec: u32, sd: &Section) {
         self.end_deco(fl);
         let old = (fl.sec, fl.sec_ind, fl.sec_bg);
+        let old_dir = (fl.rtl, fl.sec_rtl);
+        if sd.dir != TextDir::Inherit {
+            fl.rtl = sd.dir.rtl(fl.rtl);
+            fl.sec_rtl = Some(fl.rtl);
+        }
         fl.sec = sec;
         fl.sec_ind = (old.1 .0 + fin(sd.indent_l, 0.0).clamp(-1000.0, 1000.0), old.1 .1 + fin(sd.indent_r, 0.0).clamp(-1000.0, 1000.0));
         fl.x = fl.base_x + fl.sec_ind.0;
@@ -820,6 +908,7 @@ impl<'a> Pass<'a> {
         }
         fl.sec = old.0;
         fl.sec_ind = old.1;
+        (fl.rtl, fl.sec_rtl) = old_dir;
         fl.sec_bg = old.2.map(|(c, _, _)| (c, fl.y, fl.sink.back.len()));
         fl.x = fl.base_x + fl.sec_ind.0;
         fl.w = (fl.base_w - fl.sec_ind.0 - fl.sec_ind.1).max(20.0);
@@ -832,6 +921,7 @@ impl<'a> Pass<'a> {
         let cw = ws.iter().map(|c| c.1).fold(BIG, f32::min);
         let mut sub = Flow::unpaged(fl.root, fl.depth, cw, fl.dark, fl.page_no, &fl.page_label);
         sub.sec = fl.sec;
+        sub.rtl = fl.rtl;
         sub.prev_after = fl.prev_after;
         sub.prev_style = fl.prev_style.clone();
         sub.prev_nss = fl.prev_nss;
@@ -917,6 +1007,7 @@ impl<'a> Pass<'a> {
         fl.sink.grids.append(&mut sk.grids);
         let notes = std::mem::take(&mut sk.notes);
         if fl.paged {
+            self.line_bot = fl.y;
             for (_, id) in notes {
                 self.add_note(fl, id);
             }
@@ -934,6 +1025,7 @@ impl<'a> Pass<'a> {
         if let Some(cell) = self.line_grid(fl, fmt).map(|g| g.cell).filter(|c| *c > 0.5) {
             para::snap_chars(&mut pr, cell);
         }
+        para::set_dir(&mut pr, fmt.dir.rtl(fl.rtl));
         pr
     }
 
@@ -982,7 +1074,7 @@ impl<'a> Pass<'a> {
         let dynamic = p.runs.iter().any(|r| matches!(r.a.inl, Some(Inline::Field(_) | Inline::Note(_) | Inline::Frame(_))));
         let gkey = if fl.paged && fl.root == BODY { self.pages.get(fl.page).map(|pb| pb.props.grid.mode != GridMode::None).unwrap_or(false) } else { false };
         let gcell = if gkey { self.line_grid(fl, &doc.styles.para_fmt(p)).map(|g| g.cell.to_bits() as u64).unwrap_or(0) } else { 0 };
-        let key = (Arc::as_ptr(arc) as usize, fl.w.to_bits(), label_hash(list, &note, fl.dark) ^ gcell.rotate_left(17));
+        let key = (Arc::as_ptr(arc) as usize, fl.w.to_bits(), label_hash(list, &note, fl.dark) ^ gcell.rotate_left(17) ^ u64::from(fl.rtl).rotate_left(41));
         if !dynamic {
             let gen = self.cache.gen;
             if let Some(e) = self.cache.map.get_mut(&key) {
@@ -998,7 +1090,8 @@ impl<'a> Pass<'a> {
         let ins = if boxed { insets(&fmt.borders) } else { [0.0; 4] };
         let dark = if fmt.bg != 0 { is_dark(fmt.bg) } else { fl.dark };
         let w = (fl.w - ins[0] - ins[1]).max(20.0);
-        let g = para::geo(doc, self.cx, p, &fmt, w, list, note.as_ref().map(|(a, b)| (a.as_str(), b.as_str())), dark);
+        let mut g = para::geo(doc, self.cx, p, &fmt, w, list, note.as_ref().map(|(a, b)| (a.as_str(), b.as_str())), dark);
+        g.rtl = fmt.dir.rtl(fl.rtl);
         let pr = self.prep(fl, p, s, b, &fmt, dark);
         let lines = Arc::new(para::break_all(&pr, &g));
         let st = Arc::new(Setup { fmt, ins, boxed, dark, g, lines });
@@ -1084,7 +1177,15 @@ impl<'a> Pass<'a> {
         } else if let Some(d) = fl.deco.as_mut() {
             d.merge = fmt.border_merge;
         }
-        let gap = if fl.paged && fl.fresh && !fl.doc_start { 0.0 } else { gap };
+        // Fortsetzung in einem verketteten Rahmen: mitten im Absatz, ohne Abstand davor
+        let cont_o = match fl.cont {
+            Some((cb, co)) if cb == b => {
+                fl.cont = None;
+                Some(co)
+            }
+            _ => None,
+        };
+        let gap = if (fl.paged && fl.fresh && !fl.doc_start) || cont_o.is_some() { 0.0 } else { gap };
         fl.y += gap;
         if ps.boxed && !same_box {
             fl.deco = Some(Deco { bg: fmt.bg, bd: fmt.borders, il: fmt.indent_left, ir: fmt.indent_right, x0: fl.x + fin(fmt.indent_left, 0.0), x1: fl.x + fl.w - fin(fmt.indent_right, 0.0), y0: fl.y, top: true, used: false, idx: fl.sink.back.len(), merge: fmt.border_merge });
@@ -1095,6 +1196,17 @@ impl<'a> Pass<'a> {
         let orph = fmt.orphans.max(1) as usize;
         let wid = fmt.widows.max(1) as usize;
         let mut lines = ps.lines.clone();
+        let mut li0 = 0usize;
+        let mut prep = ps.prep.take();
+        if let Some(co) = cont_o.filter(|o| *o > 0) {
+            if prep.is_none() {
+                prep = Some(self.prep(fl, p, s, b, fmt, ps.dark));
+            }
+            if let Some(pr) = prep.as_ref() {
+                lines = Arc::new(para::break_from(pr, &ps.g, co, 1));
+                li0 = 1;
+            }
+        }
         // Textgitter / Registerhaltigkeit: Zeilen auf das Raster der Seite
         let mut grid = self.line_grid(fl, fmt);
         if let Some(gr) = grid {
@@ -1104,9 +1216,7 @@ impl<'a> Pass<'a> {
         let total = lines.len();
         let mut cur_w = ps.g.w;
         let mut g_own: Option<Geo> = None;
-        let mut prep = ps.prep.take();
         let mut i = 0usize;
-        let mut li0 = 0usize;
         let mut frames_done = false;
         let mut path_b: Option<(usize, usize)> = None;
         let mut guard = 0;
@@ -1184,6 +1294,7 @@ impl<'a> Pass<'a> {
                     if (nw - cur_w).abs() > 0.01 {
                         let mut g = para::geo(doc, self.cx, p, fmt, nw, self.nums.label(s, b), None, ps.dark);
                         g.label = ps.g.label.clone();
+                        g.rtl = fmt.dir.rtl(fl.rtl);
                         g_own = Some(g);
                     }
                     if pf || prep.is_none() {
@@ -1233,7 +1344,8 @@ impl<'a> Pass<'a> {
         let mut seen: Vec<u32> = Vec::new();
         let mut c = 0;
         for l in lines {
-            let ex = if l.notes.is_empty() { 0.0 } else { self.notes_extra(fl, &l.notes, &mut seen) };
+            let room = fl.bottom - extra - y - l.h;
+            let ex = if l.notes.is_empty() { 0.0 } else { self.notes_extra_split(fl, &l.notes, &mut seen, room) };
             if y + l.h > fl.bottom - extra - ex + 0.01 {
                 break;
             }
@@ -1297,7 +1409,7 @@ impl<'a> Pass<'a> {
             }
             let mh = pieces.iter().map(|p| p.h).fold(0.0f32, f32::max);
             let ids: Vec<u32> = pieces.iter().flat_map(|p| p.notes.iter().copied()).collect();
-            let ex = if fl.paged && !ids.is_empty() { self.notes_extra(fl, &ids, &mut Vec::new()) } else { 0.0 };
+            let ex = if fl.paged && !ids.is_empty() { self.notes_extra_split(fl, &ids, &mut Vec::new(), fl.bottom - fl.y - mh) } else { 0.0 };
             if fl.paged && fl.y + mh > fl.bottom - ex + 0.01 && !fl.fresh {
                 o = o0;
                 li = li0;
@@ -1399,6 +1511,7 @@ impl<'a> Pass<'a> {
                 _ => {}
             }
         }
+        self.line_bot = y + pl.h;
         for &id in &pl.notes {
             self.note_ref(fl, id, y);
         }
@@ -1454,7 +1567,39 @@ impl<'a> Pass<'a> {
         let depth = rf.depth.saturating_add(100);
         let ins = insets(&f.borders);
         let mut content: Option<(u32, Sink, f32, f32, f32)> = None;
+        let chained = f.next != 0 || crate::ownwrite::frames::chain_prev(doc, id).is_some();
+        // senkrechter Text: Inhalt ungedreht in (Höhe × Breite) setzen, beim Zeichnen um 90° gedreht
+        let mut rot: Option<(f32, f32, f32)> = None;
         match &f.kind {
+            FrameKind::Text { .. } if chained || f.vertical => {
+                let (iw0, ih0) = ((w - ins[0] - ins[1]).max(20.0), (h - ins[2] - ins[3]).max(1.0));
+                let (lw, lh) = if f.vertical { (ih0.max(20.0), iw0) } else { (iw0, ih0) };
+                let story = crate::ownwrite::frames::chain_story(doc, id).or(f.story()).unwrap_or(0);
+                let (sk, ch) = if chained {
+                    self.chain_part(id, story, depth, is_dark(f.bg), rf.pno, &rf.plabel)
+                } else {
+                    let rtl = self.rtl_env.last().copied().unwrap_or(false);
+                    self.rtl_env.push(rtl);
+                    self.hosts.push((lw, lh));
+                    let r = self.layout_story(story, lw, story, depth, is_dark(f.bg), rf.pno, &rf.plabel, None);
+                    self.hosts.pop();
+                    self.rtl_env.pop();
+                    r
+                };
+                let dy = match f.content_valign {
+                    Some(VAlign::Center) => ((lh - ch) / 2.0).max(0.0),
+                    Some(VAlign::Bottom) => (lh - ch).max(0.0),
+                    _ => 0.0,
+                };
+                if f.vertical {
+                    // Mittelpunkt des Innenbereichs; ungedreht liegt der Inhalt (lw × lh) mittig darum
+                    let (cx, cy) = (ins[0] + iw0 / 2.0, ins[2] + ih0 / 2.0);
+                    rot = Some((cx, cy, 90.0));
+                    content = Some((story, sk, ch.min(lh), cx - lw / 2.0, cy - lh / 2.0 + dy));
+                } else {
+                    content = Some((story, sk, ch, ins[0], ins[2] + dy));
+                }
+            }
             FrameKind::Text { story, cols } => {
                 let iw = (w - ins[0] - ins[1]).max(20.0);
                 let fixed = if f.auto_h { None } else { Some((h - ins[2] - ins[3]).max(1.0)) };
@@ -1530,6 +1675,11 @@ impl<'a> Pass<'a> {
             } else {
                 &mut out.front
             };
+            if matches!(f.kind, FrameKind::Text { .. }) {
+                // Schatten des Textrahmens (Bilder und Formen zeichnen ihren Schatten selbst)
+                let at = layer.len();
+                box_shadow(layer, at, r, &f.borders, f.bg != 0);
+            }
             if f.bg != 0 {
                 layer.push(Item::Fill { r, color: f.bg });
             }
@@ -1537,6 +1687,22 @@ impl<'a> Pass<'a> {
             box_strokes(layer, r, &f.borders, true, true);
             if let Some((story, mut sk, ch, dx, dy)) = content {
                 sk.translate(x + dx, y + dy);
+                if let Some((cx, cy, deg)) = rot {
+                    let (iw0, ih0) = ((w - ins[0] - ins[1]).max(20.0), (h - ins[2] - ins[3]).max(1.0));
+                    let (lw, lh) = (ih0.max(20.0), iw0);
+                    layer.push(Item::ClipStart(r));
+                    layer.push(Item::RotStart { deg, cx: x + cx, cy: y + cy, story });
+                    layer.push(Item::ClipStart(Rect::new(x + cx - lw / 2.0, y + cy - lh / 2.0, lw, lh)));
+                    layer.append(&mut sk.back);
+                    layer.append(&mut sk.main);
+                    layer.append(&mut sk.front);
+                    layer.push(Item::ClipEnd);
+                    layer.push(Item::RotEnd);
+                    layer.push(Item::ClipEnd);
+                    // gedrehte Zeilen: Regionen der Zellen darin wären ungedreht – weglassen
+                    sk.regions.clear();
+                    sk.grids.clear();
+                } else {
                 let clip = ch + dy > h + 0.5;
                 if clip {
                     layer.push(Item::ClipStart(r));
@@ -1546,6 +1712,7 @@ impl<'a> Pass<'a> {
                 layer.append(&mut sk.front);
                 if clip {
                     layer.push(Item::ClipEnd);
+                }
                 }
                 extra_regions.push(Region { r, story, kind: RegionKind::Frame(id), depth });
                 extra_regions.append(&mut sk.regions);
@@ -1569,13 +1736,62 @@ impl<'a> Pass<'a> {
                 }
                 o => o,
             };
-            excl.push(Excl { r: er, wrap, para: if f.wrap_first && f.anchor != Anchor::Page { Some((anchor.s, anchor.b)) } else { None } });
+            let shape = if f.contour && !matches!(wrap, Wrap::None | Wrap::Through) { crate::ownwrite::frames::contour_rows(f).map(|rows| (rows, r, m, f.contour_outside)) } else { None };
+            excl.push(Excl { r: er, wrap, para: if f.wrap_first && f.anchor != Anchor::Page { Some((anchor.s, anchor.b)) } else { None }, shape });
             return er.bottom();
         }
         0.0
     }
 
-    // ------------------------------------------------------------ Ungepagte Flüsse
+    // ------------------------------------------------------------ Verkettete Rahmen
+
+    /// Inhalt des Rahmens `id` einer Kette: der Teil des Kettentexts, der in ihn passt (Ausgabe, Höhe). Beim ersten
+    /// Aufruf je Durchlauf wird die ganze Kette aufgeteilt.
+    pub(super) fn chain_part(&mut self, id: u32, story: u32, depth: u16, dark: bool, pno: u32, plabel: &str) -> (Sink, f32) {
+        if let Some(v) = self.chain_memo.remove(&id) {
+            return v;
+        }
+        let doc = self.doc;
+        let chain = crate::ownwrite::frames::chain_of(doc, id);
+        let mut from: Option<(usize, usize)> = Some((0, 0));
+        let mut mine = (Sink::default(), 0.0);
+        let last = chain.last().copied();
+        for fid in chain {
+            let Some(f) = doc.frames.get(&fid) else { continue };
+            let ins = insets(&f.borders);
+            let (w, h) = (fin(f.w, 20.0).clamp(1.0, 20000.0), fin(f.h, 20.0).clamp(1.0, 20000.0));
+            let (iw0, ih0) = ((w - ins[0] - ins[1]).max(20.0), (h - ins[2] - ins[3]).max(1.0));
+            let (lw, lh) = if f.vertical { (ih0.max(20.0), iw0) } else { (iw0, ih0) };
+            let part = match from {
+                Some(st) => {
+                    self.cont_from = Some(st);
+                    self.hosts.push((lw, lh));
+                    let rtl = self.rtl_env.last().copied().unwrap_or(false);
+                    self.rtl_env.push(rtl);
+                    let (sk, ch) = self.layout_story(story, lw, story, depth, dark, pno, plabel, None);
+                    self.rtl_env.pop();
+                    self.hosts.pop();
+                    self.cont_from = None;
+                    if Some(fid) == last {
+                        // letzter Rahmen: was nicht passt, wird abgeschnitten
+                        from = None;
+                        (sk, ch)
+                    } else {
+                        let (sk, ch, next) = chain_cut(sk, ch, story, lh);
+                        from = next;
+                        (sk, ch)
+                    }
+                }
+                None => (Sink::default(), 0.0),
+            };
+            if fid == id {
+                mine = part;
+            } else {
+                self.chain_memo.insert(fid, part);
+            }
+        }
+        mine
+    }
 
     /// Setzt eine Story in einen unbegrenzten Kasten der Breite `w` (Ursprung 0, 0); liefert Ausgabe und Höhe.
     #[allow(clippy::too_many_arguments)]
@@ -1586,8 +1802,11 @@ impl<'a> Pass<'a> {
         self.visiting.push(story);
         let mut fl = Flow::unpaged(root, depth, w, dark, pno, plabel);
         fl.note_label = note;
+        fl.rtl = self.rtl_env.last().copied().unwrap_or(false);
+        let from = self.cont_from.take();
+        fl.cont = from;
         let n = self.doc.story(story).blocks.len();
-        self.place_blocks(&mut fl, story, 0, n);
+        self.place_blocks(&mut fl, story, from.map_or(0, |c| c.0), n);
         self.end_deco(&mut fl);
         fl.y += fl.prev_after;
         self.visiting.pop();
@@ -1645,5 +1864,39 @@ fn emit_deco(sk: &mut Sink, d: &Deco, y1: f32, bottom: bool) {
         let i = d.idx.min(sk.back.len());
         sk.back.insert(i, Item::Fill { r, color: d.bg });
     }
+    // Schatten unten rechts: nur am letzten Stück eines Kastens die Unterkante, sonst bis zum Bereichsende
+    box_shadow(&mut sk.back, d.idx, r, &d.bd, d.bg != 0);
     box_strokes(&mut sk.back, r, &d.bd, d.top, bottom);
+}
+
+/// Schneidet den Inhalt eines verketteten Rahmens bei der Innenhöhe `lh` ab: (Teil, Höhe, Fortsetzung als Block und
+/// Zeichen). Geschnitten wird vor der ersten Zeile bzw. Tabelle des Kettentexts, die nicht mehr ganz hineinpasst.
+fn chain_cut(sk: Sink, ch: f32, story: u32, lh: f32) -> (Sink, f32, Option<(usize, usize)>) {
+    if ch <= lh + 0.01 {
+        return (sk, ch, None);
+    }
+    let mut cut: Option<(f32, (usize, usize))> = None;
+    let mut take = |y: f32, at: (usize, usize)| {
+        if cut.is_none_or(|(cy, cat)| y < cy - 0.01 || ((y - cy).abs() <= 0.01 && at < cat)) {
+            cut = Some((y, at));
+        }
+    };
+    for l in sk.lines() {
+        if l.story == story && l.y + l.h > lh + 0.01 {
+            take(l.y, (l.b, l.start));
+        }
+    }
+    for g in &sk.grids {
+        if g.story == story && g.rows.iter().any(|r| r.2 > lh + 0.01) {
+            let y0 = g.rows.first().map(|r| r.1).unwrap_or(0.0);
+            take(y0, (g.b, 0));
+        }
+    }
+    match cut {
+        Some((y, at)) => {
+            let (top, _) = sk.split(y.max(0.0));
+            (top, y.max(0.0), Some(at))
+        }
+        None => (sk, ch, None),
+    }
 }

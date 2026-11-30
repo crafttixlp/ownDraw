@@ -764,3 +764,59 @@ fn flaches_odt_leeres_dokument() {
     let b = export_flat(&Doc::default(), &Images::new()).unwrap();
     assert!(import(&b).is_ok());
 }
+
+#[test]
+fn rundreise_schreibrichtung_verkettung_kontur_noten() {
+    let mut d = Doc::new();
+    {
+        let p = d.story_mut(BODY).para_mut(0).unwrap();
+        p.insert(0, "שלום", &Attr::default());
+        p.p.dir = Some(TextDir::Rtl);
+    }
+    if let Some(ps) = d.styles.page_style_mut("Standard") {
+        ps.p.dir = TextDir::Rtl;
+    }
+    let sa = d.new_story("Rahmeninhalt");
+    set_text(&mut d, sa, "Text im ersten Rahmen");
+    let sb = d.new_story("Rahmeninhalt");
+    let fa = Frame { kind: FrameKind::Text { story: sa, cols: Columns::default() }, name: "Erster".into(), w: 100.0, h: 50.0, anchor: Anchor::Para, vertical: true, ..Frame::default() };
+    let fb = Frame { kind: FrameKind::Text { story: sb, cols: Columns::default() }, name: "Zweiter".into(), w: 100.0, h: 50.0, anchor: Anchor::Para, ..Frame::default() };
+    let fc = Frame { kind: FrameKind::Shape { shape: ShapeKind::Ellipse, fill: 0xFF000000, stroke: 0, sw: 0.0, story: 0 }, name: "Form".into(), w: 80.0, h: 80.0, anchor: Anchor::Para, wrap: Wrap::Parallel, contour: true, contour_outside: true, contour_pts: vec![0.5, 0.0, 1.0, 1.0, 0.0, 1.0], ..Frame::default() };
+    let (a, b, c) = (d.id(), d.id(), d.id());
+    d.frames.insert(a, fa);
+    d.frames.insert(b, fb);
+    d.frames.insert(c, fc);
+    for id in [a, b, c] {
+        d.story_mut(BODY).para_mut(0).unwrap().insert_inline(0, Inline::Frame(id), &Attr::default());
+    }
+    assert!(crate::ownwrite::frames::chain(&mut d, a, b));
+    d.set.footnotes.per_chapter = true;
+    d.set.footnotes.cont_on = true;
+    d.set.footnotes.cont_end = "weiter".into();
+    d.set.footnotes.cont_start = "Fortsetzung".into();
+    d.set.endnotes.page_style = "Standard".into();
+    let bytes = export(&d, &Images::new()).unwrap();
+    let (r, _) = import(&bytes).unwrap();
+    let p = all_paras(&r).into_iter().find(|p| p.text().contains("שלום")).unwrap();
+    assert_eq!(p.p.dir, Some(TextDir::Rtl));
+    assert_eq!(r.styles.page_or_default("Standard").p.dir, TextDir::Rtl);
+    let by = |n: &str| r.frames.iter().find(|(_, f)| f.name == n).map(|(k, f)| (*k, f.clone())).unwrap();
+    let (ra, fa) = by("Erster");
+    let (rb, _) = by("Zweiter");
+    assert_eq!(fa.next, rb, "Verkettung");
+    assert!(fa.vertical);
+    assert!(crate::ownwrite::frames::chain_prev(&r, rb) == Some(ra));
+    let (_, fc) = by("Form");
+    assert!(fc.contour && fc.contour_outside);
+    assert_eq!(fc.contour_pts.len(), 6);
+    assert!((fc.contour_pts[0] - 0.5).abs() < 0.01);
+    let n = &r.set.footnotes;
+    assert!(n.per_chapter && n.cont_on && !n.at_end);
+    assert_eq!((n.cont_end.as_str(), n.cont_start.as_str()), ("weiter", "Fortsetzung"));
+    assert_eq!(r.set.endnotes.page_style, "Standard");
+    // Fußnoten am Dokumentende
+    let mut d = Doc::new();
+    d.set.footnotes.at_end = true;
+    let (r, _) = import(&export(&d, &Images::new()).unwrap()).unwrap();
+    assert!(r.set.footnotes.at_end);
+}

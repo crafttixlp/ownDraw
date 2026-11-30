@@ -480,6 +480,22 @@ fn press(w: &mut Writer, st: &mut State, sh: &mut Shared, ctx: &egui::Context, p
         st.drag = Some(Drag::Draw { page: pg, x, y, start: p });
         return;
     }
+    // „Verketten“: Klick auf den Zielrahmen
+    if let Some(a) = w.chain_from.take() {
+        let target = w.lay().pages.get(pg).and_then(|pp| pp.frames().filter(|f| f.r.contains(x, y)).map(|f| f.id).filter(|id| is_text_frame(w, *id) && *id != a).last());
+        match target {
+            Some(b) if !ro => match owndraw_core::ownwrite::frames::can_chain(&w.d, a, b) {
+                Ok(()) => {
+                    w.apply(now, |d| owndraw_core::ownwrite::frames::chain(d, a, b));
+                    w.select_frame(a);
+                    sh.toast("Rahmen verkettet.");
+                }
+                Err(e) => sh.toast(e),
+            },
+            _ => sh.toast("Verketten abgebrochen."),
+        }
+        return;
+    }
     // Tabellengrenzen
     if !ro && h.frame.is_none_or(|f| is_text_frame(w, f)) {
         if let Some(e) = w.layout().grid_edge(pg, x, y, 4.0 / k) {

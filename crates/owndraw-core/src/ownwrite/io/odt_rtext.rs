@@ -290,6 +290,11 @@ impl<'a> Rd<'a> {
             if ch.g("editable") == Some("false") && at(n, "protected").is_none() {
                 s.protect = true;
             }
+            s.dir = match ch.g("writing-mode") {
+                Some("rl-tb" | "rl") => TextDir::Rtl,
+                Some("lr-tb" | "lr") => TextDir::Ltr,
+                _ => TextDir::Inherit,
+            };
         }
         let id = self.doc.id();
         self.doc.sections.insert(id, s);
@@ -1228,6 +1233,11 @@ impl<'a> Rd<'a> {
                 p.rot = a;
             }
         }
+        p.dir = match cp.g("writing-mode") {
+            Some("rl-tb" | "rl") => TextDir::Rtl,
+            Some("lr-tb" | "lr") => TextDir::Ltr,
+            _ => TextDir::Inherit,
+        };
         if let Some(code) = at(c, "numfmt") {
             p.numfmt = crate::ownwrite::numfmt::NumFmt::from_code(code);
         }
@@ -1250,6 +1260,13 @@ impl<'a> Rd<'a> {
             Some("dynamic") => f.wrap = Wrap::Optimal,
             Some("run-through") => f.wrap = Wrap::Through,
             _ => {}
+        }
+        if g.g("wrap-contour") == Some("true") {
+            f.contour = true;
+            f.contour_outside = g.g("wrap-contour-mode") == Some("outside");
+        }
+        if matches!(g.g("writing-mode"), Some("tb-rl" | "tb")) {
+            f.vertical = true;
         }
         match g.g("run-through") {
             Some("background") => {
@@ -1478,9 +1495,35 @@ impl<'a> Rd<'a> {
             }
         };
         f.kind = kind;
+        if !matches!(f.kind, FrameKind::Text { .. }) {
+            f.vertical = false;
+        }
+        // eigene Kontur (Punkte im viewBox → Anteile)
+        if let Some(cp) = child(n, "contour-polygon") {
+            let vb: Vec<f32> = at(cp, "viewBox").unwrap_or("").split_whitespace().filter_map(|v| v.parse().ok()).collect();
+            if vb.len() == 4 && vb[2] > 0.0 && vb[3] > 0.0 {
+                let mut pts = Vec::new();
+                for pr in at(cp, "points").unwrap_or("").split_whitespace().take(2000) {
+                    let mut it = pr.split(',').filter_map(|v| v.trim().parse::<f32>().ok());
+                    if let (Some(x), Some(y)) = (it.next(), it.next()) {
+                        if x.is_finite() && y.is_finite() {
+                            pts.push(((x - vb[0]) / vb[2]).clamp(-1.0, 2.0));
+                            pts.push(((y - vb[1]) / vb[3]).clamp(-1.0, 2.0));
+                        }
+                    }
+                }
+                if pts.len() >= 6 {
+                    f.contour_pts = pts;
+                }
+            }
+        }
+        let next = tb.and_then(|t| at(t, "chain-next-name")).filter(|x| !x.is_empty()).map(str::to_string);
         let id = self.doc.id();
         let anchor = f.anchor;
         self.doc.frames.insert(id, f);
+        if let Some(nx) = next {
+            self.chains.push((id, nx));
+        }
         Some((id, anchor))
     }
 

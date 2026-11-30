@@ -253,7 +253,7 @@ impl FramePropsDlg {
 
     // ---------------------------------------------------------------- Umlauf
 
-    fn tab_wrap(&mut self, ui: &mut Ui) {
+    fn tab_wrap(&mut self, ui: &mut Ui, wr: &Writer) {
         let aschar = self.f.anchor == Anchor::AsChar;
         if aschar {
             wd::hint(ui, "Bei „Als Zeichen“ verankerte Objekte laufen mit dem Text mit; einen Umlauf gibt es nur bei freier Verankerung.");
@@ -278,7 +278,100 @@ impl FramePropsDlg {
         wd::group(ui, "Optionen", |ui| {
             ui.add_enabled_ui(!aschar && self.f.wrap != Wrap::None && self.f.wrap != Wrap::Through, |ui| {
                 wd::check(ui, &mut self.f.wrap_first, "Nur erster Absatz (danach läuft der Text unter dem Objekt weiter)");
+                wd::check(ui, &mut self.f.contour, "Kontur (Text folgt dem Umriss statt dem Rechteck)");
+                ui.add_enabled_ui(self.f.contour, |ui| {
+                    wd::check(ui, &mut self.f.contour_outside, "Nur außen (keine Lücken im Umriss füllen)");
+                });
             });
+        });
+        if self.f.contour && !aschar {
+            self.contour_editor(ui, wr);
+        }
+    }
+
+    /// „Kontur bearbeiten“: Punkte ziehen, Doppelklick fügt einen Punkt ein, Rechtsklick entfernt ihn.
+    fn contour_editor(&mut self, ui: &mut Ui, wr: &Writer) {
+        wd::group(ui, "Kontur bearbeiten", |ui| {
+            let own = self.f.contour_pts.len() >= 6;
+            let auto = if own { "eigene Punkte" } else if matches!(self.f.kind, FrameKind::Shape { .. }) { "Umriss der Form" } else { "Rechteck" };
+            wd::hint(ui, &format!("Aktuell: {auto}. Punkte ziehen; Doppelklick fügt einen Punkt ein, Rechtsklick entfernt einen."));
+            ui.horizontal_wrapped(|ui| {
+                if crate::style::plain_btn(ui, "Rechteck", 28.0).clicked() {
+                    self.f.contour_pts = vec![0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0];
+                }
+                if let FrameKind::Image(im) = &self.f.kind {
+                    if crate::style::plain_btn(ui, "Aus dem Bild erzeugen", 28.0).clicked() {
+                        if let Some(pm) = wr.doc.images.files.get(&im.file).and_then(|b| objects::decode(b)) {
+                            let v = frames::contour_from_alpha(&pm, im.crop, im.flip_h, im.flip_v);
+                            self.f.contour_pts = if v.len() >= 6 { v } else { vec![0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0] };
+                        }
+                    }
+                }
+                if own && crate::style::plain_btn(ui, "Punkte entfernen", 28.0).clicked() {
+                    self.f.contour_pts.clear();
+                }
+            });
+            // Zeichenfläche im Seitenverhältnis des Objekts
+            let aw = ui.available_width().clamp(120.0, 360.0);
+            let asp = if self.f.w > 0.0 { (self.f.h / self.f.w).clamp(0.2, 3.0) } else { 1.0 };
+            let (cw, ch) = if aw * asp > 220.0 { (220.0 / asp, 220.0) } else { (aw, aw * asp) };
+            let (resp, pt) = ui.allocate_painter(vec2(cw + 20.0, ch + 20.0), egui::Sense::click());
+            let box_r = Rect::from_min_size(resp.rect.min + vec2(10.0, 10.0), vec2(cw, ch));
+            pt.rect_filled(box_r, 0.0, c(pal().card));
+            pt.rect_stroke(box_r, 0.0, Stroke::new(1.0, c(pal().dim)), StrokeKind::Inside);
+            let mut pts: Vec<(f32, f32)> = if own {
+                self.f.contour_pts.chunks_exact(2).map(|p| (p[0], p[1])).collect()
+            } else {
+                frames::contour_polys(&self.f).and_then(|v| v.into_iter().max_by_key(|p| p.len())).unwrap_or_else(|| vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)])
+            };
+            let to = |p: (f32, f32)| pos2(box_r.left() + p.0 * cw, box_r.top() + p.1 * ch);
+            let from = |q: egui::Pos2| (((q.x - box_r.left()) / cw).clamp(-0.5, 1.5), ((q.y - box_r.top()) / ch).clamp(-0.5, 1.5));
+            let line: Vec<egui::Pos2> = pts.iter().map(|p| to(*p)).collect();
+            if line.len() >= 2 {
+                let mut closed = line.clone();
+                closed.push(line[0]);
+                pt.add(egui::Shape::line(closed, Stroke::new(1.5, c(pal().accent))));
+            }
+            let mut changed = false;
+            let mut remove = None;
+            for (i, q) in line.iter().enumerate() {
+                let hr = Rect::from_center_size(*q, vec2(12.0, 12.0));
+                let r = ui.interact(hr, egui::Id::new(("w-fp-ct", i)), egui::Sense::click_and_drag());
+                if r.dragged() {
+                    if let Some(m) = r.interact_pointer_pos() {
+                        pts[i] = from(m);
+                        changed = true;
+                    }
+                }
+                if r.secondary_clicked() && pts.len() > 3 {
+                    remove = Some(i);
+                }
+                pt.circle_filled(*q, if r.hovered() { 5.0 } else { 3.5 }, c(pal().accent));
+            }
+            if let Some(i) = remove {
+                pts.remove(i);
+                changed = true;
+            }
+            if resp.double_clicked() {
+                if let Some(m) = resp.interact_pointer_pos() {
+                    // auf der nächstgelegenen Kante einfügen
+                    let p = from(m);
+                    let n = pts.len();
+                    let mut best = (f32::MAX, n);
+                    for i in 0..n {
+                        let (a, b) = (pts[i], pts[(i + 1) % n]);
+                        let d = seg_dist(p, a, b);
+                        if d < best.0 {
+                            best = (d, i + 1);
+                        }
+                    }
+                    pts.insert(best.1.min(pts.len()), p);
+                    changed = true;
+                }
+            }
+            if changed {
+                self.f.contour_pts = pts.iter().flat_map(|p| [p.0, p.1]).collect();
+            }
         });
     }
 
@@ -542,7 +635,28 @@ impl FramePropsDlg {
 
     // ---------------------------------------------------------------- Spalten
 
-    fn tab_cols(&mut self, ui: &mut Ui) {
+    fn tab_cols(&mut self, ui: &mut Ui, wr: &Writer) {
+        if !matches!(self.f.kind, FrameKind::Text { .. }) {
+            return;
+        }
+        wd::group(ui, "Textrichtung", |ui| {
+            wd::check(ui, &mut self.f.vertical, "Senkrecht (von oben nach unten)");
+            wd::hint(ui, "Der Text läuft um 90 Grad gedreht von oben nach unten; die Zeilen folgen von rechts nach links.");
+        });
+        if let Some(id) = self.id {
+            wd::group(ui, "Verkettung", |ui| {
+                let name = |x: u32| wr.d.frames.get(&x).map(|f| if f.name.is_empty() { format!("Rahmen {x}") } else { f.name.clone() }).unwrap_or_default();
+                let prev = frames::chain_prev(&wr.d, id);
+                let next = wr.d.frames.get(&id).map(|f| f.next).filter(|n| *n != 0);
+                wd::row(ui, "Vorgänger", |ui| {
+                    ui.label(prev.map(name).unwrap_or_else(|| "keiner".into()));
+                });
+                wd::row(ui, "Nachfolger", |ui| {
+                    ui.label(next.map(name).unwrap_or_else(|| "keiner".into()));
+                });
+                wd::hint(ui, "Verketten: Rahmen wählen, Format ▸ Rahmen und Objekt ▸ Verketten, dann den leeren Zielrahmen anklicken. Was nicht in den Rahmen passt, fließt in den nächsten.");
+            });
+        }
         let FrameKind::Text { cols, .. } = &mut self.f.kind else { return };
         wd::group(ui, "Spalten", |ui| {
             wd::row(ui, "Anzahl", |ui| {
@@ -643,7 +757,7 @@ impl Dialog for FramePropsDlg {
             ui.add_space(sp::XS);
             match self.tabs[self.tab] {
                 Tab::Pos => self.tab_pos(ui),
-                Tab::Wrap => self.tab_wrap(ui),
+                Tab::Wrap => self.tab_wrap(ui, wr),
                 Tab::Crop => self.tab_crop(ui, wr),
                 Tab::Image => self.tab_image(ui),
                 Tab::Color => self.tab_color(ui, wr),
@@ -651,7 +765,7 @@ impl Dialog for FramePropsDlg {
                     wd::borders_edit(ui, "w-fp-bd", &mut self.f.borders, false);
                 }
                 Tab::Fill => self.tab_fill(ui),
-                Tab::Cols => self.tab_cols(ui),
+                Tab::Cols => self.tab_cols(ui, wr),
                 Tab::Extra => self.tab_extra(ui),
                 Tab::Link => self.tab_link(ui),
             }
@@ -692,4 +806,13 @@ impl Dialog for FramePropsDlg {
             Done::Open => true,
         }
     }
+}
+
+/// Abstand eines Punkts von einer Strecke.
+fn seg_dist(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let l2 = dx * dx + dy * dy;
+    let t = if l2 > 1e-9 { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+    let (x, y) = (a.0 + t * dx - p.0, a.1 + t * dy - p.1);
+    (x * x + y * y).sqrt()
 }

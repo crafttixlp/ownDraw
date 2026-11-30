@@ -25,6 +25,10 @@ pub(super) struct CellL {
     pub bg: u32,
     /// Umrandung links, rechts, oben, unten.
     pub bd: [Border; 4],
+    /// Gedrehter Text (90 = von unten nach oben, 270 = von oben nach unten; 0 = waagerecht) und Ausdehnung des
+    /// gedrehten Inhalts quer zur Zeile (wird zur Breite in der Zelle).
+    pub rot: u16,
+    pub across: f32,
 }
 
 fn q(v: f32) -> i64 {
@@ -153,8 +157,30 @@ impl<'a> Pass<'a> {
                 };
                 let dark = if bg != 0 { is_dark(bg) } else { fl.dark };
                 let label = fl.page_label.clone();
-                let (sink, h) = self.layout_story(cell.story, iw, fl.root, fl.depth + 1, dark, fl.page_no, &label, None);
-                v.push(CellL { c, cs, rs, story: cell.story, sink, h, pad, valign: cell.p.valign, bg, bd: [cell.p.l, cell.p.r, cell.p.t, cell.p.b] });
+                let rot = if matches!(cell.p.rot, 90 | 270) { cell.p.rot } else { 0 };
+                self.rtl_env.push(cell.p.dir.rtl(fl.rtl));
+                let (sink, h, across) = if rot != 0 {
+                    // gedreht: Zeilenlänge = feste Zeilenhöhe oder natürliche Länge des Inhalts
+                    let fixed = match row.h {
+                        RowHeight::Fixed(m) | RowHeight::AtLeast(m) if fin(m, 0.0) > 1.0 => Some((fin(m, 0.0) - pad[2] - pad[3]).max(20.0)),
+                        _ => None,
+                    };
+                    let len = match fixed {
+                        Some(v) => v.min(20000.0),
+                        None => {
+                            let (sk, _) = self.layout_story(cell.story, 2000.0, fl.root, fl.depth + 1, dark, fl.page_no, &label, None);
+                            let nat = sk.lines().map(|l| l.segs.iter().map(|s| s.x + s.w).fold(0.0f32, f32::max)).fold(0.0f32, f32::max);
+                            (nat + 1.0).clamp(20.0, 700.0)
+                        }
+                    };
+                    let (sk, ch) = self.layout_story(cell.story, len, fl.root, fl.depth + 1, dark, fl.page_no, &label, None);
+                    (sk, len, ch)
+                } else {
+                    let (sk, h) = self.layout_story(cell.story, iw, fl.root, fl.depth + 1, dark, fl.page_no, &label, None);
+                    (sk, h, 0.0)
+                };
+                self.rtl_env.pop();
+                v.push(CellL { c, cs, rs, story: cell.story, sink, h, pad, valign: cell.p.valign, bg, bd: [cell.p.l, cell.p.r, cell.p.t, cell.p.b], rot, across });
             }
             out.push(v);
         }
@@ -274,7 +300,7 @@ impl<'a> Pass<'a> {
                         continue;
                     }
                     let row = &t.rows[r];
-                    if e == r + 1 && r >= hn && t.p.split && t.p.row_split && !row.no_split && !ctx.fixed[r] {
+                    if e == r + 1 && r >= hn && t.p.split && t.p.row_split && !row.no_split && !ctx.fixed[r] && cells[r].iter().all(|c| c.rot == 0) {
                         self.split_row(fl, &mut fr, &mut ctx, &mut cells, &rh, r);
                         fresh_t = false;
                         r = e;
@@ -360,6 +386,34 @@ impl<'a> Pass<'a> {
         }
         let avail = rect.h - cell.pad[2] - cell.pad[3];
         let h = cell.h;
+        if cell.rot != 0 {
+            // gedrehter Inhalt: ungedreht mittig um die Zellmitte legen und als Ganzes drehen
+            let (ix, iy) = (rect.x + cell.pad[0], rect.y + cell.pad[2]);
+            let (iw, ih) = ((rect.w - cell.pad[0] - cell.pad[1]).max(1.0), avail.max(1.0));
+            let (cx, cy) = (ix + iw / 2.0, iy + ih / 2.0);
+            let v0 = match cell.valign {
+                VAlign::Top => 0.0,
+                VAlign::Center => ((iw - cell.across) / 2.0).max(0.0),
+                VAlign::Bottom => (iw - cell.across).max(0.0),
+            };
+            sink.translate(cx - ih / 2.0, cy - iw / 2.0 + v0);
+            sink.regions.clear();
+            sink.grids.clear();
+            let deg = if cell.rot == 270 { 90.0 } else { -90.0 };
+            let clip = Rect::new(cx - ih / 2.0, cy - iw / 2.0, ih, iw);
+            for layer in [&mut sink.back, &mut sink.main, &mut sink.front] {
+                if layer.is_empty() {
+                    continue;
+                }
+                let inner = std::mem::take(layer);
+                layer.push(Item::RotStart { deg, cx, cy, story: cell.story });
+                layer.push(Item::ClipStart(clip));
+                layer.extend(inner);
+                layer.push(Item::ClipEnd);
+                layer.push(Item::RotEnd);
+            }
+            self.merge(fl, sink, None);
+        } else {
         let off = match cell.valign {
             VAlign::Top => 0.0,
             VAlign::Center => ((avail - h) / 2.0).max(0.0),
@@ -368,6 +422,7 @@ impl<'a> Pass<'a> {
         sink.translate(rect.x + cell.pad[0], rect.y + cell.pad[2] + off);
         let clip = fixed && h > avail + 0.5;
         self.merge(fl, sink, clip.then_some(rect));
+        }
         fl.sink.regions.push(Region { r: rect, story: cell.story, kind: RegionKind::Cell { story: ctx.s, b: ctx.b, r, c: cell.c }, depth: fl.depth + 1 });
         let xs = ctx.abs_xs();
         let [bl, br, bt, bb] = cell.bd;
@@ -478,6 +533,6 @@ impl CellL {
         CellL { sink: Sink::default(), ..self.clone_shallow() }
     }
     fn clone_shallow(&self) -> CellL {
-        CellL { c: self.c, cs: self.cs, rs: self.rs, story: self.story, sink: Sink::default(), h: self.h, pad: self.pad, valign: self.valign, bg: self.bg, bd: self.bd }
+        CellL { c: self.c, cs: self.cs, rs: self.rs, story: self.story, sink: Sink::default(), h: self.h, pad: self.pad, valign: self.valign, bg: self.bg, bd: self.bd, rot: self.rot, across: self.across }
     }
 }

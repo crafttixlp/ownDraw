@@ -408,6 +408,13 @@ pub enum Cmd {
     ViewBookmarks,
     AutoCaption,
     UserData,
+    FrameChain,
+    FrameUnchain,
+    FrameVertical,
+    WrapContour,
+    WrapOutside,
+    ParaLtr,
+    ParaRtl,
 }
 
 /// Art der Elemente für „Vorherige/Nächste …“ (Navigationsleiste).
@@ -1125,6 +1132,13 @@ pub const CMDS: &[Info] = &[
     c(Cmd::ViewBookmarks, "Textmarken", "Textmarken anzeigen", "", Icon::None, "", "lesezeichen fähnchen klammern"),
     c(Cmd::AutoCaption, "Automatische Beschriftung…", "Automatische Beschriftung", "", Icon::None, f::OFFICE_OBJECTS, "autobeschriftung bildunterschrift tabelle"),
     c(Cmd::UserData, "Benutzerdaten…", "Benutzerdaten", "", Icon::None, "", "absender name anschrift firma"),
+    c(Cmd::FrameChain, "Verketten", "Rahmen verketten", "", Icon::None, f::OFFICE_OBJECTS, "textrahmen verbinden weiterfließen überlauf"),
+    c(Cmd::FrameUnchain, "Verkettung lösen", "Rahmenverkettung lösen", "", Icon::None, f::OFFICE_OBJECTS, "textrahmen trennen"),
+    c(Cmd::FrameVertical, "Senkrechter Text", "Rahmentext senkrecht", "", Icon::None, f::OFFICE_OBJECTS, "textrichtung von oben nach unten vertikal"),
+    c(Cmd::WrapContour, "Kontur", "Umlauf Kontur", "", Icon::None, f::OFFICE_OBJECTS, "umriss umfließen form bild"),
+    c(Cmd::WrapOutside, "Nur außen", "Umlauf nur außen", "", Icon::None, f::OFFICE_OBJECTS, "kontur außen"),
+    c(Cmd::ParaLtr, "Von links nach rechts", "Textrichtung links nach rechts", "", Icon::None, "", "schreibrichtung ltr absatz"),
+    c(Cmd::ParaRtl, "Von rechts nach links", "Textrichtung rechts nach links", "", Icon::None, "", "schreibrichtung rtl hebräisch arabisch absatz"),
 ];
 
 /// Eintrag im Menübaum.
@@ -1524,6 +1538,8 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::AlignCenter),
             M::C(Cmd::AlignRight),
             M::C(Cmd::AlignJustify),
+            M::C(Cmd::ParaLtr),
+            M::C(Cmd::ParaRtl),
         ]),
         M::Sub("Listen", &[
             M::C(Cmd::Bullets),
@@ -1568,6 +1584,9 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::FrameProps),
             M::C(Cmd::EditObject),
             M::C(Cmd::FrameName),
+            M::C(Cmd::FrameChain),
+            M::C(Cmd::FrameUnchain),
+            M::C(Cmd::FrameVertical),
         ]),
         M::Sub("Verankerung", &[
             M::C(Cmd::AnchorTo(Anchor::Page)),
@@ -1583,6 +1602,8 @@ pub const MENUS: &[(&str, &[M])] = &[
             M::C(Cmd::WrapTo(Wrap::After)),
             M::C(Cmd::WrapTo(Wrap::Through)),
             M::C(Cmd::WrapBehind),
+            M::C(Cmd::WrapContour),
+            M::C(Cmd::WrapOutside),
         ]),
         M::Sub("Anordnen", &[
             M::C(Cmd::ZFront),

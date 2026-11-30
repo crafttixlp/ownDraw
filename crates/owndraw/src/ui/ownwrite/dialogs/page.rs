@@ -13,7 +13,7 @@ use owndraw_core::ownwrite::numbering::format_num;
 use owndraw_core::ownwrite::style::PageStyle;
 use owndraw_core::ownwrite::styleops::{self, StyleKind};
 use owndraw_core::ownwrite::{edit, templates};
-use owndraw_core::ownwrite::{Align as TAlign, Attr, Block, Break, BreakClear, Columns, GridMode, Doc, Field, GutterPos, HeaderFooter, Inline, NumKind, PageLayout, VAlign, PageProps, Para, ParaProps, Pos, Section, BODY, LINE_BREAK};
+use owndraw_core::ownwrite::{Align as TAlign, Attr, Block, Break, BreakClear, Columns, GridMode, Doc, Field, GutterPos, HeaderFooter, Inline, NumKind, PageLayout, VAlign, PageProps, Para, ParaProps, Pos, Section, BODY, LINE_BREAK, TextDir};
 use std::sync::Arc;
 
 /// Öffnet den Dialog zu `c`, wenn er in diese Gruppe gehört.
@@ -69,7 +69,7 @@ pub fn open(c: Cmd, w: &mut Writer, sh: &mut Shared) -> Option<Box<dyn Dialog>> 
             let footer = !(ps.p.header.on && !ps.p.footer.on);
             Some(Box::new(PageNumbersDialog { o: PnOpts { footer, align: TAlign::Center, kind: num_idx(&ps.p.num), x_of_y: false, skip_first: false, outer: false }, style: name }))
         }
-        Cmd::NoteSettings => Some(Box::new(NoteSettingsDialog { foot: w.d.set.footnotes.clone(), end: w.d.set.endnotes.clone(), orig: (w.d.set.footnotes.clone(), w.d.set.endnotes.clone()), tab: 0, paras: styleops::names(&w.d, StyleKind::Para), chars: styleops::names(&w.d, StyleKind::Char) })),
+        Cmd::NoteSettings => Some(Box::new(NoteSettingsDialog { foot: w.d.set.footnotes.clone(), end: w.d.set.endnotes.clone(), orig: (w.d.set.footnotes.clone(), w.d.set.endnotes.clone()), tab: 0, paras: styleops::names(&w.d, StyleKind::Para), chars: styleops::names(&w.d, StyleKind::Char), pages: styleops::names(&w.d, StyleKind::Page) })),
         Cmd::ZoomDialog => {
             let v = &w.view;
             let kind = match v.zoom_mode {
@@ -120,13 +120,6 @@ fn col_set(ui: &mut Ui, id: &str, v: &mut u32) -> bool {
         *v = x;
     }
     ch
-}
-
-/// Kennzeichnet ein Feld, das es im Modell noch nicht gibt: ausgegraut, mit Hinweis.
-fn missing(ui: &mut Ui, text: &str) {
-    ui.add_enabled_ui(false, |ui| {
-        widgets::hint(ui, text);
-    });
 }
 
 /// Zählweisen für Seiten und Noten.
@@ -362,6 +355,7 @@ fn card_page(ui: &mut Ui, p: &mut PageProps, paras: &[String]) {
     widgets::group(ui, "Layout", |ui| {
         widgets::row(ui, "Seitenlayout", |ui| widgets::combo(ui, "pg-layout", &mut p.layout, &[(PageLayout::Both, "Rechts und links"), (PageLayout::Mirrored, "Gespiegelt"), (PageLayout::OnlyRight, "Nur rechts"), (PageLayout::OnlyLeft, "Nur links")]));
         widgets::row(ui, "Seitennummern", |ui| num_combo(ui, "pg-num", &mut p.num));
+        widgets::row(ui, "Textrichtung", |ui| widgets::combo(ui, "pg-dir", &mut p.dir, &[(TextDir::Inherit, "Wie im Dokument (links nach rechts)"), (TextDir::Ltr, "Von links nach rechts"), (TextDir::Rtl, "Von rechts nach links")]));
         widgets::check(ui, &mut p.register, "Registerhaltigkeit");
         ui.add_enabled_ui(p.register, |ui| {
             widgets::row(ui, "Referenzvorlage", |ui| {
@@ -726,6 +720,7 @@ fn section_form(ui: &mut Ui, sec: &mut Section, tab: &mut usize, id: &str) -> Se
         0 => {
             widgets::group(ui, "Bereich", |ui| {
                 widgets::row(ui, "Name", |ui| widgets::text(ui, &mut sec.name, "z. B. Zusammenfassung"));
+                widgets::row(ui, "Textrichtung", |ui| widgets::combo(ui, &format!("{id}-dir"), &mut sec.dir, &[(TextDir::Inherit, "Wie die Seite"), (TextDir::Ltr, "Von links nach rechts"), (TextDir::Rtl, "Von rechts nach links")]));
             });
             widgets::group(ui, "Verknüpfung", |ui| {
                 widgets::row(ui, "Datei", |ui| widgets::text(ui, &mut sec.link, "keine – Inhalt steht im Dokument"));
@@ -1529,30 +1524,29 @@ pub struct NoteSettingsDialog {
     tab: usize,
     paras: Vec<String>,
     chars: Vec<String>,
+    pages: Vec<String>,
 }
 
 /// Eine Karte für Fuß- oder Endnoten.
-fn note_card(ui: &mut Ui, id: &str, n: &mut owndraw_core::ownwrite::NoteSettings, end: bool, paras: &[String], chars: &[String]) {
+#[allow(clippy::too_many_arguments)]
+fn note_card(ui: &mut Ui, id: &str, n: &mut owndraw_core::ownwrite::NoteSettings, end: bool, paras: &[String], chars: &[String], pages: &[String]) {
     widgets::group(ui, "Zählung", |ui| {
         widgets::row(ui, "Format", |ui| num_combo(ui, &format!("{id}-fmt"), &mut n.num));
         let mut s = n.start as i32;
         widgets::row(ui, "Beginnen bei", |ui| widgets::int(ui, &mut s, 1..=9999));
         n.start = s as u32;
+        // 0 = durchgehend, 1 = je Seite, 2 = je Kapitel
+        let mut how = if n.per_page { 1 } else if n.per_chapter { 2 } else { 0 };
         widgets::row(ui, "Zählen", |ui| {
             ui.vertical(|ui| {
-                widgets::radio(ui, &mut n.per_page, false, "Im ganzen Dokument durchgehend");
-                ui.add_enabled_ui(!end, |ui| widgets::radio(ui, &mut n.per_page, true, "Auf jeder Seite neu"));
-                ui.add_enabled_ui(false, |ui| {
-                    let mut v = false;
-                    widgets::radio(ui, &mut v, true, "In jedem Kapitel neu");
-                });
+                widgets::radio(ui, &mut how, 0, "Im ganzen Dokument durchgehend");
+                ui.add_enabled_ui(!end && !n.at_end, |ui| widgets::radio(ui, &mut how, 1, "Auf jeder Seite neu"));
+                widgets::radio(ui, &mut how, 2, "In jedem Kapitel neu");
             })
         });
-        if end {
-            widgets::hint(ui, "Endnoten werden immer durch das ganze Dokument gezählt.");
-        } else {
-            widgets::hint(ui, "Neu zählen je Kapitel gibt es noch nicht.");
-        }
+        n.per_page = how == 1 && !end && !n.at_end;
+        n.per_chapter = how == 2;
+        widgets::hint(ui, "Ein Kapitel beginnt mit jeder Überschrift der Gliederungsebene 1.");
         widgets::row(ui, "Text davor", |ui| widgets::text(ui, &mut n.prefix, "z. B. ["));
         widgets::row(ui, "Text dahinter", |ui| widgets::text(ui, &mut n.suffix, "z. B. ]"));
     });
@@ -1560,35 +1554,41 @@ fn note_card(ui: &mut Ui, id: &str, n: &mut owndraw_core::ownwrite::NoteSettings
         widgets::row(ui, "Absatz (Notentext)", |ui| widgets::combo_str(ui, &format!("{id}-para"), &mut n.para_style, paras, 220.0));
         widgets::row(ui, "Zeichen im Text", |ui| widgets::combo_str(ui, &format!("{id}-anchor"), &mut n.anchor_style, chars, 220.0));
         widgets::row(ui, "Zeichen in der Note", |ui| widgets::combo_str(ui, &format!("{id}-label"), &mut n.label_style, chars, 220.0));
-        ui.add_enabled_ui(false, |ui| {
-            let (mut a, mut b) = (String::new(), String::new());
-            widgets::row(ui, "Seitenvorlage", |ui| widgets::combo_str(ui, &format!("{id}-page"), &mut a, &[String::new()], 220.0));
-            widgets::row(ui, if end { "Textbereich" } else { "Fußnotenbereich" }, |ui| widgets::combo_str(ui, &format!("{id}-area"), &mut b, &[String::new()], 220.0));
-        });
-        missing(ui, "Eigene Seiten- und Bereichsvorlagen für Noten gibt es noch nicht.");
+        let mut list = vec![String::new()];
+        list.extend(pages.iter().cloned());
+        widgets::row(ui, "Seitenvorlage", |ui| widgets::combo_str(ui, &format!("{id}-page"), &mut n.page_style, &list, 220.0));
+        widgets::hint(ui, "Seitenvorlage der Seiten mit den Noten am Dokumentende; leer = Vorlage „Endnote“, falls vorhanden.");
     });
     widgets::group(ui, "Position", |ui| {
-        widgets::hint(ui, if end { "Die Endnoten stehen am Ende des Dokuments." } else { "Die Fußnoten stehen am Ende der Seite (Größe und Trennlinie: Seitenvorlage, Karte „Fußnote“)." });
-        if !end {
-            ui.add_enabled_ui(false, |ui| {
-                let (mut on, mut t) = (false, String::new());
-                widgets::check(ui, &mut on, "Fortsetzungshinweis anzeigen");
-                widgets::row(ui, "Hinweis", |ui| widgets::text(ui, &mut t, "Fortsetzung auf der nächsten Seite"));
+        if end {
+            widgets::hint(ui, "Die Endnoten stehen am Ende des Dokuments.");
+        } else {
+            widgets::row(ui, "Position", |ui| widgets::seg(ui, &mut n.at_end, &[(false, "Seitenende"), (true, "Dokumentende")]));
+            if n.at_end {
+                n.per_page = false;
+            }
+            widgets::hint(ui, "Am Seitenende: Größe und Trennlinie stellt die Seitenvorlage ein (Karte „Fußnote“).");
+            ui.add_enabled_ui(!n.at_end, |ui| {
+                widgets::check(ui, &mut n.cont_on, "Fortsetzungshinweis anzeigen");
+                ui.add_enabled_ui(n.cont_on, |ui| {
+                    widgets::row(ui, "Am Seitenende", |ui| widgets::text(ui, &mut n.cont_end, "Fortsetzung auf der nächsten Seite"));
+                    widgets::row(ui, "Auf der Folgeseite", |ui| widgets::text(ui, &mut n.cont_start, "Fortsetzung von der vorigen Seite"));
+                });
+                widgets::hint(ui, "Passt eine lange Fußnote nicht mehr auf die Seite, wird sie auf der nächsten Seite fortgesetzt; der Hinweis steht dann am Ende bzw. Anfang des geteilten Teils.");
             });
-            missing(ui, "Fortsetzungshinweise gibt es noch nicht.");
         }
     });
 }
 
 impl Dialog for NoteSettingsDialog {
     fn show(&mut self, ctx: &egui::Context, w: &mut Writer, sh: &mut Shared) -> bool {
-        let Self { foot, end, orig, tab, paras, chars } = self;
+        let Self { foot, end, orig, tab, paras, chars, pages } = self;
         let res = widgets::Dlg::new("w-notes", "Fuß-/Endnoten-Einstellungen").width(dlg_w(ctx, 560.0)).extra(&["Zurücksetzen"]).show(ctx, |ui| {
             widgets::tabs(ui, tab, &["Fußnoten", "Endnoten"]);
             if *tab == 0 {
-                note_card(ui, "fn", foot, false, paras, chars);
+                note_card(ui, "fn", foot, false, paras, chars, pages);
             } else {
-                note_card(ui, "en", end, true, paras, chars);
+                note_card(ui, "en", end, true, paras, chars, pages);
             }
         });
         match res {

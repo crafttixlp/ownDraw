@@ -13,7 +13,7 @@ use owndraw_core::ownwrite::style::{LIST_BULLET, LIST_NUMBER};
 use owndraw_core::ownwrite::table::{self, BorderSet, CellPos};
 use owndraw_core::ownwrite::track::{self, Which};
 use owndraw_core::ownwrite::{index, lists, nav, styleops};
-use owndraw_core::ownwrite::{Align, Anchor, Border, BorderStyle, Break, Caps, CharProps, Control, ControlKind, Field, FrameKind, HAlign, Info, Inline, LineKind, LineSpacing, Owner, ParaProps, Pos, Strike, VAlign, VPos, Wrap, LINE_BREAK};
+use owndraw_core::ownwrite::{Align, Anchor, Border, BorderStyle, Break, Caps, CharProps, Control, ControlKind, Field, FrameKind, HAlign, Info, Inline, LineKind, LineSpacing, Owner, ParaProps, Pos, Strike, TextDir, VAlign, VPos, Wrap, LINE_BREAK};
 
 /// Einzugsschritt (1,25 cm) und Abstandsschritt (0,1 cm) in pt.
 const INDENT: f32 = 35.43;
@@ -245,6 +245,11 @@ pub fn enabled(w: &Writer, c: Cmd) -> bool {
         ImageProps | Crop | OriginalSize | ReplaceImage | SaveImage => w.sel_image().is_some(),
         FrameProps | FrameName | AnchorTo(_) | WrapTo(_) | WrapBehind | ZFront | ZForward | ZBackward | ZBack | RotateLeft | RotateRight | FlipH | FlipV | ObjAlign(_) | EditObject => frm(),
         Caption => frm() || tbl(),
+        FrameChain => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| matches!(f.kind, FrameKind::Text { .. }) && f.next == 0),
+        FrameUnchain => w.sel_frame().is_some_and(|id| w.d.frames.get(&id).is_some_and(|f| f.next != 0) || frames::chain_prev(&w.d, id).is_some()),
+        FrameVertical => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| matches!(f.kind, FrameKind::Text { .. })),
+        WrapContour => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.anchor != Anchor::AsChar && !matches!(f.wrap, Wrap::None | Wrap::Through)),
+        WrapOutside => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.contour),
         EditLink | RemoveLink => edit::link_at(&w.d, w.cur).is_some(),
         EditField => matches!(w.inline_near(), Some((_, Inline::Field(_)))),
         EditCite => matches!(w.inline_near(), Some((_, Inline::Field(Field::Cite { .. })))),
@@ -364,6 +369,12 @@ pub fn checked(w: &Writer, c: Cmd) -> bool {
         ImageFilterToggle(x) => w.sel_image().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| matches!(&f.kind, FrameKind::Image(im) if im.fx.filters.contains(&x))),
         WrapTo(x) => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.wrap == x && !f.behind),
         WrapBehind => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.behind),
+        FrameChain => w.chain_from.is_some(),
+        FrameVertical => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.vertical),
+        WrapContour => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.contour),
+        WrapOutside => w.sel_frame().and_then(|id| w.d.frames.get(&id)).is_some_and(|f| f.contour && f.contour_outside),
+        ParaLtr => w.fmt().pa.dir == Some(TextDir::Ltr),
+        ParaRtl => w.fmt().pa.dir == Some(TextDir::Rtl),
         RepeatHeader => w.table_ctx().and_then(|t| w.d.table(t.0, t.1)).is_some_and(|t| t.p.header_rows > 0),
         RowSplit => w.table_ctx().and_then(|t| w.d.table(t.0, t.1)).is_some_and(|t| t.p.row_split),
         CellVAlign(n) => w.table_ctx().and_then(|t| w.d.table(t.0, t.1).and_then(|tb| tb.cell(t.2, t.3))).is_some_and(|cl| cl.p.valign == valign(n)),
@@ -1382,6 +1393,26 @@ fn direct(w: &mut Writer, c: Cmd, sh: &mut Shared, ctx: &egui::Context) -> bool 
             sh.toast("Aktualisiert");
             return true;
         }
+        FrameChain => {
+            if w.chain_from.take().is_none() {
+                if let Some(id) = w.sel_frame() {
+                    w.chain_from = Some(id);
+                    sh.toast("Jetzt den leeren Textrahmen anklicken, in den der Text weiterfließen soll.");
+                }
+            }
+        }
+        FrameUnchain => {
+            let Some(id) = w.sel_frame() else { return true };
+            let a = if w.d.frames.get(&id).is_some_and(|f| f.next != 0) { Some(id) } else { frames::chain_prev(&w.d, id) };
+            if let Some(a) = a {
+                w.apply(now, |d| frames::unchain(d, a));
+            }
+        }
+        FrameVertical => w.edit_frame(now, |f| f.vertical = !f.vertical),
+        WrapContour => w.edit_frame(now, |f| f.contour = !f.contour),
+        WrapOutside => w.edit_frame(now, |f| f.contour_outside = !f.contour_outside),
+        ParaLtr => w.set_para(&ParaProps { dir: Some(TextDir::Ltr), ..ParaProps::default() }, now),
+        ParaRtl => w.set_para(&ParaProps { dir: Some(TextDir::Rtl), ..ParaProps::default() }, now),
         _ => return false,
     }
     let _ = (ctx, Break::None);

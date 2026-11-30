@@ -1265,6 +1265,22 @@ pub struct Frame {
     pub arrow_start: Arrow,
     #[serde(skip_serializing_if = "Arrow::is_none")]
     pub arrow_end: Arrow,
+    /// Verkettung: Textrahmen, in den der überlaufende Text weiterläuft (0 = keiner). Der Text der ganzen Kette
+    /// steht in der Story des ersten Rahmens ([`super::frames::chain_head`]).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub next: u32,
+    /// Senkrechter Text (von oben nach unten, Zeilen von rechts nach links) im Textrahmen.
+    #[serde(skip_serializing_if = "is_false")]
+    pub vertical: bool,
+    /// Umlauf an der Kontur (Bild-Alpha, Formumriss oder eigenes Polygon) statt am Rechteck.
+    #[serde(skip_serializing_if = "is_false")]
+    pub contour: bool,
+    /// Kontur „nur außen“: Text läuft nicht in Buchten und Löcher der Kontur.
+    #[serde(skip_serializing_if = "is_false")]
+    pub contour_outside: bool,
+    /// Eigene Kontur als Polygon (x, y abwechselnd, relativ zur Rahmengröße 0..1); leer = automatisch.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub contour_pts: Vec<f32>,
 }
 
 /// Linienart einer Form.
@@ -1349,6 +1365,11 @@ impl Default for Frame {
             line: StrokeStyle::Solid,
             arrow_start: Arrow::None,
             arrow_end: Arrow::None,
+            next: 0,
+            vertical: false,
+            contour: false,
+            contour_outside: false,
+            contour_pts: Vec::new(),
         }
     }
 }
@@ -1481,6 +1502,13 @@ pub struct Section {
     pub foot_end: bool,
     #[serde(skip_serializing_if = "is_false")]
     pub end_end: bool,
+    /// Textrichtung im Bereich (Vorgabe für Absätze mit „aus der Umgebung“).
+    #[serde(default, skip_serializing_if = "is_inherit")]
+    pub dir: TextDir,
+}
+
+fn is_inherit(d: &TextDir) -> bool {
+    *d == TextDir::Inherit
 }
 
 /// Antwort auf einen Kommentar.
@@ -1654,6 +1682,23 @@ pub struct NoteSettings {
     pub para_style: String,
     pub anchor_style: String,
     pub label_style: String,
+    /// Fußnoten: in jedem Kapitel (Überschrift der Ebene 1) neu zählen.
+    #[serde(default)]
+    pub per_chapter: bool,
+    /// Fußnoten: am Dokumentende sammeln (wie Endnoten) statt am Seitenende.
+    #[serde(default)]
+    pub at_end: bool,
+    /// Fortsetzungshinweise bei Fußnoten, die auf der nächsten Seite weitergehen: an, Hinweis am Ende der Seite,
+    /// Hinweis am Anfang der Folgeseite.
+    #[serde(default)]
+    pub cont_on: bool,
+    #[serde(default)]
+    pub cont_end: String,
+    #[serde(default)]
+    pub cont_start: String,
+    /// Seitenvorlage der Seiten mit gesammelten Noten am Dokumentende (leer = „Endnote“, falls vorhanden).
+    #[serde(default)]
+    pub page_style: String,
 }
 
 /// Dokumentweite Einstellungen.
@@ -1741,8 +1786,8 @@ impl Default for Settings {
             num_recognize: false,
             form: FormSettings::default(),
             watermark: Watermark::default(),
-            footnotes: NoteSettings { num: NumKind::Arabic, start: 1, per_page: false, prefix: String::new(), suffix: String::new(), para_style: "Fußnote".into(), anchor_style: "Fußnotenanker".into(), label_style: "Fußnotenzeichen".into() },
-            endnotes: NoteSettings { num: NumKind::RomanLower, start: 1, per_page: false, prefix: String::new(), suffix: String::new(), para_style: "Endnote".into(), anchor_style: "Endnotenanker".into(), label_style: "Endnotenzeichen".into() },
+            footnotes: NoteSettings { num: NumKind::Arabic, start: 1, per_page: false, prefix: String::new(), suffix: String::new(), para_style: "Fußnote".into(), anchor_style: "Fußnotenanker".into(), label_style: "Fußnotenzeichen".into(), per_chapter: false, at_end: false, cont_on: false, cont_end: "Fortsetzung auf der nächsten Seite".into(), cont_start: "Fortsetzung von der vorigen Seite".into(), page_style: String::new() },
+            endnotes: NoteSettings { num: NumKind::RomanLower, start: 1, per_page: false, prefix: String::new(), suffix: String::new(), para_style: "Endnote".into(), anchor_style: "Endnotenanker".into(), label_style: "Endnotenzeichen".into(), per_chapter: false, at_end: false, cont_on: false, cont_end: "Fortsetzung auf der nächsten Seite".into(), cont_start: "Fortsetzung von der vorigen Seite".into(), page_style: String::new() },
             tab: 35.4,
             line_numbers: false,
             line_numbers_every: 5,

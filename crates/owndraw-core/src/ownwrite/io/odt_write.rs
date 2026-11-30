@@ -73,6 +73,8 @@ struct W<'a> {
     vars: BTreeSet<String>,
     users: BTreeSet<String>,
     names: HashSet<String>,
+    /// Vergebene Rahmennamen (für Verweise wie `draw:chain-next-name`).
+    fnames: HashMap<u32, String>,
     cur_pid: u32,
     list_seen: HashSet<String>,
     depth: usize,
@@ -109,6 +111,7 @@ fn build(doc: &Doc, imgs: &Images) -> Parts {
         vars: BTreeSet::new(),
         users: BTreeSet::new(),
         names: HashSet::new(),
+        fnames: HashMap::new(),
         cur_pid: 0,
         list_seen: HashSet::new(),
         depth: 0,
@@ -221,6 +224,17 @@ impl<'a> W<'a> {
         }
     }
 
+    /// Name eines Rahmens, einmal vergeben und danach gleich.
+    fn frame_name(&mut self, id: u32) -> String {
+        if let Some(n) = self.fnames.get(&id) {
+            return n.clone();
+        }
+        let base = self.doc.frames.get(&id).map(|f| f.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Frame{id}"));
+        let n = self.unique(&base, id);
+        self.fnames.insert(id, n.clone());
+        n
+    }
+
     fn unique(&mut self, base: &str, id: u32) -> String {
         if self.names.insert(base.to_string()) {
             return base.to_string();
@@ -328,6 +342,11 @@ impl<'a> W<'a> {
         }
         if s.indent_r != 0.0 {
             props.push_str(&a("fo:margin-right", &cm(s.indent_r)));
+        }
+        match s.dir {
+            TextDir::Rtl => props.push_str(&a("style:writing-mode", "rl-tb")),
+            TextDir::Ltr => props.push_str(&a("style:writing-mode", "lr-tb")),
+            TextDir::Inherit => {}
         }
         let cols = columns_xml(&s.cols);
         let sty = self.auto.get("Sect", "section", "", "", &format!("<style:section-properties{props} text:dont-balance-text-columns=\"false\">{cols}</style:section-properties>"));
@@ -988,6 +1007,13 @@ impl<'a> W<'a> {
         if f.wrap == Wrap::Through {
             o.push_str(&a("style:run-through", if f.behind { "background" } else { "foreground" }));
         }
+        if f.contour && !matches!(f.wrap, Wrap::None | Wrap::Through) {
+            o.push_str(&a("style:wrap-contour", "true"));
+            o.push_str(&a("style:wrap-contour-mode", if f.contour_outside { "outside" } else { "full" }));
+        }
+        if f.vertical && matches!(f.kind, FrameKind::Text { .. }) {
+            o.push_str(&a("style:writing-mode", "tb-rl"));
+        }
         o.push_str(&a(
             "style:horizontal-pos",
             match f.halign {
@@ -1098,7 +1124,7 @@ impl<'a> W<'a> {
     }
 
     fn frame_inner(&mut self, id: u32, f: &Frame) -> String {
-        let name = self.unique(&if f.name.is_empty() { format!("Frame{id}") } else { f.name.clone() }, id);
+        let name = self.frame_name(id);
         let anchor = match f.anchor {
             Anchor::AsChar => "as-char",
             Anchor::Para => "paragraph",
@@ -1125,7 +1151,9 @@ impl<'a> W<'a> {
             },
             FrameKind::Text { story, cols } => {
                 let body = self.story_xml(*story, "Rahmeninhalt");
-                inner = format!("<draw:text-box>{body}</draw:text-box>");
+                // verkettet: der Text steht im ersten Rahmen, die Folgerahmen sind leer
+                let chain = if f.next != 0 && self.doc.frames.contains_key(&f.next) { a("draw:chain-next-name", &self.frame_name(f.next)) } else { String::new() };
+                inner = format!("<draw:text-box{chain}>{body}</draw:text-box>");
                 let _ = cols;
                 text_box = true;
             }
@@ -1245,9 +1273,13 @@ impl<'a> W<'a> {
             (FrameKind::Shape { shape: sk, .. }, Some(_)) => {
                 let tag = if *sk == ShapeKind::Line { "draw:line" } else { "draw:custom-shape" };
                 let js = serde_json::to_value(sk).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
-                format!("<{tag}{at} od:shape=\"{js}\">{title}{desc}{inner}</{tag}>")
+                let poly = contour_polygon_xml(f);
+                format!("<{tag}{at} od:shape=\"{js}\">{title}{desc}{inner}{poly}</{tag}>")
             }
-            _ => format!("<draw:frame{at}>{inner}{title}{desc}</draw:frame>"),
+            _ => {
+                let poly = contour_polygon_xml(f);
+                format!("<draw:frame{at}>{inner}{title}{desc}{poly}</draw:frame>")
+            }
         }
     }
 
@@ -1364,6 +1396,11 @@ impl<'a> W<'a> {
                 if c.p.rot == 90 || c.p.rot == 270 {
                     cp.push_str(&a("style:rotation-angle", &c.p.rot.to_string()));
                     cp.push_str(&a("style:rotation-align", "none"));
+                }
+                match c.p.dir {
+                    TextDir::Rtl => cp.push_str(&a("style:writing-mode", "rl-tb")),
+                    TextDir::Ltr => cp.push_str(&a("style:writing-mode", "lr-tb")),
+                    TextDir::Inherit => {}
                 }
                 let cs = self.auto.get("TCell", "table-cell", "", "", &format!("<style:table-cell-properties{cp}/>"));
                 let mut cat = format!(" table:style-name=\"{cs}\"");
@@ -1495,8 +1532,14 @@ impl<'a> W<'a> {
         }
         for (class, n, foot) in [("footnote", &doc.set.footnotes, true), ("endnote", &doc.set.endnotes, false)] {
             let mut x = format!("<text:notes-configuration text:note-class=\"{class}\" style:num-format=\"{}\" text:start-value=\"{}\"", num_format(&n.num).max("1"), n.start.saturating_sub(1));
+            let at_num = if n.per_page && foot && !n.at_end { "page" } else if n.per_chapter { "chapter" } else { "document" };
             if foot {
-                x.push_str(&format!(" text:footnotes-position=\"page\" text:start-numbering-at=\"{}\"", if n.per_page { "page" } else { "document" }));
+                x.push_str(&format!(" text:footnotes-position=\"{}\" text:start-numbering-at=\"{at_num}\"", if n.at_end { "document" } else { "page" }));
+            } else if n.per_chapter {
+                x.push_str(" text:start-numbering-at=\"chapter\"");
+            }
+            if !n.page_style.is_empty() {
+                x.push_str(&a("text:master-page-name", &odf_name(Fam::Page, &n.page_style)));
             }
             if !n.prefix.is_empty() {
                 x.push_str(&a("style:num-prefix", &n.prefix));
@@ -1513,7 +1556,11 @@ impl<'a> W<'a> {
             if !n.label_style.is_empty() {
                 x.push_str(&a("text:citation-style-name", &cname(&n.label_style)));
             }
-            x.push_str("/>");
+            if foot && n.cont_on {
+                x.push_str(&format!("><text:note-continuation-notice-forward>{}</text:note-continuation-notice-forward><text:note-continuation-notice-backward>{}</text:note-continuation-notice-backward></text:notes-configuration>", esc(&n.cont_end), esc(&n.cont_start)));
+            } else {
+                x.push_str("/>");
+            }
             st.push_str(&x);
         }
         {
@@ -1730,4 +1777,16 @@ fn value_attrs(v: f64, f: &crate::ownwrite::numfmt::NumFmt) -> String {
         NumCat::Wahrheitswert => format!(" office:value-type=\"boolean\" office:boolean-value=\"{}\"", v != 0.0),
         _ => format!(" office:value-type=\"float\" office:value=\"{v}\""),
     }
+}
+
+/// Eigene Kontur als `draw:contour-polygon` (Anteile × 10000 im viewBox); leer ohne eigene Punkte.
+fn contour_polygon_xml(f: &Frame) -> String {
+    if !f.contour || f.contour_pts.len() < 6 {
+        return String::new();
+    }
+    let pts: Vec<String> = f.contour_pts.chunks_exact(2).filter(|p| p[0].is_finite() && p[1].is_finite()).map(|p| format!("{},{}", (p[0].clamp(-1.0, 2.0) * 10000.0).round() as i32, (p[1].clamp(-1.0, 2.0) * 10000.0).round() as i32)).collect();
+    if pts.len() < 3 {
+        return String::new();
+    }
+    format!("<draw:contour-polygon svg:width=\"{}\" svg:height=\"{}\" svg:viewBox=\"0 0 10000 10000\" draw:points=\"{}\" draw:recreate-on-edit=\"false\"/>", cm(f.w), cm(f.h), pts.join(" "))
 }

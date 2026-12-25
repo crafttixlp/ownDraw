@@ -1,6 +1,7 @@
 //! Popover „Weitere Werkzeuge“ (Knopf + am Ende der Werkzeugleiste): zeigt ausgeschaltete Werkzeuge mit
 //! Beschreibung; Antippen schaltet ein Werkzeug ein und wählt es. Neue Werkzeuge sind anfangs aus – hier
-//! werden sie gefunden. Ein Punkt am Knopf markiert ungesehene neue Werkzeuge (Einstellung `tools_seen`).
+//! werden sie gefunden. Eingeschaltete Werkzeuge, die nicht in die Leiste passen (Handy), stehen oben in der Liste.
+//! Ein Punkt am Knopf markiert ungesehene neue Werkzeuge (Einstellung `tools_seen`).
 
 use super::{tools, Editor, Lay, Tool, M};
 use crate::app::{Req, Shared};
@@ -55,9 +56,11 @@ pub(super) fn show(ed: &mut Editor, ctx: &egui::Context, sh: &mut Shared, lay: &
                     }
                 });
             });
-            ui.add(egui::Label::new(style::hint("Neue Werkzeuge sind anfangs ausgeblendet, damit die Leiste übersichtlich bleibt. Tippe auf ein Werkzeug, um es zur Leiste hinzuzufügen.")).wrap());
+            if !hidden(&sh.settings).is_empty() {
+                ui.add(egui::Label::new(style::hint("Neue Werkzeuge sind anfangs ausgeblendet, damit die Leiste übersichtlich bleibt. Tippe auf „+“, um eines zur Leiste hinzuzufügen.")).wrap());
+            }
             ui.add_space(sp::S);
-            egui::ScrollArea::vertical().max_height(list_h).auto_shrink([false, true]).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(list_h).min_scrolled_height(list_h).auto_shrink([false, true]).show(ui, |ui| {
                 list(ui, ed, sh);
             });
             ui.add_space(sp::S);
@@ -82,13 +85,21 @@ pub(super) fn show(ed: &mut Editor, ctx: &egui::Context, sh: &mut Shared, lay: &
 fn list(ui: &mut egui::Ui, ed: &mut Editor, sh: &mut Shared) {
     let p = style::pal();
     let items = hidden(&sh.settings);
-    if items.is_empty() {
+    let over = ed.st.overflow.clone();
+    if items.is_empty() && over.is_empty() {
         ui.label(style::hint("Alle Werkzeuge sind bereits in der Leiste."));
         return;
     }
     let w = ui.available_width();
-    let mut pick: Option<Tool> = None;
-    for d in items {
+    let mut pick: Option<(Tool, bool)> = None;
+    let both = !over.is_empty() && !items.is_empty();
+    // zuerst eingeschaltete Werkzeuge ohne Platz in der Leiste (nur wählen), dann die ausgeschalteten (hinzufügen)
+    for (i, (d, add)) in over.iter().map(|t| (tools::of(*t), false)).chain(items.into_iter().map(|d| (d, true))).enumerate() {
+        if both && i == 0 {
+            style::caption(ui, "Kein Platz in der Leiste");
+        } else if both && i == over.len() {
+            style::caption(ui, "Ausgeblendet");
+        }
         let desc_g = ui.painter().layout(d.desc.to_string(), egui::FontId::proportional(fs::SMALL), c(p.dim), w - 96.0);
         let hgt = (desc_g.size().y + 34.0).max(52.0);
         let (r, resp) = ui.allocate_exact_size(Vec2::new(w, hgt), Sense::click());
@@ -103,7 +114,7 @@ fn list(ui: &mut egui::Ui, ed: &mut Editor, sh: &mut Shared) {
         let nw = name_g.size().x;
         ui.painter().galley(egui::pos2(x, r.top() + 8.0), name_g, c(p.text));
         let mut bx = x + nw + 8.0;
-        if d.new {
+        if d.new && add {
             let g = ui.painter().layout_no_wrap("Neu".into(), egui::FontId::proportional(fs::CAPTION), c(p.accent));
             let br = egui::Rect::from_min_size(egui::pos2(bx, r.top() + 9.0), g.size() + Vec2::new(12.0, 4.0));
             ui.painter().rect_filled(br, egui::CornerRadius::same(255), c(p.accent_soft));
@@ -115,19 +126,26 @@ fn list(ui: &mut egui::Ui, ed: &mut Editor, sh: &mut Shared) {
             ui.painter().text(egui::pos2(bx, r.top() + 18.0), Align2::LEFT_CENTER, k, egui::FontId::monospace(11.5), c(p.dim));
         }
         ui.painter().galley(egui::pos2(x, r.top() + 28.0), desc_g, c(p.dim));
-        // „+“ rechts
+        // „+“ rechts (nur zum Hinzufügen)
         let pr = egui::Rect::from_center_size(egui::pos2(r.right() - 22.0, r.top() + 24.0), Vec2::splat(30.0));
-        ui.painter().circle_filled(pr.center(), 15.0, c(if resp.hovered() { p.accent } else { p.accent_soft }));
-        sh.icons.paint(ui, pr, owndraw_core::icons::PLUS, if resp.hovered() { p.on_accent } else { p.accent }, false, 16.0);
-        if resp.on_hover_text(format!("„{}“ zur Leiste hinzufügen", d.name)).clicked() {
-            pick = Some(d.tool);
-            tools::set_enabled(&mut sh.settings, d.id, true);
+        if add {
+            ui.painter().circle_filled(pr.center(), 15.0, c(if resp.hovered() { p.accent } else { p.accent_soft }));
+            sh.icons.paint(ui, pr, owndraw_core::icons::PLUS, if resp.hovered() { p.on_accent } else { p.accent }, false, 16.0);
+        }
+        let tip = if add { format!("„{}“ zur Leiste hinzufügen", d.name) } else { format!("„{}“ wählen", d.name) };
+        if resp.on_hover_text(tip).clicked() {
+            pick = Some((d.tool, add));
+            if add {
+                tools::set_enabled(&mut sh.settings, d.id, true);
+            }
         }
     }
-    if let Some(t) = pick {
-        sh.toast(&format!("„{}“ ist jetzt in der Werkzeugleiste", t.label()));
+    if let Some((t, added)) = pick {
+        if added {
+            sh.toast(&format!("„{}“ ist jetzt in der Werkzeugleiste", t.label()));
+        }
         ed.select_tool(sh, t);
-        if hidden(&sh.settings).is_empty() {
+        if !added || hidden(&sh.settings).is_empty() {
             ed.st.more_open = false;
         }
     }

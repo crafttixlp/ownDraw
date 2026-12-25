@@ -36,7 +36,7 @@
         {
           "id": "start-speichern",
           "title": "Speichern",
-          "text": "OwnDraw speichert automatisch, du musst nichts tun. Mit Strg+S speicherst du sofort. In der Web-App ohne Server-Board lädt Strg+S das Board als .owndraw-Datei herunter.",
+          "text": "OwnDraw speichert automatisch, du musst nichts tun. Mit Strg+S speicherst du sofort. In der Web-App ohne Server-Board lädt Strg+S das Board als .owndraw-Datei herunter. Boards ohne Konto liegen dort nur in diesem Browser, bis du sie im Kartenmenü mit „Löschen …“ entfernst.",
           "action": [
             "save"
           ],
@@ -884,7 +884,7 @@
         {
           "id": "weitere-werkzeuge",
           "title": "Weitere Werkzeuge mit „+“ hinzufügen",
-          "text": "Am Ende der Werkzeugleiste sitzt der Knopf „+“, solange Werkzeuge ausgeschaltet sind. Er öffnet die Liste „Weitere Werkzeuge“ mit Beschreibung und Tastenkürzel. Ein Tipp auf ein Werkzeug fügt es zur Leiste hinzu und wählt es gleich aus.",
+          "text": "Am Ende der Werkzeugleiste sitzt der Knopf „+“, solange Werkzeuge ausgeschaltet sind oder nicht in die Leiste passen. Er öffnet die Liste „Weitere Werkzeuge“ mit Beschreibung und Tastenkürzel. Ein Tipp auf ein Werkzeug fügt es zur Leiste hinzu und wählt es gleich aus. Passen auf dem Handy nicht alle eingeschalteten Werkzeuge nebeneinander, stehen die übrigen oben in dieser Liste.",
           "how": [
             "Ein Punkt am „+“ zeigt neue Werkzeuge, die du noch nicht angesehen hast.",
             "„Leiste anordnen …“ ändert die Reihenfolge, „Einstellungen …“ öffnet die Werkzeug-Seite.",

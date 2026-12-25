@@ -8,8 +8,14 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-/// Höchstzahl gemerkter Einträge.
+/// Höchstzahl gemerkter Einträge. Gilt nicht für Boards, die nur im Browser-Speicher liegen ([`only_in_browser`]):
+/// Dort ist die Liste der einzige Weg zum Board.
 pub const MAX_RECENT: usize = 40;
+
+/// Liegt das Board nur im Browser-Speicher (`mem:…`)? Aus der Liste entfernt wäre es nicht mehr erreichbar.
+pub fn only_in_browser(f: &FileRef) -> bool {
+    matches!(f, FileRef::Uri(u) if u.starts_with("mem:"))
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecentEntry {
@@ -64,8 +70,31 @@ impl Recent {
     pub fn add(&mut self, e: RecentEntry) {
         self.items.retain(|x| x.file != e.file);
         self.items.insert(0, e);
-        self.items.truncate(MAX_RECENT);
+        let mut n = 0;
+        self.items.retain(|x| {
+            n += usize::from(!only_in_browser(&x.file));
+            only_in_browser(&x.file) || n <= MAX_RECENT
+        });
         self.save();
+    }
+
+    /// Nimmt gespeicherte Boards auf, die in der Liste fehlen (z. B. nach einer beschädigten Liste oder wenn ein
+    /// zweiter Browser-Tab sie überschrieben hat), und ordnet nach Datum.
+    pub fn recover(&mut self, found: Vec<RecentEntry>) {
+        let before = self.items.len();
+        for e in found {
+            if !self.contains(&e.file) {
+                self.items.push(e);
+            }
+        }
+        if self.items.len() != before {
+            self.items.sort_by_key(|e| std::cmp::Reverse(e.modified_ms));
+            self.save();
+        }
+    }
+
+    pub fn contains(&self, f: &FileRef) -> bool {
+        self.items.iter().any(|x| &x.file == f)
     }
 
     pub fn remove(&mut self, f: &FileRef) {
@@ -109,6 +138,28 @@ mod tests {
         let mut r2 = r2;
         r2.remove(&a);
         assert_eq!(Recent::load(&dir).list().len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn browser_boards_fallen_nie_heraus() {
+        let dir = std::env::temp_dir().join(format!("owndraw-rc3-{}", owndraw_core::store::random_hex(6)));
+        let e = |k: String, ms: i64| RecentEntry { file: FileRef::Uri(k), name: "x".into(), modified_ms: ms, pages: false, text: false };
+        let mut r = Recent::load(&dir);
+        for i in 0..(MAX_RECENT + 5) as i64 {
+            r.add(e(format!("mem:{i}.owndraw"), i));
+            r.add(e(format!("content://x/{i}"), i));
+        }
+        let r = Recent::load(&dir);
+        assert_eq!(r.list().iter().filter(|x| only_in_browser(&x.file)).count(), MAX_RECENT + 5);
+        assert_eq!(r.list().len(), 2 * MAX_RECENT + 5);
+        // fehlende Boards kommen zurück, vorhandene nicht doppelt
+        std::fs::write(dir.join("recent.json"), b"{kaputt").unwrap();
+        let mut r = Recent::load(&dir);
+        r.recover(vec![e("mem:a".into(), 1), e("mem:b".into(), 2)]);
+        r.recover(vec![e("mem:a".into(), 1)]);
+        let names: Vec<String> = Recent::load(&dir).list().iter().map(|x| x.file.to_key()).collect();
+        assert_eq!(names, ["uri:mem:b", "uri:mem:a"]);
         let _ = std::fs::remove_dir_all(dir);
     }
 

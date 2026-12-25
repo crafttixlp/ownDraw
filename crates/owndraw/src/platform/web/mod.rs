@@ -19,7 +19,7 @@ pub mod soft;
 
 use super::{ClipData, Drop, FileKind, FileRef, Platform, PlatformEvent, Tag};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -283,7 +283,7 @@ pub struct Store {
 
 impl Store {
     /// Öffnet IndexedDB und lädt alle Boards. Ohne IndexedDB (z. B. privates Fenster): nur im Speicher.
-    /// Boards, die nicht mehr in der Zuletzt-Liste stehen, werden entfernt (sie wären nicht mehr erreichbar).
+    /// Hier wird nie etwas gelöscht: Boards, die in der Zuletzt-Liste fehlen, nimmt `App::new` wieder auf.
     pub async fn load() -> Store {
         let db = match idb_open().await {
             Ok(db) => Some(db),
@@ -292,25 +292,13 @@ impl Store {
                 None
             }
         };
-        let mut files = match &db {
+        let files = match &db {
             Some(db) => idb_load_all(db).await.unwrap_or_else(|e| {
                 warn(&format!("OwnDraw: Boards aus IndexedDB nicht lesbar ({e:?})"));
                 HashMap::new()
             }),
             None => HashMap::new(),
         };
-        if let Ok(b) = crate::kv::read(&PathBuf::from(CONFIG).join("recent.json")) {
-            if let Ok(serde_json::Value::Array(a)) = serde_json::from_slice::<serde_json::Value>(&b) {
-                let keep: HashSet<String> = a.iter().filter_map(|e| e.get("file")?.as_str()?.strip_prefix("uri:").map(String::from)).collect();
-                let gone: Vec<String> = files.keys().filter(|k| !keep.contains(*k)).cloned().collect();
-                for k in gone {
-                    files.remove(&k);
-                    if let Some(db) = &db {
-                        idb_delete(db, &k);
-                    }
-                }
-            }
-        }
         Store { db, files }
     }
 }
@@ -603,6 +591,20 @@ impl Platform for WebPlatform {
             FileRef::Uri(u) if u.starts_with(api::SRV) => true,
             FileRef::Uri(u) => self.inner.borrow().files.contains_key(u),
             FileRef::Path(p) => crate::kv::exists(p),
+        }
+    }
+    fn stored_boards(&self) -> Vec<FileRef> {
+        let g = self.inner.borrow();
+        g.files.keys().filter(|k| k.starts_with(MEM) && !k.starts_with(UPLOAD)).map(|k| FileRef::Uri(k.clone())).collect()
+    }
+    fn delete_stored(&self, f: &FileRef) {
+        let FileRef::Uri(u) = f else { return };
+        if !u.starts_with(MEM) {
+            return;
+        }
+        self.inner.borrow_mut().files.remove(u);
+        if let Some(db) = &self.db {
+            idb_delete(db, u);
         }
     }
     fn default_dir(&self) -> FileRef {

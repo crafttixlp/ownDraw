@@ -446,7 +446,7 @@ fn tool_btn(ui: &mut Ui, ed: &mut Editor, sh: &mut Shared, t: Tool, size: f32) {
 /// Knopf „+“: Weitere (ausgeschaltete) Werkzeuge. Punkt = ungesehene neue Werkzeuge.
 fn more_btn(ui: &mut Ui, ed: &mut Editor, sh: &mut Shared, size: f32, vert: bool) {
     ed.st.more_btn = None;
-    if super::more::hidden(&sh.settings).is_empty() {
+    if super::more::hidden(&sh.settings).is_empty() && ed.st.overflow.is_empty() {
         ed.st.more_open = false;
         return;
     }
@@ -460,7 +460,7 @@ fn more_btn(ui: &mut Ui, ed: &mut Editor, sh: &mut Shared, size: f32, vert: bool
     };
     ui.painter().line_segment([a, b], Stroke::new(1.0, c(p.line)));
     let open = ed.st.more_open;
-    let r = icon_btn(ui, &mut sh.icons, ic::PLUS, if open { p.accent } else { p.dim }, open, false, size, "Weitere Werkzeuge hinzufügen");
+    let r = icon_btn(ui, &mut sh.icons, ic::PLUS, if open { p.accent } else { p.dim }, open, false, size, "Weitere Werkzeuge");
     if super::more::unseen(&sh.settings) {
         let pos = r.rect.right_top() + Vec2::new(-size * 0.24, size * 0.24);
         ui.painter().circle_filled(pos, 4.0, c(p.accent));
@@ -488,6 +488,26 @@ impl Editor {
     }
 }
 
+/// Teilt die Werkzeuge auf Leiste und Überlauf auf. `avail`: Länge der Leiste ohne Griff und Ränder, `more`: der
+/// Knopf „+“ ist ohnehin nötig. Werkzeuge aus `keep` (aktives Werkzeug) bleiben immer in der Leiste.
+fn split_tools(tools: &[Tool], keep: &[Tool], avail: f32, btn: f32, more: bool) -> (Vec<Tool>, Vec<Tool>) {
+    let plus = btn + 7.0;
+    if tools.len() as f32 * btn + if more { plus } else { 0.0 } <= avail {
+        return (tools.to_vec(), Vec::new());
+    }
+    let n = (((avail - plus) / btn).floor().max(1.0) as usize).min(tools.len());
+    let mut bar = tools[..n].to_vec();
+    let mut slot = n;
+    for k in keep {
+        if tools.contains(k) && !bar.contains(k) && slot > 0 {
+            slot -= 1;
+            bar[slot] = *k;
+        }
+    }
+    let rest = tools.iter().copied().filter(|t| !bar.contains(t)).collect();
+    (bar, rest)
+}
+
 fn tool_bar(ed: &mut Editor, ctx: &egui::Context, sh: &mut Shared, lay: &Lay, tools: &[Tool]) {
     if ed.st.edit_tools.is_some() {
         edit_bar(ed, ctx, sh, lay);
@@ -507,12 +527,21 @@ fn tool_bar(ed: &mut Editor, ctx: &egui::Context, sh: &mut Shared, lay: &Lay, to
     let r = tile(ed, ctx, sh, lay, "bar-tools", pos, pivot, lay.tb_edge, !horiz, |ed, sh, ui, tl| {
         let vert = tl.vert;
         ed.st.tools_vert = vert;
+        // Was nicht auf den Bildschirm passt, wandert in „Weitere Werkzeuge“ (Knopf „+“)
+        let len = if vert { canvas.bottom() - lay.y_below } else { canvas.width() - M };
+        let avail = len - M - 2.0 * PAD - 14.0;
+        let mut keep = vec![ed.active_tool()];
+        if ed.ext.ruler.visible {
+            keep.push(Tool::Ruler);
+        }
+        let (bar, rest) = split_tools(tools, &keep, avail, btn, !super::more::hidden(&sh.settings).is_empty());
+        ed.st.overflow = rest;
         tl.frame
             .show(ui, |ui| {
                 orient(ui, vert, btn, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
                     let g = grip(ui, btn, !vert);
-                    for &t in tools {
+                    for &t in &bar {
                         tool_btn(ui, ed, sh, t, btn);
                     }
                     more_btn(ui, ed, sh, btn, vert);
@@ -786,14 +815,20 @@ fn edit_bar(ed: &mut Editor, ctx: &egui::Context, sh: &mut Shared, lay: &Lay) {
         BarPos::Left => (Pos2::new(canvas.left() + M, lay.y_below), Align2::LEFT_TOP, false),
         BarPos::Right => (Pos2::new(canvas.right() - M, lay.y_below), Align2::RIGHT_TOP, false),
     };
+    // Passen nicht alle in eine Reihe/Spalte, bricht die Leiste um (Werkzeuge stehen dann zeilenweise)
+    let n = st.list.len().max(1);
+    let per_row = (((canvas.width() - 2.0 * M - 2.0 * PAD) / btn).floor() as usize).max(1);
+    let per_col = (((canvas.bottom() - lay.y_below - M - 2.0 * PAD) / btn).floor() as usize).max(1);
+    let cols = if horiz { per_row.min(n) } else { n.div_ceil(per_col).min(per_row) };
+    let horiz = horiz || cols > 1;
     let mut rects: Vec<(usize, Rect)> = Vec::new();
     let mut dragged: Option<(usize, bool)> = None; // (Index, losgelassen?)
     let mut clicked: Option<usize> = None;
     let area = egui::Area::new(egui::Id::unique("bar-tools-edit")).order(Order::Middle).fixed_pos(pos).pivot(pivot).constrain_to(canvas).show(ctx, |ui| {
         style::pill(26).show(ui, |ui| {
-            let body = |ui: &mut Ui| {
+            let mut body = |ui: &mut Ui, from: usize| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
-                for (i, (id, on)) in st.list.iter().enumerate() {
+                for (i, (id, on)) in st.list.iter().enumerate().skip(from).take(cols) {
                     let Some(t) = Tool::from_id(id) else { continue };
                     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(btn), Sense::click_and_drag());
                     let resp = resp.on_hover_text(format!("{}: Ziehen zum Verschieben, Tippen zum {}", t.label(), if *on { "Ausblenden" } else { "Einblenden" }));
@@ -821,11 +856,12 @@ fn edit_bar(ed: &mut Editor, ctx: &egui::Context, sh: &mut Shared, lay: &Lay) {
                     sh.icons.paint(ui, eye_r, if *on { ic::EYE } else { ic::EYE_OFF }, if *on { p.accent } else { p.dim }, false, 12.0);
                 }
             };
-            if horiz {
-                ui.horizontal(body);
-            } else {
-                ui.vertical(body);
-            }
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            ui.vertical(|ui| {
+                for from in (0..st.list.len()).step_by(cols) {
+                    ui.horizontal(|ui| body(ui, from));
+                }
+            });
         });
     });
     let bar_rect = area.response.rect;
@@ -846,7 +882,7 @@ fn edit_bar(ed: &mut Editor, ctx: &egui::Context, sh: &mut Shared, lay: &Lay) {
         let ptr = ctx.input(|inp| inp.pointer.interact_pos().or(inp.pointer.latest_pos())).or(st.last);
         st.last = ptr;
         if let Some(ptr) = ptr {
-            let key = |r: &Rect| if horiz { (r.center().x - ptr.x).abs() } else { (r.center().y - ptr.y).abs() };
+            let key = |r: &Rect| r.center().distance_sq(ptr);
             let target = rects.iter().min_by(|a, b| key(&a.1).total_cmp(&key(&b.1))).map(|(k, _)| *k).unwrap_or(i);
             if released {
                 if target != i {
@@ -921,6 +957,23 @@ fn edit_bar(ed: &mut Editor, ctx: &egui::Context, sh: &mut Shared, lay: &Lay) {
 #[cfg(test)]
 mod tile_tests {
     use super::*;
+
+    #[test]
+    fn leiste_passt_auf_schmale_bildschirme() {
+        let all: Vec<Tool> = tools::TOOLS.iter().map(|d| d.tool).collect();
+        for w in [320.0f32, 390.0, 844.0] {
+            let avail = w - 2.0 * M - 2.0 * PAD - 14.0;
+            let last = *all.last().unwrap();
+            let (bar, rest) = split_tools(&all, &[last], avail, 44.0, false);
+            assert!(bar.len() as f32 * 44.0 + 51.0 <= avail, "{w}: {}", bar.len());
+            assert!(bar.contains(&last) && !rest.is_empty());
+            assert_eq!(bar.len() + rest.len(), all.len());
+        }
+        let few = [Tool::Pen, Tool::Eraser];
+        assert_eq!(split_tools(&few, &[Tool::Pen], 88.0, 44.0, false), (few.to_vec(), vec![]));
+        // der Knopf „+“ braucht auch Platz
+        assert_eq!(split_tools(&few, &[Tool::Eraser], 100.0, 44.0, true), (vec![Tool::Eraser], vec![Tool::Pen]));
+    }
 
     #[test]
     fn anteil_und_position() {

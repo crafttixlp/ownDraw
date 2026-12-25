@@ -131,6 +131,8 @@ pub struct UiState {
     pub more_open: bool,
     /// Knopf „+“ (Weitere Werkzeuge) im letzten Frame.
     pub more_btn: Option<Rect>,
+    /// Eingeschaltete Werkzeuge, die nicht in die Leiste passen (stehen in „Weitere Werkzeuge“).
+    pub overflow: Vec<Tool>,
     pub layers_open: bool,
     /// None = Vorgabe nach Formfaktor (Expanded: offen).
     pub pages_open: Option<bool>,
@@ -411,6 +413,7 @@ impl Editor {
                 kind: FileKind::Owndraw,
             }),
             ConfirmAction::DeleteLayer(i) => self.board.remove_layer(i),
+            ConfirmAction::DeleteBoard(_) => {} // Startseite, siehe App
             ConfirmAction::DeletePage(i) => {
                 if !pages::delete_page(&mut self.board, i) {
                     sh.toast("Seiten löschen ist hier noch nicht verfügbar");

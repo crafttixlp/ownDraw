@@ -1,6 +1,6 @@
 //! „⋯“-Menü: Ebenen, Seiten, Hintergrund, Exportieren (öffnet das Export-Fenster), Kopie, Einstellungen, Schließen.
 
-use super::{pages, Editor, Lay, M};
+use super::{pages, Editor, Lay, M, PAD};
 use crate::app::{PickPurpose, Req, Shared};
 use crate::layout::min_touch;
 use crate::platform::FileKind;
@@ -18,10 +18,11 @@ pub(super) fn show(ed: &mut Editor, ctx: &egui::Context, sh: &mut Shared, lay: &
     }
     let Some(btn) = ed.st.menu_btn else { return };
     let canvas = lay.canvas;
-    let max_h = (canvas.bottom() - btn.bottom() - 2.0 * M - 4.0).max(160.0);
+    let max_h = (canvas.bottom() - btn.bottom() - 2.0 * M - 2.0 * PAD - 4.0).max(160.0);
     let r = Editor::float(ctx, "menu-more", Pos2::new(btn.right(), btn.bottom() + M), Align2::RIGHT_TOP, canvas.shrink(M), Order::Foreground, |ui| {
         style::pill(18).show(ui, |ui| {
-            egui::ScrollArea::vertical().max_height(max_h).auto_shrink([true, true]).show(ui, |ui| {
+            // min_scrolled_height: sonst begrenzt egui neue Fenster auf 400 px Höhe und die letzten Einträge fehlen
+            egui::ScrollArea::vertical().max_height(max_h).min_scrolled_height(max_h).auto_shrink([true, true]).show(ui, |ui| {
                 ui.set_width(264.0);
                 content(ui, ed, sh, lay);
             });

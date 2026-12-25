@@ -315,6 +315,12 @@ pub trait Platform {
     }
     /// Ob die Datei (noch) existiert/erreichbar ist.
     fn exists(&self, f: &FileRef) -> bool;
+    /// Boards im eigenen Speicher der App (nur Browser: `mem:<name>`), sonst leer.
+    fn stored_boards(&self) -> Vec<FileRef> {
+        Vec::new()
+    }
+    /// Löscht ein Board aus dem eigenen Speicher der App (nur Browser). Dateien des Nutzers bleiben unberührt.
+    fn delete_stored(&self, _f: &FileRef) {}
     /// Standard-Ablageort (Desktop `~/Dokumente/OwnDraw`, Android gewählter SAF-Ordner oder App-Speicher).
     fn default_dir(&self) -> FileRef;
     /// Ordner für Konfiguration (`settings.json`, Zuletzt-Liste).

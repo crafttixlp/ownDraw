@@ -32,7 +32,8 @@ sollte `.wasm` als `application/wasm` und komprimiert (gzip/brotli) senden.
   darauf löst den Download aus.
 - Boards liegen vorläufig im Browser: im Speicher als `mem:<name>`, gesichert in IndexedDB (`owndraw`/`files`),
   Autosave wie gewohnt. Einstellungen und Zuletzt-Liste in `localStorage` (`owndraw:/owndraw/config/…`).
-  Boards, die nicht mehr in der Zuletzt-Liste stehen, werden beim nächsten Start aus IndexedDB entfernt.
+  Beim Start wird nichts gelöscht: Boards, die in der Zuletzt-Liste fehlen, werden wieder aufgenommen. Entfernt wird
+  ein Board nur über Kartenmenü → „Löschen …“ (mit Rückfrage) oder nach „Auf Server verschieben“.
 - Zwischenablage: Kopieren/Einfügen innerhalb der App (mit Bildern), Text aus anderen Programmen wird zur Notiz,
   eingefügte Bilder (Strg+V) werden eingesetzt. Beim Kopieren landet Text/JSON in der System-Zwischenablage.
 - Hinweis „Gastmodus“ auf der Startseite und in den Einstellungen; beim Verlassen der Seite warnt der Browser,

@@ -131,7 +131,8 @@ pub struct App {
 
 impl App {
     pub fn new(platform: Box<dyn Platform>, settings: Settings, open_file: Option<FileRef>) -> App {
-        let recent = Recent::load(&platform.config_dir());
+        let mut recent = Recent::load(&platform.config_dir());
+        recent.recover(Self::lost_boards(&*platform, &recent));
         App {
             sh: Shared { platform, settings, icons: Icons::default(), env: Env::new(1000.0, false), now: 0.0, toast: None, dialog: None, reqs: Vec::new() },
             screen: if crate::ui::tutorial::requested_by_url() { Screen::Tutorial } else { Screen::Start },
@@ -153,6 +154,23 @@ impl App {
             shot: crate::demo::Shot::from_env(),
             demo: std::env::var("OWNDRAW_DEMO").ok().filter(|s| !s.is_empty()),
         }
+    }
+
+    /// Boards im Speicher der App (Browser), die in der Zuletzt-Liste fehlen.
+    fn lost_boards(platform: &dyn Platform, recent: &Recent) -> Vec<RecentEntry> {
+        platform
+            .stored_boards()
+            .into_iter()
+            .filter(|f| !recent.contains(f))
+            .map(|f| {
+                let (name, pages) = session::read_summary(platform, &f).unwrap_or_else(|| (f.display_name(), false));
+                #[cfg(target_arch = "wasm32")]
+                let ms = session::read_modified(platform, &f).map(|s| js_sys::Date::parse(&s)).filter(|t| t.is_finite()).map(|t| t as i64);
+                #[cfg(not(target_arch = "wasm32"))]
+                let ms = None;
+                RecentEntry { file: f, name, modified_ms: ms.unwrap_or_else(owndraw_core::store::now_ms), pages, text: false }
+            })
+            .collect()
     }
 
     /// Migration der alten Ablage (siehe `lib.rs`): übernommene Dateien in die Zuletzt-Liste, Hinweis anzeigen.
@@ -369,6 +387,7 @@ impl App {
         let (moved, to_local) = api::with(|n| (std::mem::take(&mut n.moved), std::mem::take(&mut n.to_local)));
         for f in moved {
             self.recent.remove(&f);
+            self.sh.platform.delete_stored(&f);
             self.start.forget(&f);
         }
         for t in to_local {
@@ -518,6 +537,12 @@ impl App {
                     e.apply_rename(what, text, now);
                     self.title(ctx);
                 }
+            }
+            Outcome::Confirm(crate::ui::dialogs::ConfirmAction::DeleteBoard(f)) => {
+                self.recent.remove(&f);
+                self.start.forget(&f);
+                self.sh.platform.delete_stored(&f);
+                self.sh.toast("Board gelöscht");
             }
             Outcome::Confirm(a) => {
                 if let Some(e) = self.editor.as_mut() {

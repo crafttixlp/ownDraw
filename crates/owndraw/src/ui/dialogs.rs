@@ -19,6 +19,8 @@ pub enum ConfirmAction {
     SaveCopy,
     DeleteLayer(usize),
     DeletePage(usize),
+    /// Board endgültig aus dem Browser-Speicher löschen (Startseite).
+    DeleteBoard(FileRef),
 }
 
 pub struct AnimDlg {

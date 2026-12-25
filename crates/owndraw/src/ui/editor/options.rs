@@ -43,7 +43,7 @@ pub(super) fn show(ed: &mut Editor, ctx: &egui::Context, sh: &mut Shared, lay: &
                         }
                     });
                 });
-                egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| content(ui, ed, sh, t));
+                egui::ScrollArea::vertical().max_height(max_h).min_scrolled_height(max_h).auto_shrink([false, true]).show(ui, |ui| content(ui, ed, sh, t));
             });
         });
         ed.st.popup_rects.push(r);

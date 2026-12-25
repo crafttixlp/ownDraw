@@ -192,8 +192,8 @@ pub fn show(ui: &mut egui::Ui, sh: &mut Shared, st: &mut StartState, recent: &Re
                             sh.reqs.push(Req::OpenFile(e.file.clone()));
                             ui.close();
                         }
-                        if style::menu_row(ui, "Aus der Liste entfernen", true, 34.0) {
-                            sh.reqs.push(Req::RemoveRecent(e.file.clone()));
+                        if style::menu_row(ui, remove_label(&e.file), true, 34.0) {
+                            remove_entry(sh, &e.file, &e.name);
                             ui.close();
                         }
                     };
@@ -569,7 +569,7 @@ fn board_card(ui: &mut egui::Ui, sh: &mut Shared, st: &mut StartState, e: &crate
             items.push(style::MenuItem { icon: icons::COPY, label: "Auf Server verschieben", danger: false });
             ids.push(2);
         }
-        items.push(style::MenuItem { icon: icons::TRASH, label: "Aus der Liste entfernen", danger: true });
+        items.push(style::MenuItem { icon: icons::TRASH, label: remove_label(&e.file), danger: true });
         ids.push(1);
         if let Some(i) = style::card_menu(ui, &mut sh.icons, &items) {
             act.set(Some(ids[i]));
@@ -584,10 +584,33 @@ fn board_card(ui: &mut egui::Ui, sh: &mut Shared, st: &mut StartState, e: &crate
     egui::Popup::menu(&mresp).align(egui::RectAlign::BOTTOM_END).show(|ui| menu(ui, sh));
     match act.get() {
         Some(0) => sh.reqs.push(Req::OpenFile(e.file.clone())),
-        Some(1) => sh.reqs.push(Req::RemoveRecent(e.file.clone())),
+        Some(1) => remove_entry(sh, &e.file, &e.name),
         Some(2) => super::account::ask_to_server(sh, &mut st.account, &e.file, &e.name),
         _ => {}
     }
+}
+
+/// Beschriftung zum Entfernen: Boards im Browser-Speicher gibt es nur dort, Entfernen ist also Löschen.
+fn remove_label(f: &crate::platform::FileRef) -> &'static str {
+    if crate::recent::only_in_browser(f) {
+        "Löschen …"
+    } else {
+        "Aus der Liste entfernen"
+    }
+}
+
+/// Eintrag entfernen; Boards im Browser-Speicher erst nach Rückfrage endgültig löschen.
+fn remove_entry(sh: &mut Shared, f: &crate::platform::FileRef, name: &str) {
+    if !crate::recent::only_in_browser(f) {
+        sh.reqs.push(Req::RemoveRecent(f.clone()));
+        return;
+    }
+    sh.dialog = Some(crate::ui::dialogs::Dialog::Confirm {
+        title: "Board löschen?",
+        text: format!("„{name}“ ist nur in diesem Browser gespeichert und wird endgültig gelöscht. Zum Aufheben öffne das Board vorher und lade es über „…“ herunter."),
+        ok: "Löschen",
+        action: crate::ui::dialogs::ConfirmAction::DeleteBoard(f.clone()),
+    });
 }
 
 /// Startseite im modernen Design: Kopfzeile mit Marke und Aktionen, Titel „Boards“ mit Hauptaktion und Suche, Filter, Kartenraster

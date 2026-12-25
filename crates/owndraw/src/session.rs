@@ -194,6 +194,13 @@ pub fn read_summary(platform: &dyn Platform, f: &FileRef) -> Option<(String, boo
     Some((name, m.get("mode").and_then(|v| v.as_str()) == Some("pages") || m.get("kind").and_then(|v| v.as_str()) == Some("text")))
 }
 
+/// Zeitpunkt der letzten Änderung aus dem Manifest (RFC 3339).
+#[cfg(target_arch = "wasm32")]
+pub fn read_modified(platform: &dyn Platform, f: &FileRef) -> Option<String> {
+    let m: serde_json::Value = serde_json::from_slice(&read_zip_entry(platform, f, "manifest.json", 4 << 20)?).ok()?;
+    m.get("modified")?.as_str().map(String::from)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

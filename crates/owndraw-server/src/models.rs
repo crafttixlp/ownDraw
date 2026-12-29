@@ -26,6 +26,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -337,8 +338,71 @@ pub fn jobs() -> Vec<Job> {
     JOBS.lock().unwrap_or_else(|p| p.into_inner()).clone()
 }
 
-fn http() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+/// Adresse aus dem öffentlichen Internet? (kein Loopback, privates oder Link-Local-Netz)
+fn is_public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(a) => {
+            let [x, y, ..] = a.octets();
+            !(a.is_private() || a.is_loopback() || a.is_link_local() || a.is_broadcast() || a.is_multicast() || x == 0 || x >= 240 || (x == 100 && (64..128).contains(&y)))
+        }
+        IpAddr::V6(a) => match a.to_ipv4() {
+            Some(v4) => is_public(IpAddr::V4(v4)),
+            None => !(a.is_loopback() || a.is_unspecified() || a.is_multicast() || a.is_unique_local() || a.is_unicast_link_local()),
+        },
+    }
+}
+
+const INTERNAL: &str = "Adressen im internen Netz sind gesperrt";
+
+/// IP-Adressen direkt in der URL (laufen nicht über [`PublicDns`]).
+fn check_ip_host(u: &reqwest::Url) -> Result<(), String> {
+    let host = u.host_str().unwrap_or("").trim_matches(['[', ']']);
+    match host.parse::<IpAddr>() {
+        Ok(ip) if !is_public(ip) => Err(format!("{INTERNAL}: {host}")),
+        _ => Ok(()),
+    }
+}
+
+/// Namensauflösung, die nur öffentliche Adressen zurückgibt (auch bei Weiterleitungen).
+struct PublicDns;
+
+impl reqwest::dns::Resolve for PublicDns {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(async move {
+            let all = tokio::net::lookup_host((name.as_str(), 0)).await?;
+            let ok: Vec<_> = all.filter(|a| is_public(a.ip())).collect();
+            if ok.is_empty() {
+                return Err(INTERNAL.into());
+            }
+            Ok(Box::new(ok.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+fn check_url(url: &str, private: bool) -> Result<(), String> {
+    let u = reqwest::Url::parse(url).map_err(|e| format!("{url}: {e}"))?;
+    if private {
+        Ok(())
+    } else {
+        check_ip_host(&u)
+    }
+}
+
+fn http(private: bool) -> Result<reqwest::Client, String> {
+    let mut b = reqwest::Client::builder();
+    if !private {
+        // Ohne System-Proxy: sonst löst der Proxy die Namen auf und die Prüfung greift nicht.
+        b = b.no_proxy().dns_resolver(std::sync::Arc::new(PublicDns)).redirect(reqwest::redirect::Policy::custom(|a| {
+            if a.previous().len() >= 10 {
+                a.error("zu viele Weiterleitungen")
+            } else if let Err(e) = check_ip_host(a.url()) {
+                a.error(e)
+            } else {
+                a.follow()
+            }
+        }));
+    }
+    b
         .user_agent(format!("owndraw-server/{}", crate::update::CURRENT))
         .connect_timeout(Duration::from_secs(30))
         .timeout(Duration::from_secs(4 * 3600))
@@ -369,8 +433,8 @@ async fn download(http: &reqwest::Client, url: &str, dest: &Path, limit: u64, jo
 }
 
 /// Paket aus einem Manifest mit Datei-URLs (absolut oder relativ zur Manifest-URL) laden und installieren.
-async fn fetch_manifest(models: PathBuf, m: Manifest, base: Option<String>, job: String) -> Result<Manifest, String> {
-    let http = http()?;
+async fn fetch_manifest(models: PathBuf, m: Manifest, base: Option<String>, job: String, private: bool) -> Result<Manifest, String> {
+    let http = http(private)?;
     let st = staging(&models)?;
     let res = async {
         job_update(&job, |j| {
@@ -388,6 +452,7 @@ async fn fetch_manifest(models: PathBuf, m: Manifest, base: Option<String>, job:
             if !url.starts_with("https://") && !url.starts_with("http://") {
                 return Err(format!("{}: nur http(s)-Adressen", d.name));
             }
+            check_url(&url, private)?;
             let (n, h) = download(&http, &url, &st.join(&d.name), d.groesse.min(MAX_FILE), &job).await?;
             if n != d.groesse || h != d.sha256 {
                 return Err(format!("{}: Größe oder Prüfsumme (sha256) stimmt nicht", d.name));
@@ -405,8 +470,9 @@ async fn fetch_manifest(models: PathBuf, m: Manifest, base: Option<String>, job:
 }
 
 /// Archiv aus URL laden (sha256 und optional minisign prüfen), entpacken, installieren.
-async fn fetch_archive(models: PathBuf, req: FetchReq, job: String) -> Result<Manifest, String> {
-    let http = http()?;
+async fn fetch_archive(models: PathBuf, req: FetchReq, job: String, private: bool) -> Result<Manifest, String> {
+    check_url(&req.url, private)?;
+    let http = http(private)?;
     std::fs::create_dir_all(&models).map_err(|e| e.to_string())?;
     let tmp = models.join(format!(".dl-{}", uuid::Uuid::new_v4()));
     let res = async {
@@ -418,6 +484,7 @@ async fn fetch_archive(models: PathBuf, req: FetchReq, job: String) -> Result<Ma
             }
         }
         if let (Some(su), Some(pk)) = (req.minisig_url.as_deref().filter(|s| !s.is_empty()), req.pubkey.as_deref().filter(|s| !s.is_empty())) {
+            check_url(su, private)?;
             let sig = http.get(su).send().await.map_err(|e| e.to_string())?.text().await.map_err(|e| e.to_string())?;
             let data = std::fs::read(&tmp).map_err(|e| e.to_string())?;
             crate::update::verify_signature(pk, &data, &sig)?;
@@ -542,10 +609,12 @@ pub async fn fetch(State(s): State<AppState>, _a: AdminAuth, J(req): J<FetchReq>
     if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 2000 {
         return Err(ApiError::invalid("Bitte eine http(s)-Adresse angeben."));
     }
+    let private = s.cfg.fetch_private;
+    check_url(&url, private).map_err(ApiError::invalid)?;
     let models = dir(&s.cfg.data);
     let is_manifest = url.split('?').next().unwrap_or("").ends_with(".json");
     let id = if is_manifest {
-        let bytes = http()
+        let bytes = http(private)
             .map_err(ApiError::internal)?
             .get(&url)
             .send()
@@ -560,10 +629,10 @@ pub async fn fetch(State(s): State<AppState>, _a: AdminAuth, J(req): J<FetchReq>
             return Err(ApiError::invalid("Manifest zu groß."));
         }
         let m = Manifest::parse(&bytes).map_err(ApiError::invalid)?;
-        spawn_job(&url, |job| fetch_manifest(models, m, Some(url.clone()), job))
+        spawn_job(&url, |job| fetch_manifest(models, m, Some(url.clone()), job, private))
     } else {
         let r = FetchReq { url: url.clone(), ..req };
-        spawn_job(&url, |job| fetch_archive(models, r, job))
+        spawn_job(&url, |job| fetch_archive(models, r, job, private))
     };
     Ok(Json(json!({"auftrag": id})))
 }
@@ -573,7 +642,8 @@ pub async fn from_catalog(State(s): State<AppState>, _a: AdminAuth, UrlPath(id):
     let m = katalog().into_iter().find(|m| m.id == id).ok_or_else(|| ApiError::not_found("Diesen Katalogeintrag gibt es nicht."))?;
     let models = dir(&s.cfg.data);
     let q = m.quelle.clone();
-    let job = spawn_job(&q, |job| fetch_manifest(models, m, None, job));
+    let private = s.cfg.fetch_private;
+    let job = spawn_job(&q, |job| fetch_manifest(models, m, None, job, private));
     Ok(Json(json!({"auftrag": job})))
 }
 
@@ -610,6 +680,18 @@ mod tests {
             assert!(m.dateien.iter().all(|d| d.url.starts_with("https://")), "{}", m.id);
             assert!(!m.lizenz_datei.is_empty(), "{}: Lizenztext", m.id);
         }
+    }
+
+    #[test]
+    fn interne_adressen() {
+        for bad in ["127.0.0.1", "10.0.0.1", "192.168.1.1", "172.16.0.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "fe80::1", "fd00::1", "::ffff:127.0.0.1"] {
+            assert!(!is_public(bad.parse().unwrap()), "{bad}");
+        }
+        assert!(is_public("8.8.8.8".parse().unwrap()));
+        assert!(is_public("2606:4700::1111".parse().unwrap()));
+        assert!(check_url("http://[::1]:8080/x", false).is_err());
+        assert!(check_url("http://2130706433/x", false).is_err());
+        assert!(check_url("http://127.0.0.1/x", true).is_ok());
     }
 
     #[test]

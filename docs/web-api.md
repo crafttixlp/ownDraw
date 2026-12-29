@@ -290,7 +290,7 @@ nicht ausgewertet (≤ 1 MiB). Login nötig; Gäste dürfen nur lesen und abonni
 | POST | `/api/formulas` `{name,data}` | `{id,updated}` (Gast 403, ab 51 Sammlungen 400 `too_many`) |
 | PUT | `/api/formulas/{id}` `{name,data}` | `{updated}` (nur Besitzer) |
 | DELETE | `/api/formulas/{id}` | 204: Besitzer löscht, sonst Abo beenden |
-| POST/DELETE | `/api/formulas/{id}/share` | `{code}` (8 Zeichen, bleibt gleich) bzw. Teilen beenden |
+| POST/DELETE | `/api/formulas/{id}/share` | `{code}` (12 Zeichen, bleibt gleich; Code-Abrufe sind je Nutzer und Adresse begrenzt) bzw. Teilen beenden |
 | GET | `/api/formulas/code/{code}` | Vorschau `{id,name,owner_name,data}` |
 | POST | `/api/formulas/code/{code}` | abonnieren → `{id}` |
 | POST | `/api/formulas/{id}/global` `{on}` | nur Admin (2FA): für alle Nutzer bereitstellen |

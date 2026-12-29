@@ -1,7 +1,7 @@
 //! Formelsammlungen: Sets mit beliebigem JSON (der Server interpretiert es nicht), Teilen per Code, Abos und globale Sets.
 //! Endpunkte unter `/api/formulas`. Gäste dürfen lesen und abonnieren, aber nichts anlegen oder ändern.
 
-use crate::auth::{read_limited, Auth, AdminAuth};
+use crate::auth::{rate_check_n, read_limited, AdminAuth, Auth, ClientIp};
 use crate::db::{self, now};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -162,7 +162,7 @@ pub async fn delete(State(s): State<AppState>, a: Auth, Path(id): Path<String>) 
 }
 
 fn new_share_code() -> String {
-    (0..8).map(|_| db::random_code_char()).collect()
+    (0..12).map(|_| db::random_code_char()).collect()
 }
 
 pub async fn share(State(s): State<AppState>, a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
@@ -216,12 +216,21 @@ fn by_code(c: &Connection, code: &str) -> ApiResult<(String, String, String, Str
     .ok_or_else(|| ApiError::not_found("Diesen Code gibt es nicht."))
 }
 
-pub async fn preview(State(s): State<AppState>, _a: Auth, Path(code): Path<String>) -> ApiResult<Json<Value>> {
+/// Bremst das Durchprobieren von Codes: je Nutzer und je Client-Adresse.
+fn code_limit(s: &AppState, user_id: &str, ip: &str) -> ApiResult<()> {
+    let limit = s.cfg.rate_limit.saturating_mul(3);
+    rate_check_n(s, "formcode-ip", ip, limit)?;
+    rate_check_n(s, "formcode-user", user_id, limit)
+}
+
+pub async fn preview(State(s): State<AppState>, a: Auth, ClientIp(ip): ClientIp, Path(code): Path<String>) -> ApiResult<Json<Value>> {
+    code_limit(&s, &a.user.id, &ip)?;
     let (id, name, owner_name, data, _) = s.db.call(move |c| by_code(c, &code)).await?;
     Ok(Json(json!({"id": id, "name": name, "owner_name": owner_name, "data": parse(&data)})))
 }
 
-pub async fn subscribe(State(s): State<AppState>, a: Auth, Path(code): Path<String>) -> ApiResult<Json<Value>> {
+pub async fn subscribe(State(s): State<AppState>, a: Auth, ClientIp(ip): ClientIp, Path(code): Path<String>) -> ApiResult<Json<Value>> {
+    code_limit(&s, &a.user.id, &ip)?;
     crate::features::check(&s, Some(&a.user), owndraw_core::features::FORMULAS).await?;
     let uid = a.user.id;
     let id = s

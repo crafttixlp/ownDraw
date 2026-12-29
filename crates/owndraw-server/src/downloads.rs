@@ -11,7 +11,7 @@ use crate::state::AppState;
 use axum::body::Body;
 use axum::extract::{Path as UrlPath, Request, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_SECURITY_POLICY, CONTENT_TYPE};
-use axum::http::{HeaderValue, Method, StatusCode};
+use axum::http::{HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -358,7 +358,7 @@ pub async fn file(State(s): State<AppState>, UrlPath(name): UrlPath<String>, Cli
         return text(StatusCode::NOT_FOUND, "Diese Datei gibt es nicht.");
     };
     let kind = Kind::ALL.into_iter().find(|k| k.id() == entry.kind).unwrap_or(Kind::Linux);
-    if req.method() == Method::GET && !s.limiter.hit(&format!("download:{ip}"), RATE_LIMIT, RATE_WINDOW) {
+    if !s.limiter.hit(&format!("download:{ip}"), RATE_LIMIT, RATE_WINDOW) {
         return text(StatusCode::TOO_MANY_REQUESTS, "Zu viele Downloads. Bitte in einigen Minuten erneut versuchen.");
     }
     let path = dir(&s.cfg.data).join(&entry.name);

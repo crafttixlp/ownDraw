@@ -55,6 +55,7 @@ impl App {
             rate_limit: 1000,
             rate_window_secs: 600,
             release_url: "http://127.0.0.1:1/none".into(),
+            fetch_private: true,
         };
         tweak(&mut cfg);
         std::fs::create_dir_all(cfg.boards_dir()).unwrap();
@@ -594,8 +595,8 @@ async fn login_sperre_je_konto_ueber_adressen_hinweg() {
             .await
         }
     };
-    // 10 Fehlversuche von 10 verschiedenen Adressen (Konto gibt es nicht: gleiches Verhalten, keine Enumeration)
-    for i in 0..10 {
+    // 50 Fehlversuche von verschiedenen Adressen (Konto gibt es nicht: gleiches Verhalten, keine Enumeration)
+    for i in 0..50 {
         assert_eq!(try_from(format!("203.0.113.{i}"), "falsch123").await.status, StatusCode::UNAUTHORIZED);
     }
     let r = try_from("198.51.100.1".into(), "falsch123").await;
@@ -606,10 +607,24 @@ async fn login_sperre_je_konto_ueber_adressen_hinweg() {
 }
 
 #[tokio::test]
+async fn csp_und_robots() {
+    let app = App::new();
+    std::fs::write(app.state.cfg.web.join("index.html"), "<!doctype html><script>let a=1;</script>").unwrap();
+    let r = app.get("/", None).await;
+    let csp = r.headers["content-security-policy"].to_str().unwrap().to_string();
+    assert!(csp.contains("'sha256-") && !csp.contains("script-src 'unsafe-inline'"), "{csp}");
+    let r = app.get("/admin", None).await;
+    let csp = r.headers["content-security-policy"].to_str().unwrap().to_string();
+    assert!(csp.contains("script-src 'sha256-"), "{csp}");
+    assert_eq!(r.headers["x-frame-options"], "DENY");
+    assert_eq!(app.get("/robots.txt", None).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn sicherheits_header() {
     let app = App::new();
     let r = app.send(Method::GET, "/admin", None, &[], Body::empty(), false).await;
-    assert_eq!(r.headers.get("x-frame-options").unwrap(), "SAMEORIGIN");
+    assert_eq!(r.headers.get("x-frame-options").unwrap(), "DENY");
     assert_eq!(r.headers.get("x-content-type-options").unwrap(), "nosniff");
 }
 
@@ -1521,7 +1536,7 @@ async fn formelsammlungen() {
 
     // teilen (stabiler Code) + per Code abonnieren
     let code = app.post(&format!("{path}/share"), Some(&a), json!({})).await.json()["code"].as_str().unwrap().to_string();
-    assert_eq!(code.len(), 8);
+    assert_eq!(code.len(), 12);
     assert!(code.chars().all(|c| "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".contains(c)));
     assert_eq!(app.post(&format!("{path}/share"), Some(&a), json!({})).await.json()["code"], code.as_str());
     assert_eq!(app.get(&format!("/api/formulas/code/{}", code.to_lowercase()), Some(&b)).await.json()["name"], "Physik");

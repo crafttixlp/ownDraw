@@ -2924,7 +2924,7 @@ dependencies = [
 
 [[package]]
 name = "owndraw"
-version = "4.61.1"
+version = "4.61.2"
 dependencies = [
  "android-activity",
  "arboard",
@@ -2963,7 +2963,7 @@ dependencies = [
 
 [[package]]
 name = "owndraw-android"
-version = "4.61.1"
+version = "4.61.2"
 dependencies = [
  "android-activity",
  "android_logger",
@@ -2974,7 +2974,7 @@ dependencies = [
 
 [[package]]
 name = "owndraw-core"
-version = "4.61.1"
+version = "4.61.2"
 dependencies = [
  "epaint_default_fonts",
  "flate2",
@@ -2994,10 +2994,11 @@ dependencies = [
 
 [[package]]
 name = "owndraw-server"
-version = "4.61.1"
+version = "4.61.2"
 dependencies = [
  "argon2",
  "axum",
+ "base64 0.22.1",
  "chacha20poly1305",
  "data-encoding",
  "flate2",
@@ -3029,7 +3030,7 @@ dependencies = [
 
 [[package]]
 name = "owndraw-web"
-version = "4.61.1"
+version = "4.61.2"
 dependencies = [
  "eframe",
  "log",

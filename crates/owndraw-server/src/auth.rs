@@ -29,7 +29,8 @@ pub const MIN_PASSWORD: usize = 8;
 const MAX_PASSWORD: usize = 1024;
 const JSON_LIMIT: usize = 256 * 1024;
 /// Fehlversuche je Konto (E-Mail) im Rate-Limit-Fenster, unabhängig von der Client-Adresse.
-const LOGIN_FAILS_PER_ACCOUNT: u32 = 10;
+/// Höher als das Limit je Adresse, damit eine einzelne Adresse niemanden aussperren kann.
+const LOGIN_FAILS_PER_ACCOUNT: u32 = 50;
 
 // ---------- Hilfen ----------
 

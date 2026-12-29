@@ -398,6 +398,31 @@ pub async fn ws(
     Ok(up.max_message_size(limit).on_upgrade(move |sock| session(s, sock, board_id, a.user, role, write_ok)))
 }
 
+/// Nachrichten je Verbindung: kurzzeitig [`MSG_BURST`], dauerhaft [`MSG_PER_SEC`] je Sekunde.
+const MSG_BURST: f64 = 600.0;
+const MSG_PER_SEC: f64 = 200.0;
+const BYTES_PER_SEC: f64 = 4.0 * 1024.0 * 1024.0;
+
+/// Token-Bucket: `take` liefert, wie lange gewartet werden muss.
+struct Bucket {
+    free: f64,
+    burst: f64,
+    per_sec: f64,
+    at: Instant,
+}
+
+impl Bucket {
+    fn new(burst: f64, per_sec: f64) -> Self {
+        Self { free: burst, burst, per_sec, at: Instant::now() }
+    }
+    fn take(&mut self, n: f64) -> Duration {
+        let now = Instant::now();
+        self.free = (self.free + now.duration_since(self.at).as_secs_f64() * self.per_sec).min(self.burst) - n;
+        self.at = now;
+        Duration::from_secs_f64((-self.free / self.per_sec).max(0.0))
+    }
+}
+
 async fn session(s: AppState, sock: WebSocket, board_id: String, user: db::UserRow, role: String, write_ok: bool) {
     let (mut sink, mut stream) = sock.split();
     let room = match s.hub.open(&s, &board_id).await {
@@ -447,7 +472,17 @@ async fn session(s: AppState, sock: WebSocket, board_id: String, user: db::UserR
             }
         }
     });
+    // Bremse gegen Fluten: wer das Kontingent überzieht, wird langsamer gelesen (nichts geht verloren).
+    let mut msgs = Bucket::new(MSG_BURST, MSG_PER_SEC);
+    let mut bytes = Bucket::new(2.0 * s.cfg.max_board_bytes as f64, BYTES_PER_SEC);
     while let Some(Ok(msg)) = stream.next().await {
+        let wait = msgs.take(1.0).max(match &msg {
+            Message::Text(t) => bytes.take(t.len() as f64),
+            _ => Duration::ZERO,
+        });
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
+        }
         match msg {
             Message::Text(t) => handle(&s, &room, peer_id, &t).await,
             Message::Close(_) => break,

@@ -131,6 +131,8 @@ fn zip_name(name: &str, used: &mut std::collections::HashSet<String>) -> String 
 /// `GET /api/me/export`: ZIP mit `konto.json` und allen eigenen Boards (`boards/<Name>.owndraw`).
 pub async fn export(State(s): State<AppState>, a: Auth) -> ApiResult<Response> {
     no_guest(&a)?;
+    // Das ZIP ist teuer zu erstellen: je Nutzer begrenzen.
+    crate::auth::rate_check_n(&s, "export", &a.user.id, (s.cfg.rate_limit / 2).max(1))?;
     let dir = s.cfg.boards_dir();
     let u = a.user;
     let (info, boards) =

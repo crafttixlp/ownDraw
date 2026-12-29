@@ -1,7 +1,7 @@
 //! Mitteilungen an alle Besucher (`/api/notices`, `/api/admin/notices`) und Wartungsmodus
 //! (`/api/maintenance`, `/api/admin/maintenance`).
 
-use crate::auth::{AdminAuth, Auth, J};
+use crate::auth::{AdminAuth, J};
 use crate::db::{self, now};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -517,10 +517,10 @@ fn always_allowed(method: &Method, path: &str) -> bool {
         || path.starts_with("/admin/")
 }
 
-/// Ist die Anfrage von einem angemeldeten Admin?
+/// Ist die Anfrage von einem Admin, der die Zwei-Faktor-Anmeldung bestanden hat?
 pub(crate) async fn is_admin(s: &AppState, parts: &mut axum::http::request::Parts) -> bool {
     use axum::extract::FromRequestParts;
-    Auth::from_request_parts(parts, s).await.is_ok_and(|a| a.user.admin)
+    crate::auth::AdminAuth::from_request_parts(parts, s).await.is_ok()
 }
 
 fn maintenance_error(m: &Maintenance) -> Response {

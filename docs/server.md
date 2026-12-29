@@ -156,6 +156,7 @@ Im Panel:
 | `OWNDRAW_WEB` | `./web` (im Container `/app/web`) | Ordner der Web-App |
 | `OWNDRAW_BIND` | `0.0.0.0:8080` | Adresse/Port des Servers |
 | `OWNDRAW_ADMIN_EMAIL`, `OWNDRAW_ADMIN_PASSWORD` | – | legt beim Start einen Admin an, falls keiner existiert |
+| `OWNDRAW_FETCH_PRIVATE` | aus | `1` erlaubt „Modell aus URL laden“ auch aus dem internen Netz |
 | `OWNDRAW_MAX_BOARD_MB` | `50` | maximale Größe eines Boards. Bei Erhöhung `max_size` im `Caddyfile` mit anheben |
 | `OWNDRAW_DOMAIN` | `owndraw.thepepelex.at` | Domain für Caddy (`.env`) |
 | `OWNDRAW_RELEASE_URL` | GitHub-API `…/releases/latest` | nur für Tests/Spiegel des Update-Servers |

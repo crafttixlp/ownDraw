@@ -19,6 +19,8 @@ pub struct Config {
     pub rate_window_secs: u64,
     /// GitHub-Releases-API (überschreibbar mit `OWNDRAW_RELEASE_URL`, v. a. für Tests).
     pub release_url: String,
+    /// `OWNDRAW_FETCH_PRIVATE=1`: „Modell aus URL laden“ darf auch ins interne Netz (Standard: nein).
+    pub fetch_private: bool,
 }
 
 impl Config {
@@ -33,6 +35,7 @@ impl Config {
             rate_limit: 10,
             rate_window_secs: 600,
             release_url: env("OWNDRAW_RELEASE_URL").unwrap_or_else(|| GITHUB_LATEST.into()),
+            fetch_private: env("OWNDRAW_FETCH_PRIVATE").is_some_and(|v| v.trim() == "1"),
         }
     }
 

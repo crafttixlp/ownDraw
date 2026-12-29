@@ -313,6 +313,13 @@ pub async fn add_member(State(s): State<AppState>, a: Auth, Path(id): Path<Strin
     }
     let email = body.email.trim().to_lowercase();
     let uid = a.user.id;
+    // Gegen das Ausforschen registrierter Adressen: unbekannte Adressen je Nutzer begrenzen.
+    let miss = format!("member-miss:{uid}");
+    let window = std::time::Duration::from_secs(s.cfg.rate_window_secs);
+    if s.limiter.count(&miss, window) >= s.cfg.rate_limit {
+        return Err(ApiError::rate_limited());
+    }
+    let (limiter, miss_key) = (s.limiter.clone(), miss);
     let v =
         s.db.call(move |c| {
             let (b, role) = visible(c, &id, &uid)?;
@@ -324,7 +331,10 @@ pub async fn add_member(State(s): State<AppState>, a: Auth, Path(id): Path<Strin
             }
             let target = db::user_by_email(c, &email)?
                 .filter(|u| !u.disabled && !u.guest)
-                .ok_or_else(|| ApiError::not_found("Zu dieser E-Mail-Adresse gibt es kein Konto."))?;
+                .ok_or_else(|| {
+                    limiter.hit(&miss_key, u32::MAX, window);
+                    ApiError::not_found("Zu dieser E-Mail-Adresse gibt es kein Konto.")
+                })?;
             if target.id == uid {
                 return Err(ApiError::invalid("Du bist bereits Besitzer dieses Boards."));
             }

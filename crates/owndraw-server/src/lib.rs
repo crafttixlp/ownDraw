@@ -93,13 +93,62 @@ async fn api_not_found() -> ApiError {
 
 async fn admin_page() -> Response {
     let mut r = Html(ADMIN_HTML).into_response();
+    static CSP: std::sync::OnceLock<HeaderValue> = std::sync::OnceLock::new();
+    let csp = CSP.get_or_init(|| {
+        let p = format!("default-src 'none'; script-src {}; style-src 'unsafe-inline'; connect-src 'self'; img-src data: 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", script_hashes(ADMIN_HTML));
+        HeaderValue::from_str(&p).expect("CSP ist gültig")
+    });
     let h = r.headers_mut();
     h.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    h.insert(
-        CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data: 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
-    );
+    h.insert(CONTENT_SECURITY_POLICY, csp.clone());
+    h.insert("x-frame-options", HeaderValue::from_static("DENY"));
     r
+}
+
+/// `'sha256-…'` je Inline-Skript einer Seite (für `script-src` ohne `'unsafe-inline'`).
+fn script_hashes(html: &str) -> String {
+    use base64::Engine;
+    use sha2::{Digest, Sha256};
+    let mut out = Vec::new();
+    let mut rest = html;
+    while let Some(i) = rest.find("<script") {
+        rest = &rest[i..];
+        let Some(open) = rest.find('>') else { break };
+        let tag = &rest[..open];
+        rest = &rest[open + 1..];
+        let Some(end) = rest.find("</script>") else { break };
+        if !tag.contains(" src=") {
+            // Browser vereinheitlichen Zeilenenden, bevor sie den Hash bilden.
+            let body = rest[..end].replace("\r\n", "\n");
+            out.push(format!("'sha256-{}'", base64::engine::general_purpose::STANDARD.encode(Sha256::digest(body.as_bytes()))));
+        }
+        rest = &rest[end..];
+    }
+    out.join(" ")
+}
+
+/// CSP für die HTML-Seiten der Web-App (und die Wartungsseite). Die Hashes stammen aus der ausgelieferten Seite,
+/// passen also auch nach einem Update des Web-Ordners. `blob:`/`wasm-unsafe-eval` braucht die Handschrift-Erkennung.
+async fn app_csp(req: Request, next: Next) -> Response {
+    let head = req.method() == axum::http::Method::HEAD;
+    let r = next.run(req).await;
+    let html = r.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/html"));
+    let status = r.status();
+    if head || !html || r.headers().contains_key(CONTENT_SECURITY_POLICY) || status == axum::http::StatusCode::PARTIAL_CONTENT || status.is_redirection() {
+        return r;
+    }
+    let (mut parts, body) = r.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, 4 * 1024 * 1024).await else {
+        return ApiError::internal("Seite nicht lesbar").into_response();
+    };
+    let csp = format!(
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob: {}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'",
+        script_hashes(&String::from_utf8_lossy(&bytes))
+    );
+    if let Ok(v) = HeaderValue::from_str(&csp) {
+        parts.headers.insert(CONTENT_SECURITY_POLICY, v);
+    }
+    Response::from_parts(parts, bytes.into())
 }
 
 async fn security_headers(req: Request, next: Next) -> Response {
@@ -196,6 +245,7 @@ pub fn build_app(state: AppState) -> Router {
         .nest("/api", api)
         .route("/admin", get(admin_page))
         .route("/admin/", get(admin_page))
+        .route("/robots.txt", get(|| async { "User-agent: *\nDisallow: /\n" }))
         // Anleitung der Web-App (öffnet die App direkt auf der Seite „Anleitung & Tipps“)
         .route("/tutorial", get(|| async { axum::response::Redirect::to("/#tutorial") }))
         .route("/anleitung", get(|| async { axum::response::Redirect::to("/#tutorial") }))
@@ -216,6 +266,7 @@ pub fn build_app(state: AppState) -> Router {
         // Modell-Pakete (Handschrift-Erkennung) sind größer als die allgemeine Grenze
         .merge(models::upload_router(state.clone()))
         .layer(middleware::map_response(json_413))
+        .layer(middleware::from_fn(app_csp))
         .layer(CompressionLayer::new().compress_when(DefaultPredicate::new().and(NotForContentType::new("application/octet-stream")).and(NotForContentType::new("application/vnd.android.package-archive"))))
         .layer(middleware::from_fn(security_headers))
 }

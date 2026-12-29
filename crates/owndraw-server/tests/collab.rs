@@ -42,6 +42,7 @@ impl Srv {
             rate_limit: 1000,
             rate_window_secs: 600,
             release_url: "http://127.0.0.1:1/none".into(),
+            fetch_private: true,
         };
         std::fs::create_dir_all(cfg.boards_dir()).unwrap();
         let state = AppState::new(Db::memory().unwrap(), cfg);
